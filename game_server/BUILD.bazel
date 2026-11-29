@@ -2887,3 +2887,33 @@ cc_binary(
     srcs = ["tools/terrain_ground_levels.cc"],
     deps = [":terrain_compose"],
 )
+
+# Measurement only (claude/random-ground-measure): generation failure rates on
+# a random ground versus the painted one.
+#   bazel run -c opt //game_server:random_ground_measure -- <scene> painted|raw|shaped <seeds> [wavelength_m] [stamps] [min_stamps] [map_m]
+cc_binary(
+    name = "random_ground_measure",
+    testonly = True,
+    srcs = ["tools/random_ground_measure.cc"],
+    data = glob([
+        "gameplay_catalog/**/*.yaml",
+        "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/terrain_assets/*.nkgm",
+        "gameplay_catalog/terrain_assets/*.nkgl",
+    ]) + [
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
+    ],
+    deps = [
+        ":game_server",
+        ":terrain_generate",
+        ":terrain_physics",
+        "//engine/src/kernel:kernel",
+        "//engine/src/kernel:kernel_api",
+        "//engine/src/physics:physics",
+        "@recastnavigation//:detour",
+    ],
+)
