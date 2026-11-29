@@ -461,6 +461,8 @@ struct MovementSimulationStats {
     std::uint64_t kinematic_move_cost_us = 0;
     std::uint64_t character_move_count = 0;
     std::uint64_t character_move_cost_us = 0;
+    // Character moves skipped because the agent stood idle on static ground.
+    std::uint64_t character_idle_skip_count = 0;
 };
 
 void simulate_actor_movement(

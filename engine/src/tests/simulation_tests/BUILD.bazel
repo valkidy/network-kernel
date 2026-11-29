@@ -263,3 +263,9 @@ cc_test(
     srcs = ["coincident_actors_test.cc"],
     deps = ["//engine/src/kernel:kernel"],
 )
+
+cc_test(
+    name = "idle_agent_move_skip_test",
+    srcs = ["idle_agent_move_skip_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)
