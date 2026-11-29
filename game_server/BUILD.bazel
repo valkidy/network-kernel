@@ -260,12 +260,28 @@ cc_test(
     data = [
         "//game_server/gameplay_catalog_bundle:bundle",
         "//game_server/tests/test_mesh_assets:cooked_test_mesh_assets",
+    ] + glob([
+        # --open-world-2880 generates its terrain from the level_random scene.
+        "gameplay_catalog/**/*.yaml",
+        "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/terrain_assets/*.nkgm",
+        "gameplay_catalog/terrain_assets/*.nkgl",
+    ]) + [
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
     ],
     tags = ["manual"],
     deps = [
         ":game_server",
         ":game_server_bridge",
+        ":terrain_generate",
+        ":terrain_physics",
         "//engine/src/kernel:kernel",
+        "//engine/src/physics:physics",
+        "@recastnavigation//:detour",
     ],
 )
 
