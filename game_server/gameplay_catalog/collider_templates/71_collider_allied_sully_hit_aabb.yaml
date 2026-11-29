@@ -1,0 +1,14 @@
+# What a weapon has to touch to hurt sully, on the player's side. The layer is
+# what puts it on a side for every weapon: player_side is hit by the enemy's
+# player_side weapons and left alone by the player's hostile_side ones.
+#
+# Sized from the Unity prefab (Actors/sully/sully.prefab): root 0.6 x skin 3
+# = 1.8 scale on a rig whose head top stands ~0.97 m over its root, so ~1.75 m
+# tall -- the gingerbread's height (gingerbread_hit_aabb), a little broader.
+id: 71
+name: allied_sully_hit_aabb
+shape: aabb
+center: {x: 0.0, y: 0.875, z: 0.0}
+half_extents: {x: 0.5, y: 0.875, z: 0.5}
+purpose: hit
+layer: player_side

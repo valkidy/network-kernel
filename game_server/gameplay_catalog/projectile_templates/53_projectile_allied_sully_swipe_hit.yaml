@@ -1,0 +1,23 @@
+id: 53
+name: allied_sully_swipe_hit
+# Sully's downward swipe. Nothing spawns from this -- a melee weapon resolves
+# its hits by overlap -- but damage and collision_mask are authored here, as
+# for grunt_slam_hit. It strikes the enemy's side, never the player's.
+type: standard
+movement_model: linear
+sync_mode: server_snapshot_only
+hit_response: destroy
+damage_shape: direct_hit
+damage: 50
+# Authored, not derived: a swipe staggers a gingerbread (threshold 150) on the
+# second hit, so a fight it joins is one it breaks up.
+stagger: 80
+collision_mask: hostile_side
+max_hit_count: 3
+# Unsimulated; present only because a standard template is validated for them.
+speed: 0.1
+lifetime_ticks: 3
+gravity:
+  x: 0.0
+  y: 0.0
+  z: 0.0

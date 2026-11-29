@@ -11,6 +11,10 @@
 //     rest are not fired at the far one, which a strike that searched afresh
 //     each repeat would have turned to (plan D3c).
 //
+// The cast is a charge (trigger_mode charge): it casts on the release, once
+// held for 45 ticks. A release before then, or a trigger that stops sending
+// held input (the client's cancel once charged), ends it with nothing spent.
+//
 // Every check uses require(), never assert(): -c opt compiles assert out along
 // with the call inside it.
 
@@ -46,6 +50,7 @@ void require_impl(bool condition, int line, const char* text) {
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kLockOnMagicMissile = 27;
 constexpr std::uint32_t kPeer = 1;
+constexpr int kChargeTicks = 45;
 
 fs::path runfiles_catalog() {
     const char* test_srcdir = std::getenv("TEST_SRCDIR");
@@ -94,7 +99,7 @@ struct Arena {
         if (kernel != nullptr) Kernel_Destroy(kernel);
     }
 
-    void send(const KernelVec3& aim, std::uint32_t action, bool start) {
+    void send(const KernelVec3& aim, std::uint32_t action, bool start, bool held = false) {
         KernelPlayerInput input{};
         input.input_seq = next_seq++;
         input.aim_dir = aim;
@@ -104,7 +109,8 @@ struct Arena {
                 input.action_intent =
                     KernelActionIntent{action, KernelActionBinding_PrimaryFire, 0u, 0u};
             }
-            input.action_input = KernelActionInput{action, 0u, 0u, 0u};
+            input.action_input =
+                KernelActionInput{action, static_cast<std::uint8_t>(held ? 1u : 0u), 0u, 0u};
         }
         require(Kernel_ServerSubmitEntityInput(kernel, player, &input));
         Kernel_Update(kernel, kTickSeconds);
@@ -114,12 +120,26 @@ struct Arena {
         for (int index = 0; index < ticks; ++index) send(aim, 0u, false);
     }
 
-    // One press, then `ticks` more: the cast (45 ticks), the volley (up to
-    // 45 more) and the longest flight are all inside 150.
-    void cast(const KernelVec3& aim, int ticks) {
+    // Pressed and held for `held_ticks` in all, then released, then `ticks`
+    // more: the volley (up to 45) and the longest flight are inside 150.
+    void charge(const KernelVec3& aim, int held_ticks, int ticks) {
         const std::uint32_t action = 7000u + next_action++;
-        send(aim, action, true);
+        send(aim, action, true, true);
+        for (int index = 1; index < held_ticks; ++index) send(aim, action, false, true);
+        send(aim, action, false, false);
         for (int index = 0; index < ticks; ++index) send(aim, action, false);
+    }
+
+    // A full charge (45 ticks) released at once.
+    void cast(const KernelVec3& aim, int ticks) { charge(aim, kChargeTicks, ticks); }
+
+    // Charged past full, then the held input stops: the client's cancel. The
+    // trigger is let go afterwards with no action input, as the client sends.
+    void charge_and_go_silent(const KernelVec3& aim, int held_ticks, int ticks) {
+        const std::uint32_t action = 7000u + next_action++;
+        send(aim, action, true, true);
+        for (int index = 1; index < held_ticks; ++index) send(aim, action, false, true);
+        idle(aim, ticks);
     }
 
     std::uint16_t ammo() const {
@@ -217,6 +237,47 @@ int main() {
         const std::uint16_t before = arena.ammo();
         arena.cast(away, 150);
         std::fprintf(stderr, "lock_on_mm[away]: ammo %u -> %u\n", before, arena.ammo());
+        require(arena.ammo() == before);
+        require(state_of(arena.kernel, near).hp == full);
+        require(state_of(arena.kernel, far).hp == full);
+    }
+
+    // Let go before full: cancelled, nothing spent, nobody hurt.
+    {
+        const std::uint16_t before = arena.ammo();
+        arena.charge(at_them, kChargeTicks - 10, 150);
+        std::fprintf(stderr, "lock_on_mm[early]: ammo %u -> %u\n", before, arena.ammo());
+        require(arena.ammo() == before);
+        require(state_of(arena.kernel, near).hp == full);
+        require(state_of(arena.kernel, far).hp == full);
+    }
+
+    // Held well past full: nothing until the release, which casts.
+    {
+        const std::uint16_t before = arena.ammo();
+        const std::uint32_t action = 7000u + arena.next_action++;
+        arena.send(at_them, action, true, true);
+        for (int index = 1; index < kChargeTicks + 60; ++index) {
+            arena.send(at_them, action, false, true);
+        }
+        require(arena.ammo() == before);
+        require(state_of(arena.kernel, near).hp == full);
+        arena.send(at_them, action, false, false);
+        for (int index = 0; index < 150; ++index) arena.send(at_them, action, false);
+        const std::uint16_t near_hp = state_of(arena.kernel, near).hp;
+        std::fprintf(stderr, "lock_on_mm[held]: ammo %u -> %u, near %u -> %u\n",
+                     before, arena.ammo(), full, near_hp);
+        require(arena.ammo() + 1u == before);
+        require(near_hp < full);
+        require(Kernel_ServerSetEntityHealth(arena.kernel, near, full));
+    }
+
+    // Charged, then the held input stops (the client's cancel): timed out,
+    // nothing spent, nobody hurt.
+    {
+        const std::uint16_t before = arena.ammo();
+        arena.charge_and_go_silent(at_them, kChargeTicks + 20, 150);
+        std::fprintf(stderr, "lock_on_mm[silent]: ammo %u -> %u\n", before, arena.ammo());
         require(arena.ammo() == before);
         require(state_of(arena.kernel, near).hp == full);
         require(state_of(arena.kernel, far).hp == full);

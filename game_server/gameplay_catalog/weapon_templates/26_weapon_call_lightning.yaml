@@ -1,6 +1,7 @@
-# Calls 12-16 lightning strikes down within 8 m of the aimed point, 45 ticks
-# after the press. Each strike is a 1.25 m blast of 500 that hits friend and
-# foe, the caster included, and paralyses 25% of those it reaches for 4 s.
+# Calls 24-32 lightning strikes down within 8 m of the aimed point, released
+# after a 45-tick charge. Each strike is a 1.25 m blast of 300, falling off
+# linearly to its edge, that hits friend and foe, the caster included, and
+# paralyses 25% of those it reaches for 4 s.
 id: 26
 name: Call Lightning
 # Weapon group / container slot 0-3.

@@ -64,6 +64,9 @@ loadout:
     # the first away (docs/SUMMON_FOLLOW_PLAN.md Q5).
     - item_template: fungible_summon_giant_bottle
       quantity: 1
+    # Sully counts against the same one-summon limit as the giant.
+    - item_template: fungible_summon_sully_bottle
+      quantity: 1
   # Every player weapon (docs/PLAYER_WEAPON_REVAMP_PLAN.md D13).
   weapons:
     - stateful_weapon_ice_lance
