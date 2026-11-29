@@ -398,3 +398,75 @@ terrain:
 - 但 client 和 server 必須用同一版 game_server native，因為 client 要能讀新的 recipe。
 - D 會改到 catalog 格式，所以 `bundle.bytes` 要重新產生。
 - A 和 B 都不改 recipe、wire 或 catalog。
+
+---
+
+## 10. A 和 B 的結果（2026-11-30）
+
+### 10.1 A：兩層重試和 per_map_limits
+
+分支 `claude/terrain-two-tier-retry` `d6d66379`，從 main 開，尚未 merge。
+
+- `GenerateRequest::content_check`：
+  - 每次通過地形檢查的嘗試都會跑一次（retry、relax、fixed、fallback 都算）；
+  - `per_map_limits` 不足時，那次嘗試算被拒絕，原因記為 `limits`；
+  - 對應的 `check_stamp_contents()` 是 `place_stamp_contents` 的抽選部分，只檢查、不寫入任何東西。
+- `GenerateRequest::next_ground` / `max_grounds` / `stamp_retries_per_ground`：
+  - 每張地面各試幾次 stamp 擺法；
+  - 第一次因為 reach、unreachable 或 seam 被拒絕時，對這張地面做一次「只放地面」的檢查，不過就直接換下一張；
+  - 沒有設定地面來源時，行為跟以前完全一樣。
+- **量測**（216 m，50 個 seed，12 個 stamp）：
+
+| 地面 | 單層重試 | 兩層重試（4 張地面） |
+|---|---|---|
+| shaped 160 m | 失敗 6 | **失敗 0** |
+| raw 160 m | 失敗 5 | **失敗 0** |
+| raw 96 m | 失敗 46 | 失敗 40。這類地面對 12 個 stamp 來說太陡，換哪一張都一樣 |
+
+- 沒有 recipe、wire、ABI、snapshot schema 或 catalog 的變動。
+
+### 10.2 B：沙漠 P0 加上框架驗證
+
+分支 `claude/desert-p0` `5b4029f7`（PROTOTYPE，不 merge）。內容是 biome preset 和 A 的 cherry-pick，再加上原型。
+
+**四個驗證目標：**
+
+| # | 目標 | 結果 |
+|---|---|---|
+| 1 | 通用的 compose 階段 | ✅ 四個掛點：疊加層、逐點 cliff、navmesh 的 blocked 遮罩、layout 的 no_stamp 遮罩。兩種生態都只透過這四個掛點輸出 |
+| 2 | Q6：layout 看得到疊加層 | ✅ 不用改 layout 的取樣時機。layout 本來就用 `build_terrace_mm` 的輸出，所以疊加層只要加在 terrace 階段的最後就好，不能放在 detail 階段 |
+| 3 | 兩個例子原則 | ✅ 沙漠 {沙原, 沙丘帶, 岩丘} 和高地 {沙原, 山脊, 岩丘} 共用分區、交界混合、沙原和岩丘模組 |
+| 4 | 純整數、固定範圍 | ✅ 只有擲骰時用 double 算出坡度的 tan，然後以 Q16 存下來，跟 recipe 要帶的欄位相同 |
+
+**量測**（20 個 seed，1440 m 是 5 個）：
+
+| 地圖 | 沙漠 | 高地 |
+|---|---|---|
+| 216 m，12 個 stamp | **17/20 失敗**，全部是 stamp 放不下（B 類）。用兩層重試是 11/20 | 20/20 第一次就過 |
+| 216 m，2 個 stamp | 20/20 第一次就過 | 20/20 |
+| 648 m，12 個 stamp | 20/20 第一次就過 | 20/20 |
+| 1440 m，59 個 stamp | 5/5 第一次就過 | 5/5 |
+
+- **A 類（地面不連通）一次都沒有出現。** 岩丘的阻隔加上 navmesh 排除、通道寬度規則，都沒有造成走不到的面積。
+- **出生點都是平的**，高低差在 1 m 以內。
+
+**C 要處理的發現：**
+
+1. **交界混合要用各特徵的 distance transform 計算。** 原型最早用「最近兩個區域」加上「到邊界的距離」，在 Voronoi 頂點附近，第二近的區域一換，權重就跳動，地面出現裂縫。改用各特徵的 chamfer distance 之後，權重處處連續。
+2. **岩丘要縮小到能完整放進區域，不能用邊界截斷。** 截斷會切出直邊的岩壁。但縮小的副作用是，小區域裡的岩丘會變得很小，所以岩丘的尺寸和區域的大小要一起設計。
+3. **區域邊界的扭曲要用多個 octave、波長約等於區域大小。** 只用一個 octave、波長 2 倍區域大小時，邊界看起來還是直線。
+4. **stamp 數量要依「可放的面積」計算。** 沙丘的 no_stamp 區域加上岩丘，會吃掉很多可放的面積：216 m 的沙漠放 12 個 stamp，就有 17/20 放不下。
+5. **出生點的平台要同時套用在疊加層和 level 上。** 原型最早只壓平疊加層，山脊的 level 讓出生點的高低差到 1.26 m。
+6. **地面生成的效能（client 也要跑）：** 單執行緒時：
+
+| 地圖 | 時間 |
+|---|---|
+| 216 m | 0.2 s |
+| 648 m | 1.3–2.0 s |
+| 1440 m | 6.5–9.5 s |
+
+   還沒拆解各部分的耗時。主要的成本推測在每個 0.3 m 格點上的多個 noise 計算（邊界扭曲、沙原、兩組沙丘），以及好幾次 chamfer distance。C 要定出分 tile、開多執行緒的方式，並考慮在 1.2 m 格上做分區再內插。
+
+**沒有驗證到的：**
+- **Q8（玩家站在岩頂時 AI 的反應）：** 量測工具裡沒有 AI 和玩家，要在遊戲裡實際跑才能觀察。
+- **跨平台 hash：** 原型沒有比對，要等 D 的正式實作。
