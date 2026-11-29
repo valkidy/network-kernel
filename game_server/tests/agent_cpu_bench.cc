@@ -25,6 +25,8 @@
 // different machine. Run it with
 //   bazel run -c opt //game_server:agent_cpu_bench
 
+#include <DetourNavMesh.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -32,6 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -42,6 +45,10 @@
 #include "game_server/src/agent_runtime.h"
 #include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/gameplay_config.h"
+#include "game_server/src/terrain/terrain_generate.h"
+#include "game_server/src/terrain/terrain_navmesh.h"
+#include "game_server/src/terrain/terrain_physics.h"
+#include "physics/public/physics_world.h"
 #include "kernel/public/kernel_api.h"
 #include "kernel/public/kernel_types.h"
 #include "transport/public/loopback_transport.h"
@@ -1019,7 +1026,18 @@ OpenWorldRow measure_open_world(
     float half_extent,
     std::size_t agent_count,
     const std::vector<KernelVec3>& player_positions,
-    std::uint16_t port) {
+    std::uint16_t port,
+    const network_example::game_server::terrain::HeightGrid* ground = nullptr,
+    const std::vector<std::uint8_t>* navmesh = nullptr) {
+    // On a heightfield, everything spawns 1 m over the ground under it.
+    const auto on_ground = [&](KernelVec3 p) {
+        if (ground == nullptr) return p;
+        const float half = static_cast<float>(ground->samples_x - 1) * 0.3f * 0.5f;
+        const int i = std::clamp(static_cast<int>((p.x + half) / 0.3f), 0, ground->samples_x - 1);
+        const int j = std::clamp(static_cast<int>((p.z + half) / 0.3f), 0, ground->samples_z - 1);
+        p.y = static_cast<float>(ground->at(i, j)) / 100.0f + 1.0f;
+        return p;
+    };
     KernelConfig config{};
     config.mode = KernelMode_DedicatedServer;
     config.tick.server_tick_rate = kServerTickRate;
@@ -1052,18 +1070,23 @@ OpenWorldRow measure_open_world(
             kernel,
             catalog.config.player.actor_template_id,
             network_example::game_server::kActorTypePlayer,
-            position));
+            on_ground(position)));
     }
     for (std::size_t index = 0; index < agent_count; ++index) {
         spawn_actor(
             kernel,
             chaser->actor_template_id,
             network_example::game_server::kActorTypeAgent,
-            open_world_agent_position(index, agent_count, half_extent));
+            on_ground(open_world_agent_position(index, agent_count, half_extent)));
     }
 
+    network_example::game_server::GameServerGameplayConfig manager_config = catalog.config;
+    if (navmesh != nullptr) {
+        manager_config.navigation_mesh.artifact = *navmesh;
+        manager_config.navigation_mesh.entry_path = "bench_terrain.nktn";
+    }
     network_example::game_server::AgentRuntimeManager manager(
-        kernel, catalog.config);
+        kernel, manager_config);
     network_example::KernelEngine& engine = engine_of(kernel);
 
     // Outside the engine's own session list, as in measure_scenario, so that
@@ -1079,11 +1102,14 @@ OpenWorldRow measure_open_world(
         Kernel_Update(kernel, kTickSeconds);
     }
 
+    // BENCH_SAMPLE_TICKS lengthens the sample, for profiling one row.
+    const std::uint32_t sample_ticks = std::getenv("BENCH_SAMPLE_TICKS") != nullptr
+        ? static_cast<std::uint32_t>(std::atoi(std::getenv("BENCH_SAMPLE_TICKS"))) : kSampleTicks;
     double ai_us = 0.0;
     double kernel_us = 0.0;
     double snapshot_us = 0.0;
     std::size_t relevant_agent_total = 0;
-    for (std::uint32_t tick = 0; tick < kSampleTicks; ++tick) {
+    for (std::uint32_t tick = 0; tick < sample_ticks; ++tick) {
         const auto ai_start = std::chrono::steady_clock::now();
         manager.tick(kTickSeconds);
         ai_us += micros_since(ai_start);
@@ -1127,10 +1153,10 @@ OpenWorldRow measure_open_world(
     }
     row.agents_driven = static_cast<std::uint32_t>(manager.agent_count());
     row.relevant_per_session = static_cast<double>(relevant_agent_total) /
-        static_cast<double>(kSampleTicks * sessions.size());
-    row.ai_us = ai_us / static_cast<double>(kSampleTicks);
-    row.kernel_us = kernel_us / static_cast<double>(kSampleTicks);
-    row.snapshot_round_us = snapshot_us / static_cast<double>(kSampleTicks);
+        static_cast<double>(sample_ticks * sessions.size());
+    row.ai_us = ai_us / static_cast<double>(sample_ticks);
+    row.kernel_us = kernel_us / static_cast<double>(sample_ticks);
+    row.snapshot_round_us = snapshot_us / static_cast<double>(sample_ticks);
 
     Kernel_Destroy(kernel);
     return row;
@@ -1206,10 +1232,233 @@ void print_open_world_table(const Catalog& catalog) {
     std::printf("\n");
 }
 
+
+// 2880 m open world (2026-11-29): the agent ceiling stays at the 1 km row's
+// 1300 instead of growing with the area, on a generated terrain.
+//
+// Rows: the 1 km plane for reference; a flat 2880 m heightfield (map size and
+// the 3600-tile StaticCompound, nothing else); the generated terrain without
+// and with its navmesh (route queries now run); players in one party.
+//
+// The terrain is the level_random scene's painted ground mirror-tiled to 2880
+// m with 237 stamps (648 m density), as random_ground_measure makes it. Its
+// collision artifact is ~145 MB, over KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES:
+// running the 2880 rows needs that limit raised in a local build (the 1 km
+// rows fit). BENCH_ROWS=kabcde picks rows ("-" none, corner check only).
+//
+//   bazel run -c opt //game_server:agent_cpu_bench -- --open-world-2880
+//
+// Measured 2026-11-29 (loaded machine, ratios only): the kernel tick on any
+// heightfield is ~3-4x the plane mesh's at 1300 agents, the same at 1 km and
+// 2880 m. The profile is CharacterVirtual against heightfield triangles
+// (WalkHeightField, GJK, CollideConvexVsTriangles): a per-agent cost of the
+// 0.3 m terrain, not of the map's size.
+namespace terrain = network_example::game_server::terrain;
+
+struct BigMap {
+    terrain::HeightGrid terrain_heights;
+    std::vector<std::uint8_t> terrain_scene;
+    std::vector<std::uint8_t> terrain_navmesh;
+    terrain::HeightGrid flat_heights;
+    std::vector<std::uint8_t> flat_scene;
+};
+
+BigMap build_big_map(float edge_m) {
+    network_example::game_server::GameServerGameplayConfig config =
+        network_example::game_server::load_scene_template_config_from_catalog_file(
+            (runfiles_root() / "game_server" / "gameplay_catalog" / "gameplay_catalog.yaml").string(),
+            "level_random");
+    network_example::game_server::TerrainCatalogConfig& t = config.terrain;
+    const terrain::GroundMapAsset src = t.library.ground_maps[t.base.ground_map];
+    require(src.is_levels());
+    t.base.cells_x = t.base.cells_z = static_cast<std::int32_t>(std::lround(edge_m * 10.0 / 3.0));
+    terrain::GroundMapAsset g;
+    g.name = "mirror";
+    g.level_count = src.level_count;
+    g.samples_x = g.samples_z = t.base.cells_x + 1;
+    const int e0 = src.samples_x - 1;
+    auto fold = [&](int k) { k %= 2 * e0; return k > e0 ? 2 * e0 - k : k; };
+    g.levels.reserve(static_cast<std::size_t>(g.samples_x) * g.samples_z);
+    for (int j = 0; j < g.samples_z; ++j)
+        for (int i = 0; i < g.samples_x; ++i)
+            g.levels.push_back(src.levels[static_cast<std::size_t>(fold(j)) * src.samples_x + fold(i)]);
+    t.library.ground_maps = {g};
+    t.base.ground_map = 0;
+    const double area_scale = (edge_m / 648.0) * (edge_m / 648.0);
+    t.layout.stamp_count = static_cast<int>(12.0 * area_scale + 0.5);
+    t.min_stamp_count = static_cast<int>(t.layout.stamp_count * 0.83);
+    t.accept.min_placed = t.min_stamp_count;
+
+    terrain::GenerateRequest req;
+    req.base = t.base;
+    req.seed = 1;
+    req.layout = t.layout;
+    req.min_stamp_count = t.min_stamp_count;
+    req.max_retries = t.max_retries;
+    req.accept = t.accept;
+    terrain::GenerateResult res;
+    std::string error;
+    const auto start = std::chrono::steady_clock::now();
+    if (!terrain::generate_terrain(req, t.library, &res, &error)) {
+        std::fprintf(stderr, "generate_terrain: %s\n", error.c_str());
+        require(false);
+    }
+    BigMap map;
+    map.terrain_heights = res.heights;
+    map.terrain_navmesh = terrain::write_navmesh_tiles(*res.navmesh);
+    dtFreeNavMesh(res.navmesh);
+    terrain::TerrainArtifactStats stats;
+    require(terrain::build_static_scene_artifact(
+        map.terrain_heights, terrain::TerrainArtifactOptions{}, &map.terrain_scene, &stats, &error));
+    map.flat_heights.samples_x = map.flat_heights.samples_z = map.terrain_heights.samples_x;
+    map.flat_heights.cm.assign(map.terrain_heights.cm.size(), 0);
+    require(terrain::build_static_scene_artifact(
+        map.flat_heights, terrain::TerrainArtifactOptions{}, &map.flat_scene, &stats, &error));
+    std::printf("%.0f m map: %d stamps placed, terrain %.1f MB / navmesh %.1f MB / flat %.1f MB, built in %.1f s\n",
+        edge_m, static_cast<int>(res.recipe.placements.size()), map.terrain_scene.size() / 1048576.0,
+        map.terrain_navmesh.size() / 1048576.0, map.flat_scene.size() / 1048576.0,
+        micros_since(start) / 1e6);
+    return map;
+}
+
+void print_open_world_row(const OpenWorldRow& row) {
+    const double snapshot_per_tick_us = row.snapshot_round_us *
+        static_cast<double>(kOpenWorldSnapshotRate) /
+        static_cast<double>(kServerTickRate);
+    const double total_us = row.ai_us + row.kernel_us + snapshot_per_tick_us;
+    std::printf(
+        "%-34s %6zu %7u %7u %8.1f %8.2f %9.1f %10.1f %12.1f %11.1f %9.1f\n",
+        row.name, row.world_agents, row.agents_driven, row.world_entities,
+        row.relevant_per_session, row.lowest_actor_y, row.ai_us, row.kernel_us,
+        row.snapshot_round_us, snapshot_per_tick_us,
+        total_us / (1'000'000.0 / kServerTickRate) * 100.0);
+    std::fflush(stdout);
+}
+
+void print_open_world_2880_table(const Catalog& catalog) {
+    const std::vector<std::uint8_t> kilometre_scene = read_binary_file(
+        (runfiles_root() / "game_server" / "tests" / "test_mesh_assets" /
+         "jolt" / "plane_1000x1000.joltmesh")
+            .string());
+    const BigMap map = build_big_map(2880.0f);
+    const float half = 1440.0f;
+    std::printf("J. OPEN WORLD 2880 m: 1300 agents (not area-scaled), %zu sessions\n", kOpenWorldSessions);
+    std::printf(
+        "%-34s %6s %7s %7s %8s %8s %9s %10s %12s %11s %9s\n",
+        "map", "agents", "driven", "entity", "rel/sess", "lowest y",
+        "ai us", "kernel us", "snap rnd us", "snap/tick", "% of 33ms");
+    std::vector<KernelVec3> party;
+    for (std::size_t index = 0; index < kOpenWorldSessions; ++index)
+        party.push_back(KernelVec3{static_cast<float>(index % 4) * 2.0f, 1.0f, static_cast<float>(index / 4) * 2.0f});
+    // A flat 1 km heightfield: heightfield tiles versus the plane mesh, at
+    // the 1 km row's size.
+    terrain::HeightGrid km_flat;
+    km_flat.samples_x = km_flat.samples_z = 3334;
+    km_flat.cm.assign(static_cast<std::size_t>(3334) * 3334, 0);
+    std::vector<std::uint8_t> km_flat_scene;
+    {
+        terrain::TerrainArtifactStats stats;
+        std::string e;
+        require(terrain::build_static_scene_artifact(km_flat, terrain::TerrainArtifactOptions{}, &km_flat_scene, &stats, &e));
+    }
+    const char* only = std::getenv("BENCH_ROWS");   // e.g. "ab": run rows a and b only; "-" skips all
+    const auto want = [&](char row) { return only == nullptr || std::strchr(only, row) != nullptr; };
+    if (want('k')) print_open_world_row(measure_open_world(catalog, "1 km flat field, spread 250 m",
+        km_flat_scene, 500.0f, 1300, spread_players(250.0f), next_port++, &km_flat));
+    if (want('a')) print_open_world_row(measure_open_world(catalog, "1 km plane, spread 250 m",
+        kilometre_scene, 500.0f, 1300, spread_players(250.0f), next_port++));
+    if (want('b')) print_open_world_row(measure_open_world(catalog, "2880 flat field, spread 720 m",
+        map.flat_scene, half, 1300, spread_players(720.0f), next_port++, &map.flat_heights));
+    if (want('c')) print_open_world_row(measure_open_world(catalog, "2880 terrain, spread 720 m",
+        map.terrain_scene, half, 1300, spread_players(720.0f), next_port++, &map.terrain_heights));
+    if (want('d')) print_open_world_row(measure_open_world(catalog, "2880 terrain+navmesh, spread 720",
+        map.terrain_scene, half, 1300, spread_players(720.0f), next_port++, &map.terrain_heights, &map.terrain_navmesh));
+    if (want('e')) print_open_world_row(measure_open_world(catalog, "2880 terrain+navmesh, one party",
+        map.terrain_scene, half, 1300, party, next_port++, &map.terrain_heights, &map.terrain_navmesh));
+    std::printf("\n");
+
+    // Corner precision: the same capsule, the same inputs, at the map centre
+    // and near each corner of the flat field. Translation should not change the
+    // trajectory beyond float rounding at that distance (~0.12 mm at 1440 m).
+    namespace physics = network_example::physics;
+    physics::PhysicsWorld world;
+    physics::CollisionObjectIdentity id;
+    id.collider_id = 1;
+    id.scene_id = 1;
+    id.kind = physics::CollisionObjectKind::kTerrain;
+    id.layer = physics::CollisionLayer::kTerrain;
+    std::string error;
+    require(world.valid() && world.load_static_scene(map.flat_scene, id, &error));
+    physics::CharacterDescriptor character;
+    character.character_id = 7;
+    character.shape.type = physics::CollisionShapeType::kCapsule;
+    character.shape.radius = 0.4f;
+    character.shape.capsule_half_height = 0.5f;
+    require(world.upsert_character(character, &error));
+    struct Trace { std::vector<glm::vec3> offset; std::vector<physics::CharacterGroundState> ground; };
+    const auto run = [&](glm::vec3 start) {
+        Trace trace;
+        glm::vec3 position = start, velocity{0.0f};
+        for (int tick = 0; tick < 600; ++tick) {
+            // Walk a square at 5 m/s, jump every 2 s, crawl at 1 cm/s for the
+            // last 5 s (the motion float rounding eats first).
+            const float speed = tick < 450 ? 5.0f : 0.01f;
+            const int leg = (tick / 60) % 4;
+            const glm::vec3 dir = leg == 0 ? glm::vec3{1, 0, 0} : leg == 1 ? glm::vec3{0, 0, 1} : leg == 2 ? glm::vec3{-1, 0, 0} : glm::vec3{0, 0, -1};
+            velocity.x = dir.x * speed;
+            velocity.z = dir.z * speed;
+            // CharacterVirtual leaves gravity to the caller.
+            velocity.y -= 9.81f / 30.0f;
+            if (tick % 60 == 0 && tick < 450) velocity.y = 5.0f;
+            physics::CharacterMoveRequest rq;
+            rq.character_id = 7;
+            rq.current_position = position;
+            rq.linear_velocity = velocity;
+            rq.delta_seconds = 1.0f / 30.0f;
+            physics::CharacterMoveResult out;
+            require(world.move_character(rq, &out, &error));
+            position = out.position;
+            velocity = out.linear_velocity;
+            if (out.ground_state == physics::CharacterGroundState::kGrounded && velocity.y < 0.0f) velocity.y = 0.0f;
+            trace.offset.push_back(position - start);
+            trace.ground.push_back(out.ground_state);
+        }
+        return trace;
+    };
+    // Pairs that separate float magnitude from where a start sits against the
+    // 0.3 m samples and 48 m tile seams (its "phase"): a same-phase pair far
+    // apart differs only by float rounding; a different-phase pair close to the
+    // origin differs only by geometry.
+    const auto compare = [&](const char* what, glm::vec3 a, glm::vec3 b) {
+        const Trace ta = run(a), tb = run(b);
+        float worst = 0.0f;
+        int first = -1, ground_mismatch = 0;
+        for (std::size_t k = 0; k < ta.offset.size(); ++k) {
+            const float d = glm::length(ta.offset[k] - tb.offset[k]);
+            if (d > 1e-3f && first < 0) first = static_cast<int>(k);
+            worst = std::max(worst, d);
+            if (ta.ground[k] != tb.ground[k]) ++ground_mismatch;
+        }
+        std::printf("%-44s (%7.1f,%7.1f) vs (%7.1f,%7.1f): max %8.3f mm, first >1 mm at tick %d, ground mismatch %d/600, end %.3f vs %.3f m\n",
+            what, a.x, a.z, b.x, b.z, worst * 1000.0f, first, ground_mismatch, glm::length(ta.offset.back()), glm::length(tb.offset.back()));
+    };
+    const auto at = [](float x, float z) { return glm::vec3{x, 1.0f, z}; };
+    compare("same phase, both near origin", at(0, 0), at(48, 48));
+    compare("same phase, origin vs 1392 m (float only)", at(0, 0), at(1392, 1392));
+    compare("same phase, origin vs -1392 m (float only)", at(0, 0), at(-1392, -1392));
+    compare("same phase, 38 vs 1430 m (float only)", at(38, 38), at(1430, 1430));
+    compare("different phase, near origin (geometry)", at(0, 0), at(38, 38));
+    compare("same spot twice (determinism)", at(1430, 1430), at(1430, 1430));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const Catalog catalog = load_catalog();
+    if (argc > 1 && std::string(argv[1]) == "--open-world-2880") {
+        print_open_world_2880_table(catalog);
+        return 0;
+    }
     // The open-world table alone, without the minutes the rest take.
     if (argc > 1 && std::string(argv[1]) == "--open-world") {
         print_open_world_table(catalog);
