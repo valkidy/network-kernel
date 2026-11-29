@@ -17,8 +17,9 @@ triggers:
       position: event.position
       direction: event.direction
       # 16-24 fuses within 25 m, each living 10 ticks plus a share of a
-      # 192-tick window, so they expire one after another, 8-12 ticks apart.
+      # 360-tick (12 s) window, so they expire one after another, one per
+      # 1/count of it: 15-22.5 ticks (0.5-0.75 s) apart.
       lifetime: 10
       count: [16, 24]
       scatter_radius: 25.0
-      lifetime_spread: 192
+      lifetime_spread: 360

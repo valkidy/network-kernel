@@ -524,6 +524,13 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
     std::printf("meteor_storm: fall %d ticks, mean gap %.2f ticks (spread/count %.2f)\n",
                 fall, mean_gap, expected_gap);
     require(std::fabs(mean_gap - expected_gap) < 1.5f);
+    // Iteration i expires in the i-th of `count` slices of the window, so the
+    // first and last meteors appear nearly the whole window apart, never more.
+    const int span = starts.back() - starts.front();
+    std::printf("meteor_storm: first to last meteor %d ticks (%.1f s), last lands %.1f s in\n",
+                span, span * kTickSeconds, (span + fall) * kTickSeconds);
+    require(span < fuse_spread);
+    require(span > fuse_spread - 2 * fuse_spread / static_cast<int>(starts.size()));
     require(last_piece_seen > last_meteor_seen);
     require(root_last_seen >= last_piece_seen);
     require(root_last_seen >= marker_life + chain_ticks - 1 &&
