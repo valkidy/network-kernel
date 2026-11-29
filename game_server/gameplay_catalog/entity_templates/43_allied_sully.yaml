@@ -1,0 +1,76 @@
+# Sully, a companion the player summons with summon_sully_bottle (236): the
+# allied giant's follow-and-fight (40) on a person-sized body with no
+# skeleton and no locomotion -- the client animates it from the idle/chasing
+# state, as it does a gingerbread. Unity: Actors/sully/sully.prefab.
+#
+# Three things put it on the player's side, as for every ally (see 27):
+# camp (who it looks for), the hit box's layer (who can hit it) and its
+# swipe's mask (who it can hit).
+id: 43
+name: allied_sully
+entity_type: actor
+actor_type: agent
+camp: player_side
+collider_template: allied_sully_hit_aabb
+health:
+  hp: 400
+  max_hp: 400
+stagger:
+  threshold: 150
+  per_damage: 1.0
+  decay_per_tick: 5.0
+  decay_delay_ticks: 20
+  duration_ticks: 15
+  immunity_ticks: 45
+movement:
+  controller: character
+  # Just under the player's 5 m/s: it trails its summoner and catches up
+  # whenever they stop.
+  move_speed_meters_per_second: 4.5
+  collider_template: gingerbread_movement_capsule
+  gravity: {x: 0.0, y: -9.81, z: 0.0}
+  max_slope_degrees: 50.0
+  step_height: 0.4
+  ground_probe_distance: 0.25
+  ground_snap_distance: 0.5
+  collision_mask: terrain | static_obstacle | actor
+weapon_slots: [140]
+active_weapon_slot: 0
+animations:
+  idle: 0
+  chasing: 1
+vision:
+  # The warrior's 20 m, 90 degrees: it should see a fight before it is in it.
+  collider_template: gingerbread_warrior_vision_cone
+ai:
+  # Follows the player who summoned it -- the one whose peer it carries -- and
+  # fights whatever it sees on the way (docs/SUMMON_FOLLOW_PLAN.md §6). One
+  # nobody summoned has nobody to follow and is a guard.
+  default_behavior: follow
+  # One summon per player, counted across every summon template: throwing
+  # this sends a summoned giant away, and the other way round (Q5).
+  summon:
+    max_per_owner: 1
+  behaviors:
+    # Stops 2.5 m from its owner, sets off again past 4 m, and breaks off a
+    # chase 20 m from them -- about where its own vision ends.
+    follow: {stop_meters: 2.5, resume_meters: 4.0, leash_meters: 20.0, repath_ticks: 30}
+  profile: default
+  perception:
+    alert_ticks: 90
+    forget_ticks: 150
+    idle_rotation_interval_ticks: 30
+    idle_rotation_degrees: {min: 15.0, max: 30.0}
+    animation_idle: idle
+    # The locomotion clip, not the swing (see 28_gingerbread.yaml).
+    animation_attack: chasing
+  locomotion:
+    # Both inside the skill's 2.2 m, so it never parks where it cannot swing.
+    stop_distance_meters: 1.8
+    resume_distance_meters: 2.1
+    input_magnitude: 1.0
+  skills:
+    # Matches grunt_slam_cone's range: whatever this lets it swing at, it can
+    # hit.
+    - use: {type: weapon, value: 140}
+      when: {range_meters: {max: 2.2}}
