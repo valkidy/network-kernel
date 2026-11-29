@@ -744,7 +744,7 @@ void bound_status_strength_and_refill_percent_are_range_checked() {
 }
 
 // spawn_projectile's lifetime and repeat from the binding: the meteor storm
-// marker's 10-15 fuses, 25 m scatter, 10 + 60 ticks.
+// marker's 16-24 fuses, 25 m scatter, 10 + 192 ticks.
 void spawn_repeat_comes_from_the_binding() {
     const gs::KernelGameplayCatalogStorage storage =
         built(shipped_catalog() / "gameplay_catalog.yaml");
@@ -752,9 +752,9 @@ void spawn_repeat_comes_from_the_binding() {
         compiled_projectile(storage, 21u).expired_trigger.actions[0];
     require(spawn.action_type == KernelEntityTriggerActionType_SpawnProjectile);
     require(spawn.spawn_lifetime_ticks == 10u);
-    require(spawn.repeat_count_min == 10u && spawn.repeat_count_max == 15u);
+    require(spawn.repeat_count_min == 16u && spawn.repeat_count_max == 24u);
     require(spawn.repeat_scatter_radius == 25.0f);
-    require(spawn.repeat_stagger_lifetime_ticks == 60u);
+    require(spawn.repeat_stagger_lifetime_ticks == 192u);
 
     const fs::path marker =
         shipped_catalog() / "projectile_templates" / "21_projectile_meteor_storm_barrage_marker.yaml";
@@ -762,14 +762,14 @@ void spawn_repeat_comes_from_the_binding() {
     require(load_error(catalog_with(
                 "repeat_count_at_cap",
                 {{"projectile_templates/21_projectile_meteor_storm_barrage_marker.yaml",
-                  with_replaced(marker, "count: [10, 15]", "count: [10, 32]")}}))
+                  with_replaced(marker, "count: [16, 24]", "count: [16, 32]")}}))
                 .empty());
-    for (const char* count : {"count: [15, 10]", "count: 0", "count: 33"}) {
+    for (const char* count : {"count: [24, 16]", "count: 0", "count: 33"}) {
         require(refused_for(
             catalog_with(
                 "repeat_count_out_of_range",
                 {{"projectile_templates/21_projectile_meteor_storm_barrage_marker.yaml",
-                  with_replaced(marker, "count: [10, 15]", count)}}),
+                  with_replaced(marker, "count: [16, 24]", count)}}),
             {"spawn_projectile repeat count must satisfy"}));
     }
     require(refused_for(
@@ -780,7 +780,7 @@ void spawn_repeat_comes_from_the_binding() {
         {"spawn_projectile lifetime_ticks must be at least 1"}));
 
     // lifetime_spread_ticks (I5): the old name stagger_lifetime_ticks still
-    // loads to the same 60, and naming both is refused.
+    // loads to the same 192, and naming both is refused.
     const fs::path repeated = shipped_catalog() / "action_graph_templates" / "common" /
         "action_spawn_projectile_repeated.yaml";
     const fs::path old_name = catalog_with(
@@ -792,7 +792,7 @@ void spawn_repeat_comes_from_the_binding() {
         const gs::KernelGameplayCatalogStorage old_storage = built(old_name);
         require(compiled_projectile(old_storage, 21u)
                     .expired_trigger.actions[0]
-                    .repeat_stagger_lifetime_ticks == 60u);
+                    .repeat_stagger_lifetime_ticks == 192u);
     }
     require(refused_for(
         catalog_with(

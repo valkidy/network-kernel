@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -411,7 +412,9 @@ void ice_spike_refuses_the_sky(const Catalog& catalog) {
 }
 
 // Meteor Storm at the ground by the grunt, charged and released: as many
-// meteors as fuses scattered around the aim point, the bystander never hit.
+// meteors as fuses scattered around the aim point, each falling for its
+// fall_ticks and starting spread / count ticks after the last on average, the
+// bystander never hit.
 // The storm marker is the root of a derived chain, so it outlives its own
 // expiry for as long as the chain could last -- the kernel works that out
 // from the templates: the latest a fuse can expire, then the meteor's whole
@@ -424,6 +427,11 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
     const std::uint16_t bystander_hp =
         entity_state(arena.kernel, arena.bystander).hp;
     const std::uint16_t full = arena.ammo();
+    const KernelProjectileMechanicsDefinition& blast =
+        projectile_named(catalog, "meteor_storm_strike_blast").mechanics;
+    // A blast of 1000, falling off linearly to its edge.
+    require(blast.damage == 1000u && blast.area_effect.damage_per_interval == 1000u);
+    require(blast.damage_falloff == KernelProjectileDamageFalloff_Linear);
     const int marker_life = lifetime_of(catalog, "meteor_storm_barrage_marker");
     const int fuse_life = lifetime_of(catalog, "meteor_storm_strike_fuse");
     // The window the fuses' extra lifetimes are spread over.
@@ -441,10 +449,14 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
     int last_meteor_seen = -1;
     int last_piece_seen = -1;
     std::vector<std::uint32_t> meteors;
+    // Each meteor's first and last tick seen falling.
+    std::map<std::uint32_t, std::pair<int, int>> falling;
     int hits = 0;
     std::uint16_t hp = target.hp;
     float farthest_mark = 0.0f;
-    for (int tick = 1; tick <= 240; ++tick) {
+    // Long enough to see the root go after the longest chain.
+    const int watch_ticks = marker_life + chain_ticks + 10;
+    for (int tick = 1; tick <= watch_ticks; ++tick) {
         arena.tick();
         std::size_t resting = 0;
         for (const KernelServerEntityState& projectile : projectiles(arena.kernel)) {
@@ -462,6 +474,8 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
                     farthest_mark, horizontal_distance(projectile.position, aim));
             } else if (projectile.velocity.y < -10.0f) {
                 last_meteor_seen = tick;
+                auto [entry, added] = falling.try_emplace(projectile.net_id, tick, tick);
+                if (!added) entry->second.second = tick;
                 if (std::find(meteors.begin(), meteors.end(), projectile.net_id) ==
                     meteors.end()) {
                     meteors.push_back(projectile.net_id);
@@ -488,15 +502,33 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
         last_meteor_seen, last_piece_seen, root_last_seen);
     require(root != 0);
     require(arena.ammo() + 1u == full);
-    require(most_resting >= 10 && most_resting <= 15);
+    require(most_resting >= 16 && most_resting <= 24);
     require(meteors.size() == most_resting);
     // Scattered within 25 m of the aim.
     require(farthest_mark <= 25.0f);
+    // Each falls for its fall_ticks, and they start a share of the spread
+    // window apart: spread / count on average.
+    const int fall = static_cast<int>(
+        projectile_named(catalog, "meteor_storm_strike_body").mechanics.launch.fall_ticks);
+    std::vector<int> starts;
+    for (const auto& [net_id, seen] : falling) {
+        const int ticks = seen.second - seen.first + 1;
+        require(ticks >= fall - 3 && ticks <= fall + 1);
+        starts.push_back(seen.first);
+    }
+    std::sort(starts.begin(), starts.end());
+    require(starts.size() >= 2u);
+    const float mean_gap = static_cast<float>(starts.back() - starts.front()) /
+        static_cast<float>(starts.size() - 1u);
+    const float expected_gap = static_cast<float>(fuse_spread) / static_cast<float>(starts.size());
+    std::printf("meteor_storm: fall %d ticks, mean gap %.2f ticks (spread/count %.2f)\n",
+                fall, mean_gap, expected_gap);
+    require(std::fabs(mean_gap - expected_gap) < 1.5f);
     require(last_piece_seen > last_meteor_seen);
     require(root_last_seen >= last_piece_seen);
     require(root_last_seen >= marker_life + chain_ticks - 1 &&
             root_last_seen <= marker_life + chain_ticks + 1);
-    require(root_last_seen < 240);
+    require(root_last_seen < watch_ticks);
     require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
 }
 
