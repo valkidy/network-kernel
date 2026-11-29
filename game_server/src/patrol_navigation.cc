@@ -26,8 +26,15 @@ constexpr std::array<std::uint8_t, 8> kRecastMagic = {
     'N', 'K', 'M', 'R', 'C', 'S', 'T', '1'};
 constexpr std::uint32_t kLittleEndian = 1;
 // A route across a large level crosses a lot of polygons; hitting this is a
-// route to reject rather than a limit to work around.
+// route to reject rather than a limit to work around. Corridors measured on
+// 2880 m terrain stay under 270 polygons even at 3 km.
 constexpr int kMaxPathPolys = 1024;
+// A* search nodes, separate from the corridor above: the search visits far
+// more polygons than the route keeps. At 1024 nodes a 1 km route on rough
+// terrain ran out of nodes 76% of the time; 16384 cleared every 3 km route
+// sampled on 2880 m maps (random_ground_measure PATH_SAMPLES, 2026-11-29),
+// for about 0.6 MB per query. dtNodeIndex caps this at 65535.
+constexpr int kMaxSearchNodes = 16384;
 constexpr int kMaxStraightPathPoints = 512;
 
 std::uint32_t read_u32(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
@@ -133,7 +140,7 @@ bool PatrolNavigation::load(
         return fail("navmesh init failed");
     }
     query_ = dtAllocNavMeshQuery();
-    if (query_ == nullptr || dtStatusFailed(query_->init(mesh_, kMaxPathPolys))) {
+    if (query_ == nullptr || dtStatusFailed(query_->init(mesh_, kMaxSearchNodes))) {
         return fail("navmesh query init failed");
     }
     return true;
@@ -153,7 +160,7 @@ bool PatrolNavigation::adopt(dtNavMesh* mesh, std::string* error) {
         return false;
     }
     query_ = dtAllocNavMeshQuery();
-    if (query_ == nullptr || dtStatusFailed(query_->init(mesh_, kMaxPathPolys))) {
+    if (query_ == nullptr || dtStatusFailed(query_->init(mesh_, kMaxSearchNodes))) {
         if (error != nullptr) *error = "navmesh query init failed";
         return false;
     }
