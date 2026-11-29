@@ -1,12 +1,14 @@
-# Fire Ball's cast: press, and the ball leaves 60 ticks (2 s) later. Weapon
-# change or death before then cancels it at no cost.
+# Fire Ball's cast: hold to charge, release to cast. Held for 60 ticks (2 s),
+# the release sends the ball; holding past full waits for the release. Letting
+# go before full, a weapon change, death, or held input that stops arriving for
+# 6 ticks (how the client cancels a full charge) all end it at no cost.
 id: 4137
 name: fire_ball_fire
-trigger_mode: press
+trigger_mode: charge
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1
 commit_offset_ticks: 60
 commit_interval_ticks: 30
 max_commit_count: 1
 recovery_ticks: 8
-hold_input_timeout_ticks: 0
+hold_input_timeout_ticks: 6

@@ -16,9 +16,10 @@ triggers:
       template: meteor_storm_strike_fuse
       position: event.position
       direction: event.direction
-      # 10-15 fuses within 25 m, each living 10 ticks plus a share of a
-      # 60-tick window, so they expire one after another.
+      # 16-24 fuses within 25 m, each living 10 ticks plus a share of a
+      # 360-tick (12 s) window, so they expire one after another, one per
+      # 1/count of it: 15-22.5 ticks (0.5-0.75 s) apart.
       lifetime: 10
-      count: [10, 15]
+      count: [16, 24]
       scatter_radius: 25.0
-      lifetime_spread: 60
+      lifetime_spread: 360
