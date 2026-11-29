@@ -1501,6 +1501,17 @@ struct MovementState {
     // actor the step skipped.
     glm::vec3 made_good_velocity{0.0f};
     bool has_made_good_velocity = false;
+    // Where the last movement step left the transform. An idle agent whose
+    // transform is still exactly here skips its character move (see
+    // kIdleRefreshTicks in player_movement.cc); anything else that moved it
+    // -- a teleport, a respawn, an AI transform, a locomotion height rewrite
+    // -- leaves the two apart and so wakes it.
+    glm::vec3 idle_anchor{0.0f};
+    bool has_idle_anchor = false;
+    // The last real character step left it where it started (under 1 mm).
+    // Velocity cannot say so: a capsule being pushed out of an overlap moves
+    // with zero velocity, and skipping it would leave it half way out.
+    bool idle_settled = false;
 };
 
 // Composable presentation hints only; gameplay systems must not treat them as
