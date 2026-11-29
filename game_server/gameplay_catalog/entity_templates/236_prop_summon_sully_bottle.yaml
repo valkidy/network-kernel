@@ -1,0 +1,27 @@
+# A bottle that summons sully (43) where it lands, for the player who threw
+# it: summon_giant_bottle (234) with a person-sized companion. Thrown out of
+# an inventory it is nobody's, so sully takes its thrower's peer (E1); it
+# lasts 120 s and then goes as an enemy killed does (E3).
+id: 236
+name: summon_sully_bottle
+entity_type: prop
+health:
+  hp: 1
+  max_hp: 1
+physics:
+  collider_template: collision_damage_prop_hitbox
+triggers:
+  on_collision:
+    collision_mask: terrain | static_obstacle | actor
+    action_graph: action_spawn_entity_and_damage_self
+    parameters:
+      template: allied_sully
+      position: event.position
+      direction: event.direction
+      owner: self
+      source: self
+      self_damage: 1
+      # On open ground near where it broke, not inside whoever it hit.
+      placement: clear
+      # 120 s at 30 Hz.
+      lifetime_ticks: 3600

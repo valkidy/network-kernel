@@ -13,9 +13,13 @@
 //
 // F2: the shipped summon bottle (item 3037) does the same for 120 s, and one
 // throw spends one bottle of the stack.
+//
+// Sully: the shipped summon_sully_bottle (item 3041) summons allied_sully for
+// its thrower, and sully -- no skeleton, no locomotion -- walks after them.
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +53,7 @@ constexpr std::uint32_t kSummonItemId = 3999;
 constexpr std::uint32_t kEnemyItemId = 3005;
 constexpr std::uint32_t kShippedSummonItemId = 3037;
 constexpr std::uint32_t kShippedSummonLifetimeTicks = 3600;
+constexpr std::uint32_t kSullyItemId = 3041;
 
 fs::path runfiles_root() {
     const char* test_srcdir = std::getenv("TEST_SRCDIR");
@@ -125,7 +130,8 @@ int main() {
     config.scene_items.clear();
     const std::uint32_t allied_id = template_id_of(config, "allied_gingerbread_giant");
     const std::uint32_t grunt_id = template_id_of(config, "chaser_grunt");
-    require(allied_id != 0u && grunt_id != 0u);
+    const std::uint32_t sully_id = template_id_of(config, "allied_sully");
+    require(allied_id != 0u && grunt_id != 0u && sully_id != 0u);
 
     KernelConfig kernel_config{};
     kernel_config.mode = KernelMode_ListenServer;
@@ -242,6 +248,9 @@ int main() {
     std::printf("[summon] grunt %u owner_peer %u\n", grunt, grunt_owner_peer);
     require(grunt != 0u);
     require(grunt_owner_peer == 0u);
+    // Done with: left standing it kills the player over the shipped giant's
+    // 3600 ticks, and the dead throw nothing (the sully case below).
+    require(Kernel_ServerDestroyEntity(kernel, grunt, KernelDespawnReason_Destroyed));
 
     // E3: the giant lasts its 90 ticks and goes as Destroyed, like a kill.
     bool gone = false;
@@ -318,6 +327,43 @@ int main() {
     require(shipped_entry->second == KernelDespawnReason_Destroyed);
     require(ticks - shipped_at + 1u >= kShippedSummonLifetimeTicks);
     require(ticks - shipped_at <= kShippedSummonLifetimeTicks + 1u);
+
+    // Sully: the shipped bottle summons it for the thrower.
+    throw_item(kSullyItemId, 4u, KernelVec3{0.97f, -0.24f, 0.0f});
+    std::uint32_t sully = 0;
+    std::uint32_t sully_owner_peer = 0;
+    KernelVec3 sully_at{};
+    for (int tick = 0; tick < 120 && sully == 0u; ++tick) {
+        step();
+        if (const KernelServerEntityState* found = find_actor(sully_id)) {
+            sully = found->net_id;
+            sully_owner_peer = found->owner_peer;
+            sully_at = found->position;
+        }
+    }
+    std::printf("[summon] sully %u owner_peer %u at (%.2f, %.2f, %.2f)\n", sully,
+                sully_owner_peer, sully_at.x, sully_at.y, sully_at.z);
+    require(sully != 0u);
+    require(sully_owner_peer == player_peer);
+
+    // It follows: the player stands 15 m off, and within 5 s sully is back
+    // inside its 4 m resume distance of them.
+    const KernelVec3 player_far{-15.0f, 0.0f, 0.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, player, &player_far, &identity));
+    const auto horizontal = [](const KernelVec3& a, const KernelVec3& b) {
+        const float dx = a.x - b.x;
+        const float dz = a.z - b.z;
+        return std::sqrt(dx * dx + dz * dz);
+    };
+    float sully_gap = 1e9f;
+    for (int tick = 0; tick < 150 && sully_gap > 4.0f; ++tick) {
+        step();
+        if (const KernelServerEntityState* found = find_actor(sully_id)) {
+            sully_gap = horizontal(found->position, player_far);
+        }
+    }
+    std::printf("[summon] sully %.2f m from its owner after following\n", sully_gap);
+    require(sully_gap <= 4.0f);
     Kernel_Destroy(kernel);
     std::printf("summon_spawn_test passed\n");
     return 0;
