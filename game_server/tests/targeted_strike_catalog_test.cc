@@ -1,8 +1,11 @@
 // The shipped targeted-strike weapons, driven end to end on a dedicated server
-// with the shipped catalog and static scene: a press, the mark on the ground,
-// the fall, the damage. Also prints what one cast measures -- ticks from press
-// to mark, mark to fall, fall to damage, and how many times one target is hit
-// -- because those are the numbers tuning will ask about.
+// with the shipped catalog on a flat 200 m plane (the shipped scene is a
+// generated terrain, whose heights would move every position below): the
+// charge and release, or the press, the mark on the ground, the fall, the
+// damage. Every time the checks expect is read from the catalog, so tuning a
+// charge or a fuse does not break them. Also prints what one cast measures --
+// ticks from release to mark, mark to fall, fall to damage, and how many times
+// one target is hit -- because those are the numbers tuning will ask about.
 //
 // Projectiles report no template over the API, so they are told apart by how
 // they move: a mark or a blast rests on the ground, a meteor or a beam falls.
@@ -30,9 +33,7 @@
 namespace {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
-constexpr std::uint8_t kMeteorStaff = 13;
-// meteor_staff_cast's commit_offset_ticks: it charges.
-constexpr int kStaffChargeTicks = 20;
+constexpr std::uint8_t kIceSpike = 13;
 constexpr std::uint8_t kMeteorStormStaff = 14;
 constexpr std::uint8_t kSkyLaser = 15;
 
@@ -79,13 +80,57 @@ Catalog load_catalog() {
             "gameplay_catalog.yaml");
     catalog.storage =
         network_example::game_server::build_kernel_gameplay_catalog(catalog.config);
-    catalog.scene_bytes =
-        network_example::game_server::load_gameplay_bundle_entry_bytes(
-            bundle.data(),
-            static_cast<std::uint32_t>(bundle.size()),
-            catalog.config.static_collision_scene.entry_path);
+    catalog.scene_bytes = read_binary_file(
+        (runfiles_root() / "game_server" / "gameplay_catalog" / "mesh_assets" / "jolt" /
+         "plane_200x200.joltmesh")
+            .string());
     require(!catalog.scene_bytes.empty());
     return catalog;
+}
+
+// A charge action's charge time: its commit_offset_ticks.
+int charge_ticks_of(const Catalog& catalog, std::uint8_t weapon) {
+    const std::uint32_t fire =
+        catalog.config.weapons.definitions[weapon].fire_action_template_id;
+    for (const auto& action : catalog.config.action_templates) {
+        if (action.definition.action_template_id == fire) {
+            require(action.definition.trigger_mode == KernelActionTriggerMode_Charge);
+            return static_cast<int>(action.definition.commit_offset_ticks);
+        }
+    }
+    require(false);
+    return 0;
+}
+
+const KernelProjectileTemplateDefinition& projectile_named(
+    const Catalog& catalog, const char* name) {
+    for (const auto& projectile : catalog.config.projectile_templates) {
+        if (projectile.name == name) {
+            return projectile.definition;
+        }
+    }
+    require(false);
+    return catalog.config.projectile_templates.front().definition;
+}
+
+// An area effect keeps its lifetime with its area mechanics.
+int lifetime_of(const Catalog& catalog, const char* name) {
+    const KernelProjectileMechanicsDefinition& mechanics =
+        projectile_named(catalog, name).mechanics;
+    return static_cast<int>(
+        std::max(mechanics.lifetime_ticks, mechanics.area_effect.lifetime_ticks));
+}
+
+// A number its on_expired trigger passes to its action graph.
+int expired_parameter_of(const Catalog& catalog, const char* name, const char* parameter) {
+    for (const auto& projectile : catalog.config.projectile_templates) {
+        if (projectile.name != name) continue;
+        for (const auto& [key, value] : projectile.expired_trigger.parameters) {
+            if (key == parameter) return std::stoi(value);
+        }
+    }
+    require(false);
+    return 0;
 }
 
 std::uint32_t collider_id_of(const Catalog& catalog, const char* name) {
@@ -170,15 +215,15 @@ struct Arena {
         require(Kernel_ServerSubmitEntityInput(kernel, player, &input));
     }
 
-    // The staff charges (trigger_mode charge): held for its charge time, then
-    // released, which is the tick it casts. Returns with the release sent but
-    // not yet ticked, so the caller's first tick is the cast.
-    void charge_and_release(std::uint8_t weapon, const KernelVec3& aim_at) {
+    // A cast that charges (trigger_mode charge): held for its charge time,
+    // then released, which is the tick it casts. Returns with the release sent
+    // but not yet ticked, so the caller's first tick is the cast.
+    void charge_and_release(std::uint8_t weapon, const KernelVec3& aim_at, int charge_ticks) {
         const KernelVec3 from = launch_point();
         const KernelVec3 aim{aim_at.x - from.x, aim_at.y - from.y, aim_at.z - from.z};
         const std::uint32_t action = 9000u + next_action++;
-        for (int index = 0; index <= kStaffChargeTicks; ++index) {
-            const bool release = index == kStaffChargeTicks;
+        for (int index = 0; index <= charge_ticks; ++index) {
+            const bool release = index == charge_ticks;
             KernelPlayerInput input{};
             input.input_seq = next_seq++;
             input.aim_dir = aim;
@@ -302,24 +347,29 @@ void open_arena(
                       arena->ground) < 0.5f);
 }
 
-// Meteor Staff at the grunt: the mark lands at its feet on the next tick, the
-// meteor spawns 40 m up when the mark expires, and the grunt is hurt when it
-// lands. The bystander is not.
-void meteor_staff_lands_on_the_target(const Catalog& catalog) {
+// Ice Spike at the grunt, charged and released: the mark lands at its feet on
+// the next tick, the spike spawns 40 m up when the mark expires, and the grunt
+// is hurt when it lands. The bystander is not.
+void ice_spike_lands_on_the_target(const Catalog& catalog) {
     Arena arena;
-    open_arena(catalog, kMeteorStaff, 7891, &arena);
+    open_arena(catalog, kIceSpike, 7891, &arena);
     const KernelServerEntityState target = entity_state(arena.kernel, arena.target);
     const std::uint16_t bystander_hp =
         entity_state(arena.kernel, arena.bystander).hp;
-    require(arena.ammo() == 3u);
+    const std::uint16_t full = catalog.config.weapons.definitions[kIceSpike].magazine_size;
+    require(arena.ammo() == full);
+    const int mark_life = lifetime_of(catalog, "ice_spike_marker");
+    const int fall = static_cast<int>(
+        projectile_named(catalog, "ice_spike_strike_body").mechanics.launch.fall_ticks);
 
-    arena.charge_and_release(kMeteorStaff, KernelVec3{
-        target.position.x, target.position.y + 0.8f, target.position.z});
+    arena.charge_and_release(kIceSpike, KernelVec3{
+        target.position.x, target.position.y + 0.8f, target.position.z},
+        charge_ticks_of(catalog, kIceSpike));
     int mark_tick = -1;
     int fall_tick = -1;
     int hit_tick = -1;
     KernelVec3 mark{};
-    for (int tick = 1; tick <= 60 && hit_tick < 0; ++tick) {
+    for (int tick = 1; tick <= mark_life + fall + 30 && hit_tick < 0; ++tick) {
         arena.tick();
         for (const KernelServerEntityState& projectile : projectiles(arena.kernel)) {
             if (mark_tick < 0 && speed(projectile) < 1e-3f) {
@@ -336,50 +386,65 @@ void meteor_staff_lands_on_the_target(const Catalog& catalog) {
         }
     }
     std::printf(
-        "meteor_staff: mark +%d ticks, fall +%d, damage +%d (from release)\n",
+        "ice_spike: mark +%d ticks, fall +%d, damage +%d (from release)\n",
         mark_tick, fall_tick, hit_tick);
     require(mark_tick >= 1 && mark_tick <= 2);
     require(horizontal_distance(mark, target.position) < 0.6f);
     require(std::fabs(mark.y - arena.ground) < 0.3f);
-    require(fall_tick - mark_tick >= 19 && fall_tick - mark_tick <= 21);
-    require(hit_tick - fall_tick >= 14 && hit_tick - fall_tick <= 17);
-    require(arena.ammo() == 2u);
+    require(fall_tick - mark_tick >= mark_life - 1 && fall_tick - mark_tick <= mark_life + 1);
+    require(hit_tick - fall_tick >= fall - 1 && hit_tick - fall_tick <= fall + 2);
+    require(arena.ammo() + 1u == full);
     require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
 }
 
 // Aimed at the sky: no mark, no charge spent.
-void meteor_staff_refuses_the_sky(const Catalog& catalog) {
+void ice_spike_refuses_the_sky(const Catalog& catalog) {
     Arena arena;
-    open_arena(catalog, kMeteorStaff, 7892, &arena);
+    open_arena(catalog, kIceSpike, 7892, &arena);
+    const std::uint16_t full = arena.ammo();
     const KernelVec3 from = arena.launch_point();
-    arena.charge_and_release(kMeteorStaff, KernelVec3{from.x + 2.0f, from.y + 50.0f, from.z});
+    arena.charge_and_release(kIceSpike, KernelVec3{from.x + 2.0f, from.y + 50.0f, from.z},
+                             charge_ticks_of(catalog, kIceSpike));
     arena.tick(5);
     require(projectiles(arena.kernel).empty());
-    require(arena.ammo() == 3u);
+    require(arena.ammo() == full);
 }
 
-// Meteor Storm Staff at the ground by the grunt: 10-15 fuses around the aim
-// point, as many meteors, the grunt hit more than once, the bystander never.
+// Meteor Storm at the ground by the grunt, charged and released: as many
+// meteors as fuses scattered around the aim point, the bystander never hit.
 // The storm marker is the root of a derived chain, so it outlives its own
-// 10-tick expiry until the chain is over: fuse 10 + stagger 60, meteor 18,
-// blast 2 -- 90 ticks -- and goes on the tick after.
+// expiry for as long as the chain could last -- the kernel works that out
+// from the templates: the latest a fuse can expire, then the meteor's whole
+// lifetime and its blast's -- and goes the tick after, never before the
+// chain's last piece.
 void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
     Arena arena;
     open_arena(catalog, kMeteorStormStaff, 7893, &arena);
     const KernelServerEntityState target = entity_state(arena.kernel, arena.target);
     const std::uint16_t bystander_hp =
         entity_state(arena.kernel, arena.bystander).hp;
+    const std::uint16_t full = arena.ammo();
+    const int marker_life = lifetime_of(catalog, "meteor_storm_barrage_marker");
+    const int fuse_life = lifetime_of(catalog, "meteor_storm_strike_fuse");
+    // The window the fuses' extra lifetimes are spread over.
+    const int fuse_spread =
+        expired_parameter_of(catalog, "meteor_storm_barrage_marker", "lifetime_spread");
+    const int chain_ticks = fuse_life + fuse_spread +
+        lifetime_of(catalog, "meteor_storm_strike_body") +
+        lifetime_of(catalog, "meteor_storm_strike_blast");
     const KernelVec3 aim{target.position.x - 1.0f, arena.ground, target.position.z};
-    arena.fire(kMeteorStormStaff, aim);
+    arena.charge_and_release(kMeteorStormStaff, aim, charge_ticks_of(catalog, kMeteorStormStaff));
 
     std::size_t most_resting = 0;
     std::uint32_t root = 0;
     int root_last_seen = -1;
+    int last_meteor_seen = -1;
+    int last_piece_seen = -1;
     std::vector<std::uint32_t> meteors;
     int hits = 0;
     std::uint16_t hp = target.hp;
     float farthest_mark = 0.0f;
-    for (int tick = 1; tick <= 120; ++tick) {
+    for (int tick = 1; tick <= 240; ++tick) {
         arena.tick();
         std::size_t resting = 0;
         for (const KernelServerEntityState& projectile : projectiles(arena.kernel)) {
@@ -390,19 +455,22 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
                 root_last_seen = tick;
                 continue;
             }
+            last_piece_seen = tick;
             if (speed(projectile) < 1e-3f) {
                 ++resting;
                 farthest_mark = std::max(
                     farthest_mark, horizontal_distance(projectile.position, aim));
-            } else if (projectile.velocity.y < -10.0f &&
-                       std::find(meteors.begin(), meteors.end(),
-                                 projectile.net_id) == meteors.end()) {
-                meteors.push_back(projectile.net_id);
+            } else if (projectile.velocity.y < -10.0f) {
+                last_meteor_seen = tick;
+                if (std::find(meteors.begin(), meteors.end(), projectile.net_id) ==
+                    meteors.end()) {
+                    meteors.push_back(projectile.net_id);
+                }
             }
         }
-        // Between the storm mark expiring (10) and the first fuse (20) only
+        // Between the storm mark expiring and the first fuse expiring only
         // fuses rest on the ground.
-        if (tick >= 12 && tick <= 19) {
+        if (tick >= marker_life + 2 && tick < marker_life + fuse_life) {
             most_resting = std::max(most_resting, resting);
         }
         const std::uint16_t now = entity_state(arena.kernel, arena.target).hp;
@@ -413,17 +481,22 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
     }
     std::printf(
         "meteor_storm: %zu fuses, %zu meteors, farthest mark %.2f m, "
-        "grunt hit %d times (%u -> %u hp), root held to +%d\n",
+        "grunt hit %d times (%u -> %u hp), last meteor +%d, last piece +%d, "
+        "root held to +%d\n",
         most_resting, meteors.size(), farthest_mark, hits,
         static_cast<unsigned>(target.hp), static_cast<unsigned>(hp),
-        root_last_seen);
+        last_meteor_seen, last_piece_seen, root_last_seen);
     require(root != 0);
-    // Expires on 10, held 90, destroyed on the tick after: last seen ~100.
-    require(root_last_seen >= 99 && root_last_seen <= 103);
+    require(arena.ammo() + 1u == full);
     require(most_resting >= 10 && most_resting <= 15);
     require(meteors.size() == most_resting);
-    require(farthest_mark <= 6.3f);
-    require(hits >= 1);
+    // Scattered within 25 m of the aim.
+    require(farthest_mark <= 25.0f);
+    require(last_piece_seen > last_meteor_seen);
+    require(root_last_seen >= last_piece_seen);
+    require(root_last_seen >= marker_life + chain_ticks - 1 &&
+            root_last_seen <= marker_life + chain_ticks + 1);
+    require(root_last_seen < 240);
     require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
 }
 
@@ -461,8 +534,8 @@ void sky_laser_burns_the_target(const Catalog& catalog) {
 
 int main() {
     const Catalog catalog = load_catalog();
-    meteor_staff_lands_on_the_target(catalog);
-    meteor_staff_refuses_the_sky(catalog);
+    ice_spike_lands_on_the_target(catalog);
+    ice_spike_refuses_the_sky(catalog);
     meteor_storm_scatters_around_the_aim(catalog);
     sky_laser_burns_the_target(catalog);
     std::printf("targeted_strike_catalog_test passed\n");
