@@ -375,19 +375,26 @@ terrain:
 
 ---
 
-## 9. 實作順序（提案）
+## 9. 實作順序（2026-11-30 決議）
 
-| 步驟 | 內容 | 驗證方式 |
-|---|---|---|
-| P0 | 在 `random_ground_measure` 原型化：分區、三種特徵、交界、overlay（overlay 先在工具裡直接加到 heights 上） | 跟之前一樣量失敗分類；用同一個固定高度範圍匯出 height map，給使用者做視覺比較 |
-| P1 | 決定 Q1–Q7，確定 §4 的範圍 | 使用者確認 |
-| P2 | NKTR v2：讀寫 recipe 加上 golden 測試；`biome = 0` 的行為不變 | 既有地形測試全綠 |
-| P3 | `terrain_biome.cc`：純整數、分 tile、多執行緒 | Mac、Linux、Windows 的 golden hash |
-| P4 | compose：依區域設定 cliff、overlay 階段、layout 時機 | 失敗率、時間、記憶體跟原型一致 |
-| P5 | catalog key 和 scene template | ⚠️ 要重 build package（使用者處理） |
-| P6 | C# mirror（如果 client 端需要讀 biome 欄位），放在 `claude/*-csharp` 分支 | — |
+沙漠只是第一個生態系模組，之後會用同樣的方式擴充其他生態。所以順序是：先用沙漠**驗證框架**，再寫共通規格，最後才進入正式實作。這樣可以避免兩種風險：
+- 只憑一個沒驗證過的生態就定下框架，抽象很容易切錯；
+- 沙漠的細節被寫死在 recipe 和 compose 裡，加第二個生態時就得改 recipe 格式，連帶 client、server 和 package 一起升級。
+
+| 階段 | 內容 | 跟生態的關係 | 驗證方式 |
+|---|---|---|---|
+| **A** | 交接文件 §4.3 和 §4.4：兩層重試（地面檢查不過就先換地面、不再重試 stamp），以及 `per_map_limits` 併進 accept（失敗算一次被拒絕的嘗試，而不是在 accept 之後 throw） | 無關，每個生態都會用到 | 單元測試；用 `random_ground_measure` 量兩層重試的效果 |
+| **B** | 沙漠 P0 原型，同時驗證框架，限定在量測工具和原型分支。要回答四件事：<br>1. 疊加層、區域圖、依區域的 cliff、navmesh 排除，能不能做成每個生態都能填的通用 compose 階段；<br>2. Q6：layout 能不能看到疊加層之後的高度。這要在原型分支小幅改 `generate_terrain`，不 merge；<br>3. 兩個例子原則：用同一套框架，再拼出第二個生態（例如把山脊或盆地 preset 當成特徵模組）；<br>4. 從一開始就用純整數運算、固定範圍的正規化寫，讓程式碼可以直接搬進正式版 | 沙漠，兼作框架驗證 | 失敗分類；用固定高度範圍匯出 height map 給使用者做視覺比較；Q8 的觀察 |
+| **C** | 共通的「生態系框架」規格：模組介面、通用的 recipe 容器（生態 id 加上各特徵的參數區塊，一次升版，之後新增生態不必再升版）、共用的分區和交界元件、compose 階段、重試、決定性和 golden hash | 共通 | 使用者確認 |
+| **D** | 依 C 實作框架，沙漠是第一個模組。內容對應原本的：recipe 讀寫和 golden 測試、`terrain_biome.cc`（純整數、分 tile、多執行緒）、compose 改動、catalog key 和 scene template（⚠️ 要重 build package，由使用者處理）、C# mirror（放在 `claude/*-csharp`） | 框架 + 沙漠 | 既有地形測試全綠；Mac、Linux、Windows 的 golden hash；失敗率、時間、記憶體跟原型一致 |
+| **E** | 下一個生態：只寫模組和參數表 | 單一生態 | 同 B 的量測 |
+
+**其他項目：**
+- **圖池加 8 種方向（交接文件 §5 第 4 項）：** 生態系模組基本上取代了它的用途，降級成備案，不做。
+- **大地圖的 64 MiB 上限：** 跟這條路線無關，仍然由使用者決定。
 
 **ABI 和 schema：**
-- P2–P4 改的是 recipe 的位元組格式（NKTR v2），不是 kernel ABI，也不是 snapshot schema。
-- 但 client 和 server 必須用同一版 game_server native，因為 client 要能讀 v2 的 recipe。
-- P5 會改到 catalog 格式，所以 `bundle.bytes` 要重新產生。
+- D 改的是 recipe 的位元組格式，不是 kernel ABI，也不是 snapshot schema。
+- 但 client 和 server 必須用同一版 game_server native，因為 client 要能讀新的 recipe。
+- D 會改到 catalog 格式，所以 `bundle.bytes` 要重新產生。
+- A 和 B 都不改 recipe、wire 或 catalog。
