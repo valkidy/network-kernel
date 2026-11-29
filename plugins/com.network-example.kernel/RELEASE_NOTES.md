@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- improves idle-agent performance by skipping character movement while stationary on static ground
+
+
+0.7.0 release notes:
+
 - adds the Sully summon companion and updates Meteor Storm timing and balance
 
 
