@@ -15,6 +15,23 @@
 namespace network_example {
 namespace {
 
+// An agent standing idle on static ground skips its character move: the
+// controller would only confirm, every tick, that nothing happened. Measured
+// (agent_cpu_bench --open-world-2880, 2026-11-29): 1300 agents on a
+// heightfield cost ~4x a plane mesh, nearly all of it CharacterVirtual
+// against the terrain triangles under agents that were not moving; skipping
+// them brought the terrain back to the plane's cost.
+//
+// What it cannot see -- the ground taken away, another body landing on or
+// overlapping it -- it catches with a real step every kIdleRefreshTicks
+// ticks, staggered by net id so the refreshes spread over the ticks: at the
+// 30 Hz server tick a skipped agent is never more than ~0.27 s behind.
+constexpr std::uint32_t kIdleRefreshTicks = 8;
+// Under this the agent counts as standing still.
+constexpr float kIdleSpeedMetersPerSecond = 0.01f;
+// A real step that moves the actor less than this leaves it settled.
+constexpr float kIdleSettledMeters = 0.001f;
+
 using Clock = std::chrono::steady_clock;
 
 constexpr float kInitialGroundingSearchDistance = 10000.0f;
@@ -444,6 +461,8 @@ ChargeStop classify_charge_block(
 }
 
 struct BufferedMovementResult {
+    // The character move was skipped (is_idle_on_static_ground).
+    bool idle_skipped = false;
     entt::entity entity = entt::null;
     NetId net_id = 0;
     PeerId owner_peer = 0;
@@ -539,6 +558,62 @@ Value find_by_key(const std::vector<std::pair<Key, Value>>& entries, Key key) {
             return entry.first < wanted;
         });
     return found != entries.end() && found->first == key ? found->second : nullptr;
+}
+
+bool has_coincident_offset(
+    const std::vector<std::pair<NetId, glm::vec3>>& offsets, NetId net_id) {
+    const auto found = std::lower_bound(
+        offsets.begin(),
+        offsets.end(),
+        net_id,
+        [](const std::pair<NetId, glm::vec3>& entry, NetId wanted) {
+            return entry.first < wanted;
+        });
+    return found != offsets.end() && found->first == net_id;
+}
+
+// Whether this tick's character move can be skipped (kIdleRefreshTicks).
+// Agents only: a player is predicted, and its client runs every step, so the
+// authority must too. Every condition is one under which a real step would
+// return the actor where it started -- or, failing that, one the refresh step
+// catches within kIdleRefreshTicks.
+bool is_idle_on_static_ground(
+    const World& world,
+    entt::entity entity,
+    const NetworkIdentity& identity,
+    const Transform& transform,
+    const Velocity& velocity,
+    const MovementState& movement,
+    const glm::vec3& desired_horizontal,
+    bool was_grounded,
+    bool dead,
+    bool held_or_locked,
+    bool coincident,
+    std::uint32_t current_tick) {
+    if (world.registry().all_of<PlayerTag>(entity) || dead || held_or_locked ||
+        coincident || world.registry().all_of<Sheltered>(entity)) {
+        return false;
+    }
+    // Standing on the static scene, not on another actor or a prop that can
+    // move or go away.
+    if (!was_grounded || movement.supporting_entity_net_id != 0u) {
+        return false;
+    }
+    // Locomotion rewrites the body's height every tick, so the anchor test
+    // below would always fail; say so outright.
+    if (movement.locomotion_owns_height || !movement.has_idle_anchor ||
+        !movement.idle_settled) {
+        return false;
+    }
+    const glm::vec3 moved = transform.position - movement.idle_anchor;
+    if (glm::dot(moved, moved) > 0.0f) {
+        return false;
+    }
+    if (glm::dot(desired_horizontal, desired_horizontal) > 0.0f ||
+        glm::length(velocity.linear) >= kIdleSpeedMetersPerSecond) {
+        return false;
+    }
+    return (current_tick + identity.net_id) % kIdleRefreshTicks != 0u;
 }
 
 }  // namespace
@@ -880,6 +955,23 @@ void simulate_actor_movement(
                 : glm::vec3{0.0f};
             result.movement.ground_state = MovementState::GroundState::kAirborne;
         } else if (next_movement.controller_type ==
+                MovementState::ControllerType::kCharacter &&
+            is_idle_on_static_ground(
+                world, entity, identity, transform, current_velocity,
+                next_movement, desired_horizontal, was_grounded, dead,
+                suspension != nullptr || hover != nullptr || charge != nullptr ||
+                    impulse_locked || leap_locked,
+                has_coincident_offset(coincident_offsets, identity.net_id),
+                current_tick)) {
+            // Stays exactly where it is, still standing on what it stood on.
+            result.idle_skipped = true;
+            result.physics_finalized = true;
+            result.position = transform.position;
+            result.velocity = glm::vec3{0.0f};
+            if (stats != nullptr) {
+                ++stats->character_idle_skip_count;
+            }
+        } else if (next_movement.controller_type ==
             MovementState::ControllerType::kCharacter) {
             const Clock::time_point start = Clock::now();
             movement_solver::CharacterMovementConfig config{};
@@ -1191,6 +1283,12 @@ void simulate_actor_movement(
         stored = result.movement;
         stored.made_good_velocity = made_good;
         stored.has_made_good_velocity = fixed_delta_seconds > 0.0f;
+        stored.idle_anchor = result.position;
+        stored.has_idle_anchor = true;
+        // A skipped tick keeps what the last real step said.
+        stored.idle_settled = result.idle_skipped
+            ? stored.idle_settled
+            : glm::length(made_good) * fixed_delta_seconds < kIdleSettledMeters;
         // Landing ends the lockout early: once the ground is back under the
         // actor, control belongs to whoever is driving it again. The tick
         // count is only the ceiling for a knockback that never lands -- and a
