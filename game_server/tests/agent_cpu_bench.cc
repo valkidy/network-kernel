@@ -1244,7 +1244,8 @@ void print_open_world_table(const Catalog& catalog) {
 // m with 237 stamps (648 m density), as random_ground_measure makes it. Its
 // collision artifact is ~145 MB, over KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES:
 // running the 2880 rows needs that limit raised in a local build (the 1 km
-// rows fit). BENCH_ROWS=kabcde picks rows ("-" none, corner check only).
+// rows fit). BENCH_ROWS picks rows: k a b c d e (0.3 m), K C D (0.6 m
+// collision), S (0.6 m surface error), P (corner precision); default all.
 //
 //   bazel run -c opt //game_server:agent_cpu_bench -- --open-world-2880
 //
@@ -1256,6 +1257,12 @@ void print_open_world_table(const Catalog& catalog) {
 // same at 1 km and 2880 m. The profile is CharacterVirtual against heightfield triangles
 // (WalkHeightField, GJK, CollideConvexVsTriangles): a per-agent cost of the
 // 0.3 m terrain, not of the map's size.
+//
+// 0.6 m collision samples (sample_stride 2, two idle runs): kernel 4.5-4.6 ms
+// on the 1 km flat field and 4.7-5.2 ms on the 2880 m terrain, -37%, still
+// ~2.6x the plane; artifact 144.5 -> 39.9 MB. The surface against the 0.3 m
+// one over 200k rays: mean 1.0 cm, p99 6.7 cm, p99.9 46 cm, max 3.4 m (cliffs
+// and stamp walls); 1.3% of points over 5 cm above, 1.2% below.
 namespace terrain = network_example::game_server::terrain;
 
 struct BigMap {
@@ -1264,6 +1271,7 @@ struct BigMap {
     std::vector<std::uint8_t> terrain_navmesh;
     terrain::HeightGrid flat_heights;
     std::vector<std::uint8_t> flat_scene;
+    std::vector<std::uint8_t> terrain_scene_06;   // 0.6 m collision samples
 };
 
 BigMap build_big_map(float edge_m) {
@@ -1313,12 +1321,19 @@ BigMap build_big_map(float edge_m) {
     terrain::TerrainArtifactStats stats;
     require(terrain::build_static_scene_artifact(
         map.terrain_heights, terrain::TerrainArtifactOptions{}, &map.terrain_scene, &stats, &error));
+    {
+        terrain::TerrainArtifactOptions coarse;
+        coarse.sample_stride = 2;
+        require(terrain::build_static_scene_artifact(
+            map.terrain_heights, coarse, &map.terrain_scene_06, &stats, &error));
+    }
     map.flat_heights.samples_x = map.flat_heights.samples_z = map.terrain_heights.samples_x;
     map.flat_heights.cm.assign(map.terrain_heights.cm.size(), 0);
     require(terrain::build_static_scene_artifact(
         map.flat_heights, terrain::TerrainArtifactOptions{}, &map.flat_scene, &stats, &error));
-    std::printf("%.0f m map: %d stamps placed, terrain %.1f MB / navmesh %.1f MB / flat %.1f MB, built in %.1f s\n",
+    std::printf("%.0f m map: %d stamps placed, terrain %.1f MB (0.6 m: %.1f MB) / navmesh %.1f MB / flat %.1f MB, built in %.1f s\n",
         edge_m, static_cast<int>(res.recipe.placements.size()), map.terrain_scene.size() / 1048576.0,
+        map.terrain_scene_06.size() / 1048576.0,
         map.terrain_navmesh.size() / 1048576.0, map.flat_scene.size() / 1048576.0,
         micros_since(start) / 1e6);
     return map;
@@ -1364,10 +1379,24 @@ void print_open_world_2880_table(const Catalog& catalog) {
         std::string e;
         require(terrain::build_static_scene_artifact(km_flat, terrain::TerrainArtifactOptions{}, &km_flat_scene, &stats, &e));
     }
+    std::vector<std::uint8_t> km_flat_scene_06;
+    {
+        // 3334 samples = 3333 cells, odd: drop to 3333 samples for stride 2.
+        terrain::HeightGrid even = km_flat;
+        even.samples_x = even.samples_z = 3333;
+        even.cm.assign(static_cast<std::size_t>(3333) * 3333, 0);
+        terrain::TerrainArtifactOptions coarse;
+        coarse.sample_stride = 2;
+        terrain::TerrainArtifactStats stats;
+        std::string e;
+        require(terrain::build_static_scene_artifact(even, coarse, &km_flat_scene_06, &stats, &e));
+    }
     const char* only = std::getenv("BENCH_ROWS");   // e.g. "ab": run rows a and b only; "-" skips all
     const auto want = [&](char row) { return only == nullptr || std::strchr(only, row) != nullptr; };
     if (want('k')) print_open_world_row(measure_open_world(catalog, "1 km flat field, spread 250 m",
         km_flat_scene, 500.0f, 1300, spread_players(250.0f), next_port++, &km_flat));
+    if (want('K')) print_open_world_row(measure_open_world(catalog, "1 km flat field 0.6 m, spread 250",
+        km_flat_scene_06, 500.0f, 1300, spread_players(250.0f), next_port++, &km_flat));
     if (want('a')) print_open_world_row(measure_open_world(catalog, "1 km plane, spread 250 m",
         kilometre_scene, 500.0f, 1300, spread_players(250.0f), next_port++));
     if (want('b')) print_open_world_row(measure_open_world(catalog, "2880 flat field, spread 720 m",
@@ -1376,10 +1405,54 @@ void print_open_world_2880_table(const Catalog& catalog) {
         map.terrain_scene, half, 1300, spread_players(720.0f), next_port++, &map.terrain_heights));
     if (want('d')) print_open_world_row(measure_open_world(catalog, "2880 terrain+navmesh, spread 720",
         map.terrain_scene, half, 1300, spread_players(720.0f), next_port++, &map.terrain_heights, &map.terrain_navmesh));
+    if (want('C')) print_open_world_row(measure_open_world(catalog, "2880 terrain 0.6 m, spread 720",
+        map.terrain_scene_06, half, 1300, spread_players(720.0f), next_port++, &map.terrain_heights));
+    if (want('D')) print_open_world_row(measure_open_world(catalog, "2880 terrain 0.6 m+navmesh, 720",
+        map.terrain_scene_06, half, 1300, spread_players(720.0f), next_port++, &map.terrain_heights, &map.terrain_navmesh));
     if (want('e')) print_open_world_row(measure_open_world(catalog, "2880 terrain+navmesh, one party",
         map.terrain_scene, half, 1300, party, next_port++, &map.terrain_heights, &map.terrain_navmesh));
     std::printf("\n");
 
+    // How far the 0.6 m collision surface sits from the 0.3 m one: downward
+    // rays at random points against both artifacts.
+    if (want('S')) {
+        namespace physics = network_example::physics;
+        physics::PhysicsWorld fine, coarse;
+        physics::CollisionObjectIdentity sid;
+        sid.collider_id = 1;
+        sid.scene_id = 1;
+        sid.kind = physics::CollisionObjectKind::kTerrain;
+        sid.layer = physics::CollisionLayer::kTerrain;
+        std::string e;
+        require(fine.load_static_scene(map.terrain_scene, sid, &e) && coarse.load_static_scene(map.terrain_scene_06, sid, &e));
+        std::uint64_t rng = 12345;
+        auto frand = [&]() { rng = rng * 6364136223846793005ull + 1442695040888963407ull; return static_cast<float>((rng >> 40) & 0xFFFFFF) / 16777216.0f; };
+        std::vector<float> err;
+        int above = 0, below = 0;
+        const int n = 200000;
+        for (int k = 0; k < n; ++k) {
+            physics::RayCastRequest rq;
+            rq.origin = {(frand() * 2 - 1) * (half - 1), 500.0f, (frand() * 2 - 1) * (half - 1)};
+            rq.direction = {0.0f, -1.0f, 0.0f};
+            rq.max_distance = 1000.0f;
+            physics::CollisionHit a, b;
+            if (!fine.ray_cast_closest(rq, &a) || !coarse.ray_cast_closest(rq, &b)) continue;
+            const float d = b.position.y - a.position.y;
+            err.push_back(std::fabs(d));
+            if (d > 0.05f) ++above;
+            if (d < -0.05f) ++below;
+        }
+        std::sort(err.begin(), err.end());
+        double mean = 0;
+        for (float v : err) mean += v;
+        mean /= static_cast<double>(err.size());
+        const auto q = [&](double f) { return err[std::min(err.size() - 1, static_cast<std::size_t>(f * err.size()))] * 100.0f; };
+        std::printf("0.6 m vs 0.3 m surface over %zu points: mean %.2f cm, p50 %.2f, p90 %.2f, p99 %.2f, p99.9 %.2f, max %.2f cm | >5 cm above %.2f%%, below %.2f%%\n\n",
+            err.size(), mean * 100.0, q(0.5), q(0.9), q(0.99), q(0.999), err.back() * 100.0f,
+            100.0 * above / err.size(), 100.0 * below / err.size());
+    }
+
+    if (!want('P')) return;
     // Corner precision: the same capsule, the same inputs, at the map centre
     // and near each corner of the flat field. Translation should not change the
     // trajectory beyond float rounding at that distance (~0.12 mm at 1440 m).
