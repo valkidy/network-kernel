@@ -1248,9 +1248,12 @@ void print_open_world_table(const Catalog& catalog) {
 //
 //   bazel run -c opt //game_server:agent_cpu_bench -- --open-world-2880
 //
-// Measured 2026-11-29 (loaded machine, ratios only): the kernel tick on any
-// heightfield is ~3-4x the plane mesh's at 1300 agents, the same at 1 km and
-// 2880 m. The profile is CharacterVirtual against heightfield triangles
+// Measured 2026-11-29, idle machine, two runs: kernel tick 1.8 ms on the 1 km
+// plane, 7.3-7.7 ms on a 1 km flat heightfield, 7.3-8.4 ms on the 2880 m flat
+// field and 7.7-8.0 ms on the 2880 m terrain (navmesh and a one-party session
+// change nothing); AI ~0.43 ms, snapshots ~0.15 ms a tick; 24-27% of 33 ms.
+// So the tick on any heightfield is ~4x the plane mesh's at 1300 agents, the
+// same at 1 km and 2880 m. The profile is CharacterVirtual against heightfield triangles
 // (WalkHeightField, GJK, CollideConvexVsTriangles): a per-agent cost of the
 // 0.3 m terrain, not of the map's size.
 namespace terrain = network_example::game_server::terrain;
