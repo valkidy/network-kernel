@@ -1037,7 +1037,8 @@ OpenWorldRow measure_open_world(
     const network_example::game_server::terrain::HeightGrid* ground = nullptr,
     const std::vector<std::uint8_t>* navmesh = nullptr,
     float engaged_fraction = 0.0f,
-    float player_run_speed = 0.0f) {
+    float player_run_speed = 0.0f,
+    std::size_t runner_count = 0) {
     // On a heightfield, everything spawns 1 m over the ground under it.
     const auto on_ground = [&](KernelVec3 p) {
         if (ground == nullptr) return p;
@@ -1073,8 +1074,17 @@ OpenWorldRow measure_open_world(
         find_template(catalog.config.actor_templates, "chaser_grunt");
     require(chaser != nullptr);
 
+    // Targets: the session players, then runner_count session-less player
+    // actors spread over the map -- more things to chase than 16 players give,
+    // so an engaged crowd splits into small groups instead of one per player.
+    std::vector<KernelVec3> targets = player_positions;
+    for (std::size_t r = 0; r < runner_count; ++r) {
+        KernelVec3 at = open_world_agent_position(r, runner_count, half_extent);
+        at.x += 3.0f;   // off the agent grid's points
+        targets.push_back(at);
+    }
     std::vector<std::uint32_t> players;
-    for (const KernelVec3& position : player_positions) {
+    for (const KernelVec3& position : targets) {
         players.push_back(spawn_actor(
             kernel,
             catalog.config.player.actor_template_id,
@@ -1087,8 +1097,8 @@ OpenWorldRow measure_open_world(
     std::vector<std::uint32_t> agents;
     for (std::size_t index = 0; index < agent_count; ++index) {
         if (index < engaged && !player_positions.empty()) {
-            const KernelVec3 target = player_positions[index % player_positions.size()];
-            const std::size_t k = index / player_positions.size();
+            const KernelVec3 target = targets[index % targets.size()];
+            const std::size_t k = index / targets.size();
             const float radius = 4.0f + static_cast<float>(k % 7);
             const float angle = 2.39996323f * static_cast<float>(k);   // golden angle
             const KernelVec3 at{target.x + radius * std::cos(angle), 0.0f, target.z + radius * std::sin(angle)};
@@ -1113,8 +1123,10 @@ OpenWorldRow measure_open_world(
         const float omega = player_run_speed / 15.0f;
         const float theta = omega * static_cast<float>(run_tick++) * kTickSeconds;
         for (std::size_t p = 0; p < players.size(); ++p) {
-            KernelVec3 at{player_positions[p].x + 15.0f * (std::cos(theta) - 1.0f), 0.0f,
-                player_positions[p].z + 15.0f * std::sin(theta)};
+            // Each its own phase, so runners do not all turn at once.
+            const float phase = theta + 0.7f * static_cast<float>(p);
+            KernelVec3 at{targets[p].x + 15.0f * (std::cos(phase) - std::cos(0.7f * static_cast<float>(p))), 0.0f,
+                targets[p].z + 15.0f * (std::sin(phase) - std::sin(0.7f * static_cast<float>(p)))};
             at = on_ground(at);
             const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
             require(Kernel_ServerSetEntityTransform(kernel, players[p], &at, &facing));
@@ -1133,7 +1145,7 @@ OpenWorldRow measure_open_world(
     // Outside the engine's own session list, as in measure_scenario, so that
     // Kernel_Update does not build these snapshots too.
     std::vector<network_example::KernelEngine::PeerSession> sessions;
-    for (std::size_t index = 0; index < players.size(); ++index) {
+    for (std::size_t index = 0; index < player_positions.size(); ++index) {
         sessions.push_back(network_example::KernelEngine::PeerSession{
             static_cast<std::uint32_t>(index + 1), players[index], 0, true, {}});
     }
@@ -1617,12 +1629,21 @@ void print_open_world_2880_table(const Catalog& catalog) {
 // the rest are blocked -- and decays to ~2% over a 4000-tick sample, so
 // higher moving shares need a layout with more targets. Moving players
 // (Kernel_ServerSetEntityTransform every tick) cost nothing measurable.
+//
+// With session-less runner targets (200 / 400 targets, two runs, load 4-6):
+// moving agents reach 19 / 26 / 32 / 36% at 50 / 75 / 100% engaged (200
+// targets) and 100% engaged (400); faster runners (2.8 m/s) do not raise it
+// -- about a third of the placed chasers ever acquire a target. Kernel
+// 5.3 / 6.3 / 7.0 / 8.4 ms at 39 / 45 / 49 / 58% of actors stepped (743 and
+// 994 stepped actors for the last two). The cost follows stepped actors at
+// ~12 us each: 50% of 1300 agents moving is ~750 stepped actors, inside the
+// measured range, so ~7 ms kernel, ~23% of the 33 ms tick.
 void print_engaged_table(const Catalog& catalog) {
     const BigMap map = build_big_map(2880.0f);
     std::printf("K. ENGAGED SHARE, 2880 m terrain + navmesh, 1300 agents, %zu sessions\n", kOpenWorldSessions);
     std::printf("%-30s %8s %8s %9s %10s %12s %11s %9s\n", "row", "moving", "stepped", "ai us", "kernel us",
         "char move us", "snap/tick", "% of 33ms");
-    struct Case { const char* name; float engaged; float run; };
+    struct Case { const char* name; float engaged; float run; std::size_t runners = 0; };
     const Case cases[] = {
         {"0% engaged, players stand", 0.0f, 0.0f},
         {"0% engaged, players run", 0.0f, 2.2f},
@@ -1631,13 +1652,24 @@ void print_engaged_table(const Catalog& catalog) {
         {"50% engaged, players run", 0.5f, 2.2f},
         {"100% engaged, players run", 1.0f, 2.2f},
         {"50% engaged, players stand", 0.5f, 0.0f},
+        // 200 targets (16 players + 184 runners): about 3 chasers each at 50%.
+        {"0% engaged, 200 targets run", 0.0f, 2.2f, 184},
+        {"25% engaged, 200 targets run", 0.25f, 2.2f, 184},
+        {"50% engaged, 200 targets run", 0.5f, 2.2f, 184},
+        {"75% engaged, 200 targets run", 0.75f, 2.2f, 184},
+        {"100% engaged, 200 targets run", 1.0f, 2.2f, 184},
+        {"100% engaged, 400 targets run", 1.0f, 2.2f, 384},
+        // Targets faster than the chaser's 2.5 m/s: the chase never closes.
+        {"100% engaged, 400 targets 2.8", 1.0f, 2.8f, 384},
+        {"100% engaged, 200 targets 2.8", 1.0f, 2.8f, 184},
     };
     const char* only_case = std::getenv("BENCH_CASE");   // index into cases, for profiling one
     for (std::size_t ci = 0; ci < std::size(cases); ++ci) {
         const Case& c = cases[ci];
         if (only_case != nullptr && static_cast<std::size_t>(std::atoi(only_case)) != ci) continue;
         const OpenWorldRow row = measure_open_world(catalog, c.name, map.terrain_scene, 1440.0f, 1300,
-            spread_players(720.0f), next_port++, &map.terrain_heights, &map.terrain_navmesh, c.engaged, c.run);
+            spread_players(720.0f), next_port++, &map.terrain_heights, &map.terrain_navmesh, c.engaged, c.run,
+            c.runners);
         const double snapshot_per_tick_us = row.snapshot_round_us * static_cast<double>(kOpenWorldSnapshotRate) /
             static_cast<double>(kServerTickRate);
         const double total_us = row.ai_us + row.kernel_us + snapshot_per_tick_us;
