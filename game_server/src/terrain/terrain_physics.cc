@@ -84,25 +84,30 @@ bool build_static_scene_artifact(const HeightGrid& grid, const TerrainArtifactOp
         return false;
     }
     if (options.tile_cells < 2 || options.block_size < 2 || options.block_size > 8 ||
-        options.bits_per_sample < 1 || options.bits_per_sample > 16) {
+        options.bits_per_sample < 1 || options.bits_per_sample > 16 || options.sample_stride < 1 ||
+        options.tile_cells % options.sample_stride != 0 || (grid.samples_x - 1) % options.sample_stride != 0 ||
+        (grid.samples_z - 1) % options.sample_stride != 0) {
         *error = "terrain artifact options out of range";
         return false;
     }
     ScopedJoltRuntime runtime;
-    const float cell = static_cast<float>(kCellMm) / 1000.0f;
+    const std::int32_t stride = options.sample_stride;
+    const float cell = static_cast<float>(kCellMm) * static_cast<float>(stride) / 1000.0f;
     const float ox = terrain_world_origin_x(grid), oz = terrain_world_origin_z(grid);
-    const std::int32_t cx = grid.samples_x - 1, cz = grid.samples_z - 1;
+    // In collision cells (stride grid cells each).
+    const std::int32_t cx = (grid.samples_x - 1) / stride, cz = (grid.samples_z - 1) / stride;
+    const std::int32_t tile = options.tile_cells / stride;
     JPH::StaticCompoundShapeSettings compound;
     float lo = 1e30f, hi = -1e30f;
     std::uint32_t tiles = 0;
-    for (std::int32_t tz = 0; tz < cz; tz += options.tile_cells) {
-        for (std::int32_t tx = 0; tx < cx; tx += options.tile_cells) {
+    for (std::int32_t tz = 0; tz < cz; tz += tile) {
+        for (std::int32_t tx = 0; tx < cx; tx += tile) {
             // A square tile; past the map edge its samples are no-collision.
-            const std::int32_t n = options.tile_cells + 1;
+            const std::int32_t n = tile + 1;
             JPH::Array<float> samples(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), JPH::HeightFieldShapeConstants::cNoCollisionValue);
             for (std::int32_t j = 0; j < n && tz + j <= cz; ++j) {
                 for (std::int32_t i = 0; i < n && tx + i <= cx; ++i) {
-                    const float h = static_cast<float>(grid.at(tx + i, tz + j)) / 100.0f;
+                    const float h = static_cast<float>(grid.at((tx + i) * stride, (tz + j) * stride)) / 100.0f;
                     samples[static_cast<std::size_t>(j) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i)] = h;
                     lo = std::min(lo, h);
                     hi = std::max(hi, h);
@@ -143,7 +148,7 @@ bool build_static_scene_artifact(const HeightGrid& grid, const TerrainArtifactOp
     put32(artifact, kArtifactHeaderSize);
     put64(artifact, jolt_version_id());
     put32(artifact, native_endianness());
-    put32(artifact, static_cast<std::uint32_t>(grid.cm.size()));        // vertex_count: samples
+    put32(artifact, static_cast<std::uint32_t>((cx + 1) * (cz + 1)));   // vertex_count: collision samples
     put32(artifact, static_cast<std::uint32_t>(2u * static_cast<std::uint32_t>(cx) * static_cast<std::uint32_t>(cz)));
     put32(artifact, 0);
     put64(artifact, height_grid_hash(grid));                             // source_hash
