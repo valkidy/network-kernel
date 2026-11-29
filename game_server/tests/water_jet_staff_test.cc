@@ -159,14 +159,15 @@ struct Arena {
         return me.ammo[me.active_weapon_slot];
     }
 
-    // One press, then waiting out the cast: the mark, as it was on the first
+    // The fire is a charge: pressed, held for its charge time, then released,
+    // which is the tick it casts. Returns the mark, as it was on the first
     // tick it existed, or nothing if the strike was refused.
     std::optional<glm::vec3> fire(const glm::vec3& aim, int commit_offset) {
         require(projectiles().empty());
         const std::uint32_t action = 9200u + next_action++;
         std::optional<glm::vec3> mark;
         for (int index = 0; index <= commit_offset + 2 && !mark.has_value(); ++index) {
-            send(aim, action, index == 0, false);
+            send(aim, action, index == 0, index < commit_offset);
             for (const KernelServerEntityState& state : projectiles()) {
                 // The mark is still: speed 0.
                 if (glm::length(to_glm(state.velocity)) < 0.01f) {
