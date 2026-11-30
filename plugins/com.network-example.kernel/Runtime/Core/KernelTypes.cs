@@ -20,7 +20,7 @@ namespace NetworkExample.Kernel
         public const uint GameplayCatalogSyncDefaultMaxBundleSize =
             GameplayCatalogSyncMaxBundleSize;
         public const uint GameplayCatalogSyncDefaultTimeoutMs = 30000U;
-        public const uint StaticCollisionSceneMaxBytes = 64U * 1024U * 1024U;
+        public const uint StaticCollisionSceneMaxBytes = 256U * 1024U * 1024U;  // KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES
         public const uint StaticCollisionLayerTerrain = 1U;
         // Slot 0 is the SetStaticCollisionScene scene; 1 up are added at runtime.
         public const uint StaticSceneSlotCount = 8U;
