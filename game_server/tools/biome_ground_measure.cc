@@ -11,6 +11,8 @@
 //        DENSITY=<m2>       stamp count by usable area (§8.2; min share 0.83)
 //        DENSITY_MIN / DENSITY_MAX  bounds on that count (0 = none)
 //        ROCK_SPACING=<lo>,<hi>     the built-in template with rock.spacing set
+//        ROCK_PASSAGE=<lo>,<hi>     ... rock.passage (whole metres)
+//        ROCK_RADIUS=<min>,<max>    ... rock.radius_min / radius_max (whole metres)
 //        SEED_FROM=<s>      first seed (default 1)
 //        HEIGHTS_DIR=<dir>  per accepted map: <biome>_<edge>m_s<seed>_cm.i16 (every
 //                           0.3 m sample, cm, little-endian) and _zone.u8 (its
@@ -50,8 +52,15 @@ int main(int argc, char** argv) {
     const int min_stamps = argc > 6 ? std::atoi(argv[6]) : 0;
     const std::uint16_t biome_id = biome_name == "desert" ? terrain::kBiomeDesert : terrain::kBiomeHighland;
     terrain::BiomeTemplate biome = *terrain::builtin_biome_template(biome_id);
-    if (const char* v = std::getenv("ROCK_SPACING")) {
-        biome.rock_spacing_m = {std::atoi(v), std::atoi(std::strchr(v, ',') ? std::strchr(v, ',') + 1 : v)};
+    const auto two = [](const char* v) {
+        return terrain::IntRange{std::atoi(v), std::atoi(std::strchr(v, ',') ? std::strchr(v, ',') + 1 : v)};
+    };
+    if (const char* v = std::getenv("ROCK_SPACING")) biome.rock_spacing_m = two(v);
+    if (const char* v = std::getenv("ROCK_PASSAGE")) biome.rock_passage_m = two(v);
+    if (const char* v = std::getenv("ROCK_RADIUS")) {   // min,max in whole metres
+        const terrain::IntRange r = two(v);
+        biome.rock_radius_min_mm = r.lo * 1000;
+        biome.rock_radius_max_mm = r.hi * 1000;
     }
     const int grounds = std::getenv("GROUNDS") ? std::atoi(std::getenv("GROUNDS")) : 1;
     const int retries = std::getenv("STAMP_RETRIES") ? std::atoi(std::getenv("STAMP_RETRIES")) : 3;
