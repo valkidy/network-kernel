@@ -23,6 +23,8 @@
 
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
+#include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain_catalog.h"
 
 namespace {
@@ -734,6 +736,81 @@ void biome_scene_keys() {
     std::printf("biome templates: the shipped ones equal the built-in ranges; an edited range loads; six bad templates refused\n");
 }
 
+// Stamp tags (docs/BIOME_FRAMEWORK_SPEC.md §9, D7c): every shipped stamp
+// tagged off rock (desert: plain, dunes; highland: plain, ridge) keeps every
+// placement of the biome level off its rock zones, through the server's own
+// generation; untagged stamps (the shipped ones) go anywhere; tags naming a
+// missing biome or feature are refused.
+void stamp_biome_tags() {
+    namespace fs = std::filesystem;
+    const std::string yaml = shipping_yaml();
+    const LevelFiles levels = shipping_levels();
+    const fs::path file = write_catalog(yaml, levels);
+    const fs::path stamps = file.parent_path() / "stamp_templates";
+    const fs::path real = fs::absolute("game_server/gameplay_catalog/stamp_templates");
+    const auto tagged = [&](const std::string& tags) {
+        fs::remove_all(stamps);
+        fs::create_directories(stamps);
+        for (const fs::directory_entry& e : fs::directory_iterator(real)) {
+            fs::copy_file(e.path(), stamps / e.path().filename());
+            if (e.path().extension() == ".yaml") std::ofstream(stamps / e.path().filename(), std::ios::app) << tags;
+        }
+    };
+    const auto refused = [&](const std::string& tags, const std::string& expected) {
+        tagged(tags);
+        std::string why;
+        try {
+            gs::load_scene_template_config_from_catalog_file(file.string(), "level_biome_648");
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        std::printf("refused stamp tags: %s\n", why.substr(0, why.find(": /")).c_str());
+        require(!why.empty() && why.find(expected) != std::string::npos);
+    };
+    refused("biomes: {swamp: [plain]}\n", "names biome swamp");
+    refused("biomes: {desert: [lava]}\n", "feature lava");
+
+    tagged("biomes: {desert: [plain, dunes], highland: [plain, ridge]}\n");
+    gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(file.string(), "level_biome_648");
+    require(config.terrain.stamp_contents.front().has_biomes);
+    require(config.terrain.stamp_contents.front().allows("desert", gs::terrain::kFeatureDunes));
+    require(!config.terrain.stamp_contents.front().allows("desert", gs::terrain::kFeatureRidge));
+    require(!config.terrain.stamp_contents.front().allows("highland", gs::terrain::kFeatureRock));
+    // Placements on the 6 seeds' maps: (all, on a rock zone, maps with rock).
+    struct Count { int placed = 0, on_rock = 0, rock_maps = 0; };
+    const auto run = [&](gs::GameServerGameplayConfig cfg) {
+    Count n;
+    for (std::int32_t seed = 1; seed <= 6; ++seed) {
+        cfg.terrain.seed = seed;
+        gs::PreparedTerrain prepared;
+        std::string error;
+        if (!gs::generate_catalog_terrain(cfg.terrain, &prepared, nullptr, &error)) std::fprintf(stderr, "seed %d: %s\n", seed, error.c_str());
+        require(error.empty());
+        const gs::terrain::TerrainRecipe& r = prepared.recipe.recipe;
+        gs::terrain::BiomeFields f;
+        require(gs::terrain::build_biome_fields(r, gs::terrain::builtin_modules(), &f, &error));
+        bool has_rock = false;
+        for (int z = 0; z < r.program.feature_count; ++z) has_rock |= r.program.feature_ids[z] == gs::terrain::kFeatureRock;
+        n.rock_maps += has_rock ? 1 : 0;
+        for (const gs::terrain::TerrainPlacement& pl : r.placements) {
+            const std::int32_t half = cfg.terrain.library.stamps[pl.stamp].cells_x / 2;
+            const std::uint8_t zone = f.zone[f.at(pl.x_cells + half, pl.z_cells + half)];
+            n.on_rock += r.program.feature_ids[zone] == gs::terrain::kFeatureRock ? 1 : 0;
+            ++n.placed;
+        }
+    }
+    return n;
+    };
+    const Count with_tags = run(config);
+    // The control: the shipped stamps, untagged, do land on rock zones.
+    fs::remove_all(stamps);
+    fs::create_directory_symlink(real, stamps);
+    const Count without = run(gs::load_scene_template_config_from_catalog_file(file.string(), "level_biome_648"));
+    require(with_tags.rock_maps > 0 && with_tags.on_rock == 0 && without.on_rock > 0);
+    std::printf("stamp tags: tagged off rock, %d stamps on 6 biome maps (%d with a rock zone), none on rock; untagged, %d of %d on rock\n",
+        with_tags.placed, with_tags.rock_maps, without.on_rock, without.placed);
+}
+
 int main() {
     bundle_templates();
     start_scene_entries();
@@ -743,6 +820,7 @@ int main() {
     stamp_site_keys();
     placement_keys();
     biome_scene_keys();
+    stamp_biome_tags();
     std::printf("scene_template_catalog_test passed\n");
     return 0;
 }

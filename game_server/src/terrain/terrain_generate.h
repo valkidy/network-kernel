@@ -92,6 +92,11 @@ struct GenerateRequest {
     // before the minimum share is taken; 0 = no bound on that side.
     std::int32_t stamp_count_min = 0;
     std::int32_t stamp_count_max = 0;
+    // Stamp tags (docs/BIOME_FRAMEWORK_SPEC.md §9, D7c): with a ground
+    // program, whether a stamp may stand in a zone of that feature (each
+    // ground's own zones -> features); unset: anywhere. Becomes the layout's
+    // stamp_allowed; hand-placed (fixed) stamps are not filtered.
+    std::function<bool(std::uint32_t stamp, std::uint8_t feature)> stamp_feature_allowed;
 };
 
 struct AttemptReport {

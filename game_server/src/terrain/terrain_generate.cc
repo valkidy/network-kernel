@@ -152,6 +152,11 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         for (const Stage& stage : stages_for(count, min_count)) {
             LayoutParams lp = req.layout;
             lp.stamp_count = stage.stamps;
+            if (req.stamp_feature_allowed && base.program.active()) {
+                lp.stamp_allowed = [&req, &base](std::uint32_t stamp, std::uint8_t zone) {
+                    return zone < base.program.feature_count && req.stamp_feature_allowed(stamp, base.program.feature_ids[zone]);
+                };
+            }
             AcceptRules rules = req.accept;
             if (rules.min_placed == 0) rules.min_placed = stage.stamps;
             rules.min_placed = std::min(rules.min_placed, stage.stamps);

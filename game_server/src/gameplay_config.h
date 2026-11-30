@@ -699,6 +699,23 @@ struct StampContentConfig {
     std::vector<StampSiteDefinition> sites;
     std::vector<StampPlacementLimit> per_map_limits;
     std::vector<KernelPlayerBarrierBox> player_barriers;  // stamp frame
+    // `biomes: {<biome>: [<feature>, ...]}` (docs/BIOME_FRAMEWORK_SPEC.md §9,
+    // D7c): on a biome map, the features whose zones the stamp may stand in
+    // (by its footprint's centre); a biome it does not name, nowhere. Absent:
+    // anywhere, on any map. Painted maps ignore it.
+    bool has_biomes = false;
+    struct BiomeFeatures {
+        std::string biome;          // a biome template's name
+        std::uint32_t features = 0; // bit (1 << terrain::BiomeFeature)
+    };
+    std::vector<BiomeFeatures> biomes;
+    // Whether the stamp may stand on `feature`'s zone of a `biome` map.
+    bool allows(const std::string& biome, std::uint8_t feature) const {
+        if (!has_biomes) return true;
+        for (const BiomeFeatures& b : biomes)
+            if (b.biome == biome) return ((b.features >> feature) & 1u) != 0u;
+        return false;
+    }
 };
 
 // `terrain.seed: -1`: the server picks a seed each time the map is opened,

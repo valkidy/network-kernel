@@ -10492,6 +10492,23 @@ StampContentConfig stamp_content_from_yaml(
             content.player_barriers.push_back(player_barrier_from_yaml(barrier, file, kind));
         }
     }
+    if (const YAML::Node b = st["biomes"]) {
+        if (!b.IsMap()) throw std::runtime_error("stamp biomes must map a biome to its features: " + file);
+        content.has_biomes = true;
+        for (const auto& entry : b) {
+            StampContentConfig::BiomeFeatures bf;
+            bf.biome = entry.first.as<std::string>();
+            if (!entry.second.IsSequence()) throw std::runtime_error("stamp biomes " + bf.biome + " needs a list of features: " + file);
+            for (const YAML::Node& f : entry.second) {
+                const std::string name = f.as<std::string>();
+                const std::uint32_t bit = name == "plain" ? terrain::kFeaturePlain : name == "dunes" ? terrain::kFeatureDunes
+                    : name == "rock" ? terrain::kFeatureRock : name == "ridge" ? terrain::kFeatureRidge : 32u;
+                if (bit == 32u) throw std::runtime_error("stamp biomes " + bf.biome + " names feature " + name + ", not plain, dunes, rock or ridge: " + file);
+                bf.features |= 1u << bit;
+            }
+            content.biomes.push_back(std::move(bf));
+        }
+    }
     return content;
 }
 
@@ -10722,6 +10739,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
     if (placed && random) return fail("placements make a fixed map: seed -1 does not apply");
     // A biome's ground is rolled (D7): no painted ground maps, no hand placing.
     const bool biome = static_cast<bool>(t["biome"]);
+    std::vector<terrain::BiomeTemplate> biome_templates;   // filled with biome
     if (biome && (t["ground_maps"] || placed)) {
         return fail("with biome the ground is rolled: ground_maps and placements do not apply");
     }
@@ -10789,7 +10807,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         if (!b["pick"] || !b["pick"].IsSequence() || b["pick"].size() == 0) return fail("biome needs a non-empty pick list");
         // The biome templates (D7b): one per file, <id>_biome_<name>.yaml.
         if (!document["biome_template_dir"]) return fail("biome needs the catalog's biome_template_dir");
-        std::vector<terrain::BiomeTemplate> templates;
+        std::vector<terrain::BiomeTemplate>& templates = biome_templates;
         for (const std::string& file : source.list_yaml_files(source.resolve_path(base_path, document["biome_template_dir"]))) {
             terrain::BiomeTemplate bt = biome_template_from_yaml(source.load_yaml(file), file, kind);
             const std::string expected = std::to_string(bt.id) + "_biome_" + bt.name;
@@ -10855,7 +10873,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
     std::vector<Loaded> stamps;
     for (const std::string& file : source.list_yaml_files(dir)) {
         const YAML::Node st = source.load_yaml(file);
-        reject_unknown_keys(st, {"id", "name", "heights", "sites", "per_map_limits", "player_barriers"}, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+        reject_unknown_keys(st, {"id", "name", "heights", "sites", "per_map_limits", "player_barriers", "biomes"}, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
         if (!st["id"] || !st["name"] || !st["heights"]) {
             throw std::runtime_error("stamp template requires id, name and heights: " + file);
         }
@@ -10878,6 +10896,12 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         stamps.push_back(std::move(l));
     }
     std::sort(stamps.begin(), stamps.end(), [](const Loaded& a, const Loaded& b) { return a.id < b.id; });
+    // A stamp's biome tags name templates the catalog has (D7c); checked on a
+    // biome scene, where the templates are read.
+    for (const Loaded& l : stamps)
+        for (const auto& bf : l.content.biomes)
+            if (biome && std::none_of(biome_templates.begin(), biome_templates.end(), [&](const terrain::BiomeTemplate& bt) { return bt.name == bf.biome; }))
+                throw std::runtime_error("stamp " + l.stamp.name + " names biome " + bf.biome + ", which has no biome template");
     if (stamps.empty()) return fail("stamp_template_dir holds no stamps");
     for (Loaded& l : stamps) {
         c.stamp_template_ids.push_back(l.id);

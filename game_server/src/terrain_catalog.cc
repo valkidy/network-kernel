@@ -3,6 +3,7 @@
 #include <DetourNavMesh.h>
 #include <zip.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -91,6 +92,13 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
             return false;
         }
         out->report.push_back(rolled.summary);
+        // Stamp tags (D7c): a tagged stamp only where its biome's features allow.
+        const bool tagged = std::any_of(t.stamp_contents.begin(), t.stamp_contents.end(), [](const StampContentConfig& c) { return c.has_biomes; });
+        if (tagged) {
+            req.stamp_feature_allowed = [&t, name = biome->name](std::uint32_t stamp, std::uint8_t feature) {
+                return stamp < t.stamp_contents.size() && t.stamp_contents[stamp].allows(name, feature);
+            };
+        }
         if (t.max_grounds > 1) {
             req.max_grounds = t.max_grounds;
             req.stamp_retries_per_ground = t.stamp_retries_per_ground;
