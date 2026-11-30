@@ -62,7 +62,7 @@ S3 模組，固定順序 ── 寫入六份輸出欄位
    S3b level 類模組（山脊加坡度限制器、沙原台地）
    S3c 結構類模組（峽谷、岩丘），會覆寫前面的結果
    S3d 疊加層類模組（沙原起伏、沙丘）
-   S3e 出生點平台（同時壓平 level 和疊加層）
+   （原本的 S3e 出生點平台已移除，見 §5.5）
        │
 S4 compose
    terrace（逐點 cliff 比例）→ 加上疊加層 → detail + 錐形 → 寫入 stamp
@@ -70,6 +70,7 @@ S4 compose
 S5 只在 server
    layout（看得到疊加層；no_stamp 視同 cliff）
    → navmesh bake（排除 blocked）→ accept 檢查 + content_check → 兩層重試
+   → 決定關卡的抵達點（§5.5）
 ```
 
 **各階段在哪裡跑：**
@@ -99,9 +100,11 @@ zone(recipe.zoning, nx, nz) -> region[nx*nz]   // 每個格點一個特徵 id（
 - 3 個特徵：兩條分界線。第二條只在第一條的一側有效，所以會接在第一條上，形成 T 字。
 - 每條線：方向（cos、sin，Q16）、位置、彎曲、蜿蜒幅度、蜿蜒波長、seed salt，共 6 個值。
 - **server 擲骰時的規則：**
-  - 出生點所在的特徵佔中心那一側。
-  - 每條線的位置用二分搜尋調整，讓各區面積接近擲出的比例。
-  - 第一條線離中心至少 45 m，每區至少佔 5%。
+  - 區 0 是第一條線的負側，放出生點的特徵（有沙原就是沙原）。**區 0 不必包含地圖中心**（E4，§5.5）。
+  - 每條線的位置用二分搜尋在整張地圖範圍內調整，讓各區面積接近擲出的比例。
+  - 每區至少佔 5%。
+  - 實測（E4，72 次擲骰）：每區都在擲出比例的 ±0.2% 內；28 張地圖的中心不在區 0。
+  - 舊規則「第一條線離中心至少 45 m」已移除：它讓區 0 在 324–648 m 的兩區地圖至少佔 57–64%，三區地圖至少一半，違反平均分配。
 - **client 只照 recipe 裡的線算出區域圖，不做搜尋。**
 
 ### 3.3 選項：Voronoi 分區
@@ -159,7 +162,7 @@ zone(recipe.zoning, nx, nz) -> region[nx*nz]   // 每個格點一個特徵 id（
 > **D2 已實作**，見 `game_server/src/terrain/terrain_biome.h`。跟下面的示意有兩點不同：
 > - 模組分成 `Module`（登錄用，宣告 id、版本、階段、寫哪些欄位、halo）和 `ModuleInstance`（`decode` 之後的結果，負責 `apply`）。
 > - **halo > 0 的模組，鄰格一律從快照讀。** 框架會先把它要寫的欄位複製一份當快照，它不寫的欄位直接借用，不複製。這樣 tile 和執行緒的切法不會影響結果。
-> - `roll`（server 擲骰）要到 D6 才加。
+> - server 擲骰沒有放進模組介面，而是獨立的 `roll_ground_program`（D6，`game_server/src/terrain/terrain_biome_roll.h`）。
 
 ```cpp
 struct ModuleContext {
@@ -206,12 +209,47 @@ public:
   - client 用自己的模組清單算出 hash 比對。不一致時拒絕，並且明確報錯「client 不支援模組 X 版本 Y」，而不是算出另一張地。
 - 模組只要改了任何會影響輸出的地方，就要升 `version`。
 
-### 5.5 出生點規則
+### 5.5 出生點和抵達點（E1–E4，2026-11-30 決議）
 
-- 出生點固定在地圖中心。
-- 中心所在的區是出生點的特徵：有沙原就是沙原，否則是第一個特徵。
-- S3e 平台：12 m 內完全平坦，12–36 m 用斜坡接回。**同時套用在 level 和疊加層上**（§10.2 的發現 5）。
-- 結構離出生點至少 50 m。
+**生態不再為出生點保留地圖中心。** 原本的規則（出生點固定在中心、中心所在的區是出生點的特徵、S3e 的 12/36 m 平台）已移除。理由：
+
+- 程式真正需要的不是平地，而是三件事：站得住、在主要的可達區、附近沒有 stamp。
+- 平台和 45 m 的邊距只是保證這些事的簡便做法，代價是出生區的比例被撐大（§3.2）。
+- 而且以前沒有任何檢查確認出生點在主要的可達區。
+
+**現在的做法：** 地圖、navmesh 都完成後，由 game_server 決定關卡的抵達點（`game_server/src/level_arrival.h`，只在 server）：
+
+1. **出入口 stamp 優先。** stamp 的 site option 指定 `level_gate_exit`，用 `rotation_degrees` 決定朝向。它底下的地面要連到 navmesh 最大的連通區才採用，否則記錄原因並改用 2。每張圖的數量可以用既有的 `per_map_limits` 限制。
+2. **沒有出入口 stamp：** 找離地圖中心最近、在最大連通區上的點（`nearest_main_reach`），依周圍地形決定：
+
+| 種類 | 條件（預設） | 出口 |
+|---|---|---|
+| (a) 地面出口 | 半徑 12 m 內高低差 ≤ 1 m | 直立，照舊貼地 |
+| (c) 平躺艙門 | 半徑 1.5 m 內高低差 ≤ 0.6 m | 平躺、門面朝上，貼地 |
+| (b) 空中艙門 | 其他 | 門面朝下，懸在落點上方 4 m，不貼地，抵達的人往下掉 |
+
+3. **出生點**（加入、進關卡、掉出地圖後重生）放在落點的地面上方 1.5 m。
+
+**朝向：** 三種都是同一個出口 prefab 加上 rotation，用 Unity 的 Euler 角（依序 roll 繞 z、pitch 繞 x、yaw 繞 y；prefab 的正面是 +z）。抵達的人面向門的正面（攤平成水平）；門面朝上或朝下時，面向門頂傾斜的方向。
+
+**設定：** 根 catalog 的 `level_gate.arrival_choice`（三種朝向、`sky_hatch_height`、`flat`／`hatch` 的 `{radius, range}`、`stamp_reach_radius`）。scene template 可以逐鍵覆寫，角度也是逐鍵合併。
+
+**kernel：** `Kernel_ServerCreatePortalWithExitRotation`，在 ABI 110 內新增，旗標 `KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION`（`0x0200000000000000`）。rotation 必須在建立時給：client 從出口的 spawn 封包拿到完整旋轉，generic snapshot 區段不帶 rotation。
+
+**仍然保留的中心規則：**
+- 峽谷離地圖中心至少 50 m（抵達點會先從中心找）。
+- layout 的 `center_clear`（中心的正方形內不放 stamp），這是 scene template 的設定，不屬於生態。
+
+**實測：** 目前隨機地圖的中心 12 m 內有 5–6 m 的高低差，45 張裡 42 張是平躺艙門、3 張是空中艙門，沒有地面出口。門檻是 catalog 設定，可以再調。
+
+| 步驟 | 內容 | 分支 |
+|---|---|---|
+| E1 ✅ | kernel：出口帶完整 rotation；出口落地時，抵達空間用抵達方向的直立方塊計算（傾斜的方塊會讓平躺艙門浮起 1 m） | `claude/portal-exit-rotation` `f5e27f71`（從 main） |
+| E2 ✅ | game_server：抵達點的選擇、朝下出口不貼地、出生點跟著抵達點 | `claude/level-arrival` `147b2668`（疊在 E1 上） |
+| E3 ✅ | catalog：`level_gate.arrival_choice` 和 stamp 的 `rotation_degrees`。⚠️ 新的 catalog 鍵，package 要重 build | `claude/level-arrival-catalog` `6de3c183`（疊在 E2 上） |
+| E4 ✅ | 生態：移除 45 m 邊距和中心平台，golden hash 重新產生 | `claude/biome-e4-free-spawn` `d3785de4`（疊在 D6a 上） |
+
+E1–E3 從 main 開出，E4 在 D 的堆疊上：兩邊都 merge 之後，生態地圖才會用到艙門。
 
 ---
 
@@ -238,7 +276,7 @@ public:
 | `feature_count` | u8 | 1–3 |
 | 保留 | u8 | 0 |
 | `feature_ids[3]` | u8 × 3 | 依區域順序 |
-| `spawn_feature` | u8 | 出生點的特徵 |
+| `spawn_feature` | u8 | 區 0 的特徵（有沙原就是沙原）。E4 起不再代表地圖中心的特徵，抵達點見 §5.5 |
 | `share_q16[3]` | u16 × 3 | 各區比例，只供紀錄和量測 |
 | `blend_mm` | i32 | 交界混合寬度 |
 | 分界線 | u8 數量 + 每條 24 B | `cos_q16`、`sin_q16`、`off_mm`、`bend_q16`、`meander_mm`、`meander_wl_mm`；salt 由 `ground_seed` 加線的序號推導 |
@@ -303,7 +341,7 @@ terrain:
 
 ### 8.2 stamp 數量依可用面積計算
 
-- 可用面積 = 地圖面積 − no_stamp 的面積 − layout 的 cliff 格子 − 出生點的保留區。
+- 可用面積 = 地圖面積 − no_stamp 的面積 − layout 的 cliff 格子 − layout 的 `center_clear` 保留區。
 - stamp 數量 = 可用面積 ÷ `density_m2`（預設 35,000 m²）；下限是它乘上 `min_share`（預設 0.83）。
 - **為什麼：** 216 m 的沙漠和高地，放 12 個 stamp 時失敗都是因為可用面積不夠（§10.5、§10.6）。
 - **注意：** 可用面積大不代表放得下。216 m 整張沙丘的地圖有 40% 的面積沒被 no_stamp 擋住，但最大只能放約 29 m 的正方形。這是 stamp 尺寸的問題，靠 §9 解決。
@@ -360,7 +398,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 >     - 山脊的坡度限制器在 tile 外加 (層數+1)×每層距離 的窗格裡執行，跟原型整張地圖的結果逐點相同；
 >     - 峽谷是 40 B 的結構區塊，緩坡長度和頂層由 server 擲骰時依當地地面算好（D6），模組只負責畫出來。
 >     - 內建模組六個都到齊了；
->   - D5d golden hash 和端到端量測。
+>   - D5d golden hash 和端到端量測：併進 D6a ✅（需要擲骰才能產生完整的地圖）。
 >
 > 下表是原始的規劃，保留作參考。
 
@@ -403,8 +441,10 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | D2 ✅ | 框架骨架：`Fields`、`Module` 介面、登錄、hash 化的亂數、tile 加 halo 的排程。`claude/biome-d2-framework` `64591668`，疊在 D1 上 | 單元測試：任何 tile 大小和執行緒數的結果都相同 | 只在 game_server |
 | D3 ✅ | 分區（分界線，加上 Voronoi 選項）和特徵權重。`claude/biome-d3-zoning` `3a5abcc3`，疊在 D2 上 | 分界線分區和距離跟原型逐點相同；任何 tile 切法結果都相同 | — |
 | D4 ✅ | compose 的掛點：逐點 cliff、terrace 最後加疊加層、`riser_free`；navmesh 排除 blocked；layout 讀 no_stamp 和依區過濾（`stamp_allowed`）。`claude/biome-d4-hooks` `803b3423`，疊在 D3 上 | 既有地形的 `heights_hash` 不變；掛點測試；server 生成和 client compose 的 hash 一致 | compose、navmesh、layout |
-| D5 | 沙漠和高地的模組 | 量測結果跟原型一致；Mac、Linux、Windows 的 golden hash | — |
-| D6 | server 擲骰（S0）、依可用面積算 stamp 數量、接上兩層重試 | 失敗分類量測 | — |
+| D5 ✅ | 沙漠和高地的模組（D5a–D5c，見 §11） | 跟原型一致（疊加層 ±1 mm）；Linux、Windows 的 golden hash 由使用者確認 | — |
+| D6a ✅ | server 擲骰（S0）和 golden hash：沙漠、高地 × 216 / 648 / 1440 m。`claude/biome-d6-roll` `ca5c0353`，疊在 D5c 上；E4（`d3785de4`）接在它後面 | 尺寸規則、同 seed 同位元組、各區比例、結構在區內；648 m 生成後 client compose 的 hash 一致 | — |
+| D6b | 依可用面積算 stamp 數量；接上兩層重試（A 要手動合併） | — | — |
+| D6c | 失敗分類量測，跟原型比較 | — | — |
 | D7 | catalog：`biome_templates/` 和 scene template 的 `biome` 欄位 | ⚠️ 要重 build package，由使用者處理 | catalog 格式 |
 | D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
 
