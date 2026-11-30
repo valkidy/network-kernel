@@ -375,6 +375,22 @@ bool Kernel_ServerCreatePortal(
     uint32_t* out_exit_net_id);
 
 /*
+ * Kernel_ServerCreatePortal, with the exit prop turned to *exit_rotation
+ * (normalized) instead of to the yaw of create_info->forward
+ * (KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION). Arrivals still face forward;
+ * only the prop is turned, and its trigger footprint with it. An exit whose
+ * forward points steeply down (y < -0.7) is not set on the ground, as before,
+ * so a hatch can hang over a drop. Clients see the rotation in the exit's spawn.
+ * Also rejected when exit_rotation is null, non-finite or zero.
+ */
+bool Kernel_ServerCreatePortalWithExitRotation(
+    KernelHandle* kernel,
+    const KernelServerPortalCreateInfo* create_info,
+    const KernelQuat* exit_rotation,
+    uint32_t* out_net_id,
+    uint32_t* out_exit_net_id);
+
+/*
  * While blocked is non-zero, no portal takes this actor: it does not count as
  * inside a portal's gate, as during the arrival grace. Cleared, it is taken on
  * the next tick if it still stands in one. Other trigger volumes are

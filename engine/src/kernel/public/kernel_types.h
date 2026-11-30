@@ -565,6 +565,11 @@
  * take. Additive within ABI 109: check this flag, not the version, before
  * calling them. */
 #define KERNEL_CAPABILITY_SERVER_PORTALS UINT64_C(0x0100000000000000)
+/* Kernel_ServerCreatePortalWithExitRotation: a server-placed portal whose exit
+ * prop stands turned as the server says (roll and pitch included: a hatch lying
+ * flat, or hanging face down over a drop) instead of turned to its arrivals'
+ * heading. Additive within ABI 110: check this flag, not the version. */
+#define KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION UINT64_C(0x0200000000000000)
 
 #define KERNEL_SKELETON_RENDER_STATUS_SUCCESS UINT32_C(0)
 #define KERNEL_SKELETON_RENDER_STATUS_INSUFFICIENT_CAPACITY UINT32_C(1)
