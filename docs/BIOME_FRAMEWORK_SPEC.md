@@ -380,12 +380,14 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 
 ## 13. D 的實作順序
 
+> **merge 注意：** A（兩層重試，`claude/terrain-two-tier-retry`）不在 D 的分支堆疊上，兩邊都改了 `generate_terrain`。D4 依 main 的版本加上欄位，merge 時要手動合併：A 的換地面迴圈裡，每張地面也要各自建一次欄位。
+
 | 步驟 | 內容 | 驗證 | 影響範圍 |
 |---|---|---|---|
 | D1 ✅ | 讀寫 NKTR v2：ground program 的容器和 `program_hash`；`biome = 0` 的行為不變。`claude/biome-d1-recipe-v2` `6a06690f` | 既有地形測試全綠；v1 和 v2 往返讀寫 | recipe 格式 |
 | D2 ✅ | 框架骨架：`Fields`、`Module` 介面、登錄、hash 化的亂數、tile 加 halo 的排程。`claude/biome-d2-framework` `64591668`，疊在 D1 上 | 單元測試：任何 tile 大小和執行緒數的結果都相同 | 只在 game_server |
 | D3 ✅ | 分區（分界線，加上 Voronoi 選項）和特徵權重。`claude/biome-d3-zoning` `3a5abcc3`，疊在 D2 上 | 分界線分區和距離跟原型逐點相同；任何 tile 切法結果都相同 | — |
-| D4 | compose 的掛點：逐點 cliff、terrace 最後加疊加層；navmesh 排除 blocked；layout 讀 no_stamp 和特徵過濾 | 既有地形的 `heights_hash` 不變 | compose、navmesh、layout |
+| D4 ✅ | compose 的掛點：逐點 cliff、terrace 最後加疊加層、`riser_free`；navmesh 排除 blocked；layout 讀 no_stamp 和依區過濾（`stamp_allowed`）。`claude/biome-d4-hooks` `803b3423`，疊在 D3 上 | 既有地形的 `heights_hash` 不變；掛點測試；server 生成和 client compose 的 hash 一致 | compose、navmesh、layout |
 | D5 | 沙漠和高地的模組 | 量測結果跟原型一致；Mac、Linux、Windows 的 golden hash | — |
 | D6 | server 擲骰（S0）、依可用面積算 stamp 數量、接上兩層重試 | 失敗分類量測 | — |
 | D7 | catalog：`biome_templates/` 和 scene template 的 `biome` 欄位 | ⚠️ 要重 build package，由使用者處理 | catalog 格式 |
