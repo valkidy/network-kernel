@@ -296,6 +296,11 @@ void turn_source(std::int32_t u, std::int32_t v, std::int32_t e, std::uint8_t tu
 bool validate_recipe(const TerrainRecipe& r, const TerrainLibrary& lib, std::string* error) {
     auto fail = [&](const std::string& m) { *error = m; return false; };
     if (r.version != 1) return fail("terrain recipe version is not 1");
+    // Ground programs are carried (D1) before any module can build them (D2+):
+    // refuse rather than compose the painted ground in their place.
+    if (r.program.active())
+        return fail("terrain recipe has a ground program (biome " + std::to_string(r.program.biome) +
+            "), which this build cannot compose yet");
     if (r.cells_x <= 0 || r.cells_z <= 0 || r.cells_x % kCellsPerGrid != 0 || r.cells_z % kCellsPerGrid != 0)
         return fail("terrain map edges are not a positive multiple of 12 m");
     if (r.cells_x > 16000 || r.cells_z > 16000) return fail("terrain map is larger than 4.8 km");

@@ -2515,12 +2515,14 @@ cc_library(
     srcs = [
         "src/terrain/terrain_assets.cc",
         "src/terrain/terrain_compose.cc",
+        "src/terrain/terrain_program.cc",
         "src/terrain/terrain_recipe.cc",
         "src/terrain/terrain_types.cc",
     ],
     hdrs = [
         "src/terrain/terrain_assets.h",
         "src/terrain/terrain_compose.h",
+        "src/terrain/terrain_program.h",
         "src/terrain/terrain_recipe.h",
         "src/terrain/terrain_types.h",
     ],
@@ -2597,6 +2599,13 @@ cc_test(
         ":terrain_test_data",
         "//engine/src/physics:physics",
     ],
+)
+
+cc_test(
+    name = "terrain_recipe_v2_test",
+    size = "small",
+    srcs = ["tests/terrain_recipe_v2_test.cc"],
+    deps = [":terrain_compose"],
 )
 
 cc_test(

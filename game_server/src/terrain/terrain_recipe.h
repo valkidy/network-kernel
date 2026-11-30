@@ -12,6 +12,19 @@
 //   i64 ring_tan_q16
 //   u32 placement count, then per placement:
 //            u32 stamp, i32 x_cells, i32 z_cells, i32 base_cm, i32 ring_mm, u8 turns, u8 mirror, u8[2] 0
+//
+// NKTR v2 (docs/BIOME_FRAMEWORK_SPEC.md §6): written only when the recipe has a
+// ground program (program.biome != 0); a recipe without one is still written
+// as v1, byte for byte. v2 = v1 with version 2 and, between ring_tan_q16 and
+// the placement count, the ground program:
+//   u16 biome, u16 framework_version, u64 program_hash, i32 ground_seed,
+//   u8 base_level, u8 zoning_kind, u8 feature_count, u8 0,
+//   u8 feature_ids[3], u8 spawn_feature, u16 share_q16[3], u16 0, i32 blend_mm,
+//   zoning lines:   u8 count, u8[3] 0, per line i32 cos_q16, sin_q16, off_mm,
+//                   bend_q16, meander_mm, meander_wl_mm
+//   zoning Voronoi: i32 region_mm, i32 warp_mm, u16 sites, u16 0
+//   u8 module count, u8[3] 0, per module:    u8 id, u8 version, u16 length, payload
+//   u16 structure count, u16 0, per structure: u8 id, u8 version, u16 length, payload
 #pragma once
 
 #include <cstdint>

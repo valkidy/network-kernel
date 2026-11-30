@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_assets.h"
+#include "game_server/src/terrain/terrain_program.h"
 #include "game_server/src/terrain/terrain_types.h"
 
 namespace network_example::game_server::terrain {
@@ -62,6 +63,9 @@ struct TerrainRecipe {
     DetailParams detail;
     std::int64_t ring_tan_q16 = 37838;      // tan(30 deg)
     std::vector<TerrainPlacement> placements;
+    // biome != 0: the ground comes from this program, not ground_map
+    // (docs/BIOME_FRAMEWORK_SPEC.md; written as NKTR v2).
+    GroundProgram program;
 };
 
 struct TerrainLibrary {
