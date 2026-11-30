@@ -20,7 +20,7 @@
 | **模組（module）** | 實作一種特徵或結構的程式。它讀 recipe 裡自己的參數，把結果寫進共用的輸出欄位。 |
 | **結構（structure）** | 有明確位置和形狀的單一物件，例如一座岩丘、一條峽谷。由 server 擲出位置，寫進 recipe。 |
 | **分區（zoning）** | 決定每個格點屬於哪個特徵，結果是一張區域圖。 |
-| **輸出欄位（fields）** | 模組共同寫入的五份逐點資料：level、疊加層 mm、cliff 比例、blocked、no_stamp。 |
+| **輸出欄位（fields）** | 模組共同寫入的六份逐點資料：level、疊加層 mm、cliff 比例、blocked、no_stamp、riser_free。 |
 | **ground program** | recipe 裡描述「怎麼生成地面」的區塊。它取代了 v1 用 `ground_map` 指定手繪地面的方式。 |
 
 ---
@@ -57,7 +57,7 @@ S0 擲骰（只在 server）
        │
 S1 分區 ─────────── 區域圖（每個 0.3 m 格點一個特徵 id）
 S2 特徵權重 ─────── 每個特徵一份 distance transform → 交界混合權重
-S3 模組，固定順序 ── 寫入五份輸出欄位
+S3 模組，固定順序 ── 寫入六份輸出欄位
    S3a 基準 level
    S3b level 類模組（山脊加坡度限制器、沙原台地）
    S3c 結構類模組（峽谷、岩丘），會覆寫前面的結果
@@ -145,6 +145,7 @@ zone(recipe.zoning, nx, nz) -> region[nx*nz]   // 每個格點一個特徵 id（
 | `cliff_q16` | u16 | 這個點的 riser 變成 cliff 的比例，取代全圖共用的 `cliff_share` | compose terrace |
 | `blocked` | u8 | 1 = 不產生 navmesh（岩丘本體） | navmesh bake |
 | `no_stamp` | u8 | 1 = layout 不放 stamp | layout |
+| `riser_free` | u8 | 1 = 這裡的 riser 不會因為「相鄰台階太近」被強制變成 cliff。用在夾在岩壁之間的緩坡，例如窄溝峽谷的兩端（沙漠計畫 §10.8） | compose terrace |
 
 `blocked` 和 `no_stamp` 只在 server 用（navmesh 和 layout 都只在 server 跑），client 不必算。
 
@@ -176,7 +177,7 @@ public:
 
 **規則：**
 - `apply` 只依賴 recipe、區域圖、權重和自己的亂數，不讀其他模組的內部狀態。
-- 跨模組只透過五份輸出欄位溝通，而且依 §2 的固定順序。
+- 跨模組只透過六份輸出欄位溝通，而且依 §2 的固定順序。
 - 結構類模組在 S3c 覆寫 level 和 cliff，並且要告訴 S3d 不要在結構上疊加疊加層。例如岩丘本體上沒有沙，峽谷谷底有。
 
 ### 5.3 結構
@@ -342,7 +343,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | 2 | 沙丘帶 | S3d | 疊加層、no_stamp | 間距、高度、高度差異、迎風坡和背風坡的 tan、稜線銳利度、連續性、扭曲、次級沙丘、平地比例 |
 | 3 | 岩丘 | S3c（結構） | level、cliff = 100%、blocked、no_stamp | 每座：位置、角度、長短軸、高度、層數、頂部比例 |
 | 4 | 山脊 | S3b | level（經過坡度限制器）、cliff 比例 | 波長、層數、每層最小水平距離 |
-| 5 | 峽谷 | S3c（結構） | level（谷底和緩坡）、cliff（兩條長邊） | 每條：位置、角度、長度、寬度、深度、彎曲、兩端緩坡的頂層 |
+| 5 | 峽谷 | S3c（結構） | level（谷底和緩坡）、cliff（兩條長邊）、riser_free（緩坡） | 每條：位置、角度、長度、寬度（3.5–5 m，窄於巨人的 6 m 膠囊）、深度、彎曲、兩端緩坡的頂層 |
 
 **生態對模組的組合：**
 - 沙漠：{1, 2, 3}
