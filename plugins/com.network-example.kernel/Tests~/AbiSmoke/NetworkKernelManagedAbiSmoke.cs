@@ -414,6 +414,7 @@ public static class NetworkKernelManagedAbiSmoke
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerPortalCreateInfo>("destination") == 40 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerPortalCreateInfo>("forward") == 52 &&
             (info.capability_flags & KernelConstants.CapabilityServerPortals) != 0UL &&
+            (info.capability_flags & KernelConstants.CapabilityServerPortalExitRotation) != 0UL &&
             GameServerConstants.AbiVersion == 6 &&
             GameServerConstants.SceneGateNone == 0 &&
             GameServerConstants.SceneGatePending == 1 &&
@@ -427,6 +428,7 @@ public static class NetworkKernelManagedAbiSmoke
         {
             Require(
                 !kernel.ServerCreatePortal(new KernelServerPortalCreateInfo(), out _, out _) &&
+                !kernel.ServerCreatePortalWithExitRotation(new KernelServerPortalCreateInfo(), new KernelQuat(), out _, out _) &&
                 !kernel.ServerSetEntityPortalBlocked(0U, true),
                 "Kernel server portal validation failed.");
             var barrier = new KernelPlayerBarrierBox

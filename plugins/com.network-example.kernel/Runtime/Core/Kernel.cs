@@ -877,6 +877,33 @@ namespace NetworkExample.Kernel
         }
 
         /// <summary>
+        /// ServerCreatePortal, with the exit prop turned to exitRotation
+        /// (normalized; roll and pitch kept) instead of to the yaw of
+        /// createInfo.forward. Arrivals still face forward; an exit whose
+        /// forward points steeply down (y &lt; -0.7) hangs where it is put. Clients
+        /// see the rotation on the exit's spawn. False when the native library
+        /// lacks CapabilityServerPortalExitRotation, or the portal or the
+        /// rotation (zero or non-finite) is refused.
+        /// </summary>
+        public bool ServerCreatePortalWithExitRotation(
+            KernelServerPortalCreateInfo createInfo,
+            KernelQuat exitRotation,
+            out uint netId,
+            out uint exitNetId)
+        {
+            ThrowIfDisposed();
+            netId = 0;
+            exitNetId = 0;
+            if ((KernelAbi.GetInfo().capability_flags & KernelConstants.CapabilityServerPortalExitRotation) == 0UL)
+            {
+                return false;
+            }
+            createInfo.struct_size = KernelServerPortalCreateInfo.StructSize;
+            return KernelNative.Kernel_ServerCreatePortalWithExitRotation(
+                handle, ref createInfo, ref exitRotation, out netId, out exitNetId);
+        }
+
+        /// <summary>
         /// While blocked, no portal takes this actor; cleared, it goes through on
         /// the next tick if it still stands in a portal's gate. Actors only.
         /// False when the native library lacks CapabilityServerPortals.

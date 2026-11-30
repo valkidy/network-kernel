@@ -147,6 +147,9 @@ namespace NetworkExample.Kernel
         public const ulong CapabilityPlayerBarriers = 0x0080000000000000UL;
         // Additive within ABI 109: ServerCreatePortal / ServerSetEntityPortalBlocked.
         public const ulong CapabilityServerPortals = 0x0100000000000000UL;
+        // Additive within ABI 110: ServerCreatePortalWithExitRotation (the exit
+        // prop turned by a full rotation: a hatch lying flat or hanging face down).
+        public const ulong CapabilityServerPortalExitRotation = 0x0200000000000000UL;
         public const uint MaxPlayerBarriersPerSlot = 256U;
         public const float MaxPlayerBarrierHalfExtent = 4096.0f;
         public const byte AgentCommandFlagPosition = 0x01;

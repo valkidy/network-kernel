@@ -360,6 +360,15 @@ namespace NetworkExample.Kernel
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool Kernel_ServerCreatePortalWithExitRotation(
+            IntPtr kernel,
+            ref KernelServerPortalCreateInfo createInfo,
+            ref KernelQuat exitRotation,
+            out uint outNetId,
+            out uint outExitNetId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal static extern bool Kernel_ServerSetEntityPortalBlocked(
             IntPtr kernel,
             uint netId,
