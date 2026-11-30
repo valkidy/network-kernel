@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "game_server/src/terrain/terrain_biome.h"
 #include "game_server/src/terrain/terrain_compose.h"
@@ -22,6 +23,77 @@
 namespace network_example::game_server::terrain {
 
 enum BiomeId : std::uint16_t { kBiomeDesert = 1, kBiomeHighland = 2 };
+
+// A biome's ranges (docs/BIOME_FRAMEWORK_SPEC.md §7; D7b): everything the
+// roll draws or caps, as the catalog's biome_templates/<id>_biome_<name>.yaml
+// gives it. Every value is held in the unit the roll draws it in, so a
+// template equal to the built-in one rolls byte-identical programs:
+//   *_pct      whole percent (of the map edge, of a share, or of Q16);
+//   *_m        whole metres (drawn in metres, then scaled to mm);
+//   *_mm       millimetres (drawn in mm);
+//   *_q16      Q16, from percent p as llround(p / 100 * 65536) for a drawn
+//              range, Q16 * p / 100 for a fixed value -- the roll's own two
+//              conversions (they differ by one for 10%, 5% or 35%).
+struct IntRange {
+    std::int64_t lo = 0, hi = 0;   // inclusive
+    bool operator==(const IntRange&) const = default;
+};
+struct BiomeTemplate {
+    std::uint16_t id = 0;
+    std::string name;
+    std::uint8_t base_level = 0;
+    struct FeatureSet {
+        std::vector<std::uint8_t> features;   // BiomeFeature, in zone order before the spawn feature is put first
+        std::int32_t weight = 1;
+        bool operator==(const FeatureSet&) const = default;
+    };
+    struct SizeRule {
+        std::int64_t from_edge_mm = 0;        // the first rule (largest first) a map's edge reaches
+        std::vector<FeatureSet> sets;
+        bool operator==(const SizeRule&) const = default;
+    };
+    std::vector<SizeRule> sizes;
+    // Shares and blend.
+    std::int64_t share_jitter_q16 = 0, share_floor_q16 = 0;
+    IntRange region_pct, blend_m;
+    std::int64_t blend_region_cap_pct = 0;
+    // Zoning lines.
+    std::int64_t line_bend_q16 = 0, min_zone_q16 = 0;
+    IntRange meander_pct, line_wavelength_pct;
+    // Sand (module 1), every biome.
+    IntRange sand_amp_mm, sand_wavelength_m;
+    std::int64_t sand_amp_divisor = 1;
+    // Plain steps (module 3).
+    IntRange plain_steps, plain_wavelength_m, plain_cliff_q16;
+    std::int64_t plain_steps_max = 0, plain_wavelength_scale = 1;
+    // Ridge (module 2).
+    IntRange ridge_wavelength_pct, ridge_levels;
+    std::int64_t ridge_cliff_q16 = 0, ridge_run_mm = 0;
+    // Dunes (module 4).
+    IntRange dune_spacing_m, dune_height_mm, dune_var_q16, dune_sharp_q16, dune_stoss_deg, dune_lee_deg, dune_wind,
+        dune_cont_q16, dune_warp_pct, dune_sec_scale_q16, dune_sec_height_q16, dune_flat_q16;
+    std::int64_t dune_spacing_cap_pct = 0, dune_height_cap_pct = 0;
+    // Rock (module 6) and its outcrops.
+    IntRange rock_passage_m, rock_strata, rock_top_q16, rock_elong_q16;
+    std::int64_t rock_radius_max_mm = 0, rock_radius_max_pct = 0, rock_radius_min_mm = 0, rock_height_max_mm = 0,
+        rock_height_max_pct = 0, rock_height_min_mm = 0, rock_skip_one_in = 0;
+    // Canyons (module 5); none when has_canyon is false.
+    bool has_canyon = false;
+    std::int64_t canyon_min_edge_mm = 0, canyon_large_edge_mm = 0, canyon_length_cap_mm = 0, canyon_bend_q16 = 0;
+    std::int32_t canyon_count = 0, canyon_count_large = 0;
+    IntRange canyon_length_pct, canyon_width_mm, canyon_depth;
+
+    bool operator==(const BiomeTemplate&) const = default;
+};
+
+// The ranges the roll had built in (desert 1, highland 2): the shipped
+// biome_templates/ hold these same numbers. nullptr for any other id.
+const BiomeTemplate* builtin_biome_template(std::uint16_t biome);
+
+// Whether a template's ranges make sense (non-empty ranges, its sets name
+// features whose module blocks it fills, the canyon's needs); *error names
+// the first problem.
+bool validate_biome_template(const BiomeTemplate& t, std::string* error);
 
 struct RollReport {
     std::string summary;          // one line: features, shares, key parameters
@@ -33,6 +105,9 @@ struct RollReport {
 // Rolls recipe->program for `biome` on recipe's map size and terrace (the
 // terrace must have room for the biome's levels: 32 levels for highland).
 // ground_seed drives everything; the same seed rolls the same program.
+bool roll_ground_program(const BiomeTemplate& biome, std::int32_t ground_seed, TerrainRecipe* recipe, RollReport* report,
+    std::string* error, const ModuleRegistry& registry = builtin_modules());
+// The same with a built-in template (builtin_biome_template).
 bool roll_ground_program(std::uint16_t biome, std::int32_t ground_seed, TerrainRecipe* recipe, RollReport* report,
     std::string* error, const ModuleRegistry& registry = builtin_modules());
 
@@ -46,5 +121,7 @@ std::int32_t biome_ground_seed(std::int32_t first, std::int32_t g);
 // program already in the request's base, rolled from `first`. registry must
 // outlive the source.
 GroundSource biome_ground_source(std::uint16_t biome, std::int32_t first, const ModuleRegistry& registry = builtin_modules());
+// The same for a catalog template (copied into the source).
+GroundSource biome_ground_source(const BiomeTemplate& biome, std::int32_t first, const ModuleRegistry& registry = builtin_modules());
 
 }  // namespace network_example::game_server::terrain

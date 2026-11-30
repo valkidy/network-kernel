@@ -79,14 +79,14 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
         std::uint64_t total = 0;
         for (const auto& p : t.biome_pick) total += p.weight;
         std::uint64_t roll = terrain::program_rng_seed(t.seed, 0, 0xB10Eu) % total;
-        std::uint16_t biome = t.biome_pick.front().biome;
+        const terrain::BiomeTemplate* biome = &t.biome_pick.front().biome_template;
         for (const auto& p : t.biome_pick) {
-            if (roll < p.weight) { biome = p.biome; break; }
+            if (roll < p.weight) { biome = &p.biome_template; break; }
             roll -= p.weight;
         }
         const std::int32_t ground_seed = static_cast<std::int32_t>(terrain::program_rng_seed(t.seed, 0, 0x6E0Du) & 0x7fffffffu);
         terrain::RollReport rolled;
-        if (!terrain::roll_ground_program(biome, ground_seed, &req.base, &rolled, error)) {
+        if (!terrain::roll_ground_program(*biome, ground_seed, &req.base, &rolled, error)) {
             *error = "terrain biome roll: " + *error;
             return false;
         }
@@ -94,7 +94,7 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
         if (t.max_grounds > 1) {
             req.max_grounds = t.max_grounds;
             req.stamp_retries_per_ground = t.stamp_retries_per_ground;
-            req.next_ground = terrain::biome_ground_source(biome, ground_seed);
+            req.next_ground = terrain::biome_ground_source(*biome, ground_seed);
         }
     }
     const std::uint64_t library_hash = terrain::terrain_library_hash(t.library);

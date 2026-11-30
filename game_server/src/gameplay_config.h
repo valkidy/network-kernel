@@ -12,6 +12,7 @@
 #include "game_server/src/agent_chaser_controller.h"
 #include "game_server/src/agent_sentry_controller.h"
 #include "game_server/src/patrol_director.h"
+#include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/game_rule_director.h"
 #include "game_server/src/spawner_director.h"
@@ -729,6 +730,7 @@ struct TerrainCatalogConfig {
     struct BiomePick {
         std::uint16_t biome = 0;
         std::uint32_t weight = 1;
+        terrain::BiomeTemplate biome_template;   // the catalog's biome_templates/ entry (D7b)
     };
     std::vector<BiomePick> biome_pick;
     // `stamps: {density, min, max, min_share}` (§8.2): counts by usable area,

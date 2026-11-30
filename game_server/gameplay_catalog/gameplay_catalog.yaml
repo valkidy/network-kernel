@@ -75,6 +75,9 @@ start_scene: 0
 # wire. A terrain level with a fixed seed has its recipe cooked into the
 # bundle at terrain.recipe (gameplay_catalog_bundle/BUILD.bazel).
 scene_template_dir: scene_templates
+# Biome templates (docs/BIOME_FRAMEWORK_SPEC.md §7): the ranges a scene's
+# terrain.biome draws its ground from, one <id>_biome_<name>.yaml each.
+biome_template_dir: biome_templates
 # The ids and layer the map's collision registers under, whichever template
 # supplies its shape (a mesh names entry_path; a terrain is its own shape).
 static_collision_scene:

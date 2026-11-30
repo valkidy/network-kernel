@@ -1,4 +1,6 @@
 #include "game_server/src/gameplay_config.h"
+#include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_recipe.h"
 
 #include <algorithm>
@@ -10511,6 +10513,182 @@ void resolve_stamp_content_templates(GameServerGameplayConfig* config) {
     }
 }
 
+// One biome template (`biome_templates/<id>_biome_<name>.yaml`, D7b): the
+// ranges the server's roll draws from (terrain::BiomeTemplate). Units: lengths
+// in metres (whole metres where the roll draws whole metres), shares and
+// fractions in whole percent, angles in whole degrees.
+terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::string& file, std::uint32_t kind) {
+    namespace terrain = network_example::game_server::terrain;
+    const auto fail = [&](const std::string& what) -> terrain::BiomeTemplate {
+        throw std::runtime_error("biome template " + what + ": " + file);
+    };
+    const auto keys = [&](const YAML::Node& n, std::initializer_list<const char*> allowed) {
+        reject_unknown_keys(n, allowed, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+    };
+    const auto pair = [&](const YAML::Node& n, const char* key) {
+        const YAML::Node v = n[key];
+        if (!v || !v.IsSequence() || v.size() != 2u) fail(std::string(key) + " needs [low, high]");
+        return std::pair<double, double>{v[0].as<double>(), v[1].as<double>()};
+    };
+    const auto whole = [&](double v, const char* key) {
+        if (!std::isfinite(v) || v != std::floor(v)) fail(std::string(key) + " takes whole numbers");
+        return static_cast<std::int64_t>(v);
+    };
+    // Whole numbers drawn as they are (percent, metres, degrees, levels).
+    const auto ints = [&](const YAML::Node& n, const char* key) {
+        const auto [a, b] = pair(n, key);
+        return terrain::IntRange{whole(a, key), whole(b, key)};
+    };
+    // Metres drawn in millimetres.
+    const auto mms = [&](const YAML::Node& n, const char* key) {
+        const auto [a, b] = pair(n, key);
+        return terrain::IntRange{static_cast<std::int64_t>(std::llround(a * 1000.0)), static_cast<std::int64_t>(std::llround(b * 1000.0))};
+    };
+    // Percent drawn in Q16, as the roll converts a drawn range.
+    const auto q16s = [&](const YAML::Node& n, const char* key) {
+        const terrain::IntRange p = ints(n, key);
+        return terrain::IntRange{static_cast<std::int64_t>(std::llround(p.lo / 100.0 * 65536.0)),
+            static_cast<std::int64_t>(std::llround(p.hi / 100.0 * 65536.0))};
+    };
+    const auto one = [&](const YAML::Node& n, const char* key) {
+        if (!n[key]) fail(std::string("needs ") + key);
+        return whole(n[key].as<double>(), key);
+    };
+    const auto metres_mm = [&](const YAML::Node& n, const char* key) {
+        if (!n[key]) fail(std::string("needs ") + key);
+        return static_cast<std::int64_t>(std::llround(n[key].as<double>() * 1000.0));
+    };
+    // A fixed percent in Q16, as the roll converts a fixed value.
+    const auto fixed_q16 = [&](const YAML::Node& n, const char* key) { return 65536 * one(n, key) / 100; };
+    const auto block = [&](const char* key) {
+        const YAML::Node n = y[key];
+        if (!n || !n.IsMap()) fail(std::string("needs ") + key);
+        return n;
+    };
+    const auto feature = [&](const std::string& name) -> std::uint8_t {
+        if (name == "plain") return terrain::kFeaturePlain;
+        if (name == "dunes") return terrain::kFeatureDunes;
+        if (name == "rock") return terrain::kFeatureRock;
+        if (name == "ridge") return terrain::kFeatureRidge;
+        fail("feature " + name + " is not plain, dunes, rock or ridge");
+        return 0;
+    };
+
+    keys(y, {"id", "name", "base_level", "feature_sets", "shares", "blend", "zoning", "sand", "plain_steps", "dunes", "ridge", "rock",
+                "canyon"});
+    terrain::BiomeTemplate t;
+    if (!y["id"] || !y["name"]) fail("needs id and name");
+    const std::int64_t id = y["id"].as<std::int64_t>();
+    if (id < 1 || id > 65535) fail("id must be 1-65535");
+    t.id = static_cast<std::uint16_t>(id);
+    t.name = y["name"].as<std::string>();
+    const std::int64_t base = one(y, "base_level");
+    if (base < 0 || base > 255) fail("base_level must be 0-255");
+    t.base_level = static_cast<std::uint8_t>(base);
+    const YAML::Node rules = y["feature_sets"];
+    if (!rules || !rules.IsSequence() || rules.size() == 0u) fail("needs feature_sets");
+    for (const YAML::Node& r : rules) {
+        keys(r, {"from_edge", "sets"});
+        terrain::BiomeTemplate::SizeRule rule;
+        rule.from_edge_mm = metres_mm(r, "from_edge");
+        if (!r["sets"] || !r["sets"].IsSequence()) fail("a feature_sets rule needs sets");
+        for (const YAML::Node& set : r["sets"]) {
+            keys(set, {"features", "weight"});
+            terrain::BiomeTemplate::FeatureSet fs;
+            if (!set["features"] || !set["features"].IsSequence()) fail("a set needs features");
+            for (const YAML::Node& f : set["features"]) fs.features.push_back(feature(f.as<std::string>()));
+            fs.weight = set["weight"] ? static_cast<std::int32_t>(one(set, "weight")) : 1;
+            rule.sets.push_back(std::move(fs));
+        }
+        t.sizes.push_back(std::move(rule));
+    }
+    const YAML::Node sh = block("shares");
+    keys(sh, {"jitter_percent", "floor_percent"});
+    t.share_jitter_q16 = fixed_q16(sh, "jitter_percent");
+    t.share_floor_q16 = fixed_q16(sh, "floor_percent");
+    const YAML::Node bl = block("blend");
+    keys(bl, {"region_percent", "width", "region_cap_percent"});
+    t.region_pct = ints(bl, "region_percent");
+    t.blend_m = ints(bl, "width");
+    t.blend_region_cap_pct = one(bl, "region_cap_percent");
+    const YAML::Node zo = block("zoning");
+    keys(zo, {"bend_percent", "meander_percent", "wavelength_percent", "min_zone_percent"});
+    t.line_bend_q16 = fixed_q16(zo, "bend_percent");
+    t.meander_pct = ints(zo, "meander_percent");
+    t.line_wavelength_pct = ints(zo, "wavelength_percent");
+    t.min_zone_q16 = fixed_q16(zo, "min_zone_percent");
+    const YAML::Node sa = block("sand");
+    keys(sa, {"amplitude", "amplitude_divisor", "wavelength"});
+    t.sand_amp_mm = mms(sa, "amplitude");
+    t.sand_amp_divisor = sa["amplitude_divisor"] ? one(sa, "amplitude_divisor") : 1;
+    t.sand_wavelength_m = ints(sa, "wavelength");
+    if (const YAML::Node n = y["plain_steps"]) {
+        keys(n, {"steps", "steps_max", "wavelength", "wavelength_scale", "cliff_percent"});
+        t.plain_steps = ints(n, "steps");
+        t.plain_steps_max = n["steps_max"] ? one(n, "steps_max") : t.plain_steps.hi;
+        t.plain_wavelength_m = ints(n, "wavelength");
+        t.plain_wavelength_scale = n["wavelength_scale"] ? one(n, "wavelength_scale") : 1;
+        t.plain_cliff_q16 = q16s(n, "cliff_percent");
+    }
+    if (const YAML::Node n = y["ridge"]) {
+        keys(n, {"wavelength_percent", "levels", "cliff_percent", "run"});
+        t.ridge_wavelength_pct = ints(n, "wavelength_percent");
+        t.ridge_levels = ints(n, "levels");
+        t.ridge_cliff_q16 = fixed_q16(n, "cliff_percent");
+        t.ridge_run_mm = metres_mm(n, "run");
+    }
+    if (const YAML::Node n = y["dunes"]) {
+        keys(n, {"spacing", "spacing_cap_percent", "height", "height_cap_percent", "variation_percent", "sharpness_percent",
+                    "stoss_degrees", "lee_degrees", "wind", "continuity_percent", "warp_percent", "secondary_scale_percent",
+                    "secondary_height_percent", "flat_percent"});
+        t.dune_spacing_m = ints(n, "spacing");
+        t.dune_spacing_cap_pct = one(n, "spacing_cap_percent");
+        t.dune_height_mm = mms(n, "height");
+        t.dune_height_cap_pct = one(n, "height_cap_percent");
+        t.dune_var_q16 = q16s(n, "variation_percent");
+        t.dune_sharp_q16 = q16s(n, "sharpness_percent");
+        t.dune_stoss_deg = ints(n, "stoss_degrees");
+        t.dune_lee_deg = ints(n, "lee_degrees");
+        t.dune_wind = ints(n, "wind");
+        t.dune_cont_q16 = q16s(n, "continuity_percent");
+        t.dune_warp_pct = ints(n, "warp_percent");
+        t.dune_sec_scale_q16 = q16s(n, "secondary_scale_percent");
+        t.dune_sec_height_q16 = q16s(n, "secondary_height_percent");
+        t.dune_flat_q16 = q16s(n, "flat_percent");
+    }
+    if (const YAML::Node n = y["rock"]) {
+        keys(n, {"passage", "strata", "top_percent", "elongation_percent", "radius_max", "radius_max_percent", "radius_min",
+                    "height_max", "height_max_percent", "height_min", "skip_one_in"});
+        t.rock_passage_m = ints(n, "passage");
+        t.rock_strata = ints(n, "strata");
+        t.rock_top_q16 = q16s(n, "top_percent");
+        t.rock_elong_q16 = q16s(n, "elongation_percent");
+        t.rock_radius_max_mm = metres_mm(n, "radius_max");
+        t.rock_radius_max_pct = one(n, "radius_max_percent");
+        t.rock_radius_min_mm = metres_mm(n, "radius_min");
+        t.rock_height_max_mm = metres_mm(n, "height_max");
+        t.rock_height_max_pct = one(n, "height_max_percent");
+        t.rock_height_min_mm = metres_mm(n, "height_min");
+        t.rock_skip_one_in = one(n, "skip_one_in");
+    }
+    if (const YAML::Node n = y["canyon"]) {
+        keys(n, {"min_edge", "large_edge", "count", "count_large", "length_percent", "length_cap", "width", "depth", "bend_percent"});
+        t.has_canyon = true;
+        t.canyon_min_edge_mm = metres_mm(n, "min_edge");
+        t.canyon_large_edge_mm = metres_mm(n, "large_edge");
+        t.canyon_count = static_cast<std::int32_t>(one(n, "count"));
+        t.canyon_count_large = static_cast<std::int32_t>(one(n, "count_large"));
+        t.canyon_length_pct = ints(n, "length_percent");
+        t.canyon_length_cap_mm = metres_mm(n, "length_cap");
+        t.canyon_width_mm = mms(n, "width");
+        t.canyon_depth = ints(n, "depth");
+        t.canyon_bend_q16 = fixed_q16(n, "bend_percent");
+    }
+    std::string error;
+    if (!terrain::validate_biome_template(t, &error)) fail(error);
+    return t;
+}
+
 TerrainCatalogConfig terrain_catalog_from_yaml(
     const GameplayConfigSource& source,
     const std::string& base_path,
@@ -10609,14 +10787,28 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         const YAML::Node b = t["biome"];
         keys(b, {"pick"});
         if (!b["pick"] || !b["pick"].IsSequence() || b["pick"].size() == 0) return fail("biome needs a non-empty pick list");
+        // The biome templates (D7b): one per file, <id>_biome_<name>.yaml.
+        if (!document["biome_template_dir"]) return fail("biome needs the catalog's biome_template_dir");
+        std::vector<terrain::BiomeTemplate> templates;
+        for (const std::string& file : source.list_yaml_files(source.resolve_path(base_path, document["biome_template_dir"]))) {
+            terrain::BiomeTemplate bt = biome_template_from_yaml(source.load_yaml(file), file, kind);
+            const std::string expected = std::to_string(bt.id) + "_biome_" + bt.name;
+            if (std::filesystem::path(file).stem().string() != expected) {
+                throw std::runtime_error("biome template file must be named " + expected + ".yaml: " + file);
+            }
+            for (const terrain::BiomeTemplate& other : templates)
+                if (other.id == bt.id || other.name == bt.name) throw std::runtime_error("duplicate biome template " + bt.name + ": " + file);
+            templates.push_back(std::move(bt));
+        }
         for (const YAML::Node& p : b["pick"]) {
             keys(p, {"type", "weight"});
-            if (!p["type"]) return fail("biome pick needs a type (desert, highland)");
+            if (!p["type"]) return fail("biome pick needs a type (a biome template's name)");
             const std::string type = p["type"].as<std::string>();
             TerrainCatalogConfig::BiomePick pick;
-            if (type == "desert") pick.biome = 1;
-            else if (type == "highland") pick.biome = 2;
-            else return fail("biome pick type " + type + " is not desert or highland");
+            const auto found = std::find_if(templates.begin(), templates.end(), [&](const terrain::BiomeTemplate& bt) { return bt.name == type; });
+            if (found == templates.end()) return fail("biome pick type " + type + " has no biome template");
+            pick.biome = found->id;
+            pick.biome_template = *found;
             if (p["weight"]) {
                 const std::int64_t w = p["weight"].as<std::int64_t>();
                 if (w < 1 || w > 1000000) return fail("biome pick weight must be 1 or more");
@@ -10626,8 +10818,14 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
                 if (other.biome == pick.biome) return fail("biome pick lists " + type + " twice");
             c.biome_pick.push_back(pick);
         }
-        // Highland stands 12 levels up with ridges up to 16 more.
-        if (c.base.terrace.levels < 32) return fail("biome needs terrace levels of at least 32");
+        // Its base level and the ridges on it must fit the terrace.
+        for (const auto& pick : c.biome_pick) {
+            const auto& bt = pick.biome_template;
+            const std::int64_t top = bt.base_level + std::max<std::int64_t>(bt.ridge_levels.hi, 0);
+            if (top >= c.base.terrace.levels) {
+                return fail("biome " + bt.name + " reaches level " + std::to_string(top) + ": terrace levels must be more");
+            }
+        }
     }
     if (const YAML::Node g = t["grounds"]) {
         keys(g, {"max", "stamp_retries"});
@@ -11170,6 +11368,7 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
             "terrain",
             "stamp_template_dir",
             "scene_template_dir",
+            "biome_template_dir",
             "game_rule",
             "objective",
             "nests",

@@ -1,0 +1,57 @@
+# Highland (docs/BIOME_FRAMEWORK_SPEC.md §7, D7b; docs/DESERT_BIOME_PLAN.md
+# §10.6-10.8): a flat broad plain, ridges and rock outcrops, cut by slot
+# canyons. Units as in 1_biome_desert.yaml.
+id: 2
+name: highland
+# Ground stands 12 levels up so canyons can be 5-8 levels deep.
+base_level: 12
+feature_sets:
+  - from_edge: 1440
+    sets:
+      - {features: [plain, ridge], weight: 3}
+      - {features: [plain, rock], weight: 2}
+      - {features: [ridge, rock], weight: 2}
+      - {features: [plain, ridge, rock], weight: 3}
+  - from_edge: 280
+    sets:
+      - {features: [plain, ridge], weight: 3}
+      - {features: [plain, rock], weight: 2}
+      - {features: [ridge, rock], weight: 2}
+  - from_edge: 0
+    sets:
+      - {features: [plain], weight: 1}
+      - {features: [ridge], weight: 1}
+shares: {jitter_percent: 10, floor_percent: 20}
+blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
+zoning: {bend_percent: 40, meander_percent: [3, 8], wavelength_percent: [25, 50], min_zone_percent: 5}
+# A third of 1-3 m: drawn in [1, 3] m, then divided.
+sand: {amplitude: [1.0, 3.0], amplitude_divisor: 3, wavelength: [60, 200]}
+# Flat and broad against the ridges: at most one step, twice the wavelength.
+plain_steps: {steps: [1, 3], steps_max: 1, wavelength: [80, 200], wavelength_scale: 2, cliff_percent: [30, 60]}
+# Taller, tighter, rockier than the plain (user, 2026-11-30); a level every
+# `run` at most, by the slope limiter.
+ridge: {wavelength_percent: [20, 35], levels: [10, 16], cliff_percent: 35, run: 3.0}
+rock:
+  passage: [8, 20]
+  strata: [2, 5]
+  top_percent: [50, 90]
+  elongation_percent: [0, 80]
+  radius_max: 60
+  radius_max_percent: 8
+  radius_min: 15
+  height_max: 30
+  height_max_percent: 5
+  height_min: 14
+  skip_one_in: 5
+# Slot canyons narrower than the giant's 6 m capsule; none under min_edge (C5),
+# count_large from large_edge.
+canyon:
+  min_edge: 280
+  large_edge: 1440
+  count: 1
+  count_large: 2
+  length_percent: [30, 50]
+  length_cap: 600
+  width: [3.5, 5.0]
+  depth: [5, 8]
+  bend_percent: 20
