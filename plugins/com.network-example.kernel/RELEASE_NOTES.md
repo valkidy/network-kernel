@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds portal exit rotation support and raises the static collision scene limit to 256 MiB
+
+
+0.7.0 release notes:
+
 - improves idle-agent performance by skipping character movement while stationary on static ground
 
 
