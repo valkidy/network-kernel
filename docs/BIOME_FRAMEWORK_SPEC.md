@@ -482,6 +482,20 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | D7c ✅ | stamp 標註允許的生態和特徵（§9），layout 依區域過濾。`claude/biome-d7c-stamp-tags` `3dbabf5d` | 標成不能放在岩丘：56 個 stamp 都不在岩丘區（對照組 22/56 在岩丘區）；錯誤標註會被拒絕。⚠️ 要重 build package | catalog 格式 |
 | D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
 
+### 12.1 高密度岩丘（2026-11-30，使用者決議：目標是高密度岩丘）
+
+- **`rock.spacing`**：岩丘網格的間距可以單獨設定，每張地圖抽一次。不設時照舊是 2 × 最大半徑 + passage。
+- **沙漠範本的預設值改成高密度**：`spacing [20, 30]`、半徑 7–18 m、passage `[6, 12]`。648 m 沙漠 40 個 seed 的岩丘總數從 181 座變成 2585 座，約 14 倍。高地維持原本的密度。
+- **先放 stamp 再挖岩丘**（`GenerateRequest::carve_outcrops_for_stamps`，預設開啟）：
+  - layout 先在拿掉岩丘的地面上擺 stamp；
+  - 跟 stamp 佔地（footprint + ring，再加 3 m）重疊的岩丘從 program 裡移除；
+  - 用剩下的岩丘重建地面，跑 navmesh 驗收。
+  - recipe 和 client 不變，只是少了幾個岩丘區塊。stamp 數量仍然依「有岩丘的地面」計算。
+  - 這是 (a) 先預留空地、(b) 失敗時壓平這兩種做法的折衷，由使用者選定。
+- **實測（各 40 個 seed）**：高密度時，挖與不挖都是 0 次失敗。岩丘區的 stamp 從 6 個變成 137 個，挖掉約 13% 的岩丘。生成時間 648 m 多約 0.1 s，1440 m 多約 0.7 s。
+- **注意**：passage 6 m 等於巨人膠囊的直徑，巨人大多穿不過岩丘之間；玩家和一般敵人沒問題。
+- **分支**：`claude/biome-rock-spacing`（`ca0dd9db` spacing、`eedc3978` 挖岩丘、`1883bc87` 沙漠預設），疊在 D7c 上。golden hash 只有 1440 m 沙漠改變（29 座變成 504 座）。
+
 ### 13.1 D6c 量測（2026-11-30）
 
 正式版的擲骰經過 `level_random_648` 的 layout、accept 規則、stamp library 和 `per_map_limits`，地圖縮放到指定尺寸、terrace 32 層。20 個 seed，1440 m 是 5 個。原型的數字是沙漠計畫 §10.8 的最後一版。
