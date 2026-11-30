@@ -2519,6 +2519,7 @@ cc_library(
         "src/terrain/terrain_program.cc",
         "src/terrain/terrain_recipe.cc",
         "src/terrain/terrain_types.cc",
+        "src/terrain/terrain_zoning.cc",
     ],
     hdrs = [
         "src/terrain/terrain_assets.h",
@@ -2527,6 +2528,7 @@ cc_library(
         "src/terrain/terrain_program.h",
         "src/terrain/terrain_recipe.h",
         "src/terrain/terrain_types.h",
+        "src/terrain/terrain_zoning.h",
     ],
     visibility = ["//visibility:public"],
 )
@@ -2601,6 +2603,13 @@ cc_test(
         ":terrain_test_data",
         "//engine/src/physics:physics",
     ],
+)
+
+cc_test(
+    name = "terrain_zoning_test",
+    size = "medium",
+    srcs = ["tests/terrain_zoning_test.cc"],
+    deps = [":terrain_compose"],
 )
 
 cc_test(
