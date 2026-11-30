@@ -228,8 +228,8 @@ void refusals() {
     terrain::TerrainRecipe twice = r;
     twice.program.modules.push_back({10, 1, {9}});
     require(!terrain::build_ground(twice, reg, {}, &f, &error) && error.find("two parameter blocks") != std::string::npos);
-    // The built-in registry has no modules yet.
-    require(terrain::builtin_modules().supported().empty());
+    // The built-in registry carries the D5 modules (sand 1, plain steps 3, dunes 4 so far).
+    require(terrain::builtin_modules().find(1) != nullptr && terrain::builtin_modules().find(4) != nullptr);
     std::printf("refusals: missing module named, no program, bad region, bad / doubled parameter blocks\n");
 }
 

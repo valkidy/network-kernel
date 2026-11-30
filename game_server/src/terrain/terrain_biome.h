@@ -114,7 +114,7 @@ private:
     std::vector<std::unique_ptr<Module>> modules_;
 };
 
-// The modules this build carries (none until D5).
+// The modules this build carries (terrain_biome_modules.h).
 const ModuleRegistry& builtin_modules();
 
 struct BuildOptions {

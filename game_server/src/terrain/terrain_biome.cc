@@ -1,5 +1,7 @@
 #include "game_server/src/terrain/terrain_biome.h"
 
+#include "game_server/src/terrain/terrain_biome_modules.h"
+
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -104,7 +106,11 @@ std::vector<ModuleVersion> ModuleRegistry::supported() const {
 }
 
 const ModuleRegistry& builtin_modules() {
-    static const ModuleRegistry registry;   // D5 adds the desert and highland modules
+    static const ModuleRegistry registry = [] {
+        ModuleRegistry r;
+        register_biome_modules(&r);
+        return r;
+    }();
     return registry;
 }
 

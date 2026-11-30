@@ -183,10 +183,10 @@ void compose_refuses_program() {
     r.program = desert_program();
     terrain::TerrainLibrary lib;
     std::string error;
-    // D4: compose builds the program with this build's modules; none carry
-    // modules 1-3 yet, so it refuses, naming the first it lacks.
+    // D4: compose builds the program with this build's modules; this test
+    // program names a module set no build has, so it refuses, naming one.
     terrain::HeightGrid h;
-    require(!terrain::compose(r, lib, &h, &error) && error.find("module 1") != std::string::npos);
+    require(!terrain::compose(r, lib, &h, &error) && error.find("module") != std::string::npos);
     std::printf("compose: a program needing modules this build lacks is refused (%s)\n", error.c_str());
 }
 

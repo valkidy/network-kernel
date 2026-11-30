@@ -2515,6 +2515,7 @@ cc_library(
     srcs = [
         "src/terrain/terrain_assets.cc",
         "src/terrain/terrain_biome.cc",
+        "src/terrain/terrain_biome_modules.cc",
         "src/terrain/terrain_compose.cc",
         "src/terrain/terrain_program.cc",
         "src/terrain/terrain_recipe.cc",
@@ -2524,6 +2525,7 @@ cc_library(
     hdrs = [
         "src/terrain/terrain_assets.h",
         "src/terrain/terrain_biome.h",
+        "src/terrain/terrain_biome_modules.h",
         "src/terrain/terrain_compose.h",
         "src/terrain/terrain_program.h",
         "src/terrain/terrain_recipe.h",
@@ -2624,6 +2626,17 @@ cc_test(
     size = "small",
     srcs = ["tests/terrain_recipe_v2_test.cc"],
     deps = [":terrain_compose"],
+)
+
+cc_test(
+    name = "terrain_sand_modules_test",
+    size = "medium",
+    srcs = ["tests/terrain_sand_modules_test.cc"],
+    deps = [
+        ":terrain_generate",
+        ":terrain_test_data",
+        "@recastnavigation//:detour",
+    ],
 )
 
 cc_test(
