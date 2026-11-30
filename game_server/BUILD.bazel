@@ -2552,11 +2552,13 @@ cc_library(
 cc_library(
     name = "terrain_generate",
     srcs = [
+        "src/terrain/terrain_biome_roll.cc",
         "src/terrain/terrain_generate.cc",
         "src/terrain/terrain_layout.cc",
         "src/terrain/terrain_navmesh.cc",
     ],
     hdrs = [
+        "src/terrain/terrain_biome_roll.h",
         "src/terrain/terrain_generate.h",
         "src/terrain/terrain_layout.h",
         "src/terrain/terrain_navmesh.h",
@@ -2626,6 +2628,17 @@ cc_test(
     size = "small",
     srcs = ["tests/terrain_recipe_v2_test.cc"],
     deps = [":terrain_compose"],
+)
+
+cc_test(
+    name = "terrain_biome_roll_test",
+    size = "large",
+    srcs = ["tests/terrain_biome_roll_test.cc"],
+    deps = [
+        ":terrain_generate",
+        ":terrain_test_data",
+        "@recastnavigation//:detour",
+    ],
 )
 
 cc_test(

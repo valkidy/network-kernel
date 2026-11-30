@@ -22,6 +22,10 @@
 
 namespace network_example::game_server::terrain {
 
+// Which side of a zoning line a sample lies on (< 0: the line's zone side),
+// dx / dz in mm from the map centre, half = half the longer map edge.
+std::int64_t zoning_line_side(const ZoningLine& line, std::int32_t seed, std::int64_t dx, std::int64_t dz, std::int64_t half);
+
 // The noise seed of zoning line k: hashed from the ground seed.
 std::int32_t zoning_line_seed(std::int32_t ground_seed, std::size_t k);
 

@@ -123,6 +123,10 @@ bool zone_voronoi(const GroundProgram& p, std::int32_t nx, std::int32_t nz, std:
 
 }  // namespace
 
+std::int64_t zoning_line_side(const ZoningLine& line, std::int32_t seed, std::int64_t dx, std::int64_t dz, std::int64_t half) {
+    return line_side(line, seed, dx, dz, half);
+}
+
 std::int32_t zoning_line_seed(std::int32_t ground_seed, std::size_t k) {
     return salted(ground_seed, 301u + static_cast<std::uint32_t>(k));
 }
