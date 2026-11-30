@@ -4,6 +4,7 @@
 // listen host and as a dedicated server.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -356,6 +357,7 @@ void stop(World* world, CApiServer server) {
 
 constexpr std::uint16_t kRandomLevel = 4u;
 constexpr std::uint16_t kBundleLevel = 1u;
+constexpr std::uint16_t kDesertLevel = 8u;   // level_desert_648: a ground program
 
 // Chunks: split, shuffled, repeated, replaced by a newer transfer.
 void assembler() {
@@ -433,6 +435,22 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
     }
     std::printf("random level: hash %016llx, recovered after a lost chunk (%d chunks seen)\n",
         static_cast<unsigned long long>(first.hash), a->chunks_seen);
+    {
+        // No ground program on this map: no biome, every sample NONE.
+        GameServerTerrainFeatureInfo features{};
+        features.struct_size = sizeof(features);
+        require(GameServer_GetSceneTerrainFeatureInfo(a->kernel, 1u, &features));
+        require(features.biome == GAME_SERVER_TERRAIN_BIOME_NONE && features.has_features == 0u);
+        std::vector<std::uint8_t> ids(16u * 16u, 0u);
+        require(GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 0u, 0u, 16u, 16u, ids.data(), 256u));
+        require(std::all_of(ids.begin(), ids.end(), [](std::uint8_t v) { return v == GAME_SERVER_TERRAIN_FEATURE_NONE; }));
+        // Out of the map, or a short buffer: refused.
+        require(!GameServer_CopySceneTerrainFeatures(a->kernel, 1u, info.samples_x - 8u, 0u, 16u, 16u, ids.data(), 256u));
+        require(!GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 0u, 0u, 16u, 16u, ids.data(), 255u));
+        GameServerTerrainFeatureInfo short_info{};
+        short_info.struct_size = sizeof(short_info) - 1u;
+        require(!GameServer_GetSceneTerrainFeatureInfo(a->kernel, 1u, &short_info));
+    }
 
     // Standing on the generated ground, on both sides.
     const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
@@ -475,6 +493,51 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
     std::printf("reopened: hash %016llx\n", static_cast<unsigned long long>(second.hash));
     abort_level(owner);
     require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->loads.empty(); }, 10.0));
+
+    if (listen) {
+        // A biome level: the client composed its features from the recipe it
+        // was sent, and they are the host's, sample for sample.
+        select_level(owner, kDesertLevel);
+        require(world.until([&] {
+            return a->state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN && a->ready(1u);
+        }, 90.0));
+        GameServerTerrainInfo map{};
+        map.struct_size = sizeof(map);
+        require(GameServer_GetSceneTerrainInfo(a->kernel, 1u, &map));
+        std::vector<std::uint8_t> on_client(static_cast<std::size_t>(map.samples_x) * map.samples_z);
+        std::vector<std::uint8_t> on_host(on_client.size());
+        for (KernelHandle* kernel : {a->kernel, server.kernel}) {
+            GameServerTerrainFeatureInfo features{};
+            features.struct_size = sizeof(features);
+            require(GameServer_GetSceneTerrainFeatureInfo(kernel, 1u, &features));
+            require(features.biome == GAME_SERVER_TERRAIN_BIOME_DESERT && features.has_features == 1u);
+            std::vector<std::uint8_t>& out = kernel == a->kernel ? on_client : on_host;
+            require(GameServer_CopySceneTerrainFeatures(kernel, 1u, 0u, 0u, map.samples_x, map.samples_z, out.data(),
+                static_cast<std::uint32_t>(out.size())));
+        }
+        require(on_client == on_host);
+        std::array<std::size_t, 4> count{};
+        std::size_t outcrop = 0;
+        for (const std::uint8_t v : on_client) {
+            const std::uint8_t feature = v & GAME_SERVER_TERRAIN_FEATURE_MASK;
+            require(feature < GAME_SERVER_TERRAIN_FEATURE_RIDGE);   // no ridge in a desert
+            ++count[feature];
+            outcrop += (v & GAME_SERVER_TERRAIN_SAMPLE_OUTCROP) != 0u;
+        }
+        // Two features at least on a 648 m desert, and outcrops only where rock is.
+        require(std::count_if(count.begin(), count.end(), [](std::size_t c) { return c > 0u; }) >= 2);
+        require((outcrop > 0u) == (count[GAME_SERVER_TERRAIN_FEATURE_ROCK] > 0u));
+        // A rectangle reads what the whole map reads there.
+        std::vector<std::uint8_t> part(40u * 30u);
+        require(GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 100u, 200u, 40u, 30u, part.data(), 1200u));
+        for (std::uint32_t j = 0; j < 30u; ++j)
+            for (std::uint32_t i = 0; i < 40u; ++i)
+                require(part[j * 40u + i] == on_client[(200u + j) * map.samples_x + 100u + i]);
+        std::printf("desert level: plain %zu, dunes %zu, rock %zu samples, %zu outcrop; client == host\n", count[0], count[1],
+            count[2], outcrop);
+        abort_level(owner);
+        require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->loads.empty(); }, 10.0));
+    }
 
     if (!listen && std::getenv("NETWORK_KERNEL_FAKE_LAG_MS") == nullptr) {
         // A whole generated level: nests go up on arrival, the objective is

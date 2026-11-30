@@ -28,11 +28,19 @@ namespace network_example::game_server {
 
 enum class TerrainRole { kClient, kServer };
 
+// PreparedTerrain::features: the bit marking an outcrop's body.
+inline constexpr std::uint8_t kSampleOutcrop = 0x80u;
+
 struct PreparedTerrain {
     terrain::StoredRecipe recipe;
     terrain::HeightGrid heights;
     std::vector<std::uint8_t> collision_artifact;   // for KernelStaticCollisionSceneConfig
     bool generated = false;                         // no cooked recipe: generated here
+    // Per height sample, for a client to draw (GameServer_CopySceneTerrain-
+    // Features): the ground program's feature id there (terrain::kFeature*,
+    // from the sample's zone), with kSampleOutcrop set on an outcrop's body.
+    // Empty for a map without a ground program.
+    std::vector<std::uint8_t> features;
     std::vector<std::string> report;                // one line per generation attempt
 };
 

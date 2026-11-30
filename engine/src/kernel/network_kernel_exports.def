@@ -141,3 +141,5 @@ EXPORTS
     GameServer_CopySceneTerrainPlacements
     GameServer_GetSceneStaticMeshInfo
     GameServer_CopySceneStaticMesh
+    GameServer_GetSceneTerrainFeatureInfo
+    GameServer_CopySceneTerrainFeatures

@@ -16,6 +16,8 @@
 
 #include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/patrol_navigation.h"
+#include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain_catalog.h"
 #include "game_server/src/scene_table.h"
 
 namespace {
@@ -156,6 +158,7 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
 void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, const char* level, std::uint16_t biome,
     std::size_t lo, std::size_t hi, int seeds) {
     std::printf("=== %s (biome roll)\n", level);
+    std::size_t outcrops_seen = 0;
     for (int seed = 1; seed <= seeds; ++seed) {
         gs::SceneCatalogSource source;
         source.bundle = bundle;
@@ -173,6 +176,17 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
         if (!client.ok) std::fprintf(stderr, "client seed %d: %s\n", seed, client.error.c_str());
         require(client.ok);
         require(gs::terrain::height_grid_hash(client.terrain_heights) == server.terrain_recipe.heights_hash);
+        // Per-sample features: one per height sample, the same on both ends,
+        // and an outcrop body only inside the rock feature's reach.
+        require(server.terrain_features.size() == server.terrain_heights.cm.size());
+        require(client.terrain_features == server.terrain_features);
+        std::size_t rock = 0, outcrop = 0;
+        for (const std::uint8_t v : server.terrain_features) {
+            rock += (v & 0x7Fu) == gs::terrain::kFeatureRock;
+            outcrop += (v & gs::kSampleOutcrop) != 0u;
+        }
+        require((outcrop > 0u) == (rock > 0u));
+        outcrops_seen += outcrop;
         std::printf("seed %2d: %zu stamps, %zu bytes of recipe, client hash matches\n", seed, recipe.placements.size(),
             server.recipe_bytes.size());
         // Wide bodies path on the level's large mesh, everything else on the
@@ -197,6 +211,7 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
                 server.config.navigation_mesh.artifact.size());
         }
     }
+    std::printf("%s: %zu outcrop samples over the seeds\n", level, outcrops_seen);
 }
 
 }  // namespace
