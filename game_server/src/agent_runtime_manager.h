@@ -30,6 +30,9 @@ public:
     explicit AgentRuntimeManager(
         KernelHandle* kernel,
         GameServerGameplayConfig config = default_game_server_gameplay_config());
+    // Pinned: large_navigation_ falls back to patrol_navigation_ by address.
+    AgentRuntimeManager(AgentRuntimeManager&&) = delete;
+    AgentRuntimeManager& operator=(AgentRuntimeManager&&) = delete;
 
     void handle_event(const KernelEvent& event);
     void tick(float delta_seconds);
@@ -73,6 +76,9 @@ public:
     const PatrolGroupRuntime& patrol_groups() const;
     const PatrolDirector& patrol_director() const;
     const PatrolNavigation& patrol_navigation() const;
+    // The mesh an agent of this template paths on: the large one for a wide
+    // body when the level has it, the shared one otherwise.
+    const PatrolNavigation& navigation_for_template(std::uint32_t actor_template_id) const;
     const WorldRuleDirector& world_rule_director() const;
     const GameRuleDirector& game_rule_director() const;
     const SpawnerDirector& spawner_director() const;
@@ -203,6 +209,12 @@ private:
     PatrolGroupRuntime patrol_groups_;
     PatrolDirector patrol_director_;
     PatrolNavigation patrol_navigation_;
+    // A generated level's mesh for wide bodies (NavigationMeshConfig::
+    // large_artifact); invalid elsewhere. Picked per agent by navigation_for.
+    PatrolNavigation large_navigation_;
+    // Actor templates whose movement capsule is wider than
+    // kLargeAgentMinCapsuleRadiusMeters.
+    std::vector<std::uint32_t> large_template_ids_;
     WorldRuleDirector world_rule_director_;
     GameRuleDirector game_rule_director_;
     std::vector<SpawnedControllerSpec> pending_controllers_;

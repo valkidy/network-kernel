@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/patrol_navigation.h"
 #include "game_server/src/scene_table.h"
 
@@ -174,6 +175,27 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
         require(gs::terrain::height_grid_hash(client.terrain_heights) == server.terrain_recipe.heights_hash);
         std::printf("seed %2d: %zu stamps, %zu bytes of recipe, client hash matches\n", seed, recipe.placements.size(),
             server.recipe_bytes.size());
+        // Wide bodies path on the level's large mesh, everything else on the
+        // shared one (NavigationMeshConfig::large_artifact).
+        if (seed == 1) {
+            require(!server.config.navigation_mesh.large_artifact.empty() && client.config.navigation_mesh.large_artifact.empty());
+            const auto id_of = [&](const char* name) {
+                for (const gs::EntityTemplateConfig& t : server.config.entity_templates)
+                    if (t.name == name) return t.actor_template_id;
+                require(false);
+                return 0u;
+            };
+            const gs::AgentRuntimeManager manager(nullptr, server.config);
+            const gs::PatrolNavigation* shared = &manager.patrol_navigation();
+            require(shared->valid());
+            for (const char* wide : {"gingerbread_giant", "quadruped_actor"}) {
+                const gs::PatrolNavigation& nav = manager.navigation_for_template(id_of(wide));
+                require(&nav != shared && nav.valid());
+            }
+            require(&manager.navigation_for_template(id_of("chaser_grunt")) == shared);
+            std::printf("  large-agent mesh: %zu bytes (shared %zu)\n", server.config.navigation_mesh.large_artifact.size(),
+                server.config.navigation_mesh.artifact.size());
+        }
     }
 }
 

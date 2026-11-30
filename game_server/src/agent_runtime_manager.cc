@@ -143,6 +143,32 @@ AgentRuntimeManager::AgentRuntimeManager(
             alert_carrier_template_ids_.push_back(carrier.entity_template_id);
         }
     }
+    large_template_ids_.clear();
+    for (const std::vector<ActorTemplateConfig>* list : {&config_.actor_templates, &config_.entity_templates}) {
+        for (const ActorTemplateConfig& actor : *list) {
+            for (const ColliderTemplateConfig& collider : config_.colliders.templates) {
+                // A capsule carries its radius in y (collider_template_radius).
+                if (collider.definition.template_id == actor.movement_collider_template_id &&
+                    collider.definition.shape_params.y > kLargeAgentMinCapsuleRadiusMeters &&
+                    std::find(large_template_ids_.begin(), large_template_ids_.end(), actor.actor_template_id) ==
+                        large_template_ids_.end()) {
+                    large_template_ids_.push_back(actor.actor_template_id);
+                }
+            }
+        }
+    }
+    if (!config_.navigation_mesh.large_artifact.empty()) {
+        std::string error;
+        large_navigation_.set_origin(config_.scene_offset);
+        large_navigation_.set_fallback(&patrol_navigation_);
+        if (large_navigation_.load(config_.navigation_mesh.large_artifact, &error)) {
+            spdlog::info("large-agent navigation loaded bytes={} templates={}",
+                config_.navigation_mesh.large_artifact.size(), large_template_ids_.size());
+        } else {
+            // Not fatal: wide bodies path on the shared mesh, as before.
+            spdlog::error("large-agent navigation failed reason={}", error);
+        }
+    }
     if (!config_.navigation_mesh.artifact.empty()) {
         std::string error;
         // A level's navmesh was baked at the origin; its slot is elsewhere.
@@ -267,7 +293,7 @@ void AgentRuntimeManager::dispatch_controllers(
         if (runs_chaser(binding.role)) {
             binding.chaser.tick(
                 kernel_, perception_frame_, binding.batch, delta_seconds,
-                &patrol_navigation_);
+                &navigation_for_template(binding.actor_template_id));
         } else {
             binding.sentry.tick(
                 kernel_, perception_frame_, binding.batch, delta_seconds);
@@ -636,8 +662,8 @@ void AgentRuntimeManager::update_hunters(const ActorStateView& actors) {
         request.start = agent.position;
         request.end = target->position;
         request.snap_half_extent_meters = 2.0f;
-        if (!patrol_navigation_.valid() ||
-            !patrol_navigation_.find_route(request, &agent.seek_path) ||
+        if (!navigation_for_template(agent.actor_template_id).valid() ||
+            !navigation_for_template(agent.actor_template_id).find_route(request, &agent.seek_path) ||
             agent.seek_path.empty()) {
             agent.seek_path.assign(1, target->position);
         }
@@ -716,8 +742,8 @@ void AgentRuntimeManager::update_follows(const ActorStateView& actors) {
         request.start = agent.position;
         request.end = owner->position;
         request.snap_half_extent_meters = 2.0f;
-        if (!patrol_navigation_.valid() ||
-            !patrol_navigation_.find_route(request, &agent.seek_path) ||
+        if (!navigation_for_template(agent.actor_template_id).valid() ||
+            !navigation_for_template(agent.actor_template_id).find_route(request, &agent.seek_path) ||
             agent.seek_path.empty()) {
             agent.seek_path.assign(1, owner->position);
         }
@@ -781,8 +807,8 @@ void AgentRuntimeManager::update_guard_homes() {
         request.end = agent.guard_anchor;
         request.snap_half_extent_meters = 2.0f;
         agent.seek_next = 0;
-        if (!patrol_navigation_.valid() ||
-            !patrol_navigation_.find_route(request, &agent.seek_path) ||
+        if (!navigation_for_template(agent.actor_template_id).valid() ||
+            !navigation_for_template(agent.actor_template_id).find_route(request, &agent.seek_path) ||
             agent.seek_path.empty()) {
             agent.seek_path.assign(1, agent.guard_anchor);
         }
@@ -867,12 +893,12 @@ void AgentRuntimeManager::update_squad_returns() {
             --patrol.return_replan_in;
             continue;
         }
-        if (!patrol_navigation_.valid() || routes_left == 0) {
+        if (!navigation_for_template(agent.actor_template_id).valid() || routes_left == 0) {
             continue;
         }
         patrol.return_replan_in = kReplanTicks;
         const std::optional<bool> line =
-            patrol_navigation_.walkable_line(agent.position, patrol.slot, 2.0f);
+            navigation_for_template(agent.actor_template_id).walkable_line(agent.position, patrol.slot, 2.0f);
         if (line.has_value() && *line) {
             // The usual case, a chase over open ground: the formation's own
             // steering does better than a path, and costs no route.
@@ -891,10 +917,10 @@ void AgentRuntimeManager::update_squad_returns() {
         request.end = patrol.slot;
         request.snap_half_extent_meters = 2.0f;
         agent.seek_next = 0;
-        if (!patrol_navigation_.find_route(request, &agent.seek_path)) {
+        if (!navigation_for_template(agent.actor_template_id).find_route(request, &agent.seek_path)) {
             // The slot can hang over an edge. The squad itself cannot.
             request.end = patrol.squad_point;
-            if (!patrol_navigation_.find_route(request, &agent.seek_path)) {
+            if (!navigation_for_template(agent.actor_template_id).find_route(request, &agent.seek_path)) {
                 agent.seek_path.clear();
             }
         }
@@ -943,8 +969,8 @@ void AgentRuntimeManager::update_lock_targets(const ActorStateView& actors) {
         request.start = agent.position;
         request.end = target->position;
         request.snap_half_extent_meters = 2.0f;
-        if (!patrol_navigation_.valid() ||
-            !patrol_navigation_.find_route(request, &agent.seek_path) ||
+        if (!navigation_for_template(agent.actor_template_id).valid() ||
+            !navigation_for_template(agent.actor_template_id).find_route(request, &agent.seek_path) ||
             agent.seek_path.empty()) {
             agent.seek_path.assign(1, target->position);
         }
@@ -1306,14 +1332,14 @@ void AgentRuntimeManager::attach_route(
         // the waypoints are authored, and a straight leg is visibly wrong
         // where a missing one would be invisibly wrong.
         std::vector<KernelVec3> path{waypoints.front()};
-        const bool navigable = patrol_navigation_.valid();
+        const bool navigable = navigation_for_template(agent.actor_template_id).valid();
         for (std::size_t leg = 1; leg < waypoints.size(); ++leg) {
             std::vector<KernelVec3> corners;
             PatrolRouteRequest request;
             request.start = path.back();
             request.end = waypoints[leg];
             request.snap_half_extent_meters = 2.0f;
-            if (navigable && patrol_navigation_.find_route(request, &corners) &&
+            if (navigable && navigation_for_template(agent.actor_template_id).find_route(request, &corners) &&
                 !corners.empty()) {
                 path.insert(path.end(), corners.begin(), corners.end());
             } else {
@@ -1563,6 +1589,14 @@ const PatrolDirector& AgentRuntimeManager::patrol_director() const {
 }
 
 const PatrolNavigation& AgentRuntimeManager::patrol_navigation() const {
+    return patrol_navigation_;
+}
+
+const PatrolNavigation& AgentRuntimeManager::navigation_for_template(std::uint32_t actor_template_id) const {
+    if (large_navigation_.valid() &&
+        std::find(large_template_ids_.begin(), large_template_ids_.end(), actor_template_id) != large_template_ids_.end()) {
+        return large_navigation_;
+    }
     return patrol_navigation_;
 }
 
