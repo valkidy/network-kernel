@@ -86,6 +86,30 @@ static_collision_scene:
 # A weapon placed so is a map weapon: a loadout being reapplied leaves it with
 # whoever picked it up. Every entity placed here moves the net ids of all that
 # follow, which some order-sensitive tests notice (knockdown_recovery_test).
+# How a terrain level picks where those coming in step out, when its scene
+# template authors no level_gate arrival or player spawn (server only,
+# game_server/src/level_arrival.h). First the map's entrance stamp: a stamp
+# site option naming level_gate_exit, turned with rotation_degrees, used when
+# the ground under it reaches the rest of the map. Otherwise the reachable
+# ground nearest the map's centre, and by the ground around it:
+#   ground_gate  the exit upright, when within flat.radius the ground stays
+#                within flat.range;
+#   flat_hatch   lying flat, face up, when within hatch.radius it stays
+#                within hatch.range;
+#   sky_hatch    hanging face down sky_hatch_height over it; arrivals drop.
+# All three are the one exit prefab turned by Unity's Euler angles in degrees
+# (roll about z, then pitch about x, then yaw about y; its front is +z).
+# Arrivals face the door's front laid level, or for a hatch the way its top
+# leans. A scene template may override any of these under its own level_gate.
+level_gate:
+  arrival_choice:
+    ground_gate: {roll: 0.0, pitch: 0.0, yaw: -90.0}
+    flat_hatch: {roll: 0.0, pitch: -90.0, yaw: -90.0}
+    sky_hatch: {roll: 0.0, pitch: 90.0, yaw: -90.0}
+    sky_hatch_height: 4.0
+    flat: {radius: 12.0, range: 1.0}
+    hatch: {radius: 1.5, range: 0.6}
+    stamp_reach_radius: 2.0
 player:
   entity_template: player
   # Where a joining player is put (spawn_position) comes from the map

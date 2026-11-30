@@ -438,7 +438,7 @@ void place_level_content(
     dtNavMesh* nav = terrain::read_navmesh_tiles(nav_bytes, &error);
     if (nav == nullptr) throw std::runtime_error("level arrival: the navmesh does not read: " + error);
     LevelArrival arrival;
-    const bool chosen = choose_level_arrival(heights, nav, entrance, LevelArrivalParams{}, &arrival, &error);
+    const bool chosen = choose_level_arrival(heights, nav, entrance, config->level_gate.arrival_choice, &arrival, &error);
     dtFreeNavMesh(nav);
     if (!chosen) throw std::runtime_error("level arrival: " + error);
     config->level_gate.arrival = arrival.arrival;

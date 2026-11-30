@@ -15,9 +15,8 @@
 //                       landing point, not set on the ground: arrivals drop.
 //
 // Every kind is the one portal prefab turned (Kernel_ServerCreatePortalWith-
-// ExitRotation); the turns are Unity's Euler angles in degrees, applied roll
-// (about z), then pitch (about x), then yaw (about y), so the numbers read the
-// same as in Unity's inspector. A prefab's front is its local +z.
+// ExitRotation) by EulerDegrees (gameplay_config.h). The turns and the
+// thresholds are the catalog's level_gate.arrival_choice (LevelArrivalParams).
 #pragma once
 
 #include <optional>
@@ -33,26 +32,6 @@ namespace network_example::game_server {
 // The entity template a stamp site names to be the map's entrance.
 inline constexpr const char* kLevelGateExitTemplate = "level_gate_exit";
 
-struct EulerDegrees {
-    float roll = 0.0f;
-    float pitch = 0.0f;
-    float yaw = 0.0f;
-};
-
-struct LevelArrivalParams {
-    EulerDegrees ground{0.0f, 0.0f, -90.0f};      // upright, front to -x
-    EulerDegrees flat_hatch{0.0f, -90.0f, -90.0f}; // front up, top to -x
-    EulerDegrees sky_hatch{0.0f, 90.0f, -90.0f};   // front down, top to -x
-    float sky_hatch_height_meters = 4.0f;
-    float flat_radius_meters = 12.0f;
-    float flat_range_meters = 1.0f;
-    float hatch_radius_meters = 1.5f;
-    float hatch_range_meters = 0.6f;
-    float stamp_reach_radius_meters = 2.0f;        // the stamp entrance's ground to the navmesh
-};
-
-// Unity's Euler order: q = yaw (y) * pitch (x) * roll (z).
-KernelQuat euler_rotation(const EulerDegrees& e);
 
 // The way arrivals face out of an exit prop turned by `rotation`: its front
 // (+z) laid level; when the front points steeply up or down, the way its top

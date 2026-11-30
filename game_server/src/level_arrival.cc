@@ -70,14 +70,6 @@ const char* kind_name(SceneArrivalKind k) {
 
 }  // namespace
 
-KernelQuat euler_rotation(const EulerDegrees& e) {
-    const auto axis = [](float degrees, float x, float y, float z) {
-        const float h = degrees * kDegrees * 0.5f, s = std::sin(h);
-        return KernelQuat{x * s, y * s, z * s, std::cos(h)};
-    };
-    return multiply(axis(e.yaw, 0, 1, 0), multiply(axis(e.pitch, 1, 0, 0), axis(e.roll, 0, 0, 1)));
-}
-
 KernelVec3 arrival_forward(const KernelQuat& rotation, bool* drop) {
     const KernelVec3 front = rotate(rotation, KernelVec3{0.0f, 0.0f, 1.0f});
     KernelVec3 heading = front;
