@@ -19003,6 +19003,17 @@ void KernelEngine::finalize_server_action_outcomes(
     }
     for (const ActionOutcome& outcome : outcomes) {
         PeerSession* session = result_session_for_peer(outcome.owner_peer);
+        // A peer owns more actors than its player -- a summoned ally is
+        // spawned with the summoner's owner_peer -- but only the player's
+        // actions are the session's. Another actor numbers its actions on its
+        // own counter from 1, so its results would land on the player's ids:
+        // the client takes an id it already holds a result for as a resend and
+        // drops the player's next intent under it, and the other actor's
+        // Staggered or KnockedBack would shut the player's own action gate.
+        // Its commits still go out as remote presentation below.
+        if (session != nullptr && outcome.actor_net_id != session->player) {
+            session = nullptr;
+        }
         if (outcome.type == ActionOutcomeType::Admitted) {
             continue;
         }
