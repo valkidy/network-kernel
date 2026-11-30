@@ -554,6 +554,9 @@ void stamp_site_keys() {
         "  - name: gate\n"
         "    options:\n"
         "      - {entity_template: level_terminal, position: {x: 3, y: 6, z: 12}, rotation: {x: 0, y: 0, z: 0, w: 1}}\n"
+        "  - name: entrance\n"
+        "    options:\n"
+        "      - {entity_template: level_gate_exit, position: {x: 6, y: 0, z: 6}, rotation_degrees: {pitch: -90, yaw: -90}}\n"
         "per_map_limits:\n"
         "  level_terminal: {max: 1}\n"
         "player_barriers:\n"
@@ -562,7 +565,12 @@ void stamp_site_keys() {
     const gs::GameServerGameplayConfig config = level();
     const gs::StampContentConfig& content = config.terrain.stamp_contents.front();
     require(config.terrain.stamp_template_ids.front() == 1u);
-    require(content.has_sites && content.sites.size() == 2u);
+    require(content.has_sites && content.sites.size() == 3u);
+    {
+        const KernelQuat flat = content.sites[2].options[0].rotation;
+        const KernelQuat want = gs::euler_rotation(gs::EulerDegrees{0.0f, -90.0f, -90.0f});
+        require(std::fabs(flat.x * want.x + flat.y * want.y + flat.z * want.z + flat.w * want.w) > 0.9999f);
+    }
     const gs::StampSiteDefinition& courtyard = content.sites[0];
     require(courtyard.options.size() == 3u);
     require(courtyard.options[0].entity_template_id == 0u);  // nothing
@@ -588,7 +596,7 @@ void stamp_site_keys() {
     refused_stamp(original + replaced(sites, "level_terminal: {max: 1}", "level_terminal: {min: 2, max: 1}"),
         "min over max");
     refused_stamp(original + replaced(sites, "yaw_degrees: 90\n", "yaw_degrees: 90\n    rotation: {x: 0, y: 0, z: 0, w: 1}\n"),
-        "both rotation and yaw_degrees");
+        "more than one of rotation, yaw_degrees and rotation_degrees");
     refused_stamp(original + "sites:\n  - name: empty\n    options: []\n", "needs at least one option");
 
     // Put the shared folder back for anything after this.
@@ -829,6 +837,43 @@ void stamp_biome_tags() {
         with_tags.placed, with_tags.rock_maps, without.on_rock, without.placed);
 }
 
+// level_gate.arrival_choice (level_arrival.h): the root catalog's block reaches
+// a level, a level's own level_gate overrides parts of it, bad values are
+// refused; a stamp site turns with rotation_degrees (Unity's Euler angles).
+void level_arrival_keys() {
+    const std::string yaml = replaced(shipping_yaml(), "sky_hatch_height: 4.0", "sky_hatch_height: 7.5");
+    LevelFiles levels = shipping_levels();
+    std::string* random_level = nullptr;
+    for (auto& [name, text] : levels)
+        if (name.find("_scene_level_random.yaml") != std::string::npos) random_level = &text;
+    require(random_level != nullptr);
+    *random_level += "level_gate:\n  arrival_choice:\n    flat: {range: 2.5}\n    sky_hatch: {pitch: 80}\n";
+    const gs::GameServerGameplayConfig config =
+        gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "level_random");
+    const gs::LevelArrivalParams& p = config.level_gate.arrival_choice;
+    require(p.sky_hatch_height_meters == 7.5f);                         // the root's
+    require(p.flat_range_meters == 2.5f && p.flat_radius_meters == 12.0f);  // merged per key
+    require(p.sky_hatch.pitch == 80.0f && p.sky_hatch.yaw == -90.0f);  // angles merge per key too
+    require(p.flat_hatch.pitch == -90.0f && p.hatch_range_meters == 0.6f);
+    const KernelQuat q = gs::euler_rotation(gs::EulerDegrees{0.0f, 90.0f, 0.0f});
+    require(std::fabs(q.x - 0.70710677f) < 1e-5f && std::fabs(q.w - 0.70710677f) < 1e-5f);
+
+    const auto refused = [&](const std::string& from, const std::string& to, const std::string& expected) {
+        std::string why;
+        try {
+            gs::load_scene_template_config_from_catalog_file(write_catalog(replaced(shipping_yaml(), from, to), shipping_levels()), "level_random");
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        std::printf("refused arrival_choice: %s\n", why.substr(0, why.find(": /")).c_str());
+        require(!why.empty() && why.find(expected) != std::string::npos);
+    };
+    refused("stamp_reach_radius: 2.0", "stamp_reach_radius: 2.0\n    spawn_pad: 3", "spawn_pad");
+    refused("hatch: {radius: 1.5, range: 0.6}", "hatch: {radius: -1.5, range: 0.6}", "positive radii");
+    refused("sky_hatch: {roll: 0.0, pitch: 90.0, yaw: -90.0}", "sky_hatch: {roll: 0.0, tilt: 90.0}", "tilt");
+    std::printf("level_gate.arrival_choice: root defaults reach a level, a level overrides per key, bad values refused\n");
+}
+
 int main() {
     bundle_templates();
     start_scene_entries();
@@ -839,6 +884,7 @@ int main() {
     placement_keys();
     biome_scene_keys();
     stamp_biome_tags();
+    level_arrival_keys();
     std::printf("scene_template_catalog_test passed\n");
     return 0;
 }

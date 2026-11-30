@@ -276,10 +276,12 @@ public:
     bool server_create_entity(
         const KernelServerEntityCreateInfo& create_info,
         NetId* out_net_id);
+    // exit_rotation: the exit prop's rotation; null turns it to forward's yaw.
     bool server_create_portal(
         const KernelServerPortalCreateInfo& create_info,
         NetId* out_net_id,
-        NetId* out_exit_net_id);
+        NetId* out_exit_net_id,
+        const KernelQuat* exit_rotation = nullptr);
     bool server_activate_entity(
         const KernelServerEntityActivateInfo& activate_info);
     bool server_clear_inventory_container(KernelInventoryContainerId container_id);

@@ -2394,7 +2394,9 @@ bool EntityLifecycleSystem::create_entity(
             exit_info.entity_template_id = portal.exit_entity_template_id;
             exit_info.owner_peer = create_info.owner_peer;
             exit_info.position = to_kernel_vec3(link.destination);
-            exit_info.rotation = yaw_rotation_from_direction(link.forward);
+            exit_info.rotation = portal_placement != nullptr && portal_placement->exit_rotation
+                ? *portal_placement->exit_rotation
+                : yaw_rotation_from_direction(link.forward);
             // Nothing may be created between the portal and its exit: the
             // exit's net id is the portal's plus one, and clients pair them
             // by it (portal_test pins it).

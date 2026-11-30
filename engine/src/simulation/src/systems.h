@@ -2,6 +2,7 @@
 #define SIMULATION_SRC_SYSTEMS_H_
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -33,6 +34,9 @@ struct ConfirmedDamage;
 struct PortalPlacement {
     glm::vec3 destination{0.0f};
     glm::vec3 forward{0.0f, 0.0f, 1.0f};
+    // The exit prop's rotation (Kernel_ServerCreatePortalWithExitRotation);
+    // empty: turned to forward's yaw.
+    std::optional<KernelQuat> exit_rotation;
 };
 
 class EntityLifecycleSystem {

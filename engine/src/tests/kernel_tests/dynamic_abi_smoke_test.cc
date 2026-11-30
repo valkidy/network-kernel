@@ -407,6 +407,13 @@ int main() {
             const KernelServerPortalCreateInfo*,
             std::uint32_t*,
             std::uint32_t*)>(library, "Kernel_ServerCreatePortal");
+    auto* kernel_server_create_portal_with_exit_rotation =
+        load_symbol<bool(
+            KernelHandle*,
+            const KernelServerPortalCreateInfo*,
+            const KernelQuat*,
+            std::uint32_t*,
+            std::uint32_t*)>(library, "Kernel_ServerCreatePortalWithExitRotation");
     auto* kernel_server_set_entity_portal_blocked =
         load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t)>(
             library,
@@ -584,6 +591,8 @@ int main() {
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_PORTALS) != 0);
     require(!kernel_server_create_portal(nullptr, nullptr, nullptr, nullptr));
+    require((abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION) != 0);
+    require(!kernel_server_create_portal_with_exit_rotation(nullptr, nullptr, nullptr, nullptr, nullptr));
     require(!kernel_server_set_entity_portal_blocked(nullptr, 1u, 1u));
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_STATIC_SCENE_SLOTS) != 0);

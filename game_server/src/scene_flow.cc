@@ -73,6 +73,8 @@ GameServer::SceneGate pending_gate(const SceneGatePose& from, const SceneGatePos
     if (to != nullptr) {
         gate.exit = to->position;
         gate.exit_forward = to->forward;
+        gate.has_exit_rotation = to->has_rotation;
+        gate.exit_rotation = to->rotation;
     }
     return gate;
 }
@@ -440,7 +442,10 @@ bool GameServer::open_scene_gate(SceneGate* gate) {
     create.forward = gate->exit_forward;
     std::uint32_t net_id = 0;
     std::uint32_t exit_id = 0;
-    if (!Kernel_ServerCreatePortal(kernel_, &create, &net_id, &exit_id)) {
+    const bool created = gate->has_exit_rotation
+        ? Kernel_ServerCreatePortalWithExitRotation(kernel_, &create, &gate->exit_rotation, &net_id, &exit_id)
+        : Kernel_ServerCreatePortal(kernel_, &create, &net_id, &exit_id);
+    if (!created) {
         spdlog::error("level gate refused by the kernel at ({}, {}, {})",
             gate->entrance.x, gate->entrance.y, gate->entrance.z);
         return false;
@@ -549,6 +554,8 @@ void GameServer::tick_scene_flow(float delta_seconds) {
             if (const GameServerGameplayConfig* level = scene_config(kPartyLevelSlot)) {
                 level_gate_.exit = level->level_gate.arrival.position;
                 level_gate_.exit_forward = level->level_gate.arrival.forward;
+                level_gate_.has_exit_rotation = level->level_gate.arrival.has_rotation;
+                level_gate_.exit_rotation = level->level_gate.arrival.rotation;
                 return_gate_ = pending_gate(level->level_gate.entrance, &config_.level_gate.arrival);
             }
             broadcast_scene_state();

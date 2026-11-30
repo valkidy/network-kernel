@@ -1230,6 +1230,25 @@ KernelQuat yaw_rotation(float degrees) {
     return KernelQuat{0.0f, std::sin(half), 0.0f, std::cos(half)};
 }
 
+// `{roll, pitch, yaw}` in degrees, each optional (0); unknown keys refused.
+EulerDegrees euler_from_yaml(const YAML::Node& node, const std::string& what) {
+    if (!node.IsMap()) throw std::runtime_error(what + " needs {roll, pitch, yaw} in degrees");
+    for (const auto& entry : node) {
+        const std::string key = entry.first.as<std::string>();
+        if (key != "roll" && key != "pitch" && key != "yaw") {
+            throw std::runtime_error(what + " has an unknown key " + key + " (roll, pitch, yaw)");
+        }
+    }
+    EulerDegrees e;
+    if (node["roll"]) e.roll = node["roll"].as<float>();
+    if (node["pitch"]) e.pitch = node["pitch"].as<float>();
+    if (node["yaw"]) e.yaw = node["yaw"].as<float>();
+    if (!std::isfinite(e.roll) || !std::isfinite(e.pitch) || !std::isfinite(e.yaw)) {
+        throw std::runtime_error(what + " angles must be finite");
+    }
+    return e;
+}
+
 // One `player_barriers:` entry (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G2).
 KernelPlayerBarrierBox player_barrier_from_yaml(
     const YAML::Node& barrier,
@@ -10419,18 +10438,21 @@ StampContentConfig stamp_content_from_yaml(
             std::isfinite(at.y);
     };
     const auto rotation_of = [&](const YAML::Node& node, KernelQuat fallback, const std::string& what) {
-        if (node["rotation"] && node["yaw_degrees"]) {
-            throw std::runtime_error(what + " names both rotation and yaw_degrees: " + file);
+        const int given = (node["rotation"] ? 1 : 0) + (node["yaw_degrees"] ? 1 : 0) + (node["rotation_degrees"] ? 1 : 0);
+        if (given > 1) {
+            throw std::runtime_error(what + " names more than one of rotation, yaw_degrees and rotation_degrees: " + file);
         }
         if (node["rotation"]) return rotation_from_yaml(node["rotation"], what + " (" + file + ")");
         if (node["yaw_degrees"]) return yaw_rotation(node["yaw_degrees"].as<float>());
+        // Unity's Euler angles (roll, pitch, yaw), e.g. a level entrance hatch.
+        if (node["rotation_degrees"]) return euler_rotation(euler_from_yaml(node["rotation_degrees"], what + " rotation_degrees (" + file + ")"));
         return fallback;
     };
     if (const YAML::Node sites = st["sites"]) {
         if (!sites.IsSequence()) throw std::runtime_error("stamp sites must be a sequence: " + file);
         content.has_sites = true;
         for (const YAML::Node& site : sites) {
-            reject_unknown_keys(site, {"name", "position", "yaw_degrees", "rotation", "grounded", "options"},
+            reject_unknown_keys(site, {"name", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded", "options"},
                 file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
             StampSiteDefinition parsed;
             parsed.name = site["name"] ? site["name"].as<std::string>() : std::string{};
@@ -10446,7 +10468,7 @@ StampContentConfig stamp_content_from_yaml(
             std::uint64_t total = 0;
             for (const YAML::Node& option : options) {
                 reject_unknown_keys(option,
-                    {"weight", "entity_template", "position", "yaw_degrees", "rotation", "grounded"},
+                    {"weight", "entity_template", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
                     file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
                 StampSiteOptionConfig o;
                 o.weight = option["weight"] ? option["weight"].as<std::uint32_t>() : 1u;
@@ -12203,8 +12225,35 @@ void apply_catalog_scene_props_config(
     }
     if (const YAML::Node gate = document["level_gate"]) {
         reject_unknown_keys(
-            gate, {"entrance", "arrival"}, path, source_kind,
+            gate, {"entrance", "arrival", "arrival_choice"}, path, source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+        if (const YAML::Node choice = gate["arrival_choice"]) {
+            reject_unknown_keys(
+                choice, {"ground_gate", "flat_hatch", "sky_hatch", "sky_hatch_height", "flat", "hatch", "stamp_reach_radius"},
+                path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+            LevelArrivalParams& p = config->level_gate.arrival_choice;
+            const std::string what = "level_gate.arrival_choice";
+            if (choice["ground_gate"]) p.ground = euler_from_yaml(choice["ground_gate"], what + ".ground_gate (" + path + ")");
+            if (choice["flat_hatch"]) p.flat_hatch = euler_from_yaml(choice["flat_hatch"], what + ".flat_hatch (" + path + ")");
+            if (choice["sky_hatch"]) p.sky_hatch = euler_from_yaml(choice["sky_hatch"], what + ".sky_hatch (" + path + ")");
+            if (choice["sky_hatch_height"]) p.sky_hatch_height_meters = choice["sky_hatch_height"].as<float>();
+            if (choice["stamp_reach_radius"]) p.stamp_reach_radius_meters = choice["stamp_reach_radius"].as<float>();
+            const auto area = [&](const char* key, float* radius, float* range) {
+                const YAML::Node n = choice[key];
+                if (!n) return;
+                reject_unknown_keys(n, {"radius", "range"}, path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+                if (n["radius"]) *radius = n["radius"].as<float>();
+                if (n["range"]) *range = n["range"].as<float>();
+            };
+            area("flat", &p.flat_radius_meters, &p.flat_range_meters);
+            area("hatch", &p.hatch_radius_meters, &p.hatch_range_meters);
+            const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f; };
+            if (!positive(p.sky_hatch_height_meters) || !positive(p.flat_radius_meters) || !positive(p.hatch_radius_meters) ||
+                !positive(p.stamp_reach_radius_meters) || !std::isfinite(p.flat_range_meters) || p.flat_range_meters < 0.0f ||
+                !std::isfinite(p.hatch_range_meters) || p.hatch_range_meters < 0.0f) {
+                throw std::runtime_error(what + " needs positive radii and sky_hatch_height and ranges of at least 0: " + path);
+            }
+        }
         const auto pose = [&](const char* key, SceneGatePose* out) {
             const YAML::Node node = gate[key];
             if (!node) return;
@@ -13296,6 +13345,21 @@ void apply_catalog_patrol_config(
 
 }  // namespace
 
+KernelQuat euler_rotation(const EulerDegrees& e) {
+    const auto axis = [](float degrees, float x, float y, float z) {
+        const float h = degrees * kDegreesToRadians * 0.5f, s = std::sin(h);
+        return KernelQuat{x * s, y * s, z * s, std::cos(h)};
+    };
+    const auto multiply = [](const KernelQuat& a, const KernelQuat& b) {
+        return KernelQuat{
+            a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+    };
+    return multiply(axis(e.yaw, 0, 1, 0), multiply(axis(e.pitch, 1, 0, 0), axis(e.roll, 0, 0, 1)));
+}
+
 std::uint64_t compute_gameplay_catalog_hash(const WeaponCatalogConfig& weapons) {
     std::uint64_t hash = kFnvOffsetBasis;
     hash_scalar(&hash, weapons.catalog_version);
@@ -13545,6 +13609,18 @@ std::uint64_t compute_gameplay_catalog_hash(
         hash_float(&hash, box.half_extents.y);
         hash_float(&hash, box.half_extents.z);
         hash_float(&hash, box.yaw_radians);
+    }
+    {
+        const LevelArrivalParams& p = config.level_gate.arrival_choice;
+        for (const EulerDegrees* e : {&p.ground, &p.flat_hatch, &p.sky_hatch}) {
+            hash_float(&hash, e->roll);
+            hash_float(&hash, e->pitch);
+            hash_float(&hash, e->yaw);
+        }
+        for (const float v : {p.sky_hatch_height_meters, p.flat_radius_meters, p.flat_range_meters, p.hatch_radius_meters,
+                 p.hatch_range_meters, p.stamp_reach_radius_meters}) {
+            hash_float(&hash, v);
+        }
     }
     for (const SceneGatePose* gate : {&config.level_gate.entrance, &config.level_gate.arrival}) {
         hash_scalar(&hash, static_cast<std::uint32_t>(gate->authored));

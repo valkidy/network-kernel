@@ -809,6 +809,22 @@ struct SceneGatePose {
     bool authored = false;
     KernelVec3 position{0.0f, 0.0f, 0.0f};
     KernelVec3 forward{1.0f, 0.0f, 0.0f};
+    // An arrival's exit prop turned so (Kernel_ServerCreatePortalWithExitRotation),
+    // roll and pitch included; unset: turned to forward.
+    bool has_rotation = false;
+    KernelQuat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+    // False: kept at its height (a hatch hanging over a drop), not set on the
+    // ground by finish_scene_placement.
+    bool grounded = true;
+};
+
+// How a terrain level's arrival was chosen (level_arrival.h).
+enum class SceneArrivalKind : std::uint8_t {
+    kDefault = 0,     // authored, or no navmesh to choose with (a client)
+    kStamp = 1,       // the map's entrance stamp
+    kGround = 2,      // (a) the upright exit on flat ground
+    kFlatHatch = 3,   // (c) lying flat, face up
+    kSkyHatch = 4,    // (b) hanging face down over the landing point
 };
 
 // A scene's `level_gate:`. `entrance` is the level gate that leads out of this
@@ -817,11 +833,38 @@ struct SceneGatePose {
 // may be left out: finish_scene_placement puts an unauthored entrance 3 m
 // along +x from the player spawn, facing +x, and an unauthored arrival on the
 // spawn, facing -x (away from the entrance), then sets both on the ground.
+// Unity's Euler angles in degrees, applied roll (about z), then pitch (about
+// x), then yaw (about y): the numbers read as in Unity's inspector.
+struct EulerDegrees {
+    float roll = 0.0f;
+    float pitch = 0.0f;
+    float yaw = 0.0f;
+};
+// q = yaw (y) * pitch (x) * roll (z); a prefab's front is its local +z.
+KernelQuat euler_rotation(const EulerDegrees& e);
+
+// `level_gate.arrival_choice:` -- how a terrain level picks its arrival when
+// the scene authors none (level_arrival.h). The defaults are the root
+// catalog's; a scene template overrides any of them.
+struct LevelArrivalParams {
+    EulerDegrees ground{0.0f, 0.0f, -90.0f};       // upright, front to -x
+    EulerDegrees flat_hatch{0.0f, -90.0f, -90.0f}; // front up, top to -x
+    EulerDegrees sky_hatch{0.0f, 90.0f, -90.0f};   // front down, top to -x
+    float sky_hatch_height_meters = 4.0f;
+    float flat_radius_meters = 12.0f;               // (a) ground gate: within this...
+    float flat_range_meters = 1.0f;                 //     ...the ground stays within this
+    float hatch_radius_meters = 1.5f;               // (c) flat hatch: within this...
+    float hatch_range_meters = 0.6f;                //     ...the ground stays within this
+    float stamp_reach_radius_meters = 2.0f;         // the entrance stamp's ground to the navmesh
+};
+
 struct LevelGateConfig {
     SceneGatePose entrance;
     SceneGatePose arrival;
+    LevelArrivalParams arrival_choice;
     // Set once the unauthored ends are filled in (fill_level_gate_defaults).
     bool resolved = false;
+    SceneArrivalKind arrival_kind = SceneArrivalKind::kDefault;
 };
 
 struct MapEdgeBarrierConfig {

@@ -56,6 +56,7 @@ cc_library(
         "src/respawn_scheduler.cc",
         "src/placeable_registry.cc",
         "src/scene_placement.cc",
+        "src/level_arrival.cc",
         "src/scene_table.cc",
         "src/scene_flow.cc",
         "src/shelter_director.cc",
@@ -84,6 +85,7 @@ cc_library(
         "src/scene_bounds.h",
         "src/placeable_registry.h",
         "src/scene_placement.h",
+        "src/level_arrival.h",
         "src/scene_table.h",
         "src/shelter_director.h",
         "src/loadout_director.h",
@@ -2772,6 +2774,16 @@ cc_test(
     deps = [
         ":game_server",
         "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "level_arrival_test",
+    size = "small",
+    srcs = ["tests/level_arrival_test.cc"],
+    deps = [
+        ":game_server",
+        "@recastnavigation//:detour",
     ],
 )
 
