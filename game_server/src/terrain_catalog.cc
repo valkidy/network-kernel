@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <memory>
 
+#include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
@@ -55,8 +56,10 @@ std::vector<std::uint8_t> read_cooked_terrain_recipe(
     return out;
 }
 
-bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* out, dtNavMesh** navmesh, std::string* error) {
+bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* out, dtNavMesh** navmesh, std::string* error,
+    const terrain::ContentCheck& content_check) {
     terrain::GenerateRequest req;
+    req.content_check = content_check;
     req.base = t.base;
     req.seed = t.seed;
     req.layout = t.layout;
@@ -141,7 +144,10 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
     } else if (role == TerrainRole::kClient) {
         *error = "the bundle has no cooked terrain recipe at " + t.recipe_entry_path;
         return false;
-    } else if (!generate_catalog_terrain(t, out, &nav, error)) {
+    } else if (!generate_catalog_terrain(t, out, &nav, error,
+                   [config](const terrain::TerrainRecipe& r, const terrain::HeightGrid&) {
+                       return check_stamp_contents(*config, r);
+                   })) {
         return false;
     }
 

@@ -169,6 +169,51 @@ void generate_then_client() {
     }
 }
 
+// D6b: stamp counts by usable area and the two-tier retry on a biome --
+// later grounds re-roll the program -- through generate and a client compose.
+void tiers_and_density() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    struct Case { std::uint16_t biome; std::int32_t edge, seed; };
+    for (const Case c : {Case{terrain::kBiomeDesert, 216, 7}, Case{terrain::kBiomeHighland, 648, 9}}) {
+        terrain::GenerateRequest req;
+        req.base = base(lib, c.edge);
+        terrain::RollReport rep;
+        std::string error;
+        require(terrain::roll_ground_program(c.biome, c.seed, &req.base, &rep, &error));
+        // The source's later grounds are other programs; ground 0 is the base's.
+        terrain::TerrainRecipe other = base(lib, c.edge);
+        require(terrain::biome_ground_seed(c.seed, 0) == c.seed && terrain::biome_ground_seed(c.seed, 1) != c.seed);
+        require(terrain::biome_ground_source(c.biome, c.seed)(1, &other, nullptr, &error));
+        require(other.program.ground_seed == terrain::biome_ground_seed(c.seed, 1));
+        require(program_bytes_hash(other) != program_bytes_hash(req.base));
+        req.seed = 31;
+        req.layout.center_clear_m = 16.0;
+        req.stamp_density_m2 = 35000.0;
+        req.stamp_min_share = 0.83;
+        req.max_grounds = 4;
+        req.stamp_retries_per_ground = 3;
+        req.next_ground = terrain::biome_ground_source(c.biome, c.seed);
+        terrain::GenerateResult res;
+        if (!terrain::generate_terrain(req, lib, &res, &error)) std::fprintf(stderr, "%s\n", error.c_str());
+        require(res.outcome != terrain::GenerateOutcome::kFailed);
+        const terrain::AttemptReport& a = res.attempts.back();
+        require(a.usable_area_m2 > 0.0 && a.usable_area_m2 < c.edge * c.edge);
+        const std::int32_t count = std::max<std::int32_t>(1, static_cast<std::int32_t>(a.usable_area_m2 / 35000.0));
+        require(a.stamp_target == count || a.stamp_target == std::max<std::int32_t>(1, static_cast<std::int32_t>(count * 0.83)));
+        require(static_cast<std::int32_t>(res.recipe.placements.size()) >= std::max<std::int32_t>(1, static_cast<std::int32_t>(count * 0.83)));
+        require(res.recipe.program.ground_seed == terrain::biome_ground_seed(c.seed, res.ground));
+        terrain::StoredRecipe got;
+        require(terrain::parse_recipe(terrain::write_recipe({res.recipe, terrain::terrain_library_hash(lib), res.hash}), &got, &error));
+        terrain::HeightGrid client;
+        require(terrain::compose(got.recipe, lib, &client, &error));
+        require(terrain::height_grid_hash(client) == res.hash);
+        dtFreeNavMesh(res.navmesh);
+        std::printf("tiers + density: %s -> usable %.0f m2 = %d stamps (min %d), %zu placed on ground %d after %zu attempt(s); client hash matches\n",
+            rep.summary.c_str(), a.usable_area_m2, count, std::max<std::int32_t>(1, static_cast<std::int32_t>(count * 0.83)),
+            res.recipe.placements.size(), res.ground, res.attempts.size());
+    }
+}
+
 struct Golden {
     std::uint16_t biome;
     std::int32_t edge_m;
@@ -227,6 +272,7 @@ void golden_hashes() {
 int main() {
     size_rules_shares_and_structures();
     generate_then_client();
+    tiers_and_density();
     golden_hashes();
     std::printf("terrain_biome_roll_test passed\n");
     return 0;

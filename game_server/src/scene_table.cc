@@ -230,12 +230,21 @@ struct Pick {
 // level's nests keep their own ceiling. Nests go to level_nests, everything else
 // to scene_props, and stamp barriers to player_barriers, all turned and
 // mirrored with their stamp. Throws when a minimum cannot be met.
-void place_stamp_contents(
-    GameServerGameplayConfig* config,
-    const terrain::HeightGrid& heights,
-    const terrain::TerrainRecipe& recipe) {
-    const TerrainCatalogConfig& terrain = config->terrain;
-    LevelNestsConfig& nests = config->level_nests;
+namespace {
+
+std::uint32_t pick_template(const TerrainCatalogConfig& terrain, std::uint32_t nest,
+    const terrain::TerrainRecipe& recipe, const Pick& pick) {
+    if (pick.site < 0) return pick.option >= 0 ? nest : 0u;
+    if (pick.option < 0) return 0u;
+    const StampContentConfig& content = terrain.stamp_contents[recipe.placements[pick.placement].stamp];
+    return content.sites[static_cast<std::size_t>(pick.site)]
+        .options[static_cast<std::size_t>(pick.option)].entity_template_id;
+}
+
+// The draw of place_stamp_contents, writing nothing: the picks, or why this
+// recipe's stamps cannot meet the per-map limits (empty when they can).
+std::string draw_stamp_contents(const TerrainCatalogConfig& terrain, const LevelNestsConfig& nests,
+    const terrain::TerrainRecipe& recipe, std::vector<Pick>* out_picks) {
     const std::uint32_t nest = nests.entity_template_id;
     if (terrain.stamp_contents.size() != terrain.library.stamps.size()) {
         throw std::runtime_error("stamp contents and stamp library disagree");
@@ -255,8 +264,8 @@ void place_stamp_contents(
     }
     for (const auto& [id, limit] : limits) {
         if (limit.min > limit.max) {
-            throw std::runtime_error("per_map_limits for entity template " + std::to_string(id) +
-                " ask for at least " + std::to_string(limit.min) + " but at most " + std::to_string(limit.max));
+            return "per_map_limits for entity template " + std::to_string(id) +
+                " ask for at least " + std::to_string(limit.min) + " but at most " + std::to_string(limit.max);
         }
     }
     const auto max_of = [&](std::uint32_t id) {
@@ -277,13 +286,7 @@ void place_stamp_contents(
 
     std::map<std::uint32_t, std::uint32_t> counts;
     std::vector<Pick> picks;
-    const auto template_of = [&](const Pick& pick) -> std::uint32_t {
-        if (pick.site < 0) return pick.option >= 0 ? nest : 0u;
-        if (pick.option < 0) return 0u;
-        const StampContentConfig& content = terrain.stamp_contents[recipe.placements[pick.placement].stamp];
-        return content.sites[static_cast<std::size_t>(pick.site)]
-            .options[static_cast<std::size_t>(pick.option)].entity_template_id;
-    };
+    const auto template_of = [&](const Pick& pick) { return pick_template(terrain, nest, recipe, pick); };
     for (const std::size_t index : order) {
         const StampContentConfig& content = terrain.stamp_contents[recipe.placements[index].stamp];
         if (!content.has_sites) {
@@ -352,10 +355,35 @@ void place_stamp_contents(
             }
         }
         if (counts[id] < limit.min) {
-            throw std::runtime_error("per_map_limits: entity template " + std::to_string(id) + " needs " +
-                std::to_string(limit.min) + " on the map, and its stamps hold only " + std::to_string(counts[id]));
+            return "per_map_limits: entity template " + std::to_string(id) + " needs " +
+                std::to_string(limit.min) + " on the map, and its stamps hold only " + std::to_string(counts[id]);
         }
     }
+    *out_picks = std::move(picks);
+    return {};
+}
+
+}  // namespace
+
+std::string check_stamp_contents(const GameServerGameplayConfig& config, const terrain::TerrainRecipe& recipe) {
+    // A catalog whose contents do not match its stamps is place_stamp_contents'
+    // to report; no layout changes it.
+    if (config.terrain.stamp_contents.size() != config.terrain.library.stamps.size()) return {};
+    std::vector<Pick> picks;
+    return draw_stamp_contents(config.terrain, config.level_nests, recipe, &picks);
+}
+
+void place_stamp_contents(
+    GameServerGameplayConfig* config,
+    const terrain::HeightGrid& heights,
+    const terrain::TerrainRecipe& recipe) {
+    const TerrainCatalogConfig& terrain = config->terrain;
+    LevelNestsConfig& nests = config->level_nests;
+    const std::uint32_t nest = nests.entity_template_id;
+    std::vector<Pick> picks;
+    const std::string why = draw_stamp_contents(terrain, nests, recipe, &picks);
+    if (!why.empty()) throw std::runtime_error(why);
+    const auto template_of = [&](const Pick& pick) { return pick_template(terrain, nest, recipe, pick); };
 
     for (const Pick& pick : picks) {
         const terrain::TerrainPlacement& placement = recipe.placements[pick.placement];

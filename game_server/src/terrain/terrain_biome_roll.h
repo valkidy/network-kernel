@@ -17,6 +17,7 @@
 
 #include "game_server/src/terrain/terrain_biome.h"
 #include "game_server/src/terrain/terrain_compose.h"
+#include "game_server/src/terrain/terrain_generate.h"
 
 namespace network_example::game_server::terrain {
 
@@ -34,5 +35,16 @@ struct RollReport {
 // ground_seed drives everything; the same seed rolls the same program.
 bool roll_ground_program(std::uint16_t biome, std::int32_t ground_seed, TerrainRecipe* recipe, RollReport* report,
     std::string* error, const ModuleRegistry& registry = builtin_modules());
+
+// The ground seed of the two-tier retry's ground g (D6b): g = 0 is `first`;
+// later ones are hashed from it, so a map's grounds are a fixed sequence.
+std::int32_t biome_ground_seed(std::int32_t first, std::int32_t g);
+
+// GenerateRequest::next_ground for a biome: ground g >= 1 re-rolls the
+// whole program (features, shares, lines, parameters, structures) from
+// biome_ground_seed(first, g) on the request's map. Ground 0 is the
+// program already in the request's base, rolled from `first`. registry must
+// outlive the source.
+GroundSource biome_ground_source(std::uint16_t biome, std::int32_t first, const ModuleRegistry& registry = builtin_modules());
 
 }  // namespace network_example::game_server::terrain

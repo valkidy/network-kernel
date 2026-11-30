@@ -192,6 +192,35 @@ std::vector<double> stamp_openness(const StampAsset& s) {
     return open;
 }
 
+bool usable_stamp_area_m2(const TerrainRecipe& recipe, const TerrainLibrary& lib, const LayoutParams& p, double* out_m2,
+    std::string* error, const BiomeFields* fields) {
+    BiomeFields own;
+    if (recipe.program.active() && fields == nullptr) {
+        if (!build_biome_fields(recipe, builtin_modules(), &own, error)) return false;
+        fields = &own;
+    }
+    if (!recipe.program.active()) fields = nullptr;
+    std::vector<std::int32_t> terrace;
+    if (!build_terrace_mm(recipe, lib, &terrace, error, fields)) return false;
+    const GroundSampler g{&terrace, recipe.cells_x + 1, recipe.cells_z + 1};
+    const double size_x = recipe.cells_x * kCellM, size_z = recipe.cells_z * kCellM;
+    CliffLattice cliffs;
+    cliffs.build(g, size_x, size_z, p, fields);
+    const double cx = size_x / 2.0, cz = size_z / 2.0, c = p.center_clear_m;
+    std::int64_t free = 0;
+    for (std::int32_t j = 0; j < cliffs.nz; ++j)
+        for (std::int32_t i = 0; i < cliffs.nx; ++i) {
+            const double a = i * cliffs.step - cliffs.apron, b = j * cliffs.step - cliffs.apron;
+            if (a < 0 || b < 0 || a >= size_x || b >= size_z) continue;
+            if (c > 0.0 && std::fabs(a - cx) < c && std::fabs(b - cz) < c) continue;
+            const std::int32_t flag = cliffs.sum[cliffs.idx(i + 1, j + 1)] - cliffs.sum[cliffs.idx(i, j + 1)] -
+                cliffs.sum[cliffs.idx(i + 1, j)] + cliffs.sum[cliffs.idx(i, j)];
+            free += flag == 0 ? 1 : 0;
+        }
+    *out_m2 = static_cast<double>(free) * cliffs.step * cliffs.step;
+    return true;
+}
+
 bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutParams& p, LayoutReport* report, std::string* error,
     const BiomeFields* fields) {
     *report = LayoutReport{};

@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "game_server/src/gameplay_config.h"
+#include "game_server/src/scene_table.h"
 #include "game_server/src/terrain_catalog.h"
 
 namespace {
@@ -67,7 +68,8 @@ int cook_all(const std::vector<std::uint8_t>& bundle, const char* entry, const c
         }
         gs::PreparedTerrain prepared;
         std::string error;
-        const bool ok = gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error);
+        const bool ok = gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error,
+            [&config](const auto& r, const auto&) { return gs::check_stamp_contents(config, r); });
         for (const std::string& line : prepared.report) std::printf("%s: %s\n", ref.name.c_str(), line.c_str());
         if (!ok) {
             std::fprintf(stderr, "terrain_recipe_cook: scene template %s: %s\n", ref.name.c_str(), error.c_str());
@@ -133,7 +135,8 @@ int main(int argc, char** argv) {
         }
         gs::PreparedTerrain prepared;
         std::string error;
-        const bool ok = gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error);
+        const bool ok = gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error,
+            [&config](const auto& r, const auto&) { return gs::check_stamp_contents(config, r); });
         for (const std::string& line : prepared.report) std::printf("%s\n", line.c_str());
         if (!ok) {
             std::fprintf(stderr, "terrain_recipe_cook: %s\n", error.c_str());

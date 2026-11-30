@@ -338,4 +338,16 @@ bool roll_ground_program(std::uint16_t biome, std::int32_t ground_seed, TerrainR
     return true;
 }
 
+std::int32_t biome_ground_seed(std::int32_t first, std::int32_t g) {
+    if (g == 0) return first;
+    return static_cast<std::int32_t>(program_rng_seed(first, 0, 0x67000u + static_cast<std::uint32_t>(g)) & 0x7fffffffu);
+}
+
+GroundSource biome_ground_source(std::uint16_t biome, std::int32_t first, const ModuleRegistry& registry) {
+    return [biome, first, &registry](std::int32_t g, TerrainRecipe* base, TerrainLibrary*, std::string* error) {
+        RollReport report;
+        return roll_ground_program(biome, biome_ground_seed(first, g), base, &report, error, registry);
+    };
+}
+
 }  // namespace network_example::game_server::terrain

@@ -84,6 +84,14 @@ std::vector<double> stamp_openness(const StampAsset& stamp);
 bool layout_stamps(TerrainRecipe* recipe, const TerrainLibrary& library, const LayoutParams& params,
     LayoutReport* report, std::string* error, const BiomeFields* fields = nullptr);
 
+// Where stamps could stand (docs/BIOME_FRAMEWORK_SPEC.md §8.2), in m²: the
+// map's cliff-probe lattice points (every cliff_probe_m) that layout would
+// not call a cliff -- the same rule, so a ground program's no_stamp samples
+// count as cliffs -- and that lie outside the centre clearance, times the
+// lattice cell. Reads the terrace stage as layout_stamps does; fields as there.
+bool usable_stamp_area_m2(const TerrainRecipe& recipe, const TerrainLibrary& library, const LayoutParams& params,
+    double* out_m2, std::string* error, const BiomeFields* fields = nullptr);
+
 // A stamp placed by hand (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): where its
 // footprint's low corner goes on the 0.3 m grid, its turn and mirror, and
 // optionally its base; without one the base is the layout's own rule (midway

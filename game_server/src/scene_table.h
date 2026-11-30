@@ -81,6 +81,12 @@ void place_stamp_contents(
     const terrain::HeightGrid& heights,
     const terrain::TerrainRecipe& recipe);
 
+// place_stamp_contents' draw without writing anything: why this recipe's
+// stamps cannot meet the per-map limits, or empty when they can. Generation
+// runs it on every attempt (terrain::GenerateRequest::content_check), so a
+// short minimum is retried instead of failing the load after the map passed.
+std::string check_stamp_contents(const GameServerGameplayConfig& config, const terrain::TerrainRecipe& recipe);
+
 // A level ready to commit: its config, already moved to its slot (navmesh
 // artifact included), and the collision artifact the kernel slot takes.
 struct PreparedScene {

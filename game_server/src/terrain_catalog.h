@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "game_server/src/gameplay_config.h"
+#include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_recipe.h"
 
 class dtNavMesh;
@@ -41,9 +42,10 @@ std::vector<std::uint8_t> read_cooked_terrain_recipe(
 
 // Server-side generation from the catalog: what the cook tool runs, and what a
 // server without a cooked recipe falls back to. *navmesh (optional) receives
-// the accepted map's navmesh, owned by the caller.
+// the accepted map's navmesh, owned by the caller. content_check (optional)
+// turns down attempts whose content cannot be placed (check_stamp_contents).
 bool generate_catalog_terrain(const TerrainCatalogConfig& terrain, PreparedTerrain* out,
-    dtNavMesh** navmesh, std::string* error);
+    dtNavMesh** navmesh, std::string* error, const terrain::ContentCheck& content_check = {});
 
 // Composes (or, on a server without a recipe, generates) the map, builds the
 // collision artifact, and on a server writes the navmesh into

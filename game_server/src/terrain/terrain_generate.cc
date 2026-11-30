@@ -28,6 +28,19 @@ std::string turned_down(const NavCheck& c, const LayoutReport& l, const AcceptRu
     return why.str();
 }
 
+// Turned down for something the ground can cause (not just stamps that did
+// not fit): worth checking the ground alone.
+bool ground_side_failure(const NavCheck& c, const AcceptRules& rules) {
+    return c.reach_fraction() < rules.min_reach_fraction || c.unreachable_area_m2 > rules.max_unreachable_m2 ||
+        c.seams_failed > rules.max_seam_failures;
+}
+
+void apply_content_check(const GenerateRequest& req, const TerrainRecipe& r, const HeightGrid& h, AttemptReport* a) {
+    if (!a->reason.empty() || !req.content_check) return;
+    const std::string why = req.content_check(r, h);
+    if (!why.empty()) a->reason = "limits: " + why + "; ";
+}
+
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
 dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, const NavBakeParams& nav,
     HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr) {
@@ -86,6 +99,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         AcceptRules rules = req.accept;
         rules.min_placed = a.layout.placed;  // every one of them, by construction
         a.reason = turned_down(a.check, a.layout, rules, a.layout.placed);
+        apply_content_check(req, r, h, &a);
         a.accepted = a.reason.empty();
         out->attempts.push_back(a);
         if (!a.accepted) {
@@ -102,45 +116,96 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         return true;
     }
     struct Stage { const char* name; std::int32_t stamps; GenerateOutcome outcome; };
-    std::vector<Stage> stages{{"retry", req.layout.stamp_count, GenerateOutcome::kGenerated}};
-    if (req.min_stamp_count > 0 && req.min_stamp_count < req.layout.stamp_count) {
-        stages.push_back({"relax", req.min_stamp_count, GenerateOutcome::kRelaxed});
-    }
-    // Fields depend on the ground program only, not the layout seed.
-    BiomeFields gstore;
-    const BiomeFields* gfields = nullptr;
-    if (!fields_for(req.base, req, &gstore, &gfields, error)) return false;
+    const auto stages_for = [](std::int32_t count, std::int32_t min_count) {
+        std::vector<Stage> stages{{"retry", count, GenerateOutcome::kGenerated}};
+        if (min_count > 0 && min_count < count) stages.push_back({"relax", min_count, GenerateOutcome::kRelaxed});
+        return stages;
+    };
+    const bool tiered = req.next_ground != nullptr && req.max_grounds > 1;
+    const std::int32_t grounds = tiered ? req.max_grounds : 1;
+    const std::int32_t per_stage = tiered ? req.stamp_retries_per_ground : req.max_retries;
     std::int32_t k = 0;
-    for (const Stage& stage : stages) {
-        LayoutParams lp = req.layout;
-        lp.stamp_count = stage.stamps;
-        AcceptRules rules = req.accept;
-        if (rules.min_placed == 0) rules.min_placed = stage.stamps;
-        rules.min_placed = std::min(rules.min_placed, stage.stamps);
-        for (std::int32_t i = 0; i < req.max_retries; ++i, ++k) {
-            AttemptReport a;
-            a.stage = stage.name;
-            a.seed = attempt_seed(req.seed, k);
-            TerrainRecipe r = req.base;
-            r.seed = a.seed;
-            const auto t0 = Clock::now();
-            if (!layout_stamps(&r, lib, lp, &a.layout, error, gfields)) return false;
-            a.layout_ms = ms_since(t0);
-            HeightGrid h;
-            dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, gfields);
-            if (mesh == nullptr) return false;
-            a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
-            a.accepted = a.reason.empty();
-            out->attempts.push_back(a);
-            if (a.accepted) {
-                out->outcome = stage.outcome;
-                out->recipe = std::move(r);
-                out->heights = std::move(h);
-                out->hash = height_grid_hash(out->heights);
-                out->navmesh = mesh;
-                return true;
+    for (std::int32_t g = 0; g < grounds; ++g) {
+        TerrainRecipe base = req.base;
+        std::optional<TerrainLibrary> own;
+        if (g > 0) {
+            own = lib;
+            if (!req.next_ground(g, &base, &*own, error)) return false;
+        }
+        const TerrainLibrary& glib = own.has_value() ? *own : lib;
+        // Fields depend on the ground (its program) only, not the layout
+        // seed: built once per ground (D4), shared by every layout on it.
+        BiomeFields gstore;
+        const BiomeFields* gfields = nullptr;
+        if (!fields_for(base, req, &gstore, &gfields, error)) return false;
+        // Stamp counts: as given, or by this ground's usable area (§8.2).
+        std::int32_t count = req.layout.stamp_count, min_count = req.min_stamp_count;
+        double usable = 0;
+        if (req.stamp_density_m2 > 0.0) {
+            if (!usable_stamp_area_m2(base, glib, req.layout, &usable, error, gfields)) return false;
+            count = std::max<std::int32_t>(1, static_cast<std::int32_t>(usable / req.stamp_density_m2));
+            min_count = std::max<std::int32_t>(1, static_cast<std::int32_t>(count * req.stamp_min_share));
+        }
+        bool checked_alone = false, leave = false;
+        for (const Stage& stage : stages_for(count, min_count)) {
+            LayoutParams lp = req.layout;
+            lp.stamp_count = stage.stamps;
+            AcceptRules rules = req.accept;
+            if (rules.min_placed == 0) rules.min_placed = stage.stamps;
+            rules.min_placed = std::min(rules.min_placed, stage.stamps);
+            for (std::int32_t i = 0; i < per_stage && !leave; ++i, ++k) {
+                AttemptReport a;
+                a.stage = stage.name;
+                a.ground = g;
+                a.usable_area_m2 = usable;
+                a.stamp_target = stage.stamps;
+                a.seed = attempt_seed(req.seed, k);
+                TerrainRecipe r = base;
+                r.seed = a.seed;
+                const auto t0 = Clock::now();
+                if (!layout_stamps(&r, glib, lp, &a.layout, error, gfields)) return false;
+                a.layout_ms = ms_since(t0);
+                HeightGrid h;
+                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, gfields);
+                if (mesh == nullptr) return false;
+                a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
+                apply_content_check(req, r, h, &a);
+                a.accepted = a.reason.empty();
+                out->attempts.push_back(a);
+                if (a.accepted) {
+                    out->outcome = stage.outcome;
+                    out->recipe = std::move(r);
+                    out->heights = std::move(h);
+                    out->hash = height_grid_hash(out->heights);
+                    out->navmesh = mesh;
+                    out->ground = g;
+                    out->library = std::move(own);
+                    return true;
+                }
+                dtFreeNavMesh(mesh);
+                if (!tiered || checked_alone || !ground_side_failure(a.check, rules)) continue;
+                // Once per ground: the ground with no stamps on it, same seed
+                // (cliffs and detail come from it), same rules but placement.
+                checked_alone = true;
+                AttemptReport ga;
+                ga.stage = "ground";
+                ga.ground = g;
+                ga.seed = a.seed;
+                TerrainRecipe bare = base;
+                bare.seed = a.seed;
+                bare.placements.clear();
+                HeightGrid bh;
+                dtNavMesh* bare_mesh = evaluate(bare, glib, req.nav, &bh, &ga, error, gfields);
+                if (bare_mesh == nullptr) return false;
+                dtFreeNavMesh(bare_mesh);
+                AcceptRules bare_rules = rules;
+                bare_rules.min_placed = 0;
+                ga.reason = turned_down(ga.check, ga.layout, bare_rules, 0);
+                ga.accepted = ga.reason.empty();
+                out->attempts.push_back(ga);
+                leave = !ga.accepted;
             }
-            dtFreeNavMesh(mesh);
+            if (leave) break;
         }
     }
     if (req.fallback.has_value()) {
@@ -160,6 +225,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
                 static_cast<unsigned long long>(hash), static_cast<unsigned long long>(req.fallback_hash));
             a.reason = buf;
         }
+        apply_content_check(req, *req.fallback, h, &a);
         a.accepted = a.reason.empty();
         out->attempts.push_back(a);
         if (a.accepted) {
@@ -180,7 +246,9 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
 std::string format_attempt(const AttemptReport& a, const TerrainLibrary& lib) {
     (void)lib;
     std::ostringstream s;
-    s << a.stage << " seed=" << a.seed << (a.accepted ? " ACCEPTED" : " turned down") << ": placed "
+    s << a.stage << " seed=" << a.seed;
+    if (a.ground > 0) s << " ground=" << a.ground;
+    s << (a.accepted ? " ACCEPTED" : " turned down") << ": placed "
       << a.layout.placed << "/" << a.layout.picked;
     if (!a.layout.unplaced.empty()) {
         s << " (no site:";
