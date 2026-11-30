@@ -325,6 +325,15 @@ terrain:
 > - 生態和第一張地面的 `ground_seed` 都由 layout 的 `seed` 推導，所以同一個 seed 會得到同一張地圖，cook 出來的和隨機的都一樣。
 > - 新的 scene：`8_scene_level_biome_648`，沙漠和高地各半，stamp 的數字是暫定值。
 > - 擲骰的參數範圍仍然是內建的，`biome_templates/` 在 D7b 才加。
+>
+> **D7b 已實作**（`claude/biome-d7b-templates` `e149c192`，疊在 D7a 上）：
+> - 根 catalog 新增 `biome_template_dir: biome_templates`，每個生態一個 `<id>_biome_<name>.yaml`。`biome.pick` 的 `type` 是範本的名字。
+> - 範本裡有擲骰用到的所有範圍：依地圖邊長的特徵組合和權重、比例、交界、分界線、沙地、沙原台地、山脊、沙丘、岩丘、峽谷。單位：長度用公尺，比例和分數用整數百分比，角度用整數度數。
+> - 寫法的規則：
+>   - 擲骰時以整數公尺抽的值（間距、波長、寬度、passage）在 catalog 裡也必須是整數；
+>   - 百分比換成 Q16 的方式跟擲骰原本一樣：抽的範圍四捨五入，固定值無條件捨去（10%、5%、35% 兩種算法差 1）。
+> - 出貨的 `1_biome_desert`、`2_biome_highland` 跟原本內建的數字逐欄相同（測試會檢查），golden hash 不變。
+> - 原本的寫法 `{range: [a, b], cap_edge: 0.03}` 改成分開的欄位，例如 `height: [3.0, 25.0]` 加 `height_cap_percent: 3`。
 
 **生態定義**放在新的 catalog 目錄 `biome_templates/`，每個生態一個檔，依 `$id_biome_$name` 的命名規則（例如 `1_biome_desert.yaml`）。內容包括：
 - 特徵清單；
@@ -458,7 +467,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | D6b ✅ | 依可用面積算 stamp 數量（`usable_stamp_area_m2`、`stamp_density_m2`）；兩層重試（A cherry-pick，欄位每張地面建一次）；`biome_ground_source` 換地面時重新擲骰。`claude/biome-d6b-generate` `6755ddbd`，疊在 E4 上 | 216 m 沙漠、648 m 高地生成後 client compose 的 hash 一致 | — |
 | D6c ✅ | 失敗分類量測，跟原型比較（§13.1）。`biome_ground_measure`，`claude/biome-d6c-measure` `ca52661d` | — | — |
 | D7a ✅ | catalog：scene template 的 `terrain.biome`、依面積的 `stamps`、`grounds`，接到 server 的生成；新 scene 8。`claude/biome-d7a-catalog` `b84b4f89` | scene 8 的 8 個 seed：沙漠和高地都出現，stamp 數在 [2, 24]，client 從 recipe compose 的 hash 一致；九種錯誤寫法都會被拒絕。⚠️ 要重 build package，由使用者處理 | catalog 格式 |
-| D7b | `biome_templates/`：各模組參數的範圍、尺寸規則、組合權重改由 catalog 提供（取代擲骰的內建值） | golden hash 不變（內建值搬進 catalog） | catalog 格式 |
+| D7b ✅ | `biome_templates/`：各模組參數的範圍、尺寸規則、組合權重改由 catalog 提供（取代擲骰的內建值）。`claude/biome-d7b-templates` `e149c192` | golden hash 不變；出貨範本和內建值逐欄相同；改過的範圍會生效；六種錯誤範本會被拒絕。⚠️ 要重 build package | catalog 格式 |
 | D7c | stamp 標註允許的生態和特徵（§9），layout 依區域過濾 | — | catalog 格式 |
 | D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
 
