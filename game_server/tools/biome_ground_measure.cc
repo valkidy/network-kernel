@@ -9,6 +9,7 @@
 //   env: GROUNDS=<n>        two-tier retry, n grounds (biome_ground_source)
 //        STAMP_RETRIES=<n>  layouts per ground and stage (default 3)
 //        DENSITY=<m2>       stamp count by usable area (§8.2; min share 0.83)
+//        DENSITY_MIN / DENSITY_MAX  bounds on that count (0 = none)
 //        SEED_FROM=<s>      first seed (default 1)
 //
 // Per failed attempt the reason is classified as the prototype did: placed
@@ -88,6 +89,8 @@ int main(int argc, char** argv) {
             req.next_ground = terrain::biome_ground_source(biome, s);
         }
         req.stamp_density_m2 = density;
+        if (const char* v = std::getenv("DENSITY_MIN")) req.stamp_count_min = std::atoi(v);
+        if (const char* v = std::getenv("DENSITY_MAX")) req.stamp_count_max = std::atoi(v);
         terrain::GenerateResult res;
         const auto t0 = std::chrono::steady_clock::now();
         const bool ok = terrain::generate_terrain(req, t.library, &res, &e);

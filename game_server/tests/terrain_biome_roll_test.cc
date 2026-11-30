@@ -214,6 +214,32 @@ void tiers_and_density() {
     }
 }
 
+// The bounds on a count from the area (option 2): a 216 m map held up to 2,
+// a 648 m one held down to 6; an unbounded side stays the area's.
+void density_bounds() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    struct Case { std::uint16_t biome; std::int32_t edge, seed, lo, hi, want; };
+    for (const Case c : {Case{terrain::kBiomeDesert, 216, 3, 2, 0, 2}, Case{terrain::kBiomeHighland, 648, 9, 0, 6, 6}}) {
+        terrain::GenerateRequest req;
+        req.base = base(lib, c.edge);
+        terrain::RollReport rep;
+        std::string error;
+        require(terrain::roll_ground_program(c.biome, c.seed, &req.base, &rep, &error));
+        req.seed = 31;
+        req.layout.center_clear_m = 16.0;
+        req.stamp_density_m2 = 35000.0;
+        req.stamp_count_min = c.lo;
+        req.stamp_count_max = c.hi;
+        terrain::GenerateResult res;
+        if (!terrain::generate_terrain(req, lib, &res, &error)) std::fprintf(stderr, "%s\n", error.c_str());
+        require(res.outcome != terrain::GenerateOutcome::kFailed);
+        require(res.attempts.front().stamp_target == c.want);
+        dtFreeNavMesh(res.navmesh);
+        std::printf("density bounds [%d, %d]: %s -> usable %.0f m2, target %d, %zu placed\n", c.lo, c.hi, rep.summary.c_str(),
+            res.attempts.front().usable_area_m2, res.attempts.front().stamp_target, res.recipe.placements.size());
+    }
+}
+
 struct Golden {
     std::uint16_t biome;
     std::int32_t edge_m;
@@ -273,6 +299,7 @@ int main() {
     size_rules_shares_and_structures();
     generate_then_client();
     tiers_and_density();
+    density_bounds();
     golden_hashes();
     std::printf("terrain_biome_roll_test passed\n");
     return 0;

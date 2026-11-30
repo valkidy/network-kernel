@@ -87,6 +87,11 @@ struct GenerateRequest {
     // that times min_share (at least 1). 0: the counts as given.
     double stamp_density_m2 = 0.0;
     double stamp_min_share = 0.83;
+    // Bounds on that count (user decision 2026-11-30, option 2): the
+    // count from the area is held within [stamp_count_min, stamp_count_max]
+    // before the minimum share is taken; 0 = no bound on that side.
+    std::int32_t stamp_count_min = 0;
+    std::int32_t stamp_count_max = 0;
 };
 
 struct AttemptReport {

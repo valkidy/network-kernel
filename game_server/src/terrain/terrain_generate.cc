@@ -144,6 +144,8 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         if (req.stamp_density_m2 > 0.0) {
             if (!usable_stamp_area_m2(base, glib, req.layout, &usable, error, gfields)) return false;
             count = std::max<std::int32_t>(1, static_cast<std::int32_t>(usable / req.stamp_density_m2));
+            if (req.stamp_count_min > 0) count = std::max(count, req.stamp_count_min);
+            if (req.stamp_count_max > 0) count = std::min(count, req.stamp_count_max);
             min_count = std::max<std::int32_t>(1, static_cast<std::int32_t>(count * req.stamp_min_share));
         }
         bool checked_alone = false, leave = false;
