@@ -307,7 +307,7 @@ public static class NetworkKernelManagedAbiSmoke
             GameServerTerrainPlacement.StructSize == 32 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainPlacement>("base_y") == 24 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainPlacement>("turns") == 28 &&
-            KernelConstants.StaticCollisionSceneMaxBytes == 64U * 1024U * 1024U &&
+            KernelConstants.StaticCollisionSceneMaxBytes == 256U * 1024U * 1024U &&
             (gameServerInfo.capability_flags & GameServerConstants.CapabilityTerrainQuery) != 0UL,
             "Game server terrain queries mismatch.");
         Require(
