@@ -3003,3 +3003,32 @@ cc_binary(
         "@recastnavigation//:detour",
     ],
 )
+
+# Measurement only (D6c): failure rates of the production biome roll, comparable
+# to the desert P0 prototype's. See the tool's header for arguments.
+cc_binary(
+    name = "biome_ground_measure",
+    testonly = True,
+    srcs = ["tools/biome_ground_measure.cc"],
+    data = glob([
+        "gameplay_catalog/**/*.yaml",
+        "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/terrain_assets/*.nkgm",
+        "gameplay_catalog/terrain_assets/*.nkgl",
+    ]) + [
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
+    ],
+    deps = [
+        ":game_server",
+        ":terrain_generate",
+        ":terrain_physics",
+        "//engine/src/kernel:kernel",
+        "//engine/src/kernel:kernel_api",
+        "//engine/src/physics:physics",
+        "@recastnavigation//:detour",
+    ],
+)
