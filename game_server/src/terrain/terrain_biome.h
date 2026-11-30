@@ -26,6 +26,7 @@ struct BiomeFields {
     std::vector<std::uint8_t> blocked;        // 1: no navmesh (server only)
     std::vector<std::uint8_t> no_stamp;       // 1: layout places no stamp (server only)
     std::vector<std::uint8_t> riser_free;     // 1: risers here never turn cliff for being tight
+    std::vector<std::uint8_t> zone;           // zone index per sample (build_biome_fields; layout's stamp filter)
 
     void reset(std::int32_t nx, std::int32_t nz, std::uint8_t base_level);
     std::size_t at(std::int32_t i, std::int32_t j) const {

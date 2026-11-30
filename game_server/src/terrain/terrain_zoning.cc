@@ -163,6 +163,15 @@ bool build_region_map(const TerrainRecipe& recipe, std::vector<std::uint8_t>* re
     return true;
 }
 
+bool build_biome_fields(const TerrainRecipe& recipe, const ModuleRegistry& registry, BiomeFields* out, std::string* error,
+    const BuildOptions& options) {
+    std::vector<std::uint8_t> region;
+    if (!build_region_map(recipe, &region, error, options.threads)) return false;
+    if (!build_ground(recipe, registry, region, out, error, options)) return false;
+    out->zone = std::move(region);
+    return true;
+}
+
 std::int32_t zone_distance_halo(std::int32_t cap_mm) { return cap_mm / kCellMm + 2; }
 
 ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx, std::int32_t nz, const SampleBox& core,

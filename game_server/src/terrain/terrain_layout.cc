@@ -1,5 +1,8 @@
 #include "game_server/src/terrain/terrain_layout.h"
 
+#include "game_server/src/terrain/terrain_biome.h"
+#include "game_server/src/terrain/terrain_zoning.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -57,7 +60,15 @@ struct CliffLattice {
     std::int32_t nx = 0, nz = 0;
     std::vector<std::int32_t> sum;   // (nx + 1) x (nz + 1) prefix sums of cliff flags
 
-    void build(const GroundSampler& g, double size_x, double size_z, const LayoutParams& p) {
+    void build(const GroundSampler& g, double size_x, double size_z, const LayoutParams& p,
+        const BiomeFields* fields = nullptr) {
+        // A ground program's no_stamp samples count as cliffs (D4).
+        const bool masked = fields != nullptr && fields->no_stamp.size() == static_cast<std::size_t>(g.nx) * static_cast<std::size_t>(g.nz);
+        auto no_stamp = [&](double a, double b) {
+            const std::int32_t i = static_cast<std::int32_t>(std::lround(a / kCellM)), j = static_cast<std::int32_t>(std::lround(b / kCellM));
+            if (i < 0 || j < 0 || i >= g.nx || j >= g.nz) return false;
+            return fields->no_stamp[static_cast<std::size_t>(j) * static_cast<std::size_t>(g.nx) + static_cast<std::size_t>(i)] != 0;
+        };
         step = p.cliff_probe_m;
         apron = p.max_ring_m + step;   // claims reach max_ring past a footprint that is >= 12 m in
         nx = static_cast<std::int32_t>(std::ceil((size_x + 2 * apron) / step)) + 1;
@@ -67,7 +78,8 @@ struct CliffLattice {
             for (std::int32_t i = 0; i < nx; ++i) {
                 const double a = i * step - apron, b = j * step - apron;
                 const double h0 = g.at(a, b);
-                const bool cliff = std::fabs(g.at(a + step, b) - h0) > p.cliff_rise_m || std::fabs(g.at(a, b + step) - h0) > p.cliff_rise_m;
+                const bool cliff = std::fabs(g.at(a + step, b) - h0) > p.cliff_rise_m || std::fabs(g.at(a, b + step) - h0) > p.cliff_rise_m ||
+                    (masked && no_stamp(a, b));
                 sum[idx(i + 1, j + 1)] = (cliff ? 1 : 0) + sum[idx(i, j + 1)] + sum[idx(i + 1, j)] - sum[idx(i, j)];
             }
         }
@@ -180,18 +192,32 @@ std::vector<double> stamp_openness(const StampAsset& s) {
     return open;
 }
 
-bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutParams& p, LayoutReport* report, std::string* error) {
+bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutParams& p, LayoutReport* report, std::string* error,
+    const BiomeFields* fields) {
     *report = LayoutReport{};
     r->placements.clear();
     const double tan_ring = std::tan(p.ring_slope_deg * 3.14159265358979323846 / 180.0);
     r->ring_tan_q16 = static_cast<std::int64_t>(std::llround(tan_ring * 65536.0));
+    BiomeFields own;
+    if (r->program.active() && fields == nullptr) {
+        if (!build_biome_fields(*r, builtin_modules(), &own, error)) return false;
+        fields = &own;
+    }
+    if (!r->program.active()) fields = nullptr;
     std::vector<std::int32_t> terrace;
-    if (!build_terrace_mm(*r, lib, &terrace, error)) {
+    if (!build_terrace_mm(*r, lib, &terrace, error, fields)) {
         return false;
     }
     const GroundSampler g{&terrace, r->cells_x + 1, r->cells_z + 1};
     const double size_x = r->cells_x * kCellM, size_z = r->cells_z * kCellM;
     const double grid = kGridMm / 1000.0;
+    // A stamp's zone: the zone under its footprint's centre.
+    auto zone_allows = [&](std::uint32_t stamp, double x, double z, double e) {
+        if (fields == nullptr || !p.stamp_allowed || fields->zone.empty()) return true;
+        const std::int32_t i = std::clamp(static_cast<std::int32_t>(std::lround((x + e / 2.0) / kCellM)), 0, g.nx - 1);
+        const std::int32_t j = std::clamp(static_cast<std::int32_t>(std::lround((z + e / 2.0) / kCellM)), 0, g.nz - 1);
+        return p.stamp_allowed(stamp, fields->zone[static_cast<std::size_t>(j) * static_cast<std::size_t>(g.nx) + static_cast<std::size_t>(i)]);
+    };
 
     std::vector<std::uint32_t> pool = p.stamp_pool;
     if (pool.empty()) {
@@ -225,7 +251,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
     LatticeCache lattice;
     lattice.build(g, size_x, size_z);
     CliffLattice cliffs;
-    cliffs.build(g, size_x, size_z, p);
+    cliffs.build(g, size_x, size_z, p, fields);
     for (const std::uint32_t m : picks) {
         const StampAsset& s = lib.stamps[m];
         const double e = s.cells_x * kCellM;
@@ -237,6 +263,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         double bx = 0, bz = 0, bbase = 0, bring = 0;
         for (double x = grid; x + e <= size_x - grid + 1e-9; x += grid) {
             for (double z = grid; z + e <= size_z - grid + 1e-9; z += grid) {
+                if (!zone_allows(m, x, z, e)) { ++report->rejected_zone; continue; }
                 // A claim is at least footprint + min_ring: if that already
                 // overlaps an earlier one, no ring this site could need is free.
                 // (Same choice as testing after the ring; it just skips the probes.)
@@ -323,19 +350,25 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
 }
 
 bool place_fixed_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutParams& p,
-    const std::vector<FixedPlacement>& fixed, LayoutReport* report, std::string* error) {
+    const std::vector<FixedPlacement>& fixed, LayoutReport* report, std::string* error, const BiomeFields* fields) {
     *report = LayoutReport{};
     r->placements.clear();
     const double tan_ring = std::tan(p.ring_slope_deg * 3.14159265358979323846 / 180.0);
     r->ring_tan_q16 = static_cast<std::int64_t>(std::llround(tan_ring * 65536.0));
+    BiomeFields own;
+    if (r->program.active() && fields == nullptr) {
+        if (!build_biome_fields(*r, builtin_modules(), &own, error)) return false;
+        fields = &own;
+    }
+    if (!r->program.active()) fields = nullptr;
     std::vector<std::int32_t> terrace;
-    if (!build_terrace_mm(*r, lib, &terrace, error)) {
+    if (!build_terrace_mm(*r, lib, &terrace, error, fields)) {
         return false;
     }
     const GroundSampler g{&terrace, r->cells_x + 1, r->cells_z + 1};
     const double size_x = r->cells_x * kCellM, size_z = r->cells_z * kCellM;
     CliffLattice cliffs;
-    cliffs.build(g, size_x, size_z, p);
+    cliffs.build(g, size_x, size_z, p, fields);
     std::vector<Rect> claims;
     if (p.center_clear_m > 0.0) {
         claims.push_back(Rect{size_x / 2.0 - p.center_clear_m, size_z / 2.0 - p.center_clear_m,

@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/terrain/terrain_biome.h"
 #include "game_server/src/terrain/terrain_compose.h"
 #include "game_server/src/terrain/terrain_layout.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
@@ -47,6 +48,10 @@ struct GenerateRequest {
     // instead of the layout, held to the same checks, never retried -- a fixed
     // map either passes or is the author's to fix.
     std::optional<std::vector<FixedPlacement>> fixed;
+    // A base with a ground program builds its fields with these modules
+    // (null: builtin_modules()), once per ground, shared by layout, compose
+    // and the navmesh bake (D4).
+    const ModuleRegistry* registry = nullptr;
 };
 
 struct AttemptReport {

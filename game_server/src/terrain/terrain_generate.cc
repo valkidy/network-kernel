@@ -1,5 +1,7 @@
 #include "game_server/src/terrain/terrain_generate.h"
 
+#include "game_server/src/terrain/terrain_zoning.h"
+
 #include <DetourNavMesh.h>
 
 #include <algorithm>
@@ -28,17 +30,29 @@ std::string turned_down(const NavCheck& c, const LayoutReport& l, const AcceptRu
 
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
 dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, const NavBakeParams& nav,
-    HeightGrid* heights, AttemptReport* a, std::string* error) {
+    HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr) {
     const auto t0 = Clock::now();
-    if (!compose(recipe, lib, heights, error)) return nullptr;
+    if (!compose(recipe, lib, heights, error, nullptr, fields)) return nullptr;
     a->compose_ms = ms_since(t0);
-    dtNavMesh* mesh = bake_terrain_navmesh(*heights, nav, &a->bake, error);
+    NavBakeParams np = nav;
+    if (fields != nullptr) np.blocked = &fields->blocked;
+    dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
     if (mesh == nullptr) return nullptr;
     if (!check_terrain_navmesh(*mesh, *heights, recipe, lib, &a->check, error)) {
         dtFreeNavMesh(mesh);
         return nullptr;
     }
     return mesh;
+}
+
+// A ground program's fields for `base`, or null for a painted ground.
+bool fields_for(const TerrainRecipe& base, const GenerateRequest& req, BiomeFields* storage, const BiomeFields** out,
+    std::string* error) {
+    *out = nullptr;
+    if (!base.program.active()) return true;
+    if (!build_biome_fields(base, req.registry != nullptr ? *req.registry : builtin_modules(), storage, error)) return false;
+    *out = storage;
+    return true;
 }
 
 }  // namespace
@@ -61,10 +75,13 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         TerrainRecipe r = req.base;
         r.seed = req.seed;
         const auto t0 = Clock::now();
-        if (!place_fixed_stamps(&r, lib, req.layout, *req.fixed, &a.layout, error)) return false;
+        BiomeFields fstore;
+        const BiomeFields* fields = nullptr;
+        if (!fields_for(r, req, &fstore, &fields, error)) return false;
+        if (!place_fixed_stamps(&r, lib, req.layout, *req.fixed, &a.layout, error, fields)) return false;
         a.layout_ms = ms_since(t0);
         HeightGrid h;
-        dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error);
+        dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, fields);
         if (mesh == nullptr) return false;
         AcceptRules rules = req.accept;
         rules.min_placed = a.layout.placed;  // every one of them, by construction
@@ -89,6 +106,10 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
     if (req.min_stamp_count > 0 && req.min_stamp_count < req.layout.stamp_count) {
         stages.push_back({"relax", req.min_stamp_count, GenerateOutcome::kRelaxed});
     }
+    // Fields depend on the ground program only, not the layout seed.
+    BiomeFields gstore;
+    const BiomeFields* gfields = nullptr;
+    if (!fields_for(req.base, req, &gstore, &gfields, error)) return false;
     std::int32_t k = 0;
     for (const Stage& stage : stages) {
         LayoutParams lp = req.layout;
@@ -103,10 +124,10 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
             TerrainRecipe r = req.base;
             r.seed = a.seed;
             const auto t0 = Clock::now();
-            if (!layout_stamps(&r, lib, lp, &a.layout, error)) return false;
+            if (!layout_stamps(&r, lib, lp, &a.layout, error, gfields)) return false;
             a.layout_ms = ms_since(t0);
             HeightGrid h;
-            dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error);
+            dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, gfields);
             if (mesh == nullptr) return false;
             a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
             a.accepted = a.reason.empty();
@@ -127,7 +148,10 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         a.stage = "fallback";
         a.seed = req.fallback->seed;
         HeightGrid h;
-        dtNavMesh* mesh = evaluate(*req.fallback, lib, req.nav, &h, &a, error);
+        BiomeFields fstore;
+        const BiomeFields* ffields = nullptr;
+        if (!fields_for(*req.fallback, req, &fstore, &ffields, error)) return false;
+        dtNavMesh* mesh = evaluate(*req.fallback, lib, req.nav, &h, &a, error, ffields);
         if (mesh == nullptr) return false;
         const std::uint64_t hash = height_grid_hash(h);
         if (hash != req.fallback_hash) {

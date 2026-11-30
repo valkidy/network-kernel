@@ -1,5 +1,8 @@
 #include "game_server/src/terrain/terrain_compose.h"
 
+#include "game_server/src/terrain/terrain_biome.h"
+#include "game_server/src/terrain/terrain_zoning.h"
+
 #include <algorithm>
 #include <atomic>
 #include <thread>
@@ -99,10 +102,9 @@ std::int64_t dist_to_rect_mm(std::int64_t x, std::int64_t z, std::int64_t x0, st
     return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz)));
 }
 
-std::int64_t cliff_t_q16(const TerrainRecipe& r, std::int64_t x, std::int64_t z) {
+std::int64_t cliff_t_q16(const TerrainRecipe& r, std::int64_t x, std::int64_t z, std::int64_t share) {
     const std::int64_t n = gradient_noise_q16(x, z, r.terrace.cliff_wavelength_mm, r.seed + 808);
     const std::int64_t v = (n + kQ16) / 2;   // n >= -kQ16: non-negative
-    const std::int64_t share = r.terrace.cliff_share_q16;
     return smoothstep_q16(inverse_lerp_q16(kQ16 - share - kCliffWindowQ16, kQ16 - share + kCliffWindowQ16, v));
 }
 
@@ -296,24 +298,22 @@ void turn_source(std::int32_t u, std::int32_t v, std::int32_t e, std::uint8_t tu
 bool validate_recipe(const TerrainRecipe& r, const TerrainLibrary& lib, std::string* error) {
     auto fail = [&](const std::string& m) { *error = m; return false; };
     if (r.version != 1) return fail("terrain recipe version is not 1");
-    // Ground programs are carried (D1) before any module can build them (D2+):
-    // refuse rather than compose the painted ground in their place.
-    if (r.program.active())
-        return fail("terrain recipe has a ground program (biome " + std::to_string(r.program.biome) +
-            "), which this build cannot compose yet");
     if (r.cells_x <= 0 || r.cells_z <= 0 || r.cells_x % kCellsPerGrid != 0 || r.cells_z % kCellsPerGrid != 0)
         return fail("terrain map edges are not a positive multiple of 12 m");
     if (r.cells_x > 16000 || r.cells_z > 16000) return fail("terrain map is larger than 4.8 km");
-    if (r.ground_map >= lib.ground_maps.size()) return fail("terrain recipe names a missing ground map");
-    const GroundMapAsset& g = lib.ground_maps[r.ground_map];
-    const bool odd = (r.ground_orientation & 1u) != 0;
-    if (r.ground_orientation > 7) return fail("ground orientation is not 0-7");
-    if (odd && g.samples_x != g.samples_z) return fail("a quarter-turned ground map must be square");
-    if (g.is_levels()) {
-        if (g.samples_x != r.cells_x + 1 || g.samples_z != r.cells_z + 1) return fail("ground level map size does not match the map");
-        if (g.level_count != r.terrace.levels) return fail("ground level map was made for a different terrace level count");
-    } else if (g.samples_x != r.cells_x / kCellsPerGroundSample + 1 || g.samples_z != r.cells_z / kCellsPerGroundSample + 1) {
-        return fail("ground map size does not match the map");
+    // A ground program builds the ground itself: its ground map is unused.
+    if (!r.program.active()) {
+        if (r.ground_map >= lib.ground_maps.size()) return fail("terrain recipe names a missing ground map");
+        const GroundMapAsset& g = lib.ground_maps[r.ground_map];
+        const bool odd = (r.ground_orientation & 1u) != 0;
+        if (r.ground_orientation > 7) return fail("ground orientation is not 0-7");
+        if (odd && g.samples_x != g.samples_z) return fail("a quarter-turned ground map must be square");
+        if (g.is_levels()) {
+            if (g.samples_x != r.cells_x + 1 || g.samples_z != r.cells_z + 1) return fail("ground level map size does not match the map");
+            if (g.level_count != r.terrace.levels) return fail("ground level map was made for a different terrace level count");
+        } else if (g.samples_x != r.cells_x / kCellsPerGroundSample + 1 || g.samples_z != r.cells_z / kCellsPerGroundSample + 1) {
+            return fail("ground map size does not match the map");
+        }
     }
     const TerraceParams& t = r.terrace;
     if (t.levels < 1 || t.levels > 255 || t.level_height_mm <= 0 || t.riser_run_mm <= 0 || t.cliff_width_mm <= 0 ||
@@ -333,14 +333,35 @@ bool validate_recipe(const TerrainRecipe& r, const TerrainLibrary& lib, std::str
     return true;
 }
 
-bool build_terrace_mm(const TerrainRecipe& r, const TerrainLibrary& lib, std::vector<std::int32_t>* out, std::string* error) {
+bool build_terrace_mm(const TerrainRecipe& r, const TerrainLibrary& lib, std::vector<std::int32_t>* out, std::string* error,
+    const BiomeFields* fields) {
     if (!validate_recipe(r, lib, error)) {
         return false;
     }
-    const GroundMapAsset& g = lib.ground_maps[r.ground_map];
     const std::int32_t nx = r.cells_x + 1, nz = r.cells_z + 1;
     const std::size_t n = static_cast<std::size_t>(nx) * static_cast<std::size_t>(nz);
     std::vector<std::uint8_t> level(n);
+    const bool program = r.program.active();
+    BiomeFields own;
+    if (program && fields == nullptr) {
+        if (!build_biome_fields(r, builtin_modules(), &own, error)) return false;
+        fields = &own;
+    }
+    if (program) {
+        // The ground program's fields (D4): levels as built, per sample.
+        if (fields->nx != nx || fields->nz != nz) {
+            *error = "biome fields do not match the recipe";
+            return false;
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            if (fields->level[k] >= r.terrace.levels) {
+                *error = "biome fields hold a level past the terrace's " + std::to_string(r.terrace.levels);
+                return false;
+            }
+        }
+        level = fields->level;
+    } else {
+    const GroundMapAsset& g = lib.ground_maps[r.ground_map];
     const std::uint8_t turns = r.ground_orientation & 3u;
     const bool mirror = (r.ground_orientation & 4u) != 0;
     if (g.is_levels()) {
@@ -367,6 +388,7 @@ bool build_terrace_mm(const TerrainRecipe& r, const TerrainLibrary& lib, std::ve
             }
         gray_to_levels(gray, gx, gz, r.terrace.levels, &level);
     }
+    }
     // Distances to the next level up and down. Past cap every formula below
     // gives what an infinite distance would, so the transforms stay local.
     const std::int32_t walk = r.terrace.riser_run_mm;
@@ -381,8 +403,13 @@ bool build_terrace_mm(const TerrainRecipe& r, const TerrainLibrary& lib, std::ve
         for (std::int32_t i = 0; i < nx; ++i) {
             const std::size_t k = static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i);
             const std::int64_t band = static_cast<std::int64_t>(up[k]) + down[k];
-            const std::int64_t tight = kQ16 - smoothstep_q16(inverse_lerp_q16(walk * 105 / 100, walk * 130 / 100, band));
-            const std::int64_t m = std::max(cliff_t_q16(r, static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm), tight);
+            // A program's riser_free samples never turn cliff for being tight
+            // (a ramp between close walls); its cliff share is per sample.
+            const std::int64_t tight = program && fields->riser_free[k] != 0
+                ? 0
+                : kQ16 - smoothstep_q16(inverse_lerp_q16(walk * 105 / 100, walk * 130 / 100, band));
+            const std::int64_t share = program ? static_cast<std::int64_t>(fields->cliff_q16[k]) : r.terrace.cliff_share_q16;
+            const std::int64_t m = std::max(cliff_t_q16(r, static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm, share), tight);
             const std::int64_t wd = walk + floor_div((cw - walk) * m, kQ16);
             std::int64_t steps = static_cast<std::int64_t>(level[k]) * kQ16;
             const std::int64_t tu = kQ16 / 2 - floor_div(static_cast<std::int64_t>(up[k]) * kQ16, wd);
@@ -390,6 +417,8 @@ bool build_terrace_mm(const TerrainRecipe& r, const TerrainLibrary& lib, std::ve
             if (tu > 0) steps += tu;
             if (td > 0) steps -= td;
             (*out)[k] = static_cast<std::int32_t>(r.terrace.black_mm + floor_div(r.terrace.level_height_mm * steps, kQ16));
+            // The overlay ends the terrace stage, so layout sees it (spec §2).
+            if (program) (*out)[k] += fields->overlay_mm[k];
         }
     }
     });
@@ -477,9 +506,10 @@ bool write_stamps(const TerrainRecipe& r, const TerrainLibrary& lib, HeightGrid*
     return true;
 }
 
-bool compose(const TerrainRecipe& r, const TerrainLibrary& lib, HeightGrid* out, std::string* error, ComposeStages* stages) {
+bool compose(const TerrainRecipe& r, const TerrainLibrary& lib, HeightGrid* out, std::string* error, ComposeStages* stages,
+    const BiomeFields* fields) {
     std::vector<std::int32_t> mm;
-    if (!build_terrace_mm(r, lib, &mm, error)) {
+    if (!build_terrace_mm(r, lib, &mm, error, fields)) {
         return false;
     }
     if (stages != nullptr) {

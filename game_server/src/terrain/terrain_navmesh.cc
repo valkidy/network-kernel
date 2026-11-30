@@ -129,6 +129,15 @@ bool bake_tile(const BakeContext& c, std::int32_t tx, std::int32_t tz, RecastTil
     }
     std::vector<unsigned char> areas(static_cast<std::size_t>(ntris), 0);
     rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, verts.data(), nverts, tris.data(), ntris, areas.data());
+    if (p.blocked != nullptr && p.blocked->size() == static_cast<std::size_t>(g.samples_x) * static_cast<std::size_t>(g.samples_z)) {
+        auto at = [&](std::int32_t i, std::int32_t j) {
+            return (*p.blocked)[static_cast<std::size_t>(j) * static_cast<std::size_t>(g.samples_x) + static_cast<std::size_t>(i)] != 0;
+        };
+        for (int t = 0; t < ntris; ++t) {   // two triangles a cell, row-major over the tile's cells
+            const std::int32_t c = t / 2, ci = i0 + c % (vx - 1), cj = j0 + c / (vx - 1);
+            if (at(ci, cj) || at(ci + 1, cj) || at(ci, cj + 1) || at(ci + 1, cj + 1)) areas[static_cast<std::size_t>(t)] = 0;
+        }
+    }
     if (!rcRasterizeTriangles(&ctx, verts.data(), nverts, tris.data(), areas.data(), ntris, *hf, cfg.walkableClimb)) {
         *error = "Recast rasterization failed";
         return false;

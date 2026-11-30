@@ -53,6 +53,10 @@ ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx
 // The halo, in samples, a module needs for distances capped at cap_mm.
 std::int32_t zone_distance_halo(std::int32_t cap_mm);
 
+// Region map + modules: a recipe's ground program into fields, `zone` set.
+bool build_biome_fields(const TerrainRecipe& recipe, const ModuleRegistry& registry, BiomeFields* out, std::string* error,
+    const BuildOptions& options = {});
+
 // A feature's blend weight in Q16 (§4): inside its zone 0.5 at the border
 // rising to 1 at `half`, outside 0.5 falling to 0; d_hard >= 0 (distance to a
 // zone the field must die against) scales it to 0 there.

@@ -22,6 +22,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,9 @@ struct LayoutParams {
     double min_floor_m = 1.0;                // a stamp's lowest point stays this far above 0
     double ring_noise_m = 4.0;               // site score = ring + noise in [0, ring_noise)
     double center_clear_m = 0.0;             // no stamp or its ring within this of the map centre (half-size of a square)
+    // Ground programs (docs/BIOME_FRAMEWORK_SPEC.md §9, D4): whether a stamp
+    // may stand in a zone (by its footprint's centre). Empty = anywhere.
+    std::function<bool(std::uint32_t stamp, std::uint8_t zone)> stamp_allowed;
 };
 
 struct LayoutReport {
@@ -49,7 +53,8 @@ struct LayoutReport {
     std::int32_t placed = 0;
     std::int32_t rejected_ring = 0;
     std::int32_t rejected_overlap = 0;
-    std::int32_t rejected_cliff = 0;
+    std::int32_t rejected_cliff = 0;         // a cliff, or a ground program's no_stamp sample
+    std::int32_t rejected_zone = 0;          // stamp_allowed said no
     std::vector<std::string> unplaced;       // stamp names that found no site
 };
 
@@ -73,8 +78,11 @@ std::vector<double> stamp_openness(const StampAsset& stamp);
 // (cells, ground map, orientation, terrace params, ring slope): the layout
 // reads the composed terrace stage to score sites. ring_tan_q16 is set from
 // params.ring_slope_deg.
+// fields: a ground program's (D4) -- its terrace, no_stamp samples counted as
+// cliffs, zones for stamp_allowed; built here when the recipe has a program
+// and none is given.
 bool layout_stamps(TerrainRecipe* recipe, const TerrainLibrary& library, const LayoutParams& params,
-    LayoutReport* report, std::string* error);
+    LayoutReport* report, std::string* error, const BiomeFields* fields = nullptr);
 
 // A stamp placed by hand (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): where its
 // footprint's low corner goes on the 0.3 m grid, its turn and mirror, and
@@ -97,6 +105,6 @@ struct FixedPlacement {
 // clearance, or its claim crosses a cliff: a hand-placed map is fixed, so
 // those are the author's to fix, not the generator's to work around.
 bool place_fixed_stamps(TerrainRecipe* recipe, const TerrainLibrary& library, const LayoutParams& params,
-    const std::vector<FixedPlacement>& fixed, LayoutReport* report, std::string* error);
+    const std::vector<FixedPlacement>& fixed, LayoutReport* report, std::string* error, const BiomeFields* fields = nullptr);
 
 }  // namespace network_example::game_server::terrain
