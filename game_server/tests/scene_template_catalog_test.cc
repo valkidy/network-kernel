@@ -166,11 +166,11 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, 1-8 levels (4-7 the random level at 216, 432, 648 and
-    // 864 m, 8 the biome level), 100-102 the test maps; only the levels are
-    // levels.
-    require(root.scene_templates.size() == 12u);
-    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 8u));
+    // 0 the camp, 1-11 levels (4-7 the random level at 216, 432, 648 and
+    // 864 m, 8-11 desert and highland at 648 and 1440 m), 100-102 the test
+    // maps; only the levels are levels.
+    require(root.scene_templates.size() == 15u);
+    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 11u));
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
     for (std::size_t i = 1; i < root.scene_templates.size(); ++i) {
@@ -385,7 +385,7 @@ void start_scene_rules() {
     // The root names no spawn, so having one says it is the camp's.
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 8u));
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 11u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);
@@ -650,42 +650,53 @@ void placement_keys() {
 void biome_scene_keys() {
     const std::string yaml = shipping_yaml();
     const LevelFiles shipped = shipping_levels();
-    std::string original;
-    for (const auto& [name, text] : shipped)
-        if (name == "8_scene_level_biome_648.yaml") original = text;
-    require(!original.empty());
-    const gs::GameServerGameplayConfig config =
-        gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, shipped), "level_biome_648");
-    const gs::TerrainCatalogConfig& t = config.terrain;
-    require(t.biome_pick.size() == 2u && t.biome_pick[0].biome == 1u && t.biome_pick[1].biome == 2u);
-    require(t.stamp_density_m2 == 35000.0 && t.stamp_count_min == 2 && t.stamp_count_max == 24);
-    require(t.max_grounds == 4 && t.stamp_retries_per_ground == 3 && t.library.ground_maps.empty());
-    // The shipped templates hold the ranges the roll had built in, field for
-    // field: rolls from the catalog are the golden ones (D7b).
-    require(t.biome_pick[0].biome_template == *gs::terrain::builtin_biome_template(1));
-    require(t.biome_pick[1].biome_template == *gs::terrain::builtin_biome_template(2));
-    const auto refused = [&](const std::string& from, const std::string& to, const std::string& expected) {
+    // The four biome levels: desert and highland, 648 and 1440 m.
+    struct Level { const char* file; const char* name; std::uint16_t biome; std::int32_t cells, lo, hi; };
+    const Level kLevels[] = {{"8_scene_level_desert_648.yaml", "level_desert_648", 1, 2160, 2, 24},
+        {"9_scene_level_desert_1440.yaml", "level_desert_1440", 1, 4800, 4, 48},
+        {"10_scene_level_highland_648.yaml", "level_highland_648", 2, 2160, 2, 24},
+        {"11_scene_level_highland_1440.yaml", "level_highland_1440", 2, 4800, 4, 48}};
+    const std::string catalog_file = write_catalog(yaml, shipped);
+    for (const Level& l : kLevels) {
+        require(shipped.count(l.file) == 1u);
+        const gs::TerrainCatalogConfig t = gs::load_scene_template_config_from_catalog_file(catalog_file, l.name).terrain;
+        require(t.biome_pick.size() == 1u && t.biome_pick[0].biome == l.biome);
+        require(t.base.cells_x == l.cells && t.seed == gs::kTerrainSeedRandom);
+        require(t.stamp_density_m2 == 35000.0 && t.stamp_count_min == l.lo && t.stamp_count_max == l.hi);
+        require(t.max_grounds == 4 && t.stamp_retries_per_ground == 3 && t.library.ground_maps.empty());
+        // The shipped templates hold the ranges the roll has built in, field
+        // for field: rolls from the catalog are the golden ones (D7b).
+        require(t.biome_pick[0].biome_template == *gs::terrain::builtin_biome_template(l.biome));
+    }
+    const std::string original = shipped.at("8_scene_level_desert_648.yaml");
+    const std::string highland = shipped.at("10_scene_level_highland_648.yaml");
+    const auto refused_in = [&](const char* level_file, const char* level, const std::string& text, const std::string& from,
+                                const std::string& to, const std::string& expected) {
         LevelFiles levels = shipped;
-        levels["8_scene_level_biome_648.yaml"] = replaced(original, from, to);
+        levels[level_file] = replaced(text, from, to);
         std::string why;
         try {
-            gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "level_biome_648");
+            gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), level);
         } catch (const std::exception& e) {
             why = e.what();
         }
         std::printf("refused biome scene: %s\n", why.substr(0, why.find(": /")).c_str());
         require(!why.empty() && why.find(expected) != std::string::npos);
     };
-    refused("{type: highland, weight: 1}", "{type: swamp, weight: 1}", "has no biome template");
-    refused("{type: highland, weight: 1}", "{type: desert, weight: 2}", "twice");
-    refused("{type: highland, weight: 1}", "{type: highland, weight: 0}", "weight");
-    refused("levels: 32", "levels: 19", "terrace levels must be more");
+    const auto refused = [&](const std::string& from, const std::string& to, const std::string& expected) {
+        refused_in("8_scene_level_desert_648.yaml", "level_desert_648", original, from, to, expected);
+    };
+    refused("{type: desert, weight: 1}", "{type: swamp, weight: 1}", "has no biome template");
+    refused("[{type: desert, weight: 1}]", "[{type: desert, weight: 1}, {type: desert, weight: 2}]", "twice");
+    refused("{type: desert, weight: 1}", "{type: desert, weight: 0}", "weight");
+    // Highland stands 12 levels up with ridges up to 16 more.
+    refused_in("10_scene_level_highland_648.yaml", "level_highland_648", highland, "levels: 32", "levels: 19", "terrace levels must be more");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, count: 12}", "not both");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {count: 12, max: 24}", "go with density");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, min: 30, max: 24}", "min <= max");
     refused("grounds: {max: 4, stamp_retries: 3}", "grounds: {max: 0}", "grounds needs");
     refused("  seed: -1\n", "  seed: -1\n  ground_maps: [terrain_assets/ground_0004.nkgl]\n", "ground_maps and placements do not apply");
-    std::printf("biome scene keys: pick, density bounds and grounds load; nine misuses refused\n");
+    std::printf("biome scene keys: the four biome levels load (pick, density bounds, grounds); nine misuses refused\n");
 
     // Biome templates: the catalog's directory copied and edited.
     namespace fs = std::filesystem;
@@ -707,7 +718,7 @@ void biome_scene_keys() {
         std::ofstream(dir / name) << text;
         std::string why;
         try {
-            gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_biome_648");
+            gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_desert_648");
         } catch (const std::exception& e) {
             why = e.what();
         }
@@ -729,14 +740,14 @@ void biome_scene_keys() {
     fs::copy_file(real / "2_biome_highland.yaml", dir / "2_biome_highland.yaml");
     std::ofstream(dir / "1_biome_desert.yaml") << replaced(desert, "height: [3.0, 25.0]", "height: [2.5, 12.0]");
     const gs::GameServerGameplayConfig tuned =
-        gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_biome_648");
+        gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_desert_648");
     require(tuned.terrain.biome_pick[0].biome_template.dune_height_mm.lo == 2500 &&
         tuned.terrain.biome_pick[0].biome_template.dune_height_mm.hi == 12000);
     require(tuned.terrain.biome_pick[0].biome_template.rock_spacing_m.lo == 20 &&
         tuned.terrain.biome_pick[0].biome_template.rock_spacing_m.hi == 30);   // the shipped dense rock
     std::ofstream(dir / "1_biome_desert.yaml") << replaced(desert, "  spacing: [20, 30]\n", "  spacing: [40, 60]\n");
     const gs::GameServerGameplayConfig spaced =
-        gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_biome_648");
+        gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_desert_648");
     require(spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.lo == 40 &&
         spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.hi == 60);
     fs::remove_all(dir);
@@ -767,7 +778,7 @@ void stamp_biome_tags() {
         tagged(tags);
         std::string why;
         try {
-            gs::load_scene_template_config_from_catalog_file(file.string(), "level_biome_648");
+            gs::load_scene_template_config_from_catalog_file(file.string(), "level_desert_648");
         } catch (const std::exception& e) {
             why = e.what();
         }
@@ -778,7 +789,7 @@ void stamp_biome_tags() {
     refused("biomes: {desert: [lava]}\n", "feature lava");
 
     tagged("biomes: {desert: [plain, dunes], highland: [plain, ridge]}\n");
-    gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(file.string(), "level_biome_648");
+    gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(file.string(), "level_desert_648");
     require(config.terrain.stamp_contents.front().has_biomes);
     require(config.terrain.stamp_contents.front().allows("desert", gs::terrain::kFeatureDunes));
     require(!config.terrain.stamp_contents.front().allows("desert", gs::terrain::kFeatureRidge));
@@ -812,7 +823,7 @@ void stamp_biome_tags() {
     // The control: the shipped stamps, untagged, do land on rock zones.
     fs::remove_all(stamps);
     fs::create_directory_symlink(real, stamps);
-    const Count without = run(gs::load_scene_template_config_from_catalog_file(file.string(), "level_biome_648"));
+    const Count without = run(gs::load_scene_template_config_from_catalog_file(file.string(), "level_desert_648"));
     require(with_tags.rock_maps > 0 && with_tags.on_rock == 0 && without.on_rock > 0);
     std::printf("stamp tags: tagged off rock, %d stamps on 6 biome maps (%d with a rock zone), none on rock; untagged, %d of %d on rock\n",
         with_tags.placed, with_tags.rock_maps, without.on_rock, without.placed);

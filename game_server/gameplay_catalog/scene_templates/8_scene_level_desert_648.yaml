@@ -1,20 +1,20 @@
-# level_biome_648 (8): a 648 m map whose ground the server rolls as a biome
-# (docs/BIOME_FRAMEWORK_SPEC.md §7, D7) -- desert or highland, even odds --
-# instead of a painted ground map, with a new layout every time it opens
-# (seed -1: the server generates it and sends clients the recipe, ground
-# program included). Stamp count by usable area, held within min / max (§8.2;
-# the numbers are placeholders to tune); a ground that cannot be made to pass
+# level_desert_648 (8): a 648 m desert -- sand plain, dune field and dense rock
+# outcrops (biome_templates/1_biome_desert.yaml) -- whose ground the server
+# rolls anew every time it opens (seed -1: the server generates the map and
+# sends clients the recipe, ground program included;
+# docs/BIOME_FRAMEWORK_SPEC.md §7). Stamp count by usable area, held within
+# min / max (§8.2; placeholders to tune); a ground that cannot be made to pass
 # is re-rolled up to grounds.max times (§8.1). The stamps are the shared pool
-# until biome stamps exist (§9).
+# until desert stamps exist (§9).
 id: 8
-name: level_biome_648
+name: level_desert_648
 level:
-  display_name: Random biome 648 m
+  display_name: Desert 648 m
 terrain:
   map_size: {x: 648.0, z: 648.0}
   seed: -1
   biome:
-    pick: [{type: desert, weight: 1}, {type: highland, weight: 1}]
+    pick: [{type: desert, weight: 1}]
   stamps: {density: 35000.0, min: 2, max: 24}
   grounds: {max: 4, stamp_retries: 3}
   terrace: {levels: 32, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
