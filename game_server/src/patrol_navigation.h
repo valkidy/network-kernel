@@ -94,6 +94,13 @@ public:
     void set_origin(const KernelVec3& origin) { origin_ = origin; }
     const KernelVec3& origin() const { return origin_; }
 
+    // Asked when this mesh has no answer: snap and find_route returning false,
+    // walkable_line returning nullopt. A wide body's mesh (baked 3 m in from
+    // every wall) falls back to the shared one, so an agent standing closer
+    // to a wall than that, or a goal off the wide mesh, still gets the route
+    // it got before there was a second mesh. Not owned; may be null.
+    void set_fallback(const PatrolNavigation* fallback) { fallback_ = fallback; }
+
 private:
     bool snap_local(
         const KernelVec3& position,
@@ -112,6 +119,7 @@ private:
     dtNavMesh* mesh_ = nullptr;
     dtNavMeshQuery* query_ = nullptr;
     KernelVec3 origin_{0.0f, 0.0f, 0.0f};
+    const PatrolNavigation* fallback_ = nullptr;
 };
 
 }  // namespace network_example::game_server

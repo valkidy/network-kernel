@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <memory>
+
+#include <spdlog/spdlog.h>
 
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
@@ -186,6 +189,23 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
                        return check_stamp_contents(*config, r);
                    })) {
         return false;
+    } else if (out->recipe.recipe.program.active()) {
+        // The accepted map's fields: its features, and the large navmesh's
+        // blocked samples (the shared mesh had them inside generate_terrain).
+        if (!terrain::build_biome_fields(out->recipe.recipe, terrain::builtin_modules(), &fields, error)) {
+            dtFreeNavMesh(nav);
+            return false;
+        }
+        have_fields = true;
+    }
+    if (have_fields && fields.zone.size() == out->heights.cm.size()) {
+        const auto& program = out->recipe.recipe.program;
+        out->features.resize(fields.zone.size());
+        for (std::size_t s = 0; s < fields.zone.size(); ++s) {
+            const std::uint8_t zone = fields.zone[s];
+            const std::uint8_t feature = zone < std::size(program.feature_ids) ? program.feature_ids[zone] : 0u;
+            out->features[s] = static_cast<std::uint8_t>(feature | (fields.blocked[s] != 0 ? kSampleOutcrop : 0u));
+        }
     }
 
     terrain::TerrainArtifactStats stats;
@@ -202,6 +222,20 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
             if (nav == nullptr) return false;
         }
         config->navigation_mesh.artifact = terrain::write_navmesh_tiles(*nav);
+        // Wide bodies get their own mesh (NavigationMeshConfig::large_artifact).
+        terrain::NavBakeStats large_bake;
+        terrain::NavBakeParams large;
+        large.agent_radius = kLargeAgentNavRadiusMeters;
+        if (have_fields) large.blocked = &fields.blocked;
+        dtNavMesh* wide = terrain::bake_terrain_navmesh(out->heights, large, &large_bake, error);
+        if (wide == nullptr) {
+            dtFreeNavMesh(nav);
+            return false;
+        }
+        config->navigation_mesh.large_artifact = terrain::write_navmesh_tiles(*wide);
+        dtFreeNavMesh(wide);
+        spdlog::info("large-agent navmesh: radius {} m, {} tiles, {} polys, {:.0f} ms", kLargeAgentNavRadiusMeters,
+            large_bake.tiles, large_bake.polys, large_bake.bake_ms);
     }
     dtFreeNavMesh(nav);
     return true;

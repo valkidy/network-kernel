@@ -367,9 +367,9 @@ struct Golden {
 // dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland 216 ridge only, 648 one canyon,
 // 1440 two. Linux / Windows: the user's to check.
 const Golden kGolden[] = {
-    {terrain::kBiomeDesert, 216, 101, 0x214a3149463e99b9ull, 0x4172331bbb280ac8ull},
-    {terrain::kBiomeDesert, 648, 102, 0x161a1a40a21a44eeull, 0x999e55f1eb7fb4e7ull},
-    {terrain::kBiomeDesert, 1440, 103, 0x67d38fd6139913b1ull, 0x657fae3e44ffb695ull},
+    {terrain::kBiomeDesert, 216, 101, 0xf8da84e44c7a8cb7ull, 0xf16d72a7004cbd7full},
+    {terrain::kBiomeDesert, 648, 102, 0xefc31fd1764d1c2eull, 0x7c032824a6489f4bull},
+    {terrain::kBiomeDesert, 1440, 103, 0xded654ee973d28d1ull, 0xdaa8ab099623e234ull},
     {terrain::kBiomeHighland, 216, 201, 0x86af2bec22f71ae2ull, 0x9f940be421f5d6f6ull},
     {terrain::kBiomeHighland, 648, 202, 0x64054e79b094a741ull, 0x36eb944e88ba9db9ull},
     {terrain::kBiomeHighland, 1440, 203, 0xf3c64a3bbff576b2ull, 0xb2bdfd2fc697f479ull},

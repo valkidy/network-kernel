@@ -18,6 +18,8 @@
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_placement.h"
 #include "game_server/src/terrain_catalog.h"
+#include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain/terrain_biome_roll.h"
 #include "physics/public/physics_world.h"
 #include "game_server/src/game_server.h"
 
@@ -43,7 +45,8 @@ constexpr std::uint64_t kCapabilityFlags =
     GAME_SERVER_CAPABILITY_LOADOUT_MESSAGES |
     GAME_SERVER_CAPABILITY_TERRAIN_QUERY |
     GAME_SERVER_CAPABILITY_STATIC_SCENE_MESH_QUERY |
-    GAME_SERVER_CAPABILITY_SCENE_SLOTS;
+    GAME_SERVER_CAPABILITY_SCENE_SLOTS |
+    GAME_SERVER_CAPABILITY_TERRAIN_FEATURES;
 
 // The terrain each kernel's last catalog load composed, for the client to draw
 // (GameServer_GetTerrainInfo and friends). Keyed by kernel because a pure
@@ -56,6 +59,9 @@ struct TerrainView {
     network_example::game_server::terrain::StoredRecipe recipe;
     std::vector<std::uint32_t> stamp_template_ids;      // per library stamp
     std::vector<std::int32_t> stamp_cells;              // per library stamp
+    // Per height sample (PreparedTerrain::features); empty without a ground
+    // program, which GameServer_CopySceneTerrainFeatures reports as NONE.
+    std::vector<std::uint8_t> features;
 };
 
 // A mesh level's baked static scene, kept as the artifact and turned into
@@ -387,6 +393,7 @@ bool load_gameplay_catalog_bundle(
         auto view = std::make_shared<TerrainView>();
         view->heights = std::move(prepared.heights);
         view->recipe = std::move(prepared.recipe);
+        view->features = std::move(prepared.features);
         view->stamp_template_ids = config.terrain.stamp_template_ids;
         for (const auto& stamp : config.terrain.library.stamps) view->stamp_cells.push_back(stamp.cells_x);
         pending_terrain_view = std::move(view);
@@ -739,6 +746,7 @@ bool commit_client_scene(
         view->offset_x = config.scene_offset.x;
         view->heights = std::move(prepared.terrain_heights);
         view->recipe = std::move(prepared.terrain_recipe);
+        view->features = std::move(prepared.terrain_features);
         view->stamp_template_ids = config.terrain.stamp_template_ids;
         for (const auto& stamp : config.terrain.library.stamps) view->stamp_cells.push_back(stamp.cells_x);
         set_terrain_view(kernel, slot, std::move(view));
@@ -803,6 +811,64 @@ bool scene_terrain_heights(
     for (std::uint32_t j = 0; j < depth; ++j) {
         const std::int16_t* row = h.cm.data() + (static_cast<std::size_t>(z0) + j) * nx + x0;
         std::memcpy(out_cm + static_cast<std::size_t>(j) * width, row, static_cast<std::size_t>(width) * sizeof(std::int16_t));
+    }
+    return true;
+}
+
+// The public feature ids are the generator's (terrain_biome_modules.h).
+static_assert(GAME_SERVER_TERRAIN_FEATURE_PLAIN == network_example::game_server::terrain::kFeaturePlain);
+static_assert(GAME_SERVER_TERRAIN_FEATURE_DUNES == network_example::game_server::terrain::kFeatureDunes);
+static_assert(GAME_SERVER_TERRAIN_FEATURE_ROCK == network_example::game_server::terrain::kFeatureRock);
+static_assert(GAME_SERVER_TERRAIN_FEATURE_RIDGE == network_example::game_server::terrain::kFeatureRidge);
+static_assert(GAME_SERVER_TERRAIN_SAMPLE_OUTCROP == network_example::game_server::kSampleOutcrop);
+static_assert(GAME_SERVER_TERRAIN_BIOME_DESERT == network_example::game_server::terrain::kBiomeDesert);
+static_assert(GAME_SERVER_TERRAIN_BIOME_HIGHLAND == network_example::game_server::terrain::kBiomeHighland);
+
+bool scene_terrain_feature_info(KernelHandle* kernel, std::uint32_t slot, GameServerTerrainFeatureInfo* out_info) {
+    if (kernel == nullptr || out_info == nullptr || out_info->struct_size < sizeof(GameServerTerrainFeatureInfo)) {
+        return false;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view) {
+        return false;
+    }
+    const auto& program = view->recipe.recipe.program;
+    *out_info = GameServerTerrainFeatureInfo{};
+    out_info->struct_size = sizeof(GameServerTerrainFeatureInfo);
+    out_info->biome = program.active() ? program.biome : GAME_SERVER_TERRAIN_BIOME_NONE;
+    out_info->has_features = view->features.empty() ? 0u : 1u;
+    return true;
+}
+
+bool scene_terrain_features(
+    KernelHandle* kernel,
+    std::uint32_t slot,
+    std::uint32_t x0,
+    std::uint32_t z0,
+    std::uint32_t width,
+    std::uint32_t depth,
+    std::uint8_t* out_features,
+    std::uint32_t out_count) {
+    if (kernel == nullptr || out_features == nullptr || width == 0 || depth == 0) {
+        return false;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view) {
+        return false;
+    }
+    const auto& h = view->heights;
+    const std::uint64_t nx = static_cast<std::uint64_t>(h.samples_x), nz = static_cast<std::uint64_t>(h.samples_z);
+    if (static_cast<std::uint64_t>(x0) + width > nx || static_cast<std::uint64_t>(z0) + depth > nz ||
+        static_cast<std::uint64_t>(width) * depth > out_count) {
+        return false;
+    }
+    if (view->features.empty()) {
+        std::memset(out_features, GAME_SERVER_TERRAIN_FEATURE_NONE, static_cast<std::size_t>(width) * depth);
+        return true;
+    }
+    for (std::uint32_t j = 0; j < depth; ++j) {
+        const std::uint8_t* row = view->features.data() + (static_cast<std::size_t>(z0) + j) * nx + x0;
+        std::memcpy(out_features + static_cast<std::size_t>(j) * width, row, width);
     }
     return true;
 }
@@ -959,6 +1025,23 @@ uint32_t GameServer_CopySceneTerrainPlacements(
 bool GameServer_GetSceneStaticMeshInfo(
     KernelHandle* kernel, uint32_t slot, GameServerStaticSceneMeshInfo* out_info) {
     return scene_static_mesh_info(kernel, slot, out_info);
+}
+
+bool GameServer_GetSceneTerrainFeatureInfo(
+    KernelHandle* kernel, uint32_t slot, GameServerTerrainFeatureInfo* out_info) {
+    return scene_terrain_feature_info(kernel, slot, out_info);
+}
+
+bool GameServer_CopySceneTerrainFeatures(
+    KernelHandle* kernel,
+    uint32_t slot,
+    uint32_t x0,
+    uint32_t z0,
+    uint32_t width,
+    uint32_t depth,
+    uint8_t* out_features,
+    uint32_t out_count) {
+    return scene_terrain_features(kernel, slot, x0, z0, width, depth, out_features, out_count);
 }
 
 bool GameServer_CopySceneStaticMesh(

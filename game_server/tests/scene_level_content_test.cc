@@ -14,7 +14,10 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/patrol_navigation.h"
+#include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain_catalog.h"
 #include "game_server/src/scene_table.h"
 
 namespace {
@@ -155,6 +158,7 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
 void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, const char* level, std::uint16_t biome,
     std::size_t lo, std::size_t hi, int seeds) {
     std::printf("=== %s (biome roll)\n", level);
+    std::size_t outcrops_seen = 0;
     for (int seed = 1; seed <= seeds; ++seed) {
         gs::SceneCatalogSource source;
         source.bundle = bundle;
@@ -172,9 +176,42 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
         if (!client.ok) std::fprintf(stderr, "client seed %d: %s\n", seed, client.error.c_str());
         require(client.ok);
         require(gs::terrain::height_grid_hash(client.terrain_heights) == server.terrain_recipe.heights_hash);
+        // Per-sample features: one per height sample, the same on both ends,
+        // and an outcrop body only inside the rock feature's reach.
+        require(server.terrain_features.size() == server.terrain_heights.cm.size());
+        require(client.terrain_features == server.terrain_features);
+        std::size_t rock = 0, outcrop = 0;
+        for (const std::uint8_t v : server.terrain_features) {
+            rock += (v & 0x7Fu) == gs::terrain::kFeatureRock;
+            outcrop += (v & gs::kSampleOutcrop) != 0u;
+        }
+        require((outcrop > 0u) == (rock > 0u));
+        outcrops_seen += outcrop;
         std::printf("seed %2d: %zu stamps, %zu bytes of recipe, client hash matches\n", seed, recipe.placements.size(),
             server.recipe_bytes.size());
+        // Wide bodies path on the level's large mesh, everything else on the
+        // shared one (NavigationMeshConfig::large_artifact).
+        if (seed == 1) {
+            require(!server.config.navigation_mesh.large_artifact.empty() && client.config.navigation_mesh.large_artifact.empty());
+            const auto id_of = [&](const char* name) {
+                for (const gs::EntityTemplateConfig& t : server.config.entity_templates)
+                    if (t.name == name) return t.actor_template_id;
+                require(false);
+                return 0u;
+            };
+            const gs::AgentRuntimeManager manager(nullptr, server.config);
+            const gs::PatrolNavigation* shared = &manager.patrol_navigation();
+            require(shared->valid());
+            for (const char* wide : {"gingerbread_giant", "quadruped_actor"}) {
+                const gs::PatrolNavigation& nav = manager.navigation_for_template(id_of(wide));
+                require(&nav != shared && nav.valid());
+            }
+            require(&manager.navigation_for_template(id_of("chaser_grunt")) == shared);
+            std::printf("  large-agent mesh: %zu bytes (shared %zu)\n", server.config.navigation_mesh.large_artifact.size(),
+                server.config.navigation_mesh.artifact.size());
+        }
     }
+    std::printf("%s: %zu outcrop samples over the seeds\n", level, outcrops_seen);
 }
 
 }  // namespace

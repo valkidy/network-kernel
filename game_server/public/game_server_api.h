@@ -191,6 +191,24 @@ uint32_t GameServer_CopySceneTerrainPlacements(
     uint32_t slot,
     GameServerTerrainPlacement* out_placements,
     uint32_t capacity);
+/*
+ * Terrain features (GAME_SERVER_CAPABILITY_TERRAIN_FEATURES), per slot like
+ * the terrain queries above: the level's biome, and a rectangle of per-sample
+ * feature bytes laid out exactly as CopySceneTerrainHeights lays out heights
+ * (rows south first; out_count at least width * depth). Computed on the client
+ * from the recipe it composed the map from; nothing extra crosses the network.
+ */
+bool GameServer_GetSceneTerrainFeatureInfo(
+    KernelHandle* kernel, uint32_t slot, GameServerTerrainFeatureInfo* out_info);
+bool GameServer_CopySceneTerrainFeatures(
+    KernelHandle* kernel,
+    uint32_t slot,
+    uint32_t x0,
+    uint32_t z0,
+    uint32_t width,
+    uint32_t depth,
+    uint8_t* out_features,
+    uint32_t out_count);
 bool GameServer_GetSceneStaticMeshInfo(
     KernelHandle* kernel, uint32_t slot, GameServerStaticSceneMeshInfo* out_info);
 bool GameServer_CopySceneStaticMesh(

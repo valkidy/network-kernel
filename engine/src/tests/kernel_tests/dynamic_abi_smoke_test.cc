@@ -576,6 +576,16 @@ int main() {
         load_symbol<void(GameServerHandle*, std::uint32_t)>(
             library,
             "GameServer_DespawnAll");
+    // Terrain features: exported (both export lists) and behind their bit.
+    auto* game_server_get_scene_terrain_feature_info =
+        load_symbol<bool(KernelHandle*, std::uint32_t, GameServerTerrainFeatureInfo*)>(
+            library,
+            "GameServer_GetSceneTerrainFeatureInfo");
+    auto* game_server_copy_scene_terrain_features =
+        load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+            std::uint8_t*, std::uint32_t)>(
+            library,
+            "GameServer_CopySceneTerrainFeatures");
 
     KernelAbiInfo abi_info{};
     require(kernel_get_abi_info(&abi_info, sizeof(abi_info)));
@@ -782,6 +792,17 @@ int main() {
     require(
         (game_server_abi_info.capability_flags &
          GAME_SERVER_CAPABILITY_WEAPON_TEMPLATE_QUERY) != 0);
+    require(
+        (game_server_abi_info.capability_flags &
+         GAME_SERVER_CAPABILITY_TERRAIN_FEATURES) != 0);
+    {
+        // Nothing loaded into a null kernel: refused, not crashed.
+        GameServerTerrainFeatureInfo feature_info{};
+        feature_info.struct_size = sizeof(feature_info);
+        require(!game_server_get_scene_terrain_feature_info(nullptr, 0u, &feature_info));
+        std::uint8_t one = 0u;
+        require(!game_server_copy_scene_terrain_features(nullptr, 0u, 0u, 0u, 1u, 1u, &one, 1u));
+    }
     require(!game_server_get_abi_info(nullptr, sizeof(game_server_abi_info)));
     require(!game_server_get_abi_info(
         &game_server_abi_info,

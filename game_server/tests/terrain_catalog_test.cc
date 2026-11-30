@@ -117,6 +117,7 @@ gs::PreparedTerrain config_and_prepare(const std::vector<std::uint8_t>& bundle) 
     require(!pc.generated && !pc.collision_artifact.empty());
     require(terrain::height_grid_hash(pc.heights) == pc.recipe.heights_hash);
     require(client.navigation_mesh.artifact.empty());
+    require(client.navigation_mesh.large_artifact.empty());
     std::printf("cooked recipe: seed %d, %zu placements, heights %016llx, collision %zu bytes\n", pc.recipe.recipe.seed,
         pc.recipe.recipe.placements.size(), static_cast<unsigned long long>(pc.recipe.heights_hash), pc.collision_artifact.size());
 
@@ -134,6 +135,33 @@ gs::PreparedTerrain config_and_prepare(const std::vector<std::uint8_t>& bundle) 
     route.snap_half_extent_meters = 20.0f;
     std::vector<KernelVec3> waypoints;
     require(nav.find_route(route, &waypoints) && !waypoints.empty());
+
+    // And a second mesh for wide bodies, baked 3 m in from every wall: less of
+    // the map is on it than on the shared one, and what it cannot answer it
+    // hands to the shared one.
+    require(terrain::is_navmesh_tiles(server.navigation_mesh.large_artifact));
+    gs::PatrolNavigation large;
+    require(large.load(server.navigation_mesh.large_artifact, &error));
+    int on_shared = 0, on_large = 0;
+    for (float z = -95.0f; z <= 95.0f; z += 2.5f)
+        for (float x = -95.0f; x <= 95.0f; x += 2.5f) {
+            KernelVec3 snapped{};
+            on_shared += nav.snap(KernelVec3{x, 30.0f, z}, 0.3f, &snapped);
+            on_large += large.snap(KernelVec3{x, 30.0f, z}, 0.3f, &snapped);
+        }
+    std::printf("probes on the shared mesh %d, on the large mesh %d\n", on_shared, on_large);
+    require(on_large > 0 && on_large < on_shared);
+    std::vector<KernelVec3> wide_route;
+    require(large.find_route(route, &wide_route) && !wide_route.empty());
+    // A mesh with nothing loaded answers through its fallback, and only then.
+    gs::PatrolNavigation empty;
+    KernelVec3 snapped{};
+    require(!empty.snap(route.start, 20.0f, &snapped) && !empty.walkable_line(route.start, route.end, 1.0f).has_value());
+    empty.set_fallback(&nav);
+    std::vector<KernelVec3> via_fallback;
+    require(empty.find_route(route, &via_fallback) && via_fallback.size() == waypoints.size());
+    require(empty.snap(route.start, 20.0f, &snapped));
+    require(empty.walkable_line(route.start, route.end, 1.0f) == nav.walkable_line(route.start, route.end, 1.0f));
 
     // Refusals.
     gs::GameServerGameplayConfig c2 = config;

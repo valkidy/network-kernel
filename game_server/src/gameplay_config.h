@@ -57,7 +57,20 @@ struct NavigationMeshConfig {
     // way the collision scene does. Empty leaves patrol routes on the straight
     // chord they used before a navmesh was loaded at all.
     std::vector<std::uint8_t> artifact;
+    // A generated level's second navmesh, baked for wide bodies at
+    // kLargeAgentNavRadiusMeters (server only, filled with `artifact`). The
+    // one above is baked for a 0.6 m agent: a 3 m capsule following its routes
+    // grinds against outcrops and stalls -- 14 of 40 routes across dense rock
+    // (measured 2026-12-01). Empty everywhere else (the camp's baked mesh):
+    // every agent then paths on `artifact`.
+    std::vector<std::uint8_t> large_artifact;
 };
+
+// The agent radius the large navmesh is baked at, and the movement capsule
+// radius above which an agent paths on it (a 1.5 m capsule on the 0.6 m mesh
+// arrived 40/40 in the same measurement, so it stays on the shared one).
+inline constexpr float kLargeAgentNavRadiusMeters = 3.0f;
+inline constexpr float kLargeAgentMinCapsuleRadiusMeters = 1.5f;
 
 struct MapConfig {
     PlayableBoundsConfig playable_bounds;
