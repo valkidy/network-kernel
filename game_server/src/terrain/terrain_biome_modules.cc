@@ -58,7 +58,7 @@ struct SandInst : ModuleInstance {
                 const std::size_t s = at(c, i, j);
                 if (out->blocked[s]) continue;
                 const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
-                out->overlay_mm[s] += static_cast<std::int32_t>(sand_mm(p, x, z, seed) * spawn_pad_q16(x, z, c.edge_x_mm, c.edge_z_mm) / Q);
+                out->overlay_mm[s] += static_cast<std::int32_t>(sand_mm(p, x, z, seed));
             }
     }
 };
@@ -96,7 +96,6 @@ struct PlainInst : ModuleInstance {
                 const std::size_t s = at(c, i, j);
                 const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
                 std::int64_t w = feature_weight_q16(c.region[s] == zp, din.at(i, j), dout.at(i, j), half, -1);
-                w = w * spawn_pad_q16(x, z, c.edge_x_mm, c.edge_z_mm) / Q;
                 if (w <= Q / 2) continue;   // steps stay inside the plain
                 const std::int64_t wi = (w - Q / 2) * 2;
                 out->level[s] = static_cast<std::uint8_t>(out->level[s] + plain_step_levels(p, x, z, seed) * wi / Q);
@@ -145,7 +144,7 @@ struct DunesInst : ModuleInstance {
                 if (w <= 0) continue;
                 const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
                 const std::int64_t dune = dunes_mm(p, x, z, seed_main, seed_secondary);
-                out->overlay_mm[s] += static_cast<std::int32_t>(dune * w / Q * spawn_pad_q16(x, z, c.edge_x_mm, c.edge_z_mm) / Q);
+                out->overlay_mm[s] += static_cast<std::int32_t>(dune * w / Q);
                 if (w > Q / 4 && dune > 500) out->no_stamp[s] = 1;
             }
     }
@@ -262,7 +261,6 @@ struct RidgeInst : ModuleInstance {
                 const std::size_t k = static_cast<std::size_t>(j - win.j0) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i - win.i0);
                 const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
                 std::int64_t wt = feature_weight_q16(c.region[at(c, i, j)] == zr, din.at(i, j), dout.at(i, j), half, -1);
-                wt = wt * spawn_pad_q16(x, z, c.edge_x_mm, c.edge_z_mm) / Q;
                 std::int64_t level = base;
                 if (wt != 0) {
                     const std::int64_t v = ridge_raw_q16(p, x, z, seed);
@@ -524,12 +522,6 @@ std::int64_t biome_fbm_q16(std::int64_t x, std::int64_t z, std::int64_t wl, int 
 std::int64_t biome_smooth_q16(std::int64_t t) {
     t = std::clamp<std::int64_t>(t, 0, Q);
     return t * t / Q * (3 * Q - 2 * t) / Q;
-}
-
-std::int64_t spawn_pad_q16(std::int64_t x, std::int64_t z, std::int64_t ex, std::int64_t ez) {
-    const std::int64_t dx = x - ex / 2, dz = z - ez / 2;
-    const std::int64_t dc = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(dx * dx + dz * dz)));
-    return dc <= 12000 ? 0 : dc >= 36000 ? Q : (dc - 12000) * Q / 24000;
 }
 
 std::int64_t sand_mm(const SandParams& p, std::int64_t x, std::int64_t z, std::int32_t seed) {

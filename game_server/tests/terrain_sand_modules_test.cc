@@ -83,11 +83,10 @@ std::int64_t dunes_mm(const Roll& r, std::int64_t x, std::int64_t z, std::int64_
     const std::int64_t t = (Q - a) * f / Q + a * (f * f / Q) / Q;
     return h * t / Q;
 }
-std::int64_t pad_q16(std::int64_t x, std::int64_t z, std::int64_t E) {
-    const std::int64_t dx = x - E / 2, dz = z - E / 2;
-    const std::int64_t dc = isqrt(dx * dx + dz * dz);
-    return dc <= 12000 ? 0 : dc >= 36000 ? Q : (dc - 12000) * Q / 24000;
-}
+// The prototype flattened a pad at the map's centre for the spawn; the
+// modules dropped it (E4: a level's arrival is chosen on the finished map),
+// so the reference keeps its shape with the pad at full weight everywhere.
+std::int64_t pad_q16(std::int64_t, std::int64_t, std::int64_t) { return Q; }
 std::int64_t field_weight(bool inside, std::int64_t d_in, std::int64_t d_out, std::int64_t half, std::int64_t d_hard) {
     const std::int64_t h = std::max<std::int64_t>(1, half);
     std::int64_t w = inside ? Q / 2 + smooth_q16(std::min(d_in, h) * Q / h) / 2 : Q / 2 - smooth_q16(std::min(d_out, h) * Q / h) / 2;
@@ -145,11 +144,10 @@ void formulas_match_prototype() {
             require(terrain::sand_mm(sp, x, z, 41) == sp.amp_mm * proto::fbm_q16(x, z, sp.wavelength_mm, 2, Q / 2, 41, false) / Q);
             const std::int64_t v = std::clamp<std::int64_t>((proto::fbm_q16(x, z, pp.wavelength_mm, 2, Q / 2, 81, false) + Q * 6 / 10) * Q / (Q * 12 / 10), 0, Q - 1);
             require(terrain::plain_step_levels(pp, x, z, 81) == (pp.steps + 1) * v / Q);
-            require(terrain::spawn_pad_q16(x, z, 648000, 648000) == proto::pad_q16(x, z, 648000));
             nonzero += main > 0;
         }
     require(nonzero > 1000);
-    std::printf("formulas: dunes (main + secondary), sand, plain steps and spawn pad identical to the prototype (%zu dune samples > 0)\n", nonzero);
+    std::printf("formulas: dunes (main + secondary), sand and plain steps identical to the prototype (%zu dune samples > 0)\n", nonzero);
 }
 
 void payloads() {

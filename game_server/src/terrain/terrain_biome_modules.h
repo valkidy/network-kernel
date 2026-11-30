@@ -123,8 +123,6 @@ std::int32_t ridge_halo_cells(const RidgeParams& p);
 std::int64_t biome_fbm_q16(std::int64_t x, std::int64_t z, std::int64_t wavelength_mm, int octaves, std::int64_t gain_q16,
     std::int32_t seed, bool ridged);
 std::int64_t biome_smooth_q16(std::int64_t t);
-// The spawn pad (spec §5.5): 0 within 12 m of the map centre, 1 past 36 m.
-std::int64_t spawn_pad_q16(std::int64_t x, std::int64_t z, std::int64_t edge_x_mm, std::int64_t edge_z_mm);
 
 std::int64_t sand_mm(const SandParams& p, std::int64_t x, std::int64_t z, std::int32_t seed);
 // Levels a plain's terrace adds at full weight (0 .. steps).

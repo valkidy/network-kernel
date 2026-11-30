@@ -73,9 +73,11 @@ bool roll_ground_program(std::uint16_t biome, std::int32_t ground_seed, TerrainR
     const std::int64_t region = E * rng.range(15, 35) / 100;
     p.blend_mm = static_cast<std::int32_t>(std::min<std::int64_t>(rng.range(20, 80) * 1000, region * 6 / 10));
 
-    // Zoning (§3.2): the spawn feature owns the centre's side of line 0; each
-    // line slides until its zones hold the shares; line 0 keeps 45 m off the
-    // centre; every zone keeps 5%.
+    // Zoning (§3.2): zone 0 (the spawn feature: plain when rolled) is line 0's
+    // negative side; each line slides until its zones hold the shares; every
+    // zone keeps 5%. Nothing ties zone 0 to the map's centre any more (E4): a
+    // level's arrival is chosen on the finished map (game_server
+    // level_arrival.h), so no zone has to give up its share to a spawn margin.
     const std::uint8_t spawn = has(kFeaturePlain) ? kFeaturePlain : features[0];
     std::int64_t spawn_share = 0;
     std::vector<std::uint8_t> others;
@@ -122,8 +124,7 @@ bool roll_ground_program(std::uint16_t biome, std::int32_t ground_seed, TerrainR
             const int da = static_cast<int>(rng.range(0, 15));
             A = make(da);
             B = make(da + static_cast<int>(rng.range(0, 1) ? rng.range(3, 5) : rng.range(11, 13)));
-            const std::int64_t m0 = static_cast<std::int64_t>(A.meander_mm) * gradient_noise_q16(0, 0, A.meander_wl_mm, seeds[0]) / Q;
-            slide(&A, -m0 + 45000, E, spawn_share, [&](std::int64_t dx, std::int64_t dz) { return sa(dx, dz) < 0; });
+            slide(&A, -E, E, spawn_share, [&](std::int64_t dx, std::int64_t dz) { return sa(dx, dz) < 0; });
             if (zones == 3) slide(&B, -E, E, other_share[0], [&](std::int64_t dx, std::int64_t dz) { return sa(dx, dz) >= 0 && sb(dx, dz) < 0; });
             const std::int64_t z0 = frac([&](std::int64_t dx, std::int64_t dz) { return sa(dx, dz) < 0; });
             bool ok = z0 >= Q / 20 && Q - z0 >= Q / 20;
@@ -254,7 +255,8 @@ bool roll_ground_program(std::uint16_t biome, std::int32_t ground_seed, TerrainR
                 const std::int64_t reach_u = hl + std::max(c.ramp_mm[0], c.ramp_mm[1]) + 6000;
                 const std::int64_t dx = E / 2 - c.cx_mm, dz = E / 2 - c.cz_mm;
                 const std::int64_t u0 = (dx * c.cos_q16 + dz * c.sin_q16) / Q, v0 = (-dx * c.sin_q16 + dz * c.cos_q16) / Q;
-                ok = ok && (std::abs(u0) > reach_u + 50000 || std::abs(v0) > reach_v + 50000);   // 50 m off the spawn
+                // 50 m off the map centre, where a level's arrival is looked for first.
+                ok = ok && (std::abs(u0) > reach_u + 50000 || std::abs(v0) > reach_v + 50000);
                 for (const Canyon& o : placed)
                     ok = ok && isqrt((static_cast<std::int64_t>(o.cx_mm) - c.cx_mm) * (static_cast<std::int64_t>(o.cx_mm) - c.cx_mm) +
                                          (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm) * (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm)) > 2 * reach_u;

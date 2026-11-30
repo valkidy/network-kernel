@@ -1,6 +1,6 @@
 // The server's ground-program roll (docs/BIOME_FRAMEWORK_SPEC.md §2 S0; D6):
 // the size rules (features by map edge, no canyon at 216 m), even shares the
-// zoning holds, the spawn feature at the centre, structures inside their
+// zoning holds (no spawn margin since E4), structures inside their
 // zones, determinism, a rolled map through generate and a client compose,
 // and golden heights hashes for both biomes at 216 / 648 / 1440 m.
 //
@@ -57,7 +57,8 @@ std::uint64_t program_bytes_hash(const terrain::TerrainRecipe& r) { return fnv(t
 void size_rules_shares_and_structures() {
     const terrain::TerrainLibrary lib = terrain_test::load_library();
     int maps = 0, canyon_maps = 0, three = 0;
-    std::int64_t worst_share = 0;   // the spawn zone over its share
+    std::int64_t worst_share = 0;
+    int centre_off_spawn = 0;   // maps whose centre lies outside zone 0 (allowed since E4)
     for (std::uint16_t biome : {terrain::kBiomeDesert, terrain::kBiomeHighland})
         for (std::int32_t edge : {216, 324, 648}) {
             const terrain::TerrainRecipe b = base(lib, edge);
@@ -87,21 +88,19 @@ void size_rules_shares_and_structures() {
                 terrain::RollReport rep2;
                 require(terrain::roll_ground_program(biome, seed, &again, &rep2, &error));
                 require(program_bytes_hash(again) == program_bytes_hash(r));
-                // Zones hold their shares; the centre is the spawn feature's.
+                // Zones hold their shares.
                 terrain::BiomeFields f;
                 require(terrain::build_biome_fields(r, terrain::builtin_modules(), &f, &error));
                 std::vector<std::int64_t> count(3, 0);
                 for (std::uint8_t z : f.zone) ++count[z];
                 for (int k = 0; k < p.feature_count; ++k) {
                     const std::int64_t got = count[k] * Q / static_cast<std::int64_t>(f.zone.size());
-                    // Line 0 keeps the centre 45 m inside the spawn zone (the
-                    // prototype's margin), so only the spawn zone runs over its
-                    // share; the slide holds the others.
-                    if (k == 0) worst_share = std::max(worst_share, got - p.share_q16[k]);
-                    require(k == 0 ? got >= p.share_q16[k] - Q * 3 / 100 : got <= p.share_q16[k] + Q * 3 / 100);
+                    // Every zone holds its share (E4: no spawn margin).
+                    worst_share = std::max(worst_share, std::abs(got - p.share_q16[k]));
                     require(got >= Q / 20);
                 }
-                require(f.zone[f.at(f.nx / 2, f.nz / 2)] == 0 && p.feature_ids[0] == p.spawn_feature);
+                require(p.feature_ids[0] == p.spawn_feature);
+                centre_off_spawn += p.feature_count > 1 && f.zone[f.at(f.nx / 2, f.nz / 2)] != 0 ? 1 : 0;
                 // Structures: outcrops stand in the rock zone, canyons keep 50 m off the spawn.
                 int rock_zone = -1;
                 for (int k = 0; k < p.feature_count; ++k)
@@ -136,9 +135,11 @@ void size_rules_shares_and_structures() {
     }
     require(three > 0);
     require(canyon_maps > 0);
-    std::printf("rolls: %d maps (216/324/648 m, both biomes) follow the size rules, roll the same bytes twice, hold shares (the spawn zone up to %.0f%% over, its 45 m margin), "
-                "spawn feature at the centre, structures in their zones; %d highland maps placed a canyon; %d/6 1440 m highland rolls have three features\n",
-        maps, worst_share * 100.0 / Q, canyon_maps, three);
+    require(worst_share <= Q * 3 / 100);
+    std::printf("rolls: %d maps (216/324/648 m, both biomes) follow the size rules, roll the same bytes twice, hold every share "
+                "within %.1f%% (%d maps with the centre outside zone 0), structures in their zones; %d highland maps placed a canyon; "
+                "%d/6 1440 m highland rolls have three features\n",
+        maps, worst_share * 100.0 / Q, centre_off_spawn, canyon_maps, three);
 }
 
 void generate_then_client() {
@@ -175,16 +176,16 @@ struct Golden {
     std::uint64_t program;   // FNV-1a of the written recipe (no stamps, hashes 0)
     std::uint64_t heights;   // height_grid_hash of the composed ground
 };
-// macOS arm64, -c opt, 2026-11-30 (D6): desert 216 one feature, 648 plain +
-// dunes, 1440 all three (25 outcrops); highland 216 ridge only, 648 one canyon,
+// macOS arm64, -c opt, 2026-11-30 (E4: no spawn margin, no centre pad): desert 216 one feature, 648 plain +
+// dunes, 1440 all three (29 outcrops); highland 216 ridge only, 648 one canyon,
 // 1440 two. Linux / Windows: the user's to check.
 const Golden kGolden[] = {
-    {terrain::kBiomeDesert, 216, 101, 0x214a3149463e99b9ull, 0x442671f921b506eeull},
-    {terrain::kBiomeDesert, 648, 102, 0x6c757aeda3bac59dull, 0x348861ccd0e7e61cull},
-    {terrain::kBiomeDesert, 1440, 103, 0x313cdbf2781705fdull, 0xf98b0881e2bd586eull},
-    {terrain::kBiomeHighland, 216, 201, 0x86af2bec22f71ae2ull, 0xb23c7be994f3ee9cull},
-    {terrain::kBiomeHighland, 648, 202, 0x63e43ec495157017ull, 0xe6a8b163abcee3e9ull},
-    {terrain::kBiomeHighland, 1440, 203, 0xdd89542637fd7153ull, 0x0b470af8452ca99cull},
+    {terrain::kBiomeDesert, 216, 101, 0x214a3149463e99b9ull, 0x4172331bbb280ac8ull},
+    {terrain::kBiomeDesert, 648, 102, 0x161a1a40a21a44eeull, 0x999e55f1eb7fb4e7ull},
+    {terrain::kBiomeDesert, 1440, 103, 0x93072bb36ff0370bull, 0x01f70d5c096b238full},
+    {terrain::kBiomeHighland, 216, 201, 0x86af2bec22f71ae2ull, 0x9f940be421f5d6f6ull},
+    {terrain::kBiomeHighland, 648, 202, 0x64054e79b094a741ull, 0x36eb944e88ba9db9ull},
+    {terrain::kBiomeHighland, 1440, 203, 0xf3c64a3bbff576b2ull, 0xb2bdfd2fc697f479ull},
 };
 
 void golden_hashes() {

@@ -56,11 +56,10 @@ std::int64_t fbm_q16(std::int64_t x, std::int64_t z, std::int64_t wl, int octave
     }
     return sum * Q / total;
 }
-std::int64_t pad_q16(std::int64_t x, std::int64_t z, std::int64_t E) {
-    const std::int64_t dx = x - E / 2, dz = z - E / 2;
-    const std::int64_t dc = isqrt(dx * dx + dz * dz);
-    return dc <= 12000 ? 0 : dc >= 36000 ? Q : (dc - 12000) * Q / 24000;
-}
+// The prototype flattened a pad at the map's centre for the spawn; the
+// modules dropped it (E4: a level's arrival is chosen on the finished map),
+// so the reference keeps its shape with the pad at full weight everywhere.
+std::int64_t pad_q16(std::int64_t, std::int64_t, std::int64_t) { return Q; }
 std::int64_t field_weight(bool inside, std::int64_t d_in, std::int64_t d_out, std::int64_t half, std::int64_t d_hard) {
     const std::int64_t h = std::max<std::int64_t>(1, half);
     std::int64_t w = inside ? Q / 2 + smooth_q16(std::min(d_in, h) * Q / h) / 2 : Q / 2 - smooth_q16(std::min(d_out, h) * Q / h) / 2;
