@@ -65,10 +65,13 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         };
         require(config.terrain.layout.center_clear_m > 0.0);
 
-        // The spawn: the middle of the map, on the ground, nothing built on it.
+        // The spawn: beside the arrival (level_arrival.h) -- the reachable
+        // ground nearest the middle of the map -- on the ground, nothing
+        // built on it.
         const KernelVec3 spawn = config.player.spawn_position;
         require(config.player.has_spawn_position);
-        require(spawn.x == offset && spawn.z == 0.0f);
+        require(config.level_gate.arrival_kind != gs::SceneArrivalKind::kDefault);
+        require(std::hypot(spawn.x - offset, spawn.z) < 24.0f);
         require(std::fabs(spawn.y - (ground(spawn.x, spawn.z) + 1.5f)) < 0.01f);
         const float clear = static_cast<float>(config.terrain.layout.center_clear_m);
         for (const gs::terrain::TerrainPlacement& p : recipe.placements) {
@@ -79,7 +82,8 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         }
 
         // The way back: 3 m along +x, facing +x, on the ground; the way in
-        // comes out on the spawn, facing away from it.
+        // comes out over the spawn, heading away from it: on the ground, or
+        // a sky hatch hanging 4 m up, pointing down.
         const gs::SceneGatePose& way_back = config.level_gate.entrance;
         const KernelVec3 gate = way_back.position;
         require(gate.x == spawn.x + 3.0f && gate.z == spawn.z);
@@ -87,8 +91,12 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         require(way_back.forward.x == 1.0f && way_back.forward.z == 0.0f);
         const gs::SceneGatePose& way_in = config.level_gate.arrival;
         require(way_in.position.x == spawn.x && way_in.position.z == spawn.z);
-        require(std::fabs(way_in.position.y - ground(spawn.x, spawn.z)) < 0.01f);
-        require(way_in.forward.x == -1.0f);
+        const bool sky = config.level_gate.arrival_kind == gs::SceneArrivalKind::kSkyHatch;
+        require(way_in.grounded == !sky && way_in.has_rotation);
+        require(std::fabs(way_in.position.y - (ground(spawn.x, spawn.z) + (sky ? 4.0f : 0.0f))) < 0.05f);
+        require(way_in.forward.x < -0.4f && std::fabs(way_in.forward.z) < 0.01f);
+        require(sky ? way_in.forward.y < -0.7f : way_in.forward.x < -0.99f);
+        std::printf("    arrival kind %d\n", static_cast<int>(config.level_gate.arrival_kind));
 
         // Stamp points land where the composed map really has that stamp.
         for (const gs::terrain::TerrainPlacement& p : recipe.placements) {

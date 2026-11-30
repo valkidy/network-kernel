@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/level_arrival.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_bounds.h"
 #include "game_server/src/terrain_catalog.h"
@@ -63,9 +64,12 @@ KernelVec3 stamp_site_on_map(
     const terrain::StampAsset& stamp,
     const StampSiteConfig& site);
 
-// What a generated level derives from its map: the spawn (the map's centre,
-// unless authored), the return gate, and what its stamps hold
-// (place_stamp_contents).
+// What a generated level derives from its map: what its stamps hold
+// (place_stamp_contents), and -- on a server, which has the navmesh, unless
+// the scene authors its arrival or spawn -- the level gate's arrival and the
+// spawn beside it (level_arrival.h: the entrance stamp, else a ground gate,
+// flat hatch or sky hatch near the centre). Without a navmesh the spawn is
+// the map's centre, as before. Throws when no arrival can be reached.
 void place_level_content(
     GameServerGameplayConfig* config,
     const terrain::HeightGrid& heights,
@@ -74,12 +78,15 @@ void place_level_content(
 // The placed stamps' sites, per-map limits and barriers
 // (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G4), drawn from the recipe's seed: nests
 // into level_nests, other picks into scene_props, barriers into
-// player_barriers, all in the map's frame. Throws when a per-map minimum
-// cannot be met.
+// player_barriers, all in the map's frame. A pick of the level gate's exit
+// template is the map's entrance: into *entrance (the first one; dropped when
+// entrance is null), not scene_props. Throws when a per-map minimum cannot be
+// met.
 void place_stamp_contents(
     GameServerGameplayConfig* config,
     const terrain::HeightGrid& heights,
-    const terrain::TerrainRecipe& recipe);
+    const terrain::TerrainRecipe& recipe,
+    std::optional<StampEntrance>* entrance = nullptr);
 
 // A level ready to commit: its config, already moved to its slot (navmesh
 // artifact included), and the collision artifact the kernel slot takes.

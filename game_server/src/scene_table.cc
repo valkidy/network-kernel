@@ -5,12 +5,18 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <random>
 #include <span>
 #include <utility>
 
+#include <DetourNavMesh.h>
+#include <spdlog/spdlog.h>
+
+#include "game_server/src/level_arrival.h"
 #include "game_server/src/scene_placement.h"
+#include "game_server/src/terrain/terrain_navmesh.h"
 #include "game_server/src/terrain_catalog.h"
 
 namespace network_example::game_server {
@@ -230,13 +236,23 @@ struct Pick {
 // level's nests keep their own ceiling. Nests go to level_nests, everything else
 // to scene_props, and stamp barriers to player_barriers, all turned and
 // mirrored with their stamp. Throws when a minimum cannot be met.
+// A site option of the level gate's exit template is the map's entrance: it
+// goes to *entrance (the first one drawn) instead of scene_props, since the
+// kernel spawns that exit with its gate.
 void place_stamp_contents(
     GameServerGameplayConfig* config,
     const terrain::HeightGrid& heights,
-    const terrain::TerrainRecipe& recipe) {
+    const terrain::TerrainRecipe& recipe,
+    std::optional<StampEntrance>* entrance) {
+    std::optional<StampEntrance> dropped;
+    if (entrance == nullptr) entrance = &dropped;
     const TerrainCatalogConfig& terrain = config->terrain;
     LevelNestsConfig& nests = config->level_nests;
     const std::uint32_t nest = nests.entity_template_id;
+    std::uint32_t gate_exit = 0u;
+    for (const EntityTemplateConfig& t : config->entity_templates) {
+        if (t.name == kLevelGateExitTemplate) gate_exit = t.actor_template_id;
+    }
     if (terrain.stamp_contents.size() != terrain.library.stamps.size()) {
         throw std::runtime_error("stamp contents and stamp library disagree");
     }
@@ -377,6 +393,10 @@ void place_stamp_contents(
             nests.positions.push_back(at);
             continue;
         }
+        if (id == gate_exit) {
+            if (!entrance->has_value()) *entrance = StampEntrance{at, on_map(frame, option.rotation), option.grounded};
+            continue;
+        }
         ScenePropConfig prop;
         prop.entity_template_id = id;
         prop.position = at;
@@ -401,13 +421,30 @@ void place_level_content(
     const terrain::HeightGrid& heights,
     const terrain::TerrainRecipe& recipe) {
     PlayerGameplayDefinition& player = config->player;
+    const bool spawn_authored = player.has_spawn_position;
     if (!player.has_spawn_position) {
         player.has_spawn_position = true;
         player.spawn_position = KernelVec3{0.0f, terrain_ground_height(heights, 0.0f, 0.0f) + 1.5f, 0.0f};
     }
     LevelNestsConfig& nests = config->level_nests;
     nests.positions.clear();
-    place_stamp_contents(config, heights, recipe);
+    std::optional<StampEntrance> entrance;
+    place_stamp_contents(config, heights, recipe, &entrance);
+    // The arrival (level_arrival.h): on a server, which has the navmesh; an
+    // authored arrival or spawn is the author's.
+    const std::vector<std::uint8_t>& nav_bytes = config->navigation_mesh.artifact;
+    if (config->level_gate.arrival.authored || spawn_authored || !terrain::is_navmesh_tiles(nav_bytes)) return;
+    std::string error;
+    dtNavMesh* nav = terrain::read_navmesh_tiles(nav_bytes, &error);
+    if (nav == nullptr) throw std::runtime_error("level arrival: the navmesh does not read: " + error);
+    LevelArrival arrival;
+    const bool chosen = choose_level_arrival(heights, nav, entrance, LevelArrivalParams{}, &arrival, &error);
+    dtFreeNavMesh(nav);
+    if (!chosen) throw std::runtime_error("level arrival: " + error);
+    config->level_gate.arrival = arrival.arrival;
+    config->level_gate.arrival_kind = arrival.kind;
+    player.spawn_position = arrival.spawn;
+    spdlog::info("{}", arrival.note);
 }
 
 PreparedScene prepare_scene(

@@ -771,6 +771,22 @@ struct SceneGatePose {
     bool authored = false;
     KernelVec3 position{0.0f, 0.0f, 0.0f};
     KernelVec3 forward{1.0f, 0.0f, 0.0f};
+    // An arrival's exit prop turned so (Kernel_ServerCreatePortalWithExitRotation),
+    // roll and pitch included; unset: turned to forward.
+    bool has_rotation = false;
+    KernelQuat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+    // False: kept at its height (a hatch hanging over a drop), not set on the
+    // ground by finish_scene_placement.
+    bool grounded = true;
+};
+
+// How a terrain level's arrival was chosen (level_arrival.h).
+enum class SceneArrivalKind : std::uint8_t {
+    kDefault = 0,     // authored, or no navmesh to choose with (a client)
+    kStamp = 1,       // the map's entrance stamp
+    kGround = 2,      // (a) the upright exit on flat ground
+    kFlatHatch = 3,   // (c) lying flat, face up
+    kSkyHatch = 4,    // (b) hanging face down over the landing point
 };
 
 // A scene's `level_gate:`. `entrance` is the level gate that leads out of this
@@ -784,6 +800,7 @@ struct LevelGateConfig {
     SceneGatePose arrival;
     // Set once the unauthored ends are filled in (fill_level_gate_defaults).
     bool resolved = false;
+    SceneArrivalKind arrival_kind = SceneArrivalKind::kDefault;
 };
 
 struct MapEdgeBarrierConfig {

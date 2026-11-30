@@ -97,4 +97,15 @@ struct NavCheck {
 bool check_terrain_navmesh(const dtNavMesh& nav, const HeightGrid& grid, const TerrainRecipe& recipe,
     const TerrainLibrary& library, NavCheck* out, std::string* error);
 
+// Where an arrival can be put (a level's entrance): the nearest point to
+// (x, z) on the navmesh's biggest component -- "reached" by the reach check's
+// rule -- searched on a 1 m grid out to max_radius_m. World metres, the map's
+// centre at the origin; y is the navmesh's. False (error empty) when none is
+// that close, or with *error when the navmesh cannot be queried.
+struct ReachPoint {
+    float x = 0, y = 0, z = 0;
+};
+bool nearest_main_reach(const dtNavMesh& nav, const HeightGrid& grid, float x, float z, float max_radius_m,
+    ReachPoint* out, std::string* error);
+
 }  // namespace network_example::game_server::terrain
