@@ -66,7 +66,11 @@ const BiomeTemplate kDesert = [] {
     t.name = "desert";
     t.base_level = 3;
     t.sizes = size_rules(kFeatureDunes);
-    t.sand_amp_mm = {300, 2000};
+    // Strong relief (user, 2026-12-01): rolling sand over the plain and the
+    // rock floor, and at least two plain terraces.
+    t.sand_amp_mm = {4000, 10000};
+    t.sand_wavelength_m = {30, 80};
+    t.plain_steps = {2, 3};
     t.dune_spacing_m = {50, 200};
     t.dune_spacing_cap_pct = 20;
     t.dune_height_mm = {3000, 25000};
