@@ -60,12 +60,30 @@ struct DuneParams {            // 27 B
     std::uint8_t wind = 0;             // 0-15
 };
 
+// Rock (module 6): map-wide parameters in its parameter block, one
+// structure block per outcrop (placed by the server's roll, D6).
+struct RockParams {            // 8 B
+    std::int32_t passage_mm = 0;      // outcrops keep passage / 2 off their zone's border and the map edge
+    std::uint8_t strata = 1;          // cliff tiers down the flanks, 1-8
+    std::uint16_t top_q16 = 0;        // flat top: inside this share of the footprint radius
+};
+struct Outcrop {               // 28 B
+    std::int32_t cx_mm = 0, cz_mm = 0;        // centre, from the map's corner
+    std::int32_t cos_q16 = 65536, sin_q16 = 0; // long axis direction
+    std::int32_t minor_mm = 0, major_mm = 0;  // half axes
+    std::uint8_t height_levels = 0;           // above the base level
+};
+
 std::vector<std::uint8_t> encode(const SandParams& p);
 std::vector<std::uint8_t> encode(const PlainStepParams& p);
 std::vector<std::uint8_t> encode(const DuneParams& p);
 bool decode(std::span<const std::uint8_t> b, SandParams* p);
 bool decode(std::span<const std::uint8_t> b, PlainStepParams* p);
 bool decode(std::span<const std::uint8_t> b, DuneParams* p);
+std::vector<std::uint8_t> encode(const RockParams& p);
+std::vector<std::uint8_t> encode(const Outcrop& o);
+bool decode(std::span<const std::uint8_t> b, RockParams* p);
+bool decode(std::span<const std::uint8_t> b, Outcrop* o);
 
 // ---- per-sample formulas (x, z in mm from the map's corner)
 
@@ -85,6 +103,17 @@ std::int64_t dune_field_mm(const DuneParams& p, std::int64_t x, std::int64_t z, 
     int wind, std::int32_t seed);
 // Main + secondary fields at a sample.
 std::int64_t dunes_mm(const DuneParams& p, std::int64_t x, std::int64_t z, std::int32_t seed_main, std::int32_t seed_secondary);
+
+// One outcrop at a sample, relative to its centre (dx, dz mm): whether its
+// cliff ring (the footprint grown 15%) and its footprint cover the sample,
+// and the levels it stands there above the base (strata down the flanks,
+// flat inside top_q16). seed: its rim's wobble noise.
+struct OutcropSample {
+    bool cliff = false;
+    bool inside = false;
+    int levels = 0;
+};
+OutcropSample outcrop_sample(const Outcrop& o, const RockParams& p, std::int64_t dx, std::int64_t dz, std::int32_t seed);
 
 // The noise seed a module uses for a purpose (salt): hashed from the
 // ground seed and the module id.

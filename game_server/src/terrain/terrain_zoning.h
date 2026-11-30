@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -49,6 +50,11 @@ struct ZoneDistance {
 };
 ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx, std::int32_t nz, const SampleBox& core,
     std::uint8_t zone, bool to_outside, std::int32_t cap_mm);
+
+// The same over any source set: source(i, j) true for the samples distances
+// are measured to (a zone border and the map's edge, say).
+ZoneDistance source_distance(std::int32_t nx, std::int32_t nz, const SampleBox& core, std::int32_t cap_mm,
+    const std::function<bool(std::int32_t i, std::int32_t j)>& source);
 
 // The halo, in samples, a module needs for distances capped at cap_mm.
 std::int32_t zone_distance_halo(std::int32_t cap_mm);

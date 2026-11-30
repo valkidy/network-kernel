@@ -174,8 +174,8 @@ bool build_biome_fields(const TerrainRecipe& recipe, const ModuleRegistry& regis
 
 std::int32_t zone_distance_halo(std::int32_t cap_mm) { return cap_mm / kCellMm + 2; }
 
-ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx, std::int32_t nz, const SampleBox& core,
-    std::uint8_t zone, bool to_outside, std::int32_t cap_mm) {
+ZoneDistance source_distance(std::int32_t nx, std::int32_t nz, const SampleBox& core, std::int32_t cap_mm,
+    const std::function<bool(std::int32_t i, std::int32_t j)>& source) {
     const std::int32_t halo = zone_distance_halo(cap_mm);
     const std::int32_t i0 = std::max(0, core.i0 - halo), j0 = std::max(0, core.j0 - halo);
     const std::int32_t i1 = std::min(nx, core.i1 + halo), j1 = std::min(nz, core.j1 + halo);
@@ -183,10 +183,8 @@ ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx
     const std::int32_t cap = cap_mm / 100;   // 0.1 m units: an axis step is 3, a diagonal 4
     std::vector<std::int32_t> d(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
     for (std::int32_t j = 0; j < h; ++j)
-        for (std::int32_t i = 0; i < w; ++i) {
-            const bool same = region[static_cast<std::size_t>(j0 + j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i0 + i)] == zone;
-            d[static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i)] = (to_outside ? !same : same) ? 0 : cap;
-        }
+        for (std::int32_t i = 0; i < w; ++i)
+            d[static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i)] = source(i0 + i, j0 + j) ? 0 : cap;
     auto relax = [&](std::int32_t i, std::int32_t j, std::int32_t di, std::int32_t dj, std::int32_t c) {
         const std::int32_t a = i + di, b = j + dj;
         if (a < 0 || b < 0 || a >= w || b >= h) return;
@@ -205,6 +203,14 @@ ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx
             out.mm[static_cast<std::size_t>(j - core.j0) * static_cast<std::size_t>(core.i1 - core.i0) + static_cast<std::size_t>(i - core.i0)] =
                 std::min(d[static_cast<std::size_t>(j - j0) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i - i0)], cap) * 100;
     return out;
+}
+
+ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx, std::int32_t nz, const SampleBox& core,
+    std::uint8_t zone, bool to_outside, std::int32_t cap_mm) {
+    return source_distance(nx, nz, core, cap_mm, [&](std::int32_t i, std::int32_t j) {
+        const bool same = region[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] == zone;
+        return to_outside ? !same : same;
+    });
 }
 
 std::int64_t feature_weight_q16(bool inside, std::int64_t d_in, std::int64_t d_out, std::int64_t half, std::int64_t d_hard) {

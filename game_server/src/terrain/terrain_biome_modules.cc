@@ -171,7 +171,121 @@ struct DunesModule : Module {
     }
 };
 
+// ---- 6 rock: outcrops (structures) inside the rock zone, passage / 2 clear
+// of its border and of the map's edge (the server's roll also keeps them
+// off canyons); all-cliff walls, blocked, no stamps.
+struct RockInst : ModuleInstance {
+    RockParams p;
+    std::vector<Outcrop> outcrops;
+    std::vector<std::int32_t> seeds;
+    void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
+        const int zr = zone_of(c.program, kFeatureRock);
+        if (zr < 0 || outcrops.empty()) return;
+        const std::int32_t need = p.passage_mm / 2;
+        const ZoneDistance room = source_distance(c.nx, c.nz, b, need + 300, [&](std::int32_t i, std::int32_t j) {
+            if (c.region[at(c, i, j)] != zr) return true;
+            const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
+            return std::min({x, z, c.edge_x_mm - x, c.edge_z_mm - z}) < 1500;
+        });
+        const int top = c.recipe.terrace.levels - 1;
+        for (std::size_t k = 0; k < outcrops.size(); ++k) {
+            const Outcrop& o = outcrops[k];
+            const std::int64_t reach = static_cast<std::int64_t>(o.major_mm) * 12 / 10 + 2000;
+            const std::int32_t i0 = std::max<std::int32_t>(b.i0, static_cast<std::int32_t>(std::max<std::int64_t>(0, (o.cx_mm - reach) / kCellMm)));
+            const std::int32_t i1 = std::min<std::int32_t>(b.i1 - 1, static_cast<std::int32_t>(std::min<std::int64_t>(c.nx - 1, (o.cx_mm + reach) / kCellMm)));
+            const std::int32_t j0 = std::max<std::int32_t>(b.j0, static_cast<std::int32_t>(std::max<std::int64_t>(0, (o.cz_mm - reach) / kCellMm)));
+            const std::int32_t j1 = std::min<std::int32_t>(b.j1 - 1, static_cast<std::int32_t>(std::min<std::int64_t>(c.nz - 1, (o.cz_mm + reach) / kCellMm)));
+            for (std::int32_t j = j0; j <= j1; ++j)
+                for (std::int32_t i = i0; i <= i1; ++i) {
+                    const std::size_t s = at(c, i, j);
+                    if (c.region[s] != zr || room.at(i, j) < need) continue;
+                    const OutcropSample os = outcrop_sample(o, p, static_cast<std::int64_t>(i) * kCellMm - o.cx_mm,
+                        static_cast<std::int64_t>(j) * kCellMm - o.cz_mm, seeds[k]);
+                    if (os.cliff) out->cliff_q16[s] = static_cast<std::uint16_t>(Q - 1);
+                    if (!os.inside) continue;
+                    out->blocked[s] = 1;
+                    out->no_stamp[s] = 1;
+                    out->level[s] = static_cast<std::uint8_t>(std::max<int>(out->level[s], std::min(top, c.program.base_level + os.levels)));
+                }
+        }
+    }
+};
+struct RockModule : Module {
+    std::uint8_t id() const override { return kModuleRock; }
+    std::uint8_t version() const override { return 1; }
+    ModuleStage stage() const override { return ModuleStage::kStructures; }
+    std::uint32_t writes() const override { return kFieldLevel | kFieldCliff | kFieldBlocked | kFieldNoStamp; }
+    std::int32_t halo_cells() const override { return 0; }
+    std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock* params, std::span<const ProgramBlock* const> st,
+        std::string* error) const override {
+        auto inst = std::make_unique<RockInst>();
+        if (params == nullptr || !terrain::decode(params->payload, &inst->p) || inst->p.strata < 1 || inst->p.strata > 8 ||
+            inst->p.top_q16 >= Q || inst->p.passage_mm < 0) {
+            *error = "rock module: bad parameters";
+            return nullptr;
+        }
+        for (std::size_t k = 0; k < st.size(); ++k) {
+            Outcrop o;
+            if (!terrain::decode(st[k]->payload, &o) || o.minor_mm <= 0 || o.major_mm < o.minor_mm) {
+                *error = "rock module: bad outcrop " + std::to_string(k);
+                return nullptr;
+            }
+            inst->outcrops.push_back(o);
+            inst->seeds.push_back(module_noise_seed(c, kModuleRock, 1000u + static_cast<std::uint32_t>(k)));
+        }
+        return inst;
+    }
+};
+
 }  // namespace
+
+OutcropSample outcrop_sample(const Outcrop& o, const RockParams& p, std::int64_t dx, std::int64_t dz, std::int32_t seed) {
+    OutcropSample r;
+    const std::int64_t u = (dx * o.cos_q16 + dz * o.sin_q16) / Q, v = (-dx * o.sin_q16 + dz * o.cos_q16) / Q;
+    const std::int64_t uu = u * Q / o.major_mm, vv = v * Q / o.minor_mm;
+    std::int64_t q = static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(uu * uu + vv * vv)));
+    q = q * (Q + 15 * gradient_noise_q16(dx, dz, std::max<std::int64_t>(8000, o.minor_mm), seed) / 100) / Q;
+    r.cliff = q < Q * 115 / 100;
+    if (q >= Q) return r;
+    r.inside = true;
+    r.levels = o.height_levels;
+    if (q > p.top_q16) {
+        const std::int64_t t = (Q - q) * Q / (Q - p.top_q16);
+        const std::int64_t step = (t * p.strata + Q - 1) / Q;   // 1..strata
+        r.levels = static_cast<int>(o.height_levels * step / p.strata);
+    }
+    return r;
+}
+
+std::vector<std::uint8_t> encode(const RockParams& p) {
+    Out o;
+    o.i32(p.passage_mm);
+    o.u8(p.strata);
+    o.u8(0);
+    o.u16(p.top_q16);
+    return o.b;
+}
+std::vector<std::uint8_t> encode(const Outcrop& x) {
+    Out o;
+    o.i32(x.cx_mm); o.i32(x.cz_mm); o.i32(x.cos_q16); o.i32(x.sin_q16); o.i32(x.minor_mm); o.i32(x.major_mm);
+    o.u8(x.height_levels); o.u8(0); o.u8(0); o.u8(0);
+    return o.b;
+}
+bool decode(std::span<const std::uint8_t> b, RockParams* p) {
+    In in(b);
+    p->passage_mm = in.i32();
+    p->strata = in.u8();
+    in.u8();
+    p->top_q16 = in.u16();
+    return in.ok(8);
+}
+bool decode(std::span<const std::uint8_t> b, Outcrop* x) {
+    In in(b);
+    x->cx_mm = in.i32(); x->cz_mm = in.i32(); x->cos_q16 = in.i32(); x->sin_q16 = in.i32(); x->minor_mm = in.i32(); x->major_mm = in.i32();
+    x->height_levels = in.u8();
+    in.u8(); in.u8(); in.u8();
+    return in.ok(28);
+}
 
 std::vector<std::uint8_t> encode(const SandParams& p) {
     Out o;
@@ -287,6 +401,7 @@ void register_biome_modules(ModuleRegistry* r) {
     r->add(std::make_unique<SandModule>());
     r->add(std::make_unique<PlainModule>());
     r->add(std::make_unique<DunesModule>());
+    r->add(std::make_unique<RockModule>());
 }
 
 }  // namespace network_example::game_server::terrain

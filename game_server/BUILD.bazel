@@ -2629,6 +2629,17 @@ cc_test(
 )
 
 cc_test(
+    name = "terrain_rock_module_test",
+    size = "medium",
+    srcs = ["tests/terrain_rock_module_test.cc"],
+    deps = [
+        ":terrain_generate",
+        ":terrain_test_data",
+        "@recastnavigation//:detour",
+    ],
+)
+
+cc_test(
     name = "terrain_sand_modules_test",
     size = "medium",
     srcs = ["tests/terrain_sand_modules_test.cc"],
