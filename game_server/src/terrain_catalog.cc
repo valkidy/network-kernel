@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "game_server/src/terrain/terrain_generate.h"
+#include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
 #include "game_server/src/terrain/terrain_physics.h"
 
@@ -105,6 +106,10 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         return false;
     }
     dtNavMesh* nav = nullptr;
+    // A recipe with a ground program: its fields, built once here for the
+    // compose and (on a server) the navmesh bake's blocked samples.
+    terrain::BiomeFields fields;
+    bool have_fields = false;
     if (!cooked.empty()) {
         if (!terrain::parse_recipe(cooked, &out->recipe, error)) {
             *error = t.recipe_entry_path + ": " + *error;
@@ -116,7 +121,14 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
                 hex(out->recipe.library_hash) + ", this build " + hex(library_hash) + ")";
             return false;
         }
-        if (!terrain::compose(out->recipe.recipe, t.library, &out->heights, error)) {
+        if (out->recipe.recipe.program.active()) {
+            if (!terrain::build_biome_fields(out->recipe.recipe, terrain::builtin_modules(), &fields, error)) {
+                *error = t.recipe_entry_path + ": " + *error;
+                return false;
+            }
+            have_fields = true;
+        }
+        if (!terrain::compose(out->recipe.recipe, t.library, &out->heights, error, nullptr, have_fields ? &fields : nullptr)) {
             *error = t.recipe_entry_path + ": " + *error;
             return false;
         }
@@ -141,7 +153,9 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
     if (role == TerrainRole::kServer) {
         if (nav == nullptr) {
             terrain::NavBakeStats bake;
-            nav = terrain::bake_terrain_navmesh(out->heights, terrain::NavBakeParams{}, &bake, error);
+            terrain::NavBakeParams np;
+            if (have_fields) np.blocked = &fields.blocked;
+            nav = terrain::bake_terrain_navmesh(out->heights, np, &bake, error);
             if (nav == nullptr) return false;
         }
         config->navigation_mesh.artifact = terrain::write_navmesh_tiles(*nav);

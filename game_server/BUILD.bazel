@@ -2627,6 +2627,17 @@ cc_test(
 )
 
 cc_test(
+    name = "terrain_biome_hooks_test",
+    size = "medium",
+    srcs = ["tests/terrain_biome_hooks_test.cc"],
+    deps = [
+        ":terrain_generate",
+        ":terrain_test_data",
+        "@recastnavigation//:detour",
+    ],
+)
+
+cc_test(
     name = "terrain_generate_test",
     size = "medium",
     srcs = ["tests/terrain_generate_test.cc"],
