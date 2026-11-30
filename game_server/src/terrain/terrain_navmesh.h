@@ -42,6 +42,9 @@ struct NavBakeParams {
     float agent_radius = 0.6f;
     float agent_max_climb = 0.9f;
     float walkable_slope_degrees = 45.0f;
+    // Per height sample (samples_x * samples_z), 1 = no navmesh on any cell
+    // touching it: a ground program's blocked field (outcrops). Not owned.
+    const std::vector<std::uint8_t>* blocked = nullptr;
     float region_min_size = 0.0f;
     float region_merge_size = 0.0f;
     float edge_max_length = 12.0f;
@@ -96,5 +99,16 @@ struct NavCheck {
 
 bool check_terrain_navmesh(const dtNavMesh& nav, const HeightGrid& grid, const TerrainRecipe& recipe,
     const TerrainLibrary& library, NavCheck* out, std::string* error);
+
+// Where an arrival can be put (a level's entrance): the nearest point to
+// (x, z) on the navmesh's biggest component -- "reached" by the reach check's
+// rule -- searched on a 1 m grid out to max_radius_m. World metres, the map's
+// centre at the origin; y is the navmesh's. False (error empty) when none is
+// that close, or with *error when the navmesh cannot be queried.
+struct ReachPoint {
+    float x = 0, y = 0, z = 0;
+};
+bool nearest_main_reach(const dtNavMesh& nav, const HeightGrid& grid, float x, float z, float max_radius_m,
+    ReachPoint* out, std::string* error);
 
 }  // namespace network_example::game_server::terrain

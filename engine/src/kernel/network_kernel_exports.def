@@ -56,6 +56,7 @@ EXPORTS
     Kernel_GetColliderBindings
     Kernel_ServerCreateEntity
     Kernel_ServerCreatePortal
+    Kernel_ServerCreatePortalWithExitRotation
     Kernel_ServerCreateInventoryContainer
     Kernel_ServerClearInventoryContainer
     Kernel_ServerCreateInventoryItem

@@ -68,11 +68,118 @@ std::uint64_t terrain_library_hash(const TerrainLibrary& lib) {
     return h.value();
 }
 
+namespace {
+
+void write_blocks_body(Writer& w, const ProgramBlock& b) {
+    w.u8(b.id);
+    w.u8(b.version);
+    w.u16(static_cast<std::uint16_t>(b.payload.size()));
+    w.bytes.insert(w.bytes.end(), b.payload.begin(), b.payload.end());
+}
+
+void write_program(Writer& w, const GroundProgram& p) {
+    w.u16(p.biome);
+    w.u16(p.framework_version);
+    w.u64(p.program_hash);
+    w.i32(p.ground_seed);
+    w.u8(p.base_level);
+    w.u8(static_cast<std::uint8_t>(p.zoning));
+    w.u8(p.feature_count);
+    w.u8(0);
+    for (std::uint8_t f : p.feature_ids) w.u8(f);
+    w.u8(p.spawn_feature);
+    for (std::uint16_t v : p.share_q16) w.u16(v);
+    w.u16(0);
+    w.i32(p.blend_mm);
+    if (p.zoning == ZoningKind::kLines) {
+        w.u8(static_cast<std::uint8_t>(p.lines.size()));
+        w.u8(0); w.u8(0); w.u8(0);
+        for (const ZoningLine& l : p.lines) {
+            w.i32(l.cos_q16); w.i32(l.sin_q16); w.i32(l.off_mm);
+            w.i32(l.bend_q16); w.i32(l.meander_mm); w.i32(l.meander_wl_mm);
+        }
+    } else {
+        w.i32(p.voronoi.region_mm);
+        w.i32(p.voronoi.warp_mm);
+        w.u16(p.voronoi.sites);
+        w.u16(0);
+    }
+    w.u8(static_cast<std::uint8_t>(p.modules.size()));
+    w.u8(0); w.u8(0); w.u8(0);
+    for (const ProgramBlock& b : p.modules) write_blocks_body(w, b);
+    w.u16(static_cast<std::uint16_t>(p.structures.size()));
+    w.u16(0);
+    for (const ProgramBlock& b : p.structures) write_blocks_body(w, b);
+}
+
+bool read_block(Reader& rd, ProgramBlock* b) {
+    b->id = rd.u8();
+    b->version = rd.u8();
+    const std::uint16_t n = rd.u16();
+    if (!rd.ok() || n > kMaxBlockPayload) return false;
+    b->payload.resize(n);
+    for (std::uint16_t k = 0; k < n; ++k) b->payload[k] = rd.u8();
+    return rd.ok();
+}
+
+bool read_program(Reader& rd, GroundProgram* p, std::string* error) {
+    auto fail = [&](const char* m) { *error = std::string("terrain recipe ground program: ") + m; return false; };
+    p->biome = rd.u16();
+    p->framework_version = rd.u16();
+    p->program_hash = rd.u64();
+    p->ground_seed = rd.i32();
+    p->base_level = rd.u8();
+    const std::uint8_t zoning = rd.u8();
+    p->feature_count = rd.u8();
+    rd.u8();
+    for (std::uint8_t& f : p->feature_ids) f = rd.u8();
+    p->spawn_feature = rd.u8();
+    for (std::uint16_t& v : p->share_q16) v = rd.u16();
+    rd.u16();
+    p->blend_mm = rd.i32();
+    if (!rd.ok()) return fail("truncated");
+    if (p->biome == 0) return fail("a v2 recipe with biome 0");
+    if (zoning > static_cast<std::uint8_t>(ZoningKind::kVoronoi)) return fail("unknown zoning kind");
+    p->zoning = static_cast<ZoningKind>(zoning);
+    if (p->zoning == ZoningKind::kLines) {
+        const std::uint8_t n = rd.u8();
+        rd.u8(); rd.u8(); rd.u8();
+        if (!rd.ok() || n > kMaxZoningLines) return fail("truncated, or more than 2 zoning lines");
+        for (std::uint8_t k = 0; k < n; ++k) {
+            ZoningLine l;
+            l.cos_q16 = rd.i32(); l.sin_q16 = rd.i32(); l.off_mm = rd.i32();
+            l.bend_q16 = rd.i32(); l.meander_mm = rd.i32(); l.meander_wl_mm = rd.i32();
+            p->lines.push_back(l);
+        }
+    } else {
+        p->voronoi.region_mm = rd.i32();
+        p->voronoi.warp_mm = rd.i32();
+        p->voronoi.sites = rd.u16();
+        rd.u16();
+    }
+    const std::uint8_t modules = rd.u8();
+    rd.u8(); rd.u8(); rd.u8();
+    if (!rd.ok() || modules > kMaxProgramModules) return fail("truncated, or too many module blocks");
+    p->modules.resize(modules);
+    for (ProgramBlock& b : p->modules)
+        if (!read_block(rd, &b)) return fail("a module block is truncated or over 4096 bytes");
+    const std::uint16_t structures = rd.u16();
+    rd.u16();
+    if (!rd.ok() || structures > kMaxProgramStructures) return fail("truncated, or too many structures");
+    p->structures.resize(structures);
+    for (ProgramBlock& b : p->structures)
+        if (!read_block(rd, &b)) return fail("a structure block is truncated or over 4096 bytes");
+    return validate_program(*p, error);
+}
+
+}  // namespace
+
 std::vector<std::uint8_t> write_recipe(const StoredRecipe& s) {
     const TerrainRecipe& r = s.recipe;
+    const bool v2 = r.program.active();
     Writer w;
     w.bytes.insert(w.bytes.end(), {'N', 'K', 'T', 'R'});
-    w.u16(1);
+    w.u16(v2 ? 2 : 1);
     w.u16(0);
     w.u64(s.library_hash);
     w.u64(s.heights_hash);
@@ -92,6 +199,7 @@ std::vector<std::uint8_t> write_recipe(const StoredRecipe& s) {
     w.i32(r.detail.amplitude_mm);
     w.i32(r.detail.wavelength_mm);
     w.i64(r.ring_tan_q16);
+    if (v2) write_program(w, r.program);
     w.u32(static_cast<std::uint32_t>(r.placements.size()));
     for (const TerrainPlacement& p : r.placements) {
         w.u32(p.stamp);
@@ -112,8 +220,9 @@ bool parse_recipe(std::span<const std::uint8_t> bytes, StoredRecipe* out, std::s
         return false;
     }
     Reader rd(bytes.subspan(4));
-    if (rd.u16() != 1 || rd.u16() != 0) {
-        *error = "terrain recipe version is not 1";
+    const std::uint16_t version = rd.u16();
+    if ((version != 1 && version != 2) || rd.u16() != 0) {
+        *error = "terrain recipe version is not 1 or 2";
         return false;
     }
     StoredRecipe s;
@@ -136,6 +245,7 @@ bool parse_recipe(std::span<const std::uint8_t> bytes, StoredRecipe* out, std::s
     r.detail.amplitude_mm = rd.i32();
     r.detail.wavelength_mm = rd.i32();
     r.ring_tan_q16 = rd.i64();
+    if (version == 2 && !read_program(rd, &r.program, error)) return false;
     const std::uint32_t n = rd.u32();
     if (!rd.ok() || n > kMaxPlacements) {
         *error = "terrain recipe is truncated or has too many placements";

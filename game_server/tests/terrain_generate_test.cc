@@ -12,8 +12,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "game_server/src/terrain/terrain_generate.h"
+#include "game_server/src/terrain/terrain_recipe.h"
 #include "game_server/tests/terrain_test_data.h"
 
 namespace {
@@ -264,6 +266,129 @@ void retry_then_fallback() {
     std::printf("fallback refused: %s\n", error.c_str());
 }
 
+// per_map_limits as a content check: an attempt it turns down is retried like
+// any other, and a fallback it turns down is refused.
+void content_check_retries() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::GenerateRequest req;
+    req.base = prototype_base(lib);
+    req.seed = 1;
+    req.accept.min_placed = 11;
+    int calls = 0;
+    req.content_check = [&](const terrain::TerrainRecipe& r, const terrain::HeightGrid&) -> std::string {
+        ++calls;
+        return r.seed == 1 ? "needs 3 of template 99" : "";
+    };
+    terrain::GenerateResult res;
+    std::string error;
+    require(terrain::generate_terrain(req, lib, &res, &error));
+    for (const auto& a : res.attempts) std::printf("  %s\n", terrain::format_attempt(a, lib).c_str());
+    // Seed 1 passes the terrain checks (prototype_seeds) and is turned down by
+    // the content check alone; the next layout is accepted.
+    require(res.attempts.size() >= 2 && !res.attempts[0].accepted);
+    require(res.attempts[0].reason.rfind("limits: needs 3 of template 99", 0) == 0);
+    require(res.recipe.seed != 1 && calls >= 2);
+    dtFreeNavMesh(res.navmesh);
+
+    terrain::GenerateRequest all = req;
+    all.max_retries = 1;
+    all.min_stamp_count = 0;
+    all.fallback = terrain_test::parity_recipe(lib);
+    all.fallback_hash = 0x1463eb70b65fa735ull;
+    all.content_check = [](const terrain::TerrainRecipe&, const terrain::HeightGrid&) { return std::string("never"); };
+    terrain::GenerateResult none;
+    require(!terrain::generate_terrain(all, lib, &none, &error));
+    require(none.attempts.back().stage == "fallback" && none.attempts.back().reason == "limits: never; ");
+    std::printf("content check: retried past a turned-down layout; refused the fallback too\n");
+}
+
+// The ground tier's control flow, with rules no ground can meet: each ground
+// gets one layout, then one check alone, then the next ground.
+void ground_tiers_leave_a_failing_ground() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::GenerateRequest req;
+    req.base = prototype_base(lib);
+    req.accept.min_reach_fraction = 1.01;          // impossible
+    req.max_grounds = 3;
+    req.stamp_retries_per_ground = 2;
+    std::vector<std::int32_t> asked;
+    req.next_ground = [&](std::int32_t g, terrain::TerrainRecipe*, terrain::TerrainLibrary*, std::string*) {
+        asked.push_back(g);
+        return true;
+    };
+    terrain::GenerateResult res;
+    std::string error;
+    require(!terrain::generate_terrain(req, lib, &res, &error));
+    require(asked == std::vector<std::int32_t>({1, 2}));
+    require(res.attempts.size() == 6);
+    for (std::size_t i = 0; i < 6; i += 2) {
+        require(res.attempts[i].stage == "retry" && res.attempts[i + 1].stage == "ground");
+        require(res.attempts[i].ground == static_cast<std::int32_t>(i / 2) && !res.attempts[i + 1].accepted);
+    }
+    // Stamps that do not fit are not the ground's fault: no check alone, and
+    // every layout of both stages is tried on each ground.
+    terrain::GenerateRequest crowded = req;
+    crowded.accept = terrain::AcceptRules{};
+    crowded.layout.stamp_count = 30;
+    crowded.min_stamp_count = 20;
+    asked.clear();
+    terrain::GenerateResult res2;
+    require(!terrain::generate_terrain(crowded, lib, &res2, &error));
+    require(res2.attempts.size() == 3 * 4);       // 3 grounds x (2 retry + 2 relax)
+    for (const auto& a : res2.attempts) require(a.stage != "ground");
+    // Without a ground source the single ground keeps max_retries per stage.
+    terrain::GenerateRequest single = crowded;
+    single.next_ground = nullptr;
+    single.max_retries = 3;
+    terrain::GenerateResult res3;
+    require(!terrain::generate_terrain(single, lib, &res3, &error));
+    require(res3.attempts.size() == 6);
+    std::printf("ground tiers: failing grounds left after one layout; crowded stamps never blamed on the ground\n");
+}
+
+// A ground 0 no stamp fits on (pillars: one 3 m square up 18 levels in every
+// 12 m -- still one walkable island once the risers are rebuilt, so this is
+// the stamps' tier, not the ground check), and the prototype's own ground as
+// ground 1: after its stamp_retries_per_ground layouts ground 0 is left and the
+// map is made on ground 1, against ground 1's library.
+void ground_tiers_recover_on_the_next_ground() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::GenerateRequest req;
+    req.base = prototype_base(lib);
+    req.accept.min_placed = 11;
+    req.max_grounds = 2;
+    req.stamp_retries_per_ground = 2;
+    terrain::TerrainLibrary broken = lib;
+    terrain::GroundMapAsset& g = broken.ground_maps[req.base.ground_map];
+    const bool levels = g.is_levels();
+    const int step = levels ? 40 : 10;           // 12 m in samples (0.3 m or 1.2 m)
+    for (int j = 0; j < g.samples_z; ++j)
+        for (int i = 0; i < g.samples_x; ++i) {
+            const bool pillar = (i % step) < step / 4 && (j % step) < step / 4;
+            const std::size_t k = static_cast<std::size_t>(j) * g.samples_x + i;
+            if (levels) g.levels[k] = static_cast<std::uint8_t>(pillar ? std::min(18, g.level_count - 1) : 0);
+            else g.gray[k] = pillar ? 65535 : 0;
+        }
+    req.next_ground = [&](std::int32_t, terrain::TerrainRecipe*, terrain::TerrainLibrary* out, std::string*) {
+        *out = lib;
+        return true;
+    };
+    terrain::GenerateResult res;
+    std::string error;
+    if (!terrain::generate_terrain(req, broken, &res, &error)) std::fprintf(stderr, "%s\n", error.c_str());
+    for (const auto& a : res.attempts) std::printf("  %s\n", terrain::format_attempt(a, broken).c_str());
+    require(res.outcome == terrain::GenerateOutcome::kGenerated && res.ground == 1 && res.library.has_value());
+    require(res.attempts.size() == 3);
+    for (int i = 0; i < 2; ++i) {
+        require(res.attempts[i].ground == 0 && res.attempts[i].stage == "retry" && res.attempts[i].layout.placed == 0);
+    }
+    require(res.attempts[2].ground == 1 && res.attempts[2].accepted);
+    require(terrain::terrain_library_hash(*res.library) == terrain::terrain_library_hash(lib));
+    require(terrain::terrain_library_hash(*res.library) != terrain::terrain_library_hash(broken));
+    dtFreeNavMesh(res.navmesh);
+    std::printf("ground tiers: no-site ground left after 2 layouts, map made on ground 1\n");
+}
+
 }  // namespace
 
 int main() {
@@ -271,6 +396,9 @@ int main() {
     navmesh_on_synthetic_ground();
     prototype_seeds();
     retry_then_fallback();
+    content_check_retries();
+    ground_tiers_leave_a_failing_ground();
+    ground_tiers_recover_on_the_next_ground();
     std::printf("terrain_generate_test passed\n");
     return 0;
 }

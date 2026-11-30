@@ -371,11 +371,90 @@ void check_server_placed_portal(const GameServerGameplayConfig& config) {
     require(facing.x > 0.99f);
 }
 
+// An exit turned as the server says (Kernel_ServerCreatePortalWithExitRotation):
+// a hatch lying flat stays flat and is still set on the ground; a hatch hanging
+// face down over a drop keeps its height, and an arrival falls from it to the
+// ground. Bad rotations are refused.
+void check_exit_rotation(const GameServerGameplayConfig& config) {
+    const float h = 0.70710678f;
+    const auto same = [](const KernelQuat& a, const KernelQuat& b) {
+        return std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) > 0.999f;
+    };
+    const auto make = [&](const KernelVec3& destination, const KernelVec3& forward) {
+        KernelServerPortalCreateInfo create{};
+        create.struct_size = sizeof(create);
+        create.owner_peer = kPeer;
+        create.entity_template_id = entity_template_id_of(config, "portal_entrance");
+        create.rotation = kIdentityRotation;
+        create.destination = destination;
+        create.forward = forward;
+        return create;
+    };
+    {
+        World world(config);
+        KernelHandle* kernel = world.kernel();
+        const KernelServerPortalCreateInfo create = make(KernelVec3{30.0f, 2.0f, -30.0f}, KernelVec3{1.0f, 0.0f, 0.0f});
+        std::uint32_t net_id = 0, exit_id = 0;
+        const KernelQuat zero{0.0f, 0.0f, 0.0f, 0.0f};
+        const KernelQuat nan{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 1.0f};
+        require(!Kernel_ServerCreatePortalWithExitRotation(kernel, &create, nullptr, &net_id, &exit_id));
+        require(!Kernel_ServerCreatePortalWithExitRotation(kernel, &create, &zero, &net_id, &exit_id));
+        require(!Kernel_ServerCreatePortalWithExitRotation(kernel, &create, &nan, &net_id, &exit_id));
+        require(net_id == 0u && exit_id == 0u);
+        // Lying flat: pitched 90 degrees about x, given at twice unit length.
+        const KernelQuat flat{-2.0f * h, 0.0f, 0.0f, 2.0f * h};
+        require(Kernel_ServerCreatePortalWithExitRotation(kernel, &create, &flat, &net_id, &exit_id));
+        require(exit_id == net_id + 1u);
+        world.step(1);
+        const KernelServerEntityState exit_state = world.state(exit_id);
+        std::printf("flat exit %u at (%.2f, %.2f, %.2f), rotation (%.3f, %.3f, %.3f, %.3f)\n", exit_id,
+            exit_state.position.x, exit_state.position.y, exit_state.position.z, exit_state.rotation.x,
+            exit_state.rotation.y, exit_state.rotation.z, exit_state.rotation.w);
+        require(same(exit_state.rotation, KernelQuat{-h, 0.0f, 0.0f, h}));
+        require(exit_state.position.y < 1.0f);   // set on the ground under (30, 2, -30)
+    }
+    {
+        World world(config);
+        KernelHandle* kernel = world.kernel();
+        const KernelVec3 over{-30.0f, 6.0f, 30.0f};
+        // Face down over a drop: an exit whose forward points down is not grounded.
+        const KernelServerPortalCreateInfo create = make(over, KernelVec3{0.0f, -1.0f, 0.0f});
+        const KernelQuat down{h, 0.0f, 0.0f, h};
+        std::uint32_t net_id = 0, exit_id = 0;
+        require(Kernel_ServerCreatePortalWithExitRotation(kernel, &create, &down, &net_id, &exit_id));
+        world.step(1);
+        const KernelServerEntityState exit_state = world.state(exit_id);
+        std::printf("hanging exit %u at (%.2f, %.2f, %.2f), rotation (%.3f, %.3f, %.3f, %.3f)\n", exit_id,
+            exit_state.position.x, exit_state.position.y, exit_state.position.z, exit_state.rotation.x,
+            exit_state.rotation.y, exit_state.rotation.z, exit_state.rotation.w);
+        require(same(exit_state.rotation, down));
+        require(std::fabs(exit_state.position.y - over.y) < 0.05f && horizontal_distance(exit_state.position, over) < 0.05f);
+        const std::uint32_t player = world.player(KernelVec3{0.0f, 0.0f, -3.0f});
+        world.step(10);
+        bool through = false;
+        float highest = -1.0e9f;
+        for (int tick = 0; tick < 60 && !through; ++tick) {
+            world.walk(player, KernelVec2{0.0f, 1.0f});
+            const KernelServerEntityState p = world.state(player);
+            through = horizontal_distance(p.position, over) < 1.0f;
+            if (through) highest = p.position.y;
+        }
+        require(through);
+        world.step(120);
+        const KernelServerEntityState landed = world.state(player);
+        std::printf("arrival came out at y %.2f, landed at (%.2f, %.2f, %.2f)\n", highest, landed.position.x,
+            landed.position.y, landed.position.z);
+        require(highest > 3.0f);
+        require(landed.position.y < 1.0f && horizontal_distance(landed.position, over) < 1.0f);
+    }
+}
+
 }  // namespace
 
 int main() {
     const GameServerGameplayConfig config = load_catalog();
     check_server_placed_portal(config);
+    check_exit_rotation(config);
     World world(config);
     // The exit is the entity with the entrance's net id plus one: a prop with
     // no health (max_hp 0), in the row of exits at the destination.

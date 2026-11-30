@@ -278,6 +278,12 @@ int main() {
         bool stamp0_placed = false;
         for (const gs::terrain::TerrainPlacement& p : recipe.placements) stamp0_placed |= p.stamp == 0u;
         require(threw == stamp0_placed);
+        // The check generation runs on every attempt says the same, without
+        // throwing or writing anything.
+        const std::string why = gs::check_stamp_contents(greedy, recipe);
+        require(why.empty() == !stamp0_placed);
+        if (stamp0_placed) require(why.find("needs 1000") != std::string::npos);
+        require(gs::check_stamp_contents(config, recipe).empty());
     }
     std::printf("%d seeds: towers %d, gates %d, nests %d, empty courtyards %d; %d facings checked, %d mirrored placements\n",
         kSeeds, towers, gates, nests, empties, facings, mirrored);

@@ -1802,7 +1802,16 @@ std::optional<glm::vec3> find_clear_exit_spot(
     if (footprint == nullptr) {
         return std::nullopt;
     }
-    const glm::quat rotation = world.registry().get<Transform>(*entity).rotation;
+    // The footprint is the room an arrival needs, so it stands upright,
+    // turned to the arrivals' heading, whatever the exit prop's own rotation:
+    // a hatch the server lays flat or hangs face down
+    // (Kernel_ServerCreatePortalWithExitRotation) still has its origin set on
+    // the ground, not lifted by its pitched footprint. Without such a rotation
+    // the prop was turned to this heading anyway.
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    if (const glm::vec3 heading{forward.x, 0.0f, forward.z}; glm::dot(heading, heading) > 0.000001f) {
+        rotation = glm::angleAxis(std::atan2(heading.x, heading.z), glm::vec3{0.0f, 1.0f, 0.0f});
+    }
     // Sideways from the way arrivals face, so exits stand in a row across
     // it rather than in each other's way.
     glm::vec3 level{forward.x, 0.0f, forward.z};

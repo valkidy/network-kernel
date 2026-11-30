@@ -364,7 +364,8 @@ bool Kernel_GetAbiInfo(KernelAbiInfo* out_info, uint32_t out_info_size) {
             KERNEL_CAPABILITY_AGENT_COMMANDS |
             KERNEL_CAPABILITY_STATIC_SCENE_SLOTS |
             KERNEL_CAPABILITY_PLAYER_BARRIERS |
-            KERNEL_CAPABILITY_SERVER_PORTALS;
+            KERNEL_CAPABILITY_SERVER_PORTALS |
+            KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION;
         return true;
     });
 }
@@ -963,6 +964,19 @@ bool Kernel_ServerCreatePortal(
         return kernel != nullptr && create_info != nullptr &&
                kernel->engine->server_create_portal(
                    *create_info, out_net_id, out_exit_net_id);
+    });
+}
+
+bool Kernel_ServerCreatePortalWithExitRotation(
+    KernelHandle* kernel,
+    const KernelServerPortalCreateInfo* create_info,
+    const KernelQuat* exit_rotation,
+    uint32_t* out_net_id,
+    uint32_t* out_exit_net_id) {
+    return abi_call("Kernel_ServerCreatePortalWithExitRotation", false, [&]() {
+        return kernel != nullptr && create_info != nullptr && exit_rotation != nullptr &&
+               kernel->engine->server_create_portal(
+                   *create_info, out_net_id, out_exit_net_id, exit_rotation);
     });
 }
 

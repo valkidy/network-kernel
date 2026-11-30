@@ -6364,7 +6364,8 @@ bool KernelEngine::server_create_entity(
 bool KernelEngine::server_create_portal(
     const KernelServerPortalCreateInfo& create_info,
     NetId* out_net_id,
-    NetId* out_exit_net_id) {
+    NetId* out_exit_net_id,
+    const KernelQuat* exit_rotation) {
     if (!running_ || !is_server_mode(config_.mode) || out_net_id == nullptr ||
         create_info.struct_size < sizeof(KernelServerPortalCreateInfo)) {
         return false;
@@ -6386,7 +6387,15 @@ bool KernelEngine::server_create_portal(
         length < 0.0001f || forward.y > 0.0f) {
         return false;
     }
-    const PortalPlacement placement{destination, forward / length};
+    PortalPlacement placement{destination, forward / length};
+    if (exit_rotation != nullptr) {
+        const glm::vec4 q{exit_rotation->x, exit_rotation->y, exit_rotation->z, exit_rotation->w};
+        const float q_length = glm::length(q);
+        if (!std::isfinite(q_length) || q_length < 0.0001f) {
+            return false;
+        }
+        placement.exit_rotation = KernelQuat{q.x / q_length, q.y / q_length, q.z / q_length, q.w / q_length};
+    }
 
     KernelServerEntityCreateInfo entity{};
     entity.struct_size = sizeof(entity);

@@ -221,6 +221,7 @@ bool finish_scene_placement(
     fill_level_gate_defaults(config);
     LevelGateConfig& gate = config->level_gate;
     for (SceneGatePose* end : {&gate.entrance, &gate.arrival}) {
+        if (!end->grounded) continue;  // a hatch hanging over a drop keeps its height
         if (const std::optional<float> y =
                 ground_under(model, end->position.x, end->position.y, end->position.z)) {
             end->position.y = *y;

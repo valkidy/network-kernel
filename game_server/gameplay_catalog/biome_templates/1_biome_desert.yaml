@@ -1,0 +1,72 @@
+# Desert (docs/BIOME_FRAMEWORK_SPEC.md §7, D7b; docs/DESERT_BIOME_PLAN.md §4
+# and §10): sand plain, dune field and rock outcrops. The server's roll draws
+# a ground program from these ranges; clients only read the program.
+# Units: lengths in metres (whole metres for spacing, wavelength, width and
+# passage, which the roll draws in whole metres), shares and fractions in
+# whole percent, angles in whole degrees.
+id: 1
+name: desert
+base_level: 3
+# By the map's edge, the first rule it reaches: all three features only from
+# 1440 m, two of three from 280 m (outcrops need 14 m, 5% of the edge), one
+# below (user, 2026-11-30); weights 3 / 2 / 2 / 3 (Q3).
+feature_sets:
+  - from_edge: 1440
+    sets:
+      - {features: [plain, dunes], weight: 3}
+      - {features: [plain, rock], weight: 2}
+      - {features: [dunes, rock], weight: 2}
+      - {features: [plain, dunes, rock], weight: 3}
+  - from_edge: 280
+    sets:
+      - {features: [plain, dunes], weight: 3}
+      - {features: [plain, rock], weight: 2}
+      - {features: [dunes, rock], weight: 2}
+  - from_edge: 0
+    sets:
+      - {features: [plain], weight: 1}
+      - {features: [dunes], weight: 1}
+# Even shares, +-jitter each, never under floor (§3.4).
+shares: {jitter_percent: 10, floor_percent: 20}
+# Blend width between zones, capped at region_cap_percent of a region the size
+# of region_percent of the edge.
+blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
+zoning: {bend_percent: 40, meander_percent: [3, 8], wavelength_percent: [25, 50], min_zone_percent: 5}
+# Undulation everywhere sand lies.
+sand: {amplitude: [0.3, 2.0], wavelength: [60, 200]}
+# 1-3 terraces inside the plain, cliff_percent of their edges one-way drops.
+plain_steps: {steps: [1, 3], wavelength: [80, 200], cliff_percent: [30, 60]}
+# Cusp dunes: spacing and height capped by the edge; slopes at the crest.
+dunes:
+  spacing: [50, 200]
+  spacing_cap_percent: 20
+  height: [3.0, 25.0]
+  height_cap_percent: 3
+  variation_percent: [20, 60]
+  sharpness_percent: [50, 100]
+  stoss_degrees: [8, 15]
+  lee_degrees: [20, 33]
+  wind: [0, 15]
+  continuity_percent: [0, 100]
+  warp_percent: [10, 50]
+  secondary_scale_percent: [20, 40]
+  secondary_height_percent: [0, 30]
+  flat_percent: [20, 40]
+# Outcrops: barriers whose tops are not walkable (Q1); radius and height capped
+# by the edge; one site in skip_one_in left empty. Dense (user, 2026-11-30):
+# a spacing grid of small outcrops with narrow passages -- 6 m is the giant's
+# 6 m capsule, so giants mostly cannot thread them; players and other units
+# can. Stamps carve their own room (layout before outcrops).
+rock:
+  passage: [6, 12]
+  strata: [2, 5]
+  top_percent: [50, 90]
+  elongation_percent: [0, 80]
+  radius_max: 18
+  radius_max_percent: 8
+  radius_min: 7
+  height_max: 30
+  height_max_percent: 5
+  height_min: 14
+  skip_one_in: 5
+  spacing: [20, 30]

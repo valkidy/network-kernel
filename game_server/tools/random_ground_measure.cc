@@ -426,6 +426,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    int later_ground = 0;
     int ground_fail = 0, gen_first = 0, gen_retry = 0, relaxed = 0, failed = 0, limits_fail = 0, steep_spawn = 0;
     int attempts_total = 0, attempts_max = 0;
     double time_total = 0, time_max = 0;
@@ -451,6 +452,22 @@ int main(int argc, char** argv) {
         req.min_stamp_count = t.min_stamp_count;
         req.max_retries = t.max_retries;
         req.accept = t.accept;
+        // per_map_limits as generation runs them (check_stamp_contents).
+        req.content_check = [&config](const terrain::TerrainRecipe& r, const terrain::HeightGrid&) {
+            return gs::check_stamp_contents(config, r);
+        };
+        // GROUNDS=<n>: the two-tier retry with up to n random grounds (seed
+        // s*1000+g for ground g), STAMP_RETRIES layouts each (default 3).
+        // A recipe accepted on ground g > 0 does not replay with CLIENT_RECIPE
+        // (that path rebuilds the ground from the recipe seed).
+        if (const char* gn = std::getenv("GROUNDS"); gn != nullptr && mode != "painted") {
+            req.max_grounds = std::atoi(gn);
+            if (const char* sr = std::getenv("STAMP_RETRIES")) req.stamp_retries_per_ground = std::atoi(sr);
+            req.next_ground = [&, s](std::int32_t g, terrain::TerrainRecipe*, terrain::TerrainLibrary* out, std::string*) {
+                out->ground_maps = {random_ground(gx, gz, s * 1000 + g, wavelength, lo_level, hi_level, levels, mode == "shaped")};
+                return true;
+            };
+        }
         terrain::GenerateResult res;
         const auto t0 = std::chrono::steady_clock::now();
         const bool ok = terrain::generate_terrain(req, lib, &res, &e);
@@ -467,6 +484,8 @@ int main(int argc, char** argv) {
             if (a.reason.find("reach") != std::string::npos) why += "reach ";
             if (a.reason.find("unreachable") != std::string::npos) why += "unreachable ";
             if (a.reason.find("seam") != std::string::npos) why += "seam ";
+            if (a.reason.find("limits") != std::string::npos) why += "limits ";
+            if (a.stage == "ground") why = "ground-alone check: " + why;
             ++reasons[why];
         }
         std::string outcome;
@@ -478,6 +497,7 @@ int main(int argc, char** argv) {
         } else {
             if (res.outcome == terrain::GenerateOutcome::kRelaxed) { ++relaxed; outcome = "relaxed"; }
             else if (n == 1) { ++gen_first; outcome = "first"; }
+            else if (res.ground > 0) { ++gen_retry; ++later_ground; outcome = "ground" + std::to_string(res.ground); }
             else { ++gen_retry; outcome = "retry"; }
             gs::GameServerGameplayConfig c = config;
             c.terrain.library = lib;
@@ -517,6 +537,7 @@ int main(int argc, char** argv) {
     std::printf("\nSUMMARY %s %s (%d seeds): ground-alone fail %d | first try %d, after retry %d, relaxed %d, FAILED %d | per_map_limits throw %d | spawn range >1 m %d | attempts mean %.1f max %d | time mean %.1f s max %.1f s\n",
         scene.c_str(), mode.c_str(), seeds, ground_fail, gen_first, gen_retry, relaxed, failed, limits_fail, steep_spawn,
         static_cast<double>(attempts_total) / seeds, attempts_max, time_total / seeds, time_max);
+    std::printf("  accepted on a later ground (GROUNDS): %d\n", later_ground);
     for (const auto& [why, k] : reasons) std::printf("  turned down for [%s]: %d attempts\n", why.c_str(), k);
     return 0;
 }
