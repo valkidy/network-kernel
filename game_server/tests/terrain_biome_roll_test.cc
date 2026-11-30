@@ -240,19 +240,24 @@ void density_bounds() {
     }
 }
 
-// rock.spacing (a template knob, unset in the shipped ones): the same desert
-// seed with a 40-60 m grid instead of 2 x radius + passage packs clearly
-// more outcrops, all still in the rock zone and apart by their passage.
+// rock.spacing: the desert's dense outcrops (spacing 20-30 m, radius 7-18 m,
+// passage 6-12 m) against the common rule (no spacing, radius 15-60 m,
+// passage 8-20 m) on the same seeds: many times the outcrops, all in the
+// rock zone.
 void rock_spacing() {
     const terrain::TerrainLibrary lib = terrain_test::load_library();
-    terrain::BiomeTemplate dense = *terrain::builtin_biome_template(terrain::kBiomeDesert);
-    dense.rock_spacing_m = {40, 60};
+    const terrain::BiomeTemplate dense = *terrain::builtin_biome_template(terrain::kBiomeDesert);
+    terrain::BiomeTemplate sparse = dense;
+    sparse.rock_spacing_m = {0, 0};
+    sparse.rock_radius_min_mm = 15000;
+    sparse.rock_radius_max_mm = 60000;
+    sparse.rock_passage_m = {8, 20};
     int before = 0, after = 0, maps = 0;
     for (std::int32_t seed = 1; seed <= 12; ++seed) {
         terrain::TerrainRecipe a = base(lib, 648), b = base(lib, 648);
         terrain::RollReport ra, rb;
         std::string error;
-        require(terrain::roll_ground_program(terrain::kBiomeDesert, seed, &a, &ra, &error));
+        require(terrain::roll_ground_program(sparse, seed, &a, &ra, &error));
         require(terrain::roll_ground_program(dense, seed, &b, &rb, &error));
         if (ra.outcrops == 0) {
             require(rb.outcrops == 0);   // no rock zone: nothing changes
@@ -274,8 +279,8 @@ void rock_spacing() {
             require(f.zone[f.at(o.cx_mm / terrain::kCellMm, o.cz_mm / terrain::kCellMm)] == rock_zone);
         }
     }
-    require(maps > 0 && after >= 2 * before);
-    std::printf("rock spacing 40-60 m: %d outcrops on %d rock maps (built-in rule %d); maps without rock unchanged\n", after, maps, before);
+    require(maps > 0 && after >= 8 * before);
+    std::printf("dense desert rock: %d outcrops on %d rock maps (common rule %d); maps without rock unchanged\n", after, maps, before);
 }
 
 // Stamps before outcrops (carve_outcrops_for_stamps): on a densely rocked
@@ -359,12 +364,12 @@ struct Golden {
     std::uint64_t heights;   // height_grid_hash of the composed ground
 };
 // macOS arm64, -c opt, 2026-11-30 (E4: no spawn margin, no centre pad): desert 216 one feature, 648 plain +
-// dunes, 1440 all three (29 outcrops); highland 216 ridge only, 648 one canyon,
+// dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland 216 ridge only, 648 one canyon,
 // 1440 two. Linux / Windows: the user's to check.
 const Golden kGolden[] = {
     {terrain::kBiomeDesert, 216, 101, 0x214a3149463e99b9ull, 0x4172331bbb280ac8ull},
     {terrain::kBiomeDesert, 648, 102, 0x161a1a40a21a44eeull, 0x999e55f1eb7fb4e7ull},
-    {terrain::kBiomeDesert, 1440, 103, 0x93072bb36ff0370bull, 0x01f70d5c096b238full},
+    {terrain::kBiomeDesert, 1440, 103, 0x67d38fd6139913b1ull, 0x657fae3e44ffb695ull},
     {terrain::kBiomeHighland, 216, 201, 0x86af2bec22f71ae2ull, 0x9f940be421f5d6f6ull},
     {terrain::kBiomeHighland, 648, 202, 0x64054e79b094a741ull, 0x36eb944e88ba9db9ull},
     {terrain::kBiomeHighland, 1440, 203, 0xf3c64a3bbff576b2ull, 0xb2bdfd2fc697f479ull},

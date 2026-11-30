@@ -81,6 +81,13 @@ const BiomeTemplate kDesert = [] {
     t.dune_sec_scale_q16 = pq(20, 40);
     t.dune_sec_height_q16 = pq(0, 30);
     t.dune_flat_q16 = pq(20, 40);
+    // Dense outcrops (user, 2026-11-30: the goal is dense rock): a 20-30 m
+    // grid of small outcrops with narrow passages, about 14x the common
+    // rule's count; stamps carve their room (carve_outcrops_for_stamps).
+    t.rock_spacing_m = {20, 30};
+    t.rock_radius_min_mm = 7000;
+    t.rock_radius_max_mm = 18000;
+    t.rock_passage_m = {6, 12};
     return t;
 }();
 const BiomeTemplate kHighland = [] {
