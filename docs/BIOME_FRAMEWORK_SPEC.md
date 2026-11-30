@@ -151,6 +151,11 @@ zone(recipe.zoning, nx, nz) -> region[nx*nz]   // 每個格點一個特徵 id（
 
 ### 5.2 模組介面（C++ 示意）
 
+> **D2 已實作**，見 `game_server/src/terrain/terrain_biome.h`。跟下面的示意有兩點不同：
+> - 模組分成 `Module`（登錄用，宣告 id、版本、階段、寫哪些欄位、halo）和 `ModuleInstance`（`decode` 之後的結果，負責 `apply`）。
+> - **halo > 0 的模組，鄰格一律從快照讀。** 框架會先把它要寫的欄位複製一份當快照，它不寫的欄位直接借用，不複製。這樣 tile 和執行緒的切法不會影響結果。
+> - `roll`（server 擲骰）要到 D6 才加。
+
 ```cpp
 struct ModuleContext {
     const TerrainRecipe& recipe;      // 含 ground program
@@ -373,7 +378,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | 步驟 | 內容 | 驗證 | 影響範圍 |
 |---|---|---|---|
 | D1 ✅ | 讀寫 NKTR v2：ground program 的容器和 `program_hash`；`biome = 0` 的行為不變。`claude/biome-d1-recipe-v2` `6a06690f` | 既有地形測試全綠；v1 和 v2 往返讀寫 | recipe 格式 |
-| D2 | 框架骨架：`Fields`、`Module` 介面、登錄、hash 化的亂數、tile 加 halo 的排程 | 單元測試 | 只在 game_server |
+| D2 ✅ | 框架骨架：`Fields`、`Module` 介面、登錄、hash 化的亂數、tile 加 halo 的排程。`claude/biome-d2-framework` `64591668`，疊在 D1 上 | 單元測試：任何 tile 大小和執行緒數的結果都相同 | 只在 game_server |
 | D3 | 分區（分界線，加上 Voronoi 選項）和特徵權重 | 跟原型輸出逐點比對 | — |
 | D4 | compose 的掛點：逐點 cliff、terrace 最後加疊加層；navmesh 排除 blocked；layout 讀 no_stamp 和特徵過濾 | 既有地形的 `heights_hash` 不變 | compose、navmesh、layout |
 | D5 | 沙漠和高地的模組 | 量測結果跟原型一致；Mac、Linux、Windows 的 golden hash | — |
