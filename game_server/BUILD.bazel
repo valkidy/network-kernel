@@ -2514,6 +2514,7 @@ cc_library(
     name = "terrain_compose",
     srcs = [
         "src/terrain/terrain_assets.cc",
+        "src/terrain/terrain_biome.cc",
         "src/terrain/terrain_compose.cc",
         "src/terrain/terrain_program.cc",
         "src/terrain/terrain_recipe.cc",
@@ -2521,6 +2522,7 @@ cc_library(
     ],
     hdrs = [
         "src/terrain/terrain_assets.h",
+        "src/terrain/terrain_biome.h",
         "src/terrain/terrain_compose.h",
         "src/terrain/terrain_program.h",
         "src/terrain/terrain_recipe.h",
@@ -2599,6 +2601,13 @@ cc_test(
         ":terrain_test_data",
         "//engine/src/physics:physics",
     ],
+)
+
+cc_test(
+    name = "terrain_biome_test",
+    size = "small",
+    srcs = ["tests/terrain_biome_test.cc"],
+    deps = [":terrain_compose"],
 )
 
 cc_test(
