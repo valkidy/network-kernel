@@ -75,6 +75,10 @@ struct BiomeTemplate {
     std::int64_t dune_spacing_cap_pct = 0, dune_height_cap_pct = 0;
     // Rock (module 6) and its outcrops.
     IntRange rock_passage_m, rock_strata, rock_top_q16, rock_elong_q16;
+    // The outcrop grid's step, drawn per map in whole metres; {0, 0}: 2 x
+    // the largest radius + the passage (the built-in rule, no draw). A
+    // smaller step packs more outcrops, each shrunk to keep its passages.
+    IntRange rock_spacing_m;
     std::int64_t rock_radius_max_mm = 0, rock_radius_max_pct = 0, rock_radius_min_mm = 0, rock_height_max_mm = 0,
         rock_height_max_pct = 0, rock_height_min_mm = 0, rock_skip_one_in = 0;
     // Canyons (module 5); none when has_canyon is false.

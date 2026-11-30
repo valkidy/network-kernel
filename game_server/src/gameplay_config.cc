@@ -10675,7 +10675,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     }
     if (const YAML::Node n = y["rock"]) {
         keys(n, {"passage", "strata", "top_percent", "elongation_percent", "radius_max", "radius_max_percent", "radius_min",
-                    "height_max", "height_max_percent", "height_min", "skip_one_in"});
+                    "height_max", "height_max_percent", "height_min", "skip_one_in", "spacing"});
         t.rock_passage_m = ints(n, "passage");
         t.rock_strata = ints(n, "strata");
         t.rock_top_q16 = q16s(n, "top_percent");
@@ -10687,6 +10687,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         t.rock_height_max_pct = one(n, "height_max_percent");
         t.rock_height_min_mm = metres_mm(n, "height_min");
         t.rock_skip_one_in = one(n, "skip_one_in");
+        if (n["spacing"]) t.rock_spacing_m = ints(n, "spacing");   // absent: 2 x radius_max + passage
     }
     if (const YAML::Node n = y["canyon"]) {
         keys(n, {"min_edge", "large_edge", "count", "count_large", "length_percent", "length_cap", "width", "depth", "bend_percent"});

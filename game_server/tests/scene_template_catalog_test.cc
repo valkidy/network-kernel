@@ -732,6 +732,12 @@ void biome_scene_keys() {
         gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_biome_648");
     require(tuned.terrain.biome_pick[0].biome_template.dune_height_mm.lo == 2500 &&
         tuned.terrain.biome_pick[0].biome_template.dune_height_mm.hi == 12000);
+    require(tuned.terrain.biome_pick[0].biome_template.rock_spacing_m.hi == 0);   // unset: the built-in grid
+    std::ofstream(dir / "1_biome_desert.yaml") << replaced(desert, "  skip_one_in: 5\n", "  skip_one_in: 5\n  spacing: [40, 60]\n");
+    const gs::GameServerGameplayConfig spaced =
+        gs::load_scene_template_config_from_catalog_file(write_catalog(edited_yaml, shipped), "level_biome_648");
+    require(spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.lo == 40 &&
+        spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.hi == 60);
     fs::remove_all(dir);
     std::printf("biome templates: the shipped ones equal the built-in ranges; an edited range loads; six bad templates refused\n");
 }

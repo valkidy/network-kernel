@@ -240,6 +240,44 @@ void density_bounds() {
     }
 }
 
+// rock.spacing (a template knob, unset in the shipped ones): the same desert
+// seed with a 40-60 m grid instead of 2 x radius + passage packs clearly
+// more outcrops, all still in the rock zone and apart by their passage.
+void rock_spacing() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::BiomeTemplate dense = *terrain::builtin_biome_template(terrain::kBiomeDesert);
+    dense.rock_spacing_m = {40, 60};
+    int before = 0, after = 0, maps = 0;
+    for (std::int32_t seed = 1; seed <= 12; ++seed) {
+        terrain::TerrainRecipe a = base(lib, 648), b = base(lib, 648);
+        terrain::RollReport ra, rb;
+        std::string error;
+        require(terrain::roll_ground_program(terrain::kBiomeDesert, seed, &a, &ra, &error));
+        require(terrain::roll_ground_program(dense, seed, &b, &rb, &error));
+        if (ra.outcrops == 0) {
+            require(rb.outcrops == 0);   // no rock zone: nothing changes
+            require(program_bytes_hash(a) == program_bytes_hash(b));
+            continue;
+        }
+        ++maps;
+        before += ra.outcrops;
+        after += rb.outcrops;
+        terrain::BiomeFields f;
+        require(terrain::build_biome_fields(b, terrain::builtin_modules(), &f, &error));
+        int rock_zone = -1;
+        for (int z = 0; z < b.program.feature_count; ++z)
+            if (b.program.feature_ids[z] == terrain::kFeatureRock) rock_zone = z;
+        for (const terrain::ProgramBlock& blk : b.program.structures) {
+            if (blk.id != terrain::kModuleRock) continue;
+            terrain::Outcrop o;
+            require(terrain::decode(blk.payload, &o));
+            require(f.zone[f.at(o.cx_mm / terrain::kCellMm, o.cz_mm / terrain::kCellMm)] == rock_zone);
+        }
+    }
+    require(maps > 0 && after >= 2 * before);
+    std::printf("rock spacing 40-60 m: %d outcrops on %d rock maps (built-in rule %d); maps without rock unchanged\n", after, maps, before);
+}
+
 struct Golden {
     std::uint16_t biome;
     std::int32_t edge_m;
@@ -300,6 +338,7 @@ int main() {
     generate_then_client();
     tiers_and_density();
     density_bounds();
+    rock_spacing();
     golden_hashes();
     std::printf("terrain_biome_roll_test passed\n");
     return 0;

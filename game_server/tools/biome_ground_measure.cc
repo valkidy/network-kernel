@@ -10,7 +10,11 @@
 //        STAMP_RETRIES=<n>  layouts per ground and stage (default 3)
 //        DENSITY=<m2>       stamp count by usable area (§8.2; min share 0.83)
 //        DENSITY_MIN / DENSITY_MAX  bounds on that count (0 = none)
+//        ROCK_SPACING=<lo>,<hi>     the built-in template with rock.spacing set
 //        SEED_FROM=<s>      first seed (default 1)
+//        HEIGHTS_DIR=<dir>  per accepted map: <biome>_<edge>m_s<seed>_cm.i16 (every
+//                           0.3 m sample, cm, little-endian) and _zone.u8 (its
+//                           zone's feature id; 9 = blocked), for previews
 //
 // Per failed attempt the reason is classified as the prototype did: placed
 // (stamps did not fit), reach, unreachable, seam, limits (per_map_limits).
@@ -18,14 +22,17 @@
 #include <DetourNavMesh.h>
 
 #include <chrono>
+#include <fstream>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
+#include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_generate.h"
 
 namespace gs = network_example::game_server;
@@ -41,7 +48,11 @@ int main(int argc, char** argv) {
     const double map_m = std::atof(argv[4]);
     const int stamps = argc > 5 ? std::atoi(argv[5]) : 0;
     const int min_stamps = argc > 6 ? std::atoi(argv[6]) : 0;
-    const std::uint16_t biome = biome_name == "desert" ? terrain::kBiomeDesert : terrain::kBiomeHighland;
+    const std::uint16_t biome_id = biome_name == "desert" ? terrain::kBiomeDesert : terrain::kBiomeHighland;
+    terrain::BiomeTemplate biome = *terrain::builtin_biome_template(biome_id);
+    if (const char* v = std::getenv("ROCK_SPACING")) {
+        biome.rock_spacing_m = {std::atoi(v), std::atoi(std::strchr(v, ',') ? std::strchr(v, ',') + 1 : v)};
+    }
     const int grounds = std::getenv("GROUNDS") ? std::atoi(std::getenv("GROUNDS")) : 1;
     const int retries = std::getenv("STAMP_RETRIES") ? std::atoi(std::getenv("STAMP_RETRIES")) : 3;
     const double density = std::getenv("DENSITY") ? std::atof(std::getenv("DENSITY")) : 0.0;
@@ -120,6 +131,18 @@ int main(int argc, char** argv) {
             res.recipe.placements.size(), last ? last->stamp_target : 0, last ? last->usable_area_m2 : 0.0, sec,
             classes.empty() ? "" : " | turned down: ", classes.c_str());
         if (!ok) std::printf("    %s\n", e.c_str());
+        if (const char* dir = std::getenv("HEIGHTS_DIR"); dir != nullptr && ok) {
+            const std::string tag = std::string(dir) + "/" + biome_name + "_" + std::to_string(static_cast<int>(map_m)) + "m_s" + std::to_string(s);
+            std::ofstream(tag + "_cm.i16", std::ios::binary)
+                .write(reinterpret_cast<const char*>(res.heights.cm.data()), static_cast<std::streamsize>(res.heights.cm.size() * 2));
+            terrain::BiomeFields f;
+            if (terrain::build_biome_fields(res.recipe, terrain::builtin_modules(), &f, &e)) {
+                std::vector<std::uint8_t> zone(f.zone.size());
+                for (std::size_t k = 0; k < zone.size(); ++k) zone[k] = f.blocked[k] ? 9 : res.recipe.program.feature_ids[f.zone[k]];
+                std::ofstream(tag + "_zone.u8", std::ios::binary).write(reinterpret_cast<const char*>(zone.data()), static_cast<std::streamsize>(zone.size()));
+            }
+            std::printf("    wrote %s_cm.i16 (%d x %d samples)\n", tag.c_str(), res.heights.samples_x, res.heights.samples_z);
+        }
         if (res.navmesh != nullptr) dtFreeNavMesh(res.navmesh);
     }
     std::printf("summary: %d/%d failed, %d accepted on a re-rolled ground, %.1f attempts/seed, %.1f s/seed (max %.1f)\n", failed, seeds,

@@ -158,8 +158,9 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
         return bad("dune sets need dune ranges (slopes 1-80 degrees, wind 0-15, flat under 100%)");
     if (rock && (!ok(t.rock_passage_m) || t.rock_passage_m.lo < 1 || !ok(t.rock_strata) || t.rock_strata.lo < 1 || t.rock_strata.hi > 8 ||
                     !ok(t.rock_top_q16) || !ok(t.rock_elong_q16) || t.rock_radius_min_mm < 1 || t.rock_radius_max_mm < t.rock_radius_min_mm ||
-                    t.rock_height_min_mm < 1200 || t.rock_height_max_mm < t.rock_height_min_mm || t.rock_skip_one_in < 2))
-        return bad("rock sets need rock ranges (strata 1-8, heights from 1.2 m, skip_one_in 2 or more)");
+                    t.rock_height_min_mm < 1200 || t.rock_height_max_mm < t.rock_height_min_mm || t.rock_skip_one_in < 2 ||
+                    !ok(t.rock_spacing_m) || (t.rock_spacing_m.hi > 0 && t.rock_spacing_m.lo < 10)))
+        return bad("rock sets need rock ranges (strata 1-8, heights from 1.2 m, skip_one_in 2 or more, spacing from 10 m)");
     if (t.has_canyon && (!ridge && !plain)) return bad("canyons cut into a biome's ground: it needs plain or ridge sets");
     if (t.has_canyon && (!ok(t.canyon_length_pct) || t.canyon_length_pct.lo < 1 || !ok(t.canyon_width_mm) || t.canyon_width_mm.lo < 1 ||
                             !ok(t.canyon_depth) || t.canyon_depth.lo < 1 || t.canyon_depth.hi > t.base_level || t.canyon_count < 0 ||
@@ -330,7 +331,7 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         p.modules.push_back({kModuleDunes, 1, encode(d)});
     }
     RockParams rock{};
-    std::int64_t r_min = 0, r_max = 0, h_min = 0, h_max = 0, elong_max = 0;
+    std::int64_t r_min = 0, r_max = 0, h_min = 0, h_max = 0, elong_max = 0, rock_spacing_mm = 0;
     if (has(kFeatureRock)) {
         rock.passage_mm = static_cast<std::int32_t>(draw(rng, bt.rock_passage_m) * 1000);
         rock.strata = static_cast<std::uint8_t>(draw(rng, bt.rock_strata));
@@ -340,6 +341,7 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         h_max = std::min<std::int64_t>(bt.rock_height_max_mm, E * bt.rock_height_max_pct / 100);
         h_min = std::min<std::int64_t>(bt.rock_height_min_mm, h_max);
         elong_max = draw(rng, bt.rock_elong_q16);
+        if (bt.rock_spacing_m.hi > 0) rock_spacing_mm = draw(rng, bt.rock_spacing_m) * 1000;
         p.modules.push_back({kModuleRock, 1, encode(rock)});
     }
     std::sort(p.modules.begin(), p.modules.end(), [](const ProgramBlock& a, const ProgramBlock& b) { return a.id < b.id; });
@@ -433,8 +435,11 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         int zr = 0;
         for (int z = 0; z < zones; ++z)
             if (recipe->program.feature_ids[z] == kFeatureRock) zr = z;
-        const std::int64_t span = 2 * r_max + rock.passage_mm;
-        const ZoneDistance room = source_distance(nx, nz, SampleBox{0, 0, nx, nz}, static_cast<std::int32_t>(span), [&](std::int32_t i, std::int32_t j) {
+        // The room an outcrop may fill is measured out to its largest size;
+        // the grid's step is that, or the template's spacing.
+        const std::int64_t reach = 2 * r_max + rock.passage_mm;
+        const std::int64_t span = rock_spacing_mm > 0 ? rock_spacing_mm : reach;
+        const ZoneDistance room = source_distance(nx, nz, SampleBox{0, 0, nx, nz}, static_cast<std::int32_t>(reach), [&](std::int32_t i, std::int32_t j) {
             const std::size_t s = static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i);
             if (f.zone[s] != zr || canyon_mask[s]) return true;
             const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
