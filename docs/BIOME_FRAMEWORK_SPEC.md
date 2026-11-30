@@ -215,6 +215,8 @@ public:
 
 ### 6.2 ground program（`biome != 0` 時）
 
+> **D1 已實作**（`claude/biome-d1-recipe-v2` `6a06690f`）。確切的位元組佈局以 `game_server/src/terrain/terrain_recipe.h` 的註解為準：下表的欄位之外還有對齊用的保留位元組，結構區塊的表頭是 `u8 id, u8 version, u16 length`。
+
 | 欄位 | 型別 | 說明 |
 |---|---|---|
 | `biome` | u16 | 生態 id（0 = 手繪地面） |
@@ -370,7 +372,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 
 | 步驟 | 內容 | 驗證 | 影響範圍 |
 |---|---|---|---|
-| D1 | 讀寫 NKTR v2：ground program 的容器和 `program_hash`；`biome = 0` 的行為不變 | 既有地形測試全綠；v1 和 v2 往返讀寫 | recipe 格式 |
+| D1 ✅ | 讀寫 NKTR v2：ground program 的容器和 `program_hash`；`biome = 0` 的行為不變。`claude/biome-d1-recipe-v2` `6a06690f` | 既有地形測試全綠；v1 和 v2 往返讀寫 | recipe 格式 |
 | D2 | 框架骨架：`Fields`、`Module` 介面、登錄、hash 化的亂數、tile 加 halo 的排程 | 單元測試 | 只在 game_server |
 | D3 | 分區（分界線，加上 Voronoi 選項）和特徵權重 | 跟原型輸出逐點比對 | — |
 | D4 | compose 的掛點：逐點 cliff、terrace 最後加疊加層；navmesh 排除 blocked；layout 讀 no_stamp 和特徵過濾 | 既有地形的 `heights_hash` 不變 | compose、navmesh、layout |
