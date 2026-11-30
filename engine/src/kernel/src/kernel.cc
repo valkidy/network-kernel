@@ -6364,7 +6364,8 @@ bool KernelEngine::server_create_entity(
 bool KernelEngine::server_create_portal(
     const KernelServerPortalCreateInfo& create_info,
     NetId* out_net_id,
-    NetId* out_exit_net_id) {
+    NetId* out_exit_net_id,
+    const KernelQuat* exit_rotation) {
     if (!running_ || !is_server_mode(config_.mode) || out_net_id == nullptr ||
         create_info.struct_size < sizeof(KernelServerPortalCreateInfo)) {
         return false;
@@ -6386,7 +6387,15 @@ bool KernelEngine::server_create_portal(
         length < 0.0001f || forward.y > 0.0f) {
         return false;
     }
-    const PortalPlacement placement{destination, forward / length};
+    PortalPlacement placement{destination, forward / length};
+    if (exit_rotation != nullptr) {
+        const glm::vec4 q{exit_rotation->x, exit_rotation->y, exit_rotation->z, exit_rotation->w};
+        const float q_length = glm::length(q);
+        if (!std::isfinite(q_length) || q_length < 0.0001f) {
+            return false;
+        }
+        placement.exit_rotation = KernelQuat{q.x / q_length, q.y / q_length, q.z / q_length, q.w / q_length};
+    }
 
     KernelServerEntityCreateInfo entity{};
     entity.struct_size = sizeof(entity);
@@ -19003,6 +19012,17 @@ void KernelEngine::finalize_server_action_outcomes(
     }
     for (const ActionOutcome& outcome : outcomes) {
         PeerSession* session = result_session_for_peer(outcome.owner_peer);
+        // A peer owns more actors than its player -- a summoned ally is
+        // spawned with the summoner's owner_peer -- but only the player's
+        // actions are the session's. Another actor numbers its actions on its
+        // own counter from 1, so its results would land on the player's ids:
+        // the client takes an id it already holds a result for as a resend and
+        // drops the player's next intent under it, and the other actor's
+        // Staggered or KnockedBack would shut the player's own action gate.
+        // Its commits still go out as remote presentation below.
+        if (session != nullptr && outcome.actor_net_id != session->player) {
+            session = nullptr;
+        }
         if (outcome.type == ActionOutcomeType::Admitted) {
             continue;
         }

@@ -436,10 +436,13 @@
 #define KERNEL_GAMEPLAY_CATALOG_SYNC_DEFAULT_MAX_BUNDLE_SIZE \
     KERNEL_GAMEPLAY_CATALOG_SYNC_MAX_BUNDLE_SIZE
 #define KERNEL_GAMEPLAY_CATALOG_SYNC_DEFAULT_TIMEOUT_MS UINT32_C(30000)
-/* 64 MiB: a generated terrain's heightfield scene is ~1.64 bytes per 0.3 m
- * sample, ~36 MiB for a 1440 m map (docs/KERNEL_TERRAIN_GENERATION_PLAN.md T5).
- * The artifact is built in-process on each end, never sent. */
-#define KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES UINT32_C(67108864)
+/* 256 MiB: a generated terrain's heightfield scene is ~1.64 bytes per 0.3 m
+ * sample, ~36 MiB for a 1440 m map and ~145 MB for 2880 m, so maps past
+ * 1440 m fit (docs/KERNEL_TERRAIN_GENERATION_PLAN.md T5; was 64 MiB until
+ * 2026-11-30). The artifact is built in-process on each end, never sent.
+ * Not a layout change: the managed package mirrors the value
+ * (KernelConstants.StaticCollisionSceneMaxBytes) and checks it first. */
+#define KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES UINT32_C(268435456)
 #define KERNEL_STATIC_COLLISION_LAYER_TERRAIN UINT32_C(1)
 
 #define KERNEL_MAX_WEAPON_SLOTS 4u
@@ -565,6 +568,11 @@
  * take. Additive within ABI 109: check this flag, not the version, before
  * calling them. */
 #define KERNEL_CAPABILITY_SERVER_PORTALS UINT64_C(0x0100000000000000)
+/* Kernel_ServerCreatePortalWithExitRotation: a server-placed portal whose exit
+ * prop stands turned as the server says (roll and pitch included: a hatch lying
+ * flat, or hanging face down over a drop) instead of turned to its arrivals'
+ * heading. Additive within ABI 110: check this flag, not the version. */
+#define KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION UINT64_C(0x0200000000000000)
 
 #define KERNEL_SKELETON_RENDER_STATUS_SUCCESS UINT32_C(0)
 #define KERNEL_SKELETON_RENDER_STATUS_INSUFFICIENT_CAPACITY UINT32_C(1)

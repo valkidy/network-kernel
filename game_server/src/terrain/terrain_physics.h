@@ -31,6 +31,11 @@ struct TerrainArtifactOptions {
     std::int32_t tile_cells = 160;          // 48 m
     std::uint32_t block_size = 8;           // Jolt HeightFieldShapeSettings::mBlockSize, 2-8; 8 is smallest (1.64 B/sample at 1 km)
     std::uint32_t bits_per_sample = 8;      // ... ::mBitsPerSample, 1-16; 8 keeps the surface within 1.7 cm of the int16 heights
+    // Collide against every sample_stride-th sample (1 = the 0.3 m grid, 2 =
+    // 0.6 m). Coarser means fewer triangles under each character and a
+    // smaller artifact, at the price of the surface cutting corners off the
+    // composed heights. tile_cells and the map edge must divide by it.
+    std::int32_t sample_stride = 1;
 };
 
 struct TerrainArtifactStats {

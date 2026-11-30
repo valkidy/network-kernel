@@ -22,9 +22,12 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_assets.h"
+#include "game_server/src/terrain/terrain_program.h"
 #include "game_server/src/terrain/terrain_types.h"
 
 namespace network_example::game_server::terrain {
+
+struct BiomeFields;   // terrain_biome.h
 
 struct TerraceParams {
     std::int32_t levels = 19;
@@ -62,6 +65,9 @@ struct TerrainRecipe {
     DetailParams detail;
     std::int64_t ring_tan_q16 = 37838;      // tan(30 deg)
     std::vector<TerrainPlacement> placements;
+    // biome != 0: the ground comes from this program, not ground_map
+    // (docs/BIOME_FRAMEWORK_SPEC.md; written as NKTR v2).
+    GroundProgram program;
 };
 
 struct TerrainLibrary {
@@ -84,9 +90,13 @@ void turn_source(std::int32_t u, std::int32_t v, std::int32_t e, std::uint8_t tu
 // gives the same heights. For storing a ground compactly (NKGL).
 GroundMapAsset ground_levels_from_gray(const GroundMapAsset& gray, std::int32_t levels);
 
-// Stage 1, in mm on the 0.3 m grid.
+// Stage 1, in mm on the 0.3 m grid. A recipe with a ground program
+// (docs/BIOME_FRAMEWORK_SPEC.md, D4) takes its levels, per-sample cliff
+// share, riser_free and overlay from `fields`; without them it builds them
+// with this build's modules (build_biome_fields). A recipe without one
+// ignores `fields` and composes from its ground map as before.
 bool build_terrace_mm(const TerrainRecipe& recipe, const TerrainLibrary& library,
-    std::vector<std::int32_t>* out, std::string* error);
+    std::vector<std::int32_t>* out, std::string* error, const BiomeFields* fields = nullptr);
 
 // Stage 2, in place.
 void apply_detail_and_cones(const TerrainRecipe& recipe, const TerrainLibrary& library, std::vector<std::int32_t>* mm);
@@ -103,8 +113,9 @@ struct ComposeStages {
 
 bool validate_recipe(const TerrainRecipe& recipe, const TerrainLibrary& library, std::string* error);
 
-// All three stages. stages, when given, receives the first two.
+// All three stages. stages, when given, receives the first two. fields: as
+// for build_terrace_mm.
 bool compose(const TerrainRecipe& recipe, const TerrainLibrary& library, HeightGrid* out,
-    std::string* error, ComposeStages* stages = nullptr);
+    std::string* error, ComposeStages* stages = nullptr, const BiomeFields* fields = nullptr);
 
 }  // namespace network_example::game_server::terrain

@@ -129,6 +129,15 @@ bool bake_tile(const BakeContext& c, std::int32_t tx, std::int32_t tz, RecastTil
     }
     std::vector<unsigned char> areas(static_cast<std::size_t>(ntris), 0);
     rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, verts.data(), nverts, tris.data(), ntris, areas.data());
+    if (p.blocked != nullptr && p.blocked->size() == static_cast<std::size_t>(g.samples_x) * static_cast<std::size_t>(g.samples_z)) {
+        auto at = [&](std::int32_t i, std::int32_t j) {
+            return (*p.blocked)[static_cast<std::size_t>(j) * static_cast<std::size_t>(g.samples_x) + static_cast<std::size_t>(i)] != 0;
+        };
+        for (int t = 0; t < ntris; ++t) {   // two triangles a cell, row-major over the tile's cells
+            const std::int32_t c = t / 2, ci = i0 + c % (vx - 1), cj = j0 + c / (vx - 1);
+            if (at(ci, cj) || at(ci + 1, cj) || at(ci, cj + 1) || at(ci + 1, cj + 1)) areas[static_cast<std::size_t>(t)] = 0;
+        }
+    }
     if (!rcRasterizeTriangles(&ctx, verts.data(), nverts, tris.data(), areas.data(), ntris, *hf, cfg.walkableClimb)) {
         *error = "Recast rasterization failed";
         return false;
@@ -575,6 +584,51 @@ bool check_terrain_navmesh(const dtNavMesh& nav, const HeightGrid& g, const Terr
     }
     out->check_ms = ms_since(t0);
     return true;
+}
+
+bool nearest_main_reach(const dtNavMesh& nav, const HeightGrid& g, float x, float z, float max_radius_m,
+    ReachPoint* out, std::string* error) {
+    error->clear();
+    const Components comp = find_components(nav);
+    if (comp.area.empty()) {
+        *error = "navmesh has no polygons";
+        return false;
+    }
+    const std::uint32_t main = static_cast<std::uint32_t>(std::max_element(comp.area.begin(), comp.area.end()) - comp.area.begin());
+    std::unique_ptr<dtNavMeshQuery, void (*)(dtNavMeshQuery*)> q(dtAllocNavMeshQuery(), dtFreeNavMeshQuery);
+    if (!q || dtStatusFailed(q->init(&nav, 4096))) {
+        *error = "navmesh query init failed";
+        return false;
+    }
+    dtQueryFilter filter;
+    const double size_x = (g.samples_x - 1) * 0.3, size_z = (g.samples_z - 1) * 0.3;
+    const double ox = -size_x / 2, oz = -size_z / 2;
+    const float snap[3] = {1.5f, 1.5f, 1.5f};
+    // Candidates on a 1 m grid around (x, z), nearest first (ties by row, then
+    // column, so the pick does not depend on the sort).
+    struct Candidate { std::int32_t d2, di, dj; };
+    std::vector<Candidate> order;
+    const std::int32_t r = static_cast<std::int32_t>(std::floor(max_radius_m));
+    for (std::int32_t dj = -r; dj <= r; ++dj)
+        for (std::int32_t di = -r; di <= r; ++di)
+            if (di * di + dj * dj <= r * r) order.push_back({di * di + dj * dj, di, dj});
+    std::sort(order.begin(), order.end(), [](const Candidate& a, const Candidate& b) {
+        return a.d2 != b.d2 ? a.d2 < b.d2 : a.dj != b.dj ? a.dj < b.dj : a.di < b.di;
+    });
+    for (const Candidate& c : order) {
+        const double mx = x - ox + c.di, mz = z - oz + c.dj;   // map metres from the corner
+        if (mx < 0 || mz < 0 || mx > size_x || mz > size_z) continue;
+        const float p[3] = {static_cast<float>(ox + mx), static_cast<float>(grid_height_m(g, mx, mz)), static_cast<float>(oz + mz)};
+        dtPolyRef ref = 0;
+        float pt[3];
+        if (dtStatusFailed(q->findNearestPoly(p, snap, &filter, &ref, pt)) || ref == 0) continue;
+        if (std::fabs(pt[0] - p[0]) > 0.5f || std::fabs(pt[2] - p[2]) > 0.5f) continue;
+        const auto it = comp.id.find(ref);
+        if (it == comp.id.end() || it->second != main) continue;
+        *out = ReachPoint{p[0], pt[1], p[2]};
+        return true;
+    }
+    return false;
 }
 
 }  // namespace network_example::game_server::terrain

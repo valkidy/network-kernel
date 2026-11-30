@@ -100,6 +100,10 @@ public:
         KernelVec3 entrance_forward{1.0f, 0.0f, 0.0f};
         KernelVec3 exit{0.0f, 0.0f, 0.0f};
         KernelVec3 exit_forward{1.0f, 0.0f, 0.0f};
+        // The exit prop's own rotation (not in SCENE_STATE: clients see it on
+        // the exit's spawn).
+        bool has_exit_rotation = false;
+        KernelQuat exit_rotation{0.0f, 0.0f, 0.0f, 1.0f};
     };
     // False unless the party is in the camp and the template exists.
     bool request_level(const std::string& scene_template);

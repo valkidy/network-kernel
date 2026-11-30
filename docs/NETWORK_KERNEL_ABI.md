@@ -190,6 +190,15 @@ a portal's destination from its template (`Kernel_GetPortalDefinition`), so for
 a server-placed portal it has to learn the destination another way (the scene
 table's `SCENE_STATE`).
 
+`Kernel_ServerCreatePortalWithExitRotation` is additive within ABI 110, behind
+`KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION` (`0x0200000000000000`): it is
+`Kernel_ServerCreatePortal` with one more argument, the exit prop's rotation
+(a non-zero, finite quaternion, normalized), used in place of the yaw of
+`forward`. Roll and pitch survive, so an exit can lie flat or hang face down;
+arrivals still face `forward`, and an exit whose forward is steeply down
+(y < -0.7) is still not set on the ground. Clients get the rotation in the
+exit's entity spawn (the generic snapshot section carries none).
+
 ABI 92 adds `Kernel_ServerReviveEntity`, `KernelServerReviveInfo` (16 B) and
 `KERNEL_CAPABILITY_SERVER_ENTITY_REVIVE`. It brings back an entity whose health
 is zero out of a non-zero maximum, and refuses anything alive. In one call: full

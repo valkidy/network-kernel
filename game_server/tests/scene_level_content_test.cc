@@ -65,10 +65,13 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         };
         require(config.terrain.layout.center_clear_m > 0.0);
 
-        // The spawn: the middle of the map, on the ground, nothing built on it.
+        // The spawn: beside the arrival (level_arrival.h) -- the reachable
+        // ground nearest the middle of the map -- on the ground, nothing
+        // built on it.
         const KernelVec3 spawn = config.player.spawn_position;
         require(config.player.has_spawn_position);
-        require(spawn.x == offset && spawn.z == 0.0f);
+        require(config.level_gate.arrival_kind != gs::SceneArrivalKind::kDefault);
+        require(std::hypot(spawn.x - offset, spawn.z) < 24.0f);
         require(std::fabs(spawn.y - (ground(spawn.x, spawn.z) + 1.5f)) < 0.01f);
         const float clear = static_cast<float>(config.terrain.layout.center_clear_m);
         for (const gs::terrain::TerrainPlacement& p : recipe.placements) {
@@ -79,7 +82,8 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         }
 
         // The way back: 3 m along +x, facing +x, on the ground; the way in
-        // comes out on the spawn, facing away from it.
+        // comes out over the spawn, heading away from it: on the ground, or
+        // a sky hatch hanging 4 m up, pointing down.
         const gs::SceneGatePose& way_back = config.level_gate.entrance;
         const KernelVec3 gate = way_back.position;
         require(gate.x == spawn.x + 3.0f && gate.z == spawn.z);
@@ -87,8 +91,12 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         require(way_back.forward.x == 1.0f && way_back.forward.z == 0.0f);
         const gs::SceneGatePose& way_in = config.level_gate.arrival;
         require(way_in.position.x == spawn.x && way_in.position.z == spawn.z);
-        require(std::fabs(way_in.position.y - ground(spawn.x, spawn.z)) < 0.01f);
-        require(way_in.forward.x == -1.0f);
+        const bool sky = config.level_gate.arrival_kind == gs::SceneArrivalKind::kSkyHatch;
+        require(way_in.grounded == !sky && way_in.has_rotation);
+        require(std::fabs(way_in.position.y - (ground(spawn.x, spawn.z) + (sky ? 4.0f : 0.0f))) < 0.05f);
+        require(way_in.forward.x < -0.4f && std::fabs(way_in.forward.z) < 0.01f);
+        require(sky ? way_in.forward.y < -0.7f : way_in.forward.x < -0.99f);
+        std::printf("    arrival kind %d\n", static_cast<int>(config.level_gate.arrival_kind));
 
         // Stamp points land where the composed map really has that stamp.
         for (const gs::terrain::TerrainPlacement& p : recipe.placements) {
@@ -140,6 +148,35 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         reachable_total, nests_total);
 }
 
+// The biome levels (scene templates 8-11, D7): the server rolls `biome` from
+// the seed, the stamp count stays within the scene's [lo, hi], and a client
+// preparing the same scene from the recipe the server sends composes the same
+// ground.
+void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, const char* level, std::uint16_t biome,
+    std::size_t lo, std::size_t hi, int seeds) {
+    std::printf("=== %s (biome roll)\n", level);
+    for (int seed = 1; seed <= seeds; ++seed) {
+        gs::SceneCatalogSource source;
+        source.bundle = bundle;
+        source.entry_path = kEntry;
+        source.seed_override = seed;
+        gs::PreparedScene server = gs::prepare_scene(source, level, kSlot);
+        if (!server.ok) std::fprintf(stderr, "seed %d: %s\n", seed, server.error.c_str());
+        require(server.ok);
+        const gs::terrain::TerrainRecipe& recipe = server.terrain_recipe.recipe;
+        require(recipe.program.active() && recipe.program.biome == biome);
+        require(recipe.placements.size() >= lo && recipe.placements.size() <= hi);
+        require(!server.recipe_bytes.empty());
+        gs::PreparedScene client = gs::prepare_scene(source, level, kSlot, gs::TerrainRole::kClient,
+            std::span<const std::uint8_t>(server.recipe_bytes));
+        if (!client.ok) std::fprintf(stderr, "client seed %d: %s\n", seed, client.error.c_str());
+        require(client.ok);
+        require(gs::terrain::height_grid_hash(client.terrain_heights) == server.terrain_recipe.heights_hash);
+        std::printf("seed %2d: %zu stamps, %zu bytes of recipe, client hash matches\n", seed, recipe.placements.size(),
+            server.recipe_bytes.size());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -151,6 +188,13 @@ int main() {
     check_level(bundle, "level_random_432", 432.0f, 5);
     check_level(bundle, "level_random_648", 648.0f, 5);
     check_level(bundle, "level_random_864", 864.0f, 5);
+    // The biome levels: desert and highland at 648 and 1440 m.
+    check_level(bundle, "level_desert_648", 648.0f, 3);
+    check_level(bundle, "level_highland_648", 648.0f, 3);
+    check_biome_level(bundle, "level_desert_648", 1, 2, 24, 3);
+    check_biome_level(bundle, "level_highland_648", 2, 2, 24, 3);
+    check_biome_level(bundle, "level_desert_1440", 1, 4, 48, 2);
+    check_biome_level(bundle, "level_highland_1440", 2, 4, 48, 2);
     std::printf("scene_level_content_test passed\n");
     return 0;
 }

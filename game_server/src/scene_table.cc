@@ -5,12 +5,18 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <random>
 #include <span>
 #include <utility>
 
+#include <DetourNavMesh.h>
+#include <spdlog/spdlog.h>
+
+#include "game_server/src/level_arrival.h"
 #include "game_server/src/scene_placement.h"
+#include "game_server/src/terrain/terrain_navmesh.h"
 #include "game_server/src/terrain_catalog.h"
 
 namespace network_example::game_server {
@@ -230,12 +236,21 @@ struct Pick {
 // level's nests keep their own ceiling. Nests go to level_nests, everything else
 // to scene_props, and stamp barriers to player_barriers, all turned and
 // mirrored with their stamp. Throws when a minimum cannot be met.
-void place_stamp_contents(
-    GameServerGameplayConfig* config,
-    const terrain::HeightGrid& heights,
-    const terrain::TerrainRecipe& recipe) {
-    const TerrainCatalogConfig& terrain = config->terrain;
-    LevelNestsConfig& nests = config->level_nests;
+namespace {
+
+std::uint32_t pick_template(const TerrainCatalogConfig& terrain, std::uint32_t nest,
+    const terrain::TerrainRecipe& recipe, const Pick& pick) {
+    if (pick.site < 0) return pick.option >= 0 ? nest : 0u;
+    if (pick.option < 0) return 0u;
+    const StampContentConfig& content = terrain.stamp_contents[recipe.placements[pick.placement].stamp];
+    return content.sites[static_cast<std::size_t>(pick.site)]
+        .options[static_cast<std::size_t>(pick.option)].entity_template_id;
+}
+
+// The draw of place_stamp_contents, writing nothing: the picks, or why this
+// recipe's stamps cannot meet the per-map limits (empty when they can).
+std::string draw_stamp_contents(const TerrainCatalogConfig& terrain, const LevelNestsConfig& nests,
+    const terrain::TerrainRecipe& recipe, std::vector<Pick>* out_picks) {
     const std::uint32_t nest = nests.entity_template_id;
     if (terrain.stamp_contents.size() != terrain.library.stamps.size()) {
         throw std::runtime_error("stamp contents and stamp library disagree");
@@ -255,8 +270,8 @@ void place_stamp_contents(
     }
     for (const auto& [id, limit] : limits) {
         if (limit.min > limit.max) {
-            throw std::runtime_error("per_map_limits for entity template " + std::to_string(id) +
-                " ask for at least " + std::to_string(limit.min) + " but at most " + std::to_string(limit.max));
+            return "per_map_limits for entity template " + std::to_string(id) +
+                " ask for at least " + std::to_string(limit.min) + " but at most " + std::to_string(limit.max);
         }
     }
     const auto max_of = [&](std::uint32_t id) {
@@ -277,13 +292,7 @@ void place_stamp_contents(
 
     std::map<std::uint32_t, std::uint32_t> counts;
     std::vector<Pick> picks;
-    const auto template_of = [&](const Pick& pick) -> std::uint32_t {
-        if (pick.site < 0) return pick.option >= 0 ? nest : 0u;
-        if (pick.option < 0) return 0u;
-        const StampContentConfig& content = terrain.stamp_contents[recipe.placements[pick.placement].stamp];
-        return content.sites[static_cast<std::size_t>(pick.site)]
-            .options[static_cast<std::size_t>(pick.option)].entity_template_id;
-    };
+    const auto template_of = [&](const Pick& pick) { return pick_template(terrain, nest, recipe, pick); };
     for (const std::size_t index : order) {
         const StampContentConfig& content = terrain.stamp_contents[recipe.placements[index].stamp];
         if (!content.has_sites) {
@@ -352,10 +361,45 @@ void place_stamp_contents(
             }
         }
         if (counts[id] < limit.min) {
-            throw std::runtime_error("per_map_limits: entity template " + std::to_string(id) + " needs " +
-                std::to_string(limit.min) + " on the map, and its stamps hold only " + std::to_string(counts[id]));
+            return "per_map_limits: entity template " + std::to_string(id) + " needs " +
+                std::to_string(limit.min) + " on the map, and its stamps hold only " + std::to_string(counts[id]);
         }
     }
+    *out_picks = std::move(picks);
+    return {};
+}
+
+}  // namespace
+
+std::string check_stamp_contents(const GameServerGameplayConfig& config, const terrain::TerrainRecipe& recipe) {
+    // A catalog whose contents do not match its stamps is place_stamp_contents'
+    // to report; no layout changes it.
+    if (config.terrain.stamp_contents.size() != config.terrain.library.stamps.size()) return {};
+    std::vector<Pick> picks;
+    return draw_stamp_contents(config.terrain, config.level_nests, recipe, &picks);
+}
+
+// A site option of the level gate's exit template is the map's entrance: it
+// goes to *entrance (the first one drawn) instead of scene_props, since the
+// kernel spawns that exit with its gate.
+void place_stamp_contents(
+    GameServerGameplayConfig* config,
+    const terrain::HeightGrid& heights,
+    const terrain::TerrainRecipe& recipe,
+    std::optional<StampEntrance>* entrance) {
+    std::optional<StampEntrance> dropped;
+    if (entrance == nullptr) entrance = &dropped;
+    std::uint32_t gate_exit = 0u;
+    for (const EntityTemplateConfig& t : config->entity_templates) {
+        if (t.name == kLevelGateExitTemplate) gate_exit = t.actor_template_id;
+    }
+    const TerrainCatalogConfig& terrain = config->terrain;
+    LevelNestsConfig& nests = config->level_nests;
+    const std::uint32_t nest = nests.entity_template_id;
+    std::vector<Pick> picks;
+    const std::string why = draw_stamp_contents(terrain, nests, recipe, &picks);
+    if (!why.empty()) throw std::runtime_error(why);
+    const auto template_of = [&](const Pick& pick) { return pick_template(terrain, nest, recipe, pick); };
 
     for (const Pick& pick : picks) {
         const terrain::TerrainPlacement& placement = recipe.placements[pick.placement];
@@ -375,6 +419,10 @@ void place_stamp_contents(
         if (id == nest) {
             if (option.grounded) at.y = terrain_ground_height(heights, at.x, at.z);
             nests.positions.push_back(at);
+            continue;
+        }
+        if (id == gate_exit) {
+            if (!entrance->has_value()) *entrance = StampEntrance{at, on_map(frame, option.rotation), option.grounded};
             continue;
         }
         ScenePropConfig prop;
@@ -401,13 +449,30 @@ void place_level_content(
     const terrain::HeightGrid& heights,
     const terrain::TerrainRecipe& recipe) {
     PlayerGameplayDefinition& player = config->player;
+    const bool spawn_authored = player.has_spawn_position;
     if (!player.has_spawn_position) {
         player.has_spawn_position = true;
         player.spawn_position = KernelVec3{0.0f, terrain_ground_height(heights, 0.0f, 0.0f) + 1.5f, 0.0f};
     }
     LevelNestsConfig& nests = config->level_nests;
     nests.positions.clear();
-    place_stamp_contents(config, heights, recipe);
+    std::optional<StampEntrance> entrance;
+    place_stamp_contents(config, heights, recipe, &entrance);
+    // The arrival (level_arrival.h): on a server, which has the navmesh; an
+    // authored arrival or spawn is the author's.
+    const std::vector<std::uint8_t>& nav_bytes = config->navigation_mesh.artifact;
+    if (config->level_gate.arrival.authored || spawn_authored || !terrain::is_navmesh_tiles(nav_bytes)) return;
+    std::string error;
+    dtNavMesh* nav = terrain::read_navmesh_tiles(nav_bytes, &error);
+    if (nav == nullptr) throw std::runtime_error("level arrival: the navmesh does not read: " + error);
+    LevelArrival arrival;
+    const bool chosen = choose_level_arrival(heights, nav, entrance, config->level_gate.arrival_choice, &arrival, &error);
+    dtFreeNavMesh(nav);
+    if (!chosen) throw std::runtime_error("level arrival: " + error);
+    config->level_gate.arrival = arrival.arrival;
+    config->level_gate.arrival_kind = arrival.kind;
+    player.spawn_position = arrival.spawn;
+    spdlog::info("{}", arrival.note);
 }
 
 PreparedScene prepare_scene(
