@@ -249,7 +249,7 @@ public:
 | E3 ✅ | catalog：`level_gate.arrival_choice` 和 stamp 的 `rotation_degrees`。⚠️ 新的 catalog 鍵，package 要重 build | `claude/level-arrival-catalog` `6de3c183`（疊在 E2 上） |
 | E4 ✅ | 生態：移除 45 m 邊距和中心平台，golden hash 重新產生 | `claude/biome-e4-free-spawn` `d3785de4`（疊在 D6a 上） |
 
-E1–E3 從 main 開出，E4 在 D 的堆疊上：兩邊都 merge 之後，生態地圖才會用到艙門。
+E1–E3 從 main 開出，E4 在 D 的堆疊上。**兩邊已合併**於 `claude/biome-with-arrival` `2d49d982`（D 堆疊加上 E 堆疊）：四個生態關卡改用抵達點的選擇，不再固定出生在地圖中心。
 
 ---
 
