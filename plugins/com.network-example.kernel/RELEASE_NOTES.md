@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds terrain biome and feature queries, strengthens desert relief, and supports wider-agent navmesh paths
+
+
+0.7.0 release notes:
+
 - adds portal exit rotation support and raises the static collision scene limit to 256 MiB
 
 
