@@ -158,6 +158,9 @@ _Static_assert(
           KERNEL_CAPABILITY_GAME_MESSAGES)) == 0,
     "the fall death height is additive within ABI 108, on a bit of its own");
 _Static_assert(
+    KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES == UINT32_C(256) * 1024u * 1024u,
+    "a static collision scene may be 256 MiB: a 2880 m terrain's is ~145 MB");
+_Static_assert(
     KERNEL_CAPABILITY_SERVER_PORTALS == UINT64_C(0x0100000000000000) &&
         (KERNEL_CAPABILITY_SERVER_PORTALS &
          (KERNEL_CAPABILITY_PLAYER_BARRIERS | KERNEL_CAPABILITY_STATIC_SCENE_SLOTS |
