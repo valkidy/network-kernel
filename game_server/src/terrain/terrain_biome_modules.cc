@@ -237,7 +237,182 @@ struct RockModule : Module {
     }
 };
 
+// ---- 2 ridge: levels = base + levels * v^2 * w (assigned where w > 0), a
+// flank cliff share by the weight, then the slope limiter -- over the tile
+// grown by the limiter's reach, so any tiling gives the whole-map result.
+struct RidgeInst : ModuleInstance {
+    RidgeParams p;
+    std::int32_t seed = 0;
+    void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
+        const int zr = zone_of(c.program, kFeatureRidge);
+        if (zr < 0) return;
+        const std::int32_t halo = ridge_halo_cells(p);
+        const SampleBox win{std::max(0, b.i0 - halo), std::max(0, b.j0 - halo), std::min(c.nx, b.i1 + halo), std::min(c.nz, b.j1 + halo)};
+        const std::int32_t w = win.i1 - win.i0, h = win.j1 - win.j0;
+        const std::int32_t half = c.program.blend_mm / 2;
+        const ZoneDistance din = zone_distance(c.region, c.nx, c.nz, win, static_cast<std::uint8_t>(zr), true, half);
+        const ZoneDistance dout = zone_distance(c.region, c.nx, c.nz, win, static_cast<std::uint8_t>(zr), false, half);
+        const std::int64_t S = 3LL * (p.run_mm / kCellMm);
+        const int base = c.program.base_level;
+        std::vector<std::int64_t> lv(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+        std::vector<std::uint16_t> cl(lv.size(), 0);
+        std::vector<std::uint8_t> touched(lv.size(), 0);
+        for (std::int32_t j = win.j0; j < win.j1; ++j)
+            for (std::int32_t i = win.i0; i < win.i1; ++i) {
+                const std::size_t k = static_cast<std::size_t>(j - win.j0) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i - win.i0);
+                const std::int64_t x = static_cast<std::int64_t>(i) * kCellMm, z = static_cast<std::int64_t>(j) * kCellMm;
+                std::int64_t wt = feature_weight_q16(c.region[at(c, i, j)] == zr, din.at(i, j), dout.at(i, j), half, -1);
+                wt = wt * spawn_pad_q16(x, z, c.edge_x_mm, c.edge_z_mm) / Q;
+                std::int64_t level = base;
+                if (wt != 0) {
+                    const std::int64_t v = ridge_raw_q16(p, x, z, seed);
+                    level = base + (p.levels * v / Q * v / Q * wt + Q / 2) / Q;
+                    cl[k] = static_cast<std::uint16_t>(p.cliff_q16 * wt / Q);
+                    touched[k] = 1;
+                }
+                lv[k] = level * S;
+            }
+        auto relax = [&](std::int32_t i, std::int32_t j, std::int32_t di, std::int32_t dj, std::int64_t cost) {
+            const std::int32_t a = i + di, bb = j + dj;
+            if (a < 0 || bb < 0 || a >= w || bb >= h) return;
+            std::int64_t& q = lv[static_cast<std::size_t>(j) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i)];
+            q = std::min(q, lv[static_cast<std::size_t>(bb) * static_cast<std::size_t>(w) + static_cast<std::size_t>(a)] + cost);
+        };
+        for (std::int32_t j = 0; j < h; ++j)
+            for (std::int32_t i = 0; i < w; ++i) { relax(i, j, -1, 0, 3); relax(i, j, 0, -1, 3); relax(i, j, -1, -1, 4); relax(i, j, 1, -1, 4); }
+        for (std::int32_t j = h - 1; j >= 0; --j)
+            for (std::int32_t i = w - 1; i >= 0; --i) { relax(i, j, 1, 0, 3); relax(i, j, 0, 1, 3); relax(i, j, 1, 1, 4); relax(i, j, -1, 1, 4); }
+        for (std::int32_t j = b.j0; j < b.j1; ++j)
+            for (std::int32_t i = b.i0; i < b.i1; ++i) {
+                const std::size_t k = static_cast<std::size_t>(j - win.j0) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i - win.i0);
+                const std::size_t s = at(c, i, j);
+                out->level[s] = static_cast<std::uint8_t>(lv[k] / S);
+                if (touched[k]) out->cliff_q16[s] = cl[k];
+            }
+    }
+};
+struct RidgeModule : Module {
+    std::uint8_t id() const override { return kModuleRidge; }
+    std::uint8_t version() const override { return 1; }
+    ModuleStage stage() const override { return ModuleStage::kLevels; }
+    std::uint32_t writes() const override { return kFieldLevel | kFieldCliff; }
+    std::int32_t halo_cells() const override { return 0; }   // reads no field: it rebuilds its window itself
+    std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock* params, std::span<const ProgramBlock* const>,
+        std::string* error) const override {
+        auto inst = std::make_unique<RidgeInst>();
+        if (params == nullptr || !terrain::decode(params->payload, &inst->p) || inst->p.wavelength_mm <= 0 || inst->p.run_mm < kCellMm ||
+            c.program.base_level + inst->p.levels >= c.recipe.terrace.levels) {
+            *error = "ridge module: bad parameters";
+            return nullptr;
+        }
+        inst->seed = module_noise_seed(c, kModuleRidge, 0);
+        return inst;
+    }
+};
+
+// ---- 5 canyon: a slot below the ground, one cliff each long side, a ramp
+// at each end up to the ground at its mouth (riser_free so its risers stay
+// walkable between the close walls), a cliff-free apron past it.
+struct CanyonInst : ModuleInstance {
+    std::vector<Canyon> canyons;
+    std::vector<std::int32_t> seeds;
+    void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
+        const std::int64_t step = 3700;
+        for (std::size_t k = 0; k < canyons.size(); ++k) {
+            const Canyon& cn = canyons[k];
+            const std::int64_t hl = cn.length_mm / 2, hw0 = cn.width_mm / 2;
+            const int floor_level = std::max(0, c.program.base_level - cn.depth_levels);
+            for (std::int32_t j = b.j0; j < b.j1; ++j)
+                for (std::int32_t i = b.i0; i < b.i1; ++i) {
+                    const std::size_t s = at(c, i, j);
+                    const std::int64_t dx = static_cast<std::int64_t>(i) * kCellMm - cn.cx_mm, dz = static_cast<std::int64_t>(j) * kCellMm - cn.cz_mm;
+                    const std::int64_t u = (dx * cn.cos_q16 + dz * cn.sin_q16) / Q;
+                    const int e = u >= 0 ? 1 : 0;
+                    const std::int64_t past = std::abs(u) - hl;
+                    if (past > cn.ramp_mm[e] + 6000) continue;
+                    const std::int64_t v = (-dx * cn.sin_q16 + dz * cn.cos_q16) / Q - cn.bend_q16 * (u * u / std::max<std::int64_t>(1, hl)) / Q;
+                    const std::int64_t hw = hw0 * (Q + 10 * gradient_noise_q16(u, 0, std::max<std::int64_t>(30000, hl / 2), seeds[k]) / 100) / Q;
+                    const std::int64_t av = std::abs(v);
+                    if (past > cn.ramp_mm[e]) {
+                        if (av < hw + 3000) { out->cliff_q16[s] = 0; out->riser_free[s] = 1; }
+                        continue;
+                    }
+                    if (av >= hw + 3000) continue;
+                    if (av >= hw) { out->cliff_q16[s] = static_cast<std::uint16_t>(Q - 1); continue; }
+                    int lv = floor_level;
+                    if (past > 0) lv = std::min<int>(cn.top_levels[e], floor_level + static_cast<int>(past / step) + 1);
+                    out->level[s] = static_cast<std::uint8_t>(std::min<int>(out->level[s], lv));
+                    out->cliff_q16[s] = (past <= 0 || av >= hw - 500) ? static_cast<std::uint16_t>(Q - 1) : 0;
+                    if (past > 0 && av < hw - 500) out->riser_free[s] = 1;
+                }
+        }
+    }
+};
+struct CanyonModule : Module {
+    std::uint8_t id() const override { return kModuleCanyon; }
+    std::uint8_t version() const override { return 1; }
+    ModuleStage stage() const override { return ModuleStage::kStructures; }
+    std::uint32_t writes() const override { return kFieldLevel | kFieldCliff | kFieldRiserFree; }
+    std::int32_t halo_cells() const override { return 0; }
+    std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock*, std::span<const ProgramBlock* const> st,
+        std::string* error) const override {
+        auto inst = std::make_unique<CanyonInst>();
+        for (std::size_t k = 0; k < st.size(); ++k) {
+            Canyon cn;
+            if (!terrain::decode(st[k]->payload, &cn) || cn.length_mm <= 0 || cn.width_mm <= 0 || cn.ramp_mm[0] < 0 || cn.ramp_mm[1] < 0) {
+                *error = "canyon module: bad canyon " + std::to_string(k);
+                return nullptr;
+            }
+            inst->canyons.push_back(cn);
+            inst->seeds.push_back(module_noise_seed(c, kModuleCanyon, static_cast<std::uint32_t>(k)));
+        }
+        return inst;
+    }
+};
+
 }  // namespace
+
+std::int64_t ridge_raw_q16(const RidgeParams& p, std::int64_t x, std::int64_t z, std::int32_t seed) {
+    return std::clamp<std::int64_t>((biome_fbm_q16(x, z, p.wavelength_mm, 3, Q / 2, seed, true) + Q * 4 / 10) * Q / (Q * 14 / 10), 0, Q);
+}
+
+std::int32_t ridge_halo_cells(const RidgeParams& p) {
+    return static_cast<std::int32_t>((static_cast<std::int64_t>(p.levels) + 1) * (p.run_mm / kCellMm)) + 2;
+}
+
+std::vector<std::uint8_t> encode(const RidgeParams& p) {
+    Out o;
+    o.i32(p.wavelength_mm);
+    o.u8(p.levels);
+    o.u8(0);
+    o.u16(p.cliff_q16);
+    o.i32(p.run_mm);
+    return o.b;
+}
+std::vector<std::uint8_t> encode(const Canyon& x) {
+    Out o;
+    o.i32(x.cx_mm); o.i32(x.cz_mm); o.i32(x.cos_q16); o.i32(x.sin_q16); o.i32(x.length_mm); o.i32(x.width_mm); o.i32(x.bend_q16);
+    o.u8(x.depth_levels); o.u8(x.top_levels[0]); o.u8(x.top_levels[1]); o.u8(0);
+    o.i32(x.ramp_mm[0]); o.i32(x.ramp_mm[1]);
+    return o.b;
+}
+bool decode(std::span<const std::uint8_t> b, RidgeParams* p) {
+    In in(b);
+    p->wavelength_mm = in.i32();
+    p->levels = in.u8();
+    in.u8();
+    p->cliff_q16 = in.u16();
+    p->run_mm = in.i32();
+    return in.ok(12);
+}
+bool decode(std::span<const std::uint8_t> b, Canyon* x) {
+    In in(b);
+    x->cx_mm = in.i32(); x->cz_mm = in.i32(); x->cos_q16 = in.i32(); x->sin_q16 = in.i32(); x->length_mm = in.i32(); x->width_mm = in.i32();
+    x->bend_q16 = in.i32();
+    x->depth_levels = in.u8(); x->top_levels[0] = in.u8(); x->top_levels[1] = in.u8(); in.u8();
+    x->ramp_mm[0] = in.i32(); x->ramp_mm[1] = in.i32();
+    return in.ok(40);
+}
 
 OutcropSample outcrop_sample(const Outcrop& o, const RockParams& p, std::int64_t dx, std::int64_t dz, std::int32_t seed) {
     OutcropSample r;
@@ -399,6 +574,8 @@ std::int32_t module_noise_seed(const ModuleContext& ctx, std::uint8_t module_id,
 
 void register_biome_modules(ModuleRegistry* r) {
     r->add(std::make_unique<SandModule>());
+    r->add(std::make_unique<RidgeModule>());
+    r->add(std::make_unique<CanyonModule>());
     r->add(std::make_unique<PlainModule>());
     r->add(std::make_unique<DunesModule>());
     r->add(std::make_unique<RockModule>());

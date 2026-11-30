@@ -74,6 +74,28 @@ struct Outcrop {               // 28 B
     std::uint8_t height_levels = 0;           // above the base level
 };
 
+// Ridge (module 2): ridged fBm levels by the ridge zone's weight, then a
+// slope limiter (each level step at least run_mm apart, lowering only).
+struct RidgeParams {           // 12 B
+    std::int32_t wavelength_mm = 0;
+    std::uint8_t levels = 0;          // full height, in levels above the base
+    std::uint8_t pad = 0;
+    std::uint16_t cliff_q16 = 0;      // cliff share on its flanks, scaled by the weight
+    std::int32_t run_mm = 0;          // the limiter's horizontal run a level
+};
+// Canyon (module 5): one structure block each, as the server's roll placed it
+// (ramp lengths and tops worked out against the ground at its mouths).
+struct Canyon {                // 40 B
+    std::int32_t cx_mm = 0, cz_mm = 0;          // centre, from the map's corner
+    std::int32_t cos_q16 = 65536, sin_q16 = 0;  // long axis
+    std::int32_t length_mm = 0, width_mm = 0;   // floor length; width between the walls
+    std::int32_t bend_q16 = 0;
+    std::uint8_t depth_levels = 0;              // floor = base - depth
+    std::uint8_t top_levels[2] = {0, 0};        // ramp tops (absolute levels), -u end then +u end
+    std::uint8_t pad = 0;
+    std::int32_t ramp_mm[2] = {0, 0};           // ramp lengths, -u end then +u end
+};
+
 std::vector<std::uint8_t> encode(const SandParams& p);
 std::vector<std::uint8_t> encode(const PlainStepParams& p);
 std::vector<std::uint8_t> encode(const DuneParams& p);
@@ -84,6 +106,16 @@ std::vector<std::uint8_t> encode(const RockParams& p);
 std::vector<std::uint8_t> encode(const Outcrop& o);
 bool decode(std::span<const std::uint8_t> b, RockParams* p);
 bool decode(std::span<const std::uint8_t> b, Outcrop* o);
+std::vector<std::uint8_t> encode(const RidgeParams& p);
+std::vector<std::uint8_t> encode(const Canyon& c);
+bool decode(std::span<const std::uint8_t> b, RidgeParams* p);
+bool decode(std::span<const std::uint8_t> b, Canyon* c);
+
+// The ridge's raw height in levels at full weight (before the limiter).
+std::int64_t ridge_raw_q16(const RidgeParams& p, std::int64_t x, std::int64_t z, std::int32_t seed);
+// The halo, in samples, the ridge's limiter needs: its effect never reaches
+// further than levels steps of run.
+std::int32_t ridge_halo_cells(const RidgeParams& p);
 
 // ---- per-sample formulas (x, z in mm from the map's corner)
 
