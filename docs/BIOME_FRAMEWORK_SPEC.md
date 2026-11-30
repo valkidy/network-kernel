@@ -378,6 +378,17 @@ terrain:
   - 第一批是沙漠，在 `biome_previews/desert_stamp_terrain/`。
 - 在專用的 stamp 做好之前，該生態先用現有的 stamp 池。放不下的情況（216 m 的沙丘）就照實回報，不改生成規則。
 
+> **D7c 已實作**（`claude/biome-d7c-stamp-tags` `3dbabf5d`，疊在 D7b 上）：
+> - stamp 檔的寫法：`biomes: {desert: [plain, dunes], highland: [plain]}`。
+> - 規則：
+>   - 在生態地圖上，stamp 只能放在它的生態列出的特徵區裡，以 footprint 的中心判斷；
+>   - 沒列出的生態，整張地圖都不能放；
+>   - 沒有 `biomes` 的 stamp 哪裡都能放（目前出貨的 stamp 都沒有標註）；
+>   - 手繪地面的地圖不看標註，手放（`placements`）的 stamp 也不過濾。
+> - 標註的生態沒有對應的範本，或特徵名稱不對時，載入會失敗。
+> - 換地面重新擲骰時，區和特徵的對應會跟著每張地面更新。
+> - 實測：所有 stamp 都標成不能放在岩丘時，6 張生態地圖放了 56 個 stamp，沒有一個在岩丘區；不標註時 56 個裡有 22 個在岩丘區。
+
 ---
 
 ## 10. 決定性和效能
@@ -468,7 +479,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | D6c ✅ | 失敗分類量測，跟原型比較（§13.1）。`biome_ground_measure`，`claude/biome-d6c-measure` `ca52661d` | — | — |
 | D7a ✅ | catalog：scene template 的 `terrain.biome`、依面積的 `stamps`、`grounds`，接到 server 的生成；新 scene 8。`claude/biome-d7a-catalog` `b84b4f89` | scene 8 的 8 個 seed：沙漠和高地都出現，stamp 數在 [2, 24]，client 從 recipe compose 的 hash 一致；九種錯誤寫法都會被拒絕。⚠️ 要重 build package，由使用者處理 | catalog 格式 |
 | D7b ✅ | `biome_templates/`：各模組參數的範圍、尺寸規則、組合權重改由 catalog 提供（取代擲骰的內建值）。`claude/biome-d7b-templates` `e149c192` | golden hash 不變；出貨範本和內建值逐欄相同；改過的範圍會生效；六種錯誤範本會被拒絕。⚠️ 要重 build package | catalog 格式 |
-| D7c | stamp 標註允許的生態和特徵（§9），layout 依區域過濾 | — | catalog 格式 |
+| D7c ✅ | stamp 標註允許的生態和特徵（§9），layout 依區域過濾。`claude/biome-d7c-stamp-tags` `3dbabf5d` | 標成不能放在岩丘：56 個 stamp 都不在岩丘區（對照組 22/56 在岩丘區）；錯誤標註會被拒絕。⚠️ 要重 build package | catalog 格式 |
 | D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
 
 ### 13.1 D6c 量測（2026-11-30）
