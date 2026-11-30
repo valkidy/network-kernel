@@ -1,3 +1,5 @@
+#include <spdlog/spdlog.h>
+
 #include "game_server/src/terrain_catalog.h"
 
 #include <DetourNavMesh.h>
@@ -202,6 +204,20 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
             if (nav == nullptr) return false;
         }
         config->navigation_mesh.artifact = terrain::write_navmesh_tiles(*nav);
+        // Wide bodies get their own mesh (NavigationMeshConfig::large_artifact).
+        terrain::NavBakeStats large_bake;
+        terrain::NavBakeParams large;
+        large.agent_radius = kLargeAgentNavRadiusMeters;
+        if (have_fields) large.blocked = &fields.blocked;
+        dtNavMesh* wide = terrain::bake_terrain_navmesh(out->heights, large, &large_bake, error);
+        if (wide == nullptr) {
+            dtFreeNavMesh(nav);
+            return false;
+        }
+        config->navigation_mesh.large_artifact = terrain::write_navmesh_tiles(*wide);
+        dtFreeNavMesh(wide);
+        spdlog::info("large-agent navmesh: radius {} m, {} tiles, {} polys, {:.0f} ms", kLargeAgentNavRadiusMeters,
+            large_bake.tiles, large_bake.polys, large_bake.bake_ms);
     }
     dtFreeNavMesh(nav);
     return true;

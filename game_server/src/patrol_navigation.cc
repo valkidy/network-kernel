@@ -73,7 +73,7 @@ PatrolNavigation::~PatrolNavigation() {
 }
 
 PatrolNavigation::PatrolNavigation(PatrolNavigation&& other) noexcept
-    : mesh_(other.mesh_), query_(other.query_), origin_(other.origin_) {
+    : mesh_(other.mesh_), query_(other.query_), origin_(other.origin_), fallback_(other.fallback_) {
     other.mesh_ = nullptr;
     other.query_ = nullptr;
 }
@@ -83,6 +83,7 @@ PatrolNavigation& PatrolNavigation::operator=(PatrolNavigation&& other) noexcept
         std::swap(mesh_, other.mesh_);
         std::swap(query_, other.query_);
         std::swap(origin_, other.origin_);
+        std::swap(fallback_, other.fallback_);
     }
     return *this;
 }
@@ -352,7 +353,7 @@ bool PatrolNavigation::snap(
     float half_extent_meters,
     KernelVec3* out_position) const {
     if (!snap_local(minus(position, origin_), half_extent_meters, out_position)) {
-        return false;
+        return fallback_ != nullptr && fallback_->snap(position, half_extent_meters, out_position);
     }
     *out_position = plus(*out_position, origin_);
     return true;
@@ -362,7 +363,11 @@ std::optional<bool> PatrolNavigation::walkable_line(
     const KernelVec3& from,
     const KernelVec3& to,
     float half_extent_meters) const {
-    return walkable_line_local(minus(from, origin_), minus(to, origin_), half_extent_meters);
+    const std::optional<bool> line = walkable_line_local(minus(from, origin_), minus(to, origin_), half_extent_meters);
+    if (!line.has_value() && fallback_ != nullptr) {
+        return fallback_->walkable_line(from, to, half_extent_meters);
+    }
+    return line;
 }
 
 bool PatrolNavigation::horizontal_bounds(
@@ -384,7 +389,7 @@ bool PatrolNavigation::find_route(
     local.start = minus(request.start, origin_);
     local.end = minus(request.end, origin_);
     if (!find_route_local(local, waypoints)) {
-        return false;
+        return fallback_ != nullptr && fallback_->find_route(request, waypoints);
     }
     for (KernelVec3& point : *waypoints) point = plus(point, origin_);
     return true;
