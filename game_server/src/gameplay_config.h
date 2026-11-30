@@ -722,6 +722,25 @@ struct TerrainCatalogConfig {
     // `placements:` (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): a hand-placed map,
     // composed from exactly these instead of the layout.
     std::optional<std::vector<terrain::FixedPlacement>> fixed_placements;
+    // `biome: {pick: [{type, weight}]}` (docs/BIOME_FRAMEWORK_SPEC.md §7, D7):
+    // the ground is a program the server rolls (terrain_biome_roll.h) for one
+    // biome drawn by weight from the layout seed; empty: the painted
+    // ground_maps. Biome ids are terrain::BiomeId.
+    struct BiomePick {
+        std::uint16_t biome = 0;
+        std::uint32_t weight = 1;
+    };
+    std::vector<BiomePick> biome_pick;
+    // `stamps: {density, min, max, min_share}` (§8.2): counts by usable area,
+    // held within [min, max]; density 0 = `count` / `min_count`.
+    double stamp_density_m2 = 0.0;
+    double stamp_min_share = 0.83;
+    std::int32_t stamp_count_min = 0;
+    std::int32_t stamp_count_max = 0;
+    // `grounds: {max, stamp_retries}` (§8.1): the two-tier retry; a biome
+    // scene's later grounds re-roll the program.
+    std::int32_t max_grounds = 1;
+    std::int32_t stamp_retries_per_ground = 3;
 };
 
 // One of the catalog's `scene_templates` (docs/SCENE_TABLE_PLAN.md S2): a

@@ -164,10 +164,11 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, 1-7 levels (4-7 the random level at 216, 432, 648 and
-    // 864 m), 100-102 the test maps; only the levels are levels.
-    require(root.scene_templates.size() == 11u);
-    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 7u));
+    // 0 the camp, 1-8 levels (4-7 the random level at 216, 432, 648 and
+    // 864 m, 8 the biome level), 100-102 the test maps; only the levels are
+    // levels.
+    require(root.scene_templates.size() == 12u);
+    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 8u));
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
     for (std::size_t i = 1; i < root.scene_templates.size(); ++i) {
@@ -382,7 +383,7 @@ void start_scene_rules() {
     // The root names no spawn, so having one says it is the camp's.
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 7u));
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 8u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);
@@ -642,6 +643,45 @@ void placement_keys() {
 
 }  // namespace
 
+// D7 terrain keys: a biome scene loads (pick, density with bounds, grounds),
+// and the combinations that do not mean anything are refused.
+void biome_scene_keys() {
+    const std::string yaml = shipping_yaml();
+    const LevelFiles shipped = shipping_levels();
+    std::string original;
+    for (const auto& [name, text] : shipped)
+        if (name == "8_scene_level_biome_648.yaml") original = text;
+    require(!original.empty());
+    const gs::GameServerGameplayConfig config =
+        gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, shipped), "level_biome_648");
+    const gs::TerrainCatalogConfig& t = config.terrain;
+    require(t.biome_pick.size() == 2u && t.biome_pick[0].biome == 1u && t.biome_pick[1].biome == 2u);
+    require(t.stamp_density_m2 == 35000.0 && t.stamp_count_min == 2 && t.stamp_count_max == 24);
+    require(t.max_grounds == 4 && t.stamp_retries_per_ground == 3 && t.library.ground_maps.empty());
+    const auto refused = [&](const std::string& from, const std::string& to, const std::string& expected) {
+        LevelFiles levels = shipped;
+        levels["8_scene_level_biome_648.yaml"] = replaced(original, from, to);
+        std::string why;
+        try {
+            gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "level_biome_648");
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        std::printf("refused biome scene: %s\n", why.substr(0, why.find(": /")).c_str());
+        require(!why.empty() && why.find(expected) != std::string::npos);
+    };
+    refused("{type: highland, weight: 1}", "{type: swamp, weight: 1}", "not desert or highland");
+    refused("{type: highland, weight: 1}", "{type: desert, weight: 2}", "twice");
+    refused("{type: highland, weight: 1}", "{type: highland, weight: 0}", "weight");
+    refused("levels: 32", "levels: 19", "at least 32");
+    refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, count: 12}", "not both");
+    refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {count: 12, max: 24}", "go with density");
+    refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, min: 30, max: 24}", "min <= max");
+    refused("grounds: {max: 4, stamp_retries: 3}", "grounds: {max: 0}", "grounds needs");
+    refused("  seed: -1\n", "  seed: -1\n  ground_maps: [terrain_assets/ground_0004.nkgl]\n", "ground_maps and placements do not apply");
+    std::printf("biome scene keys: pick, density bounds and grounds load; nine misuses refused\n");
+}
+
 int main() {
     bundle_templates();
     start_scene_entries();
@@ -650,6 +690,7 @@ int main() {
     level_authoring_keys();
     stamp_site_keys();
     placement_keys();
+    biome_scene_keys();
     std::printf("scene_template_catalog_test passed\n");
     return 0;
 }

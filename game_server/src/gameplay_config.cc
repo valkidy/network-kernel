@@ -10526,7 +10526,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         throw std::runtime_error("terrain " + message + ": " + path);
     };
     keys(t, {"map_size", "seed", "recipe", "ground_maps", "stamps", "placements", "terrace", "detail", "layout", "accept",
-             "max_retries", "playable_margin", "fallback_recipe"});
+             "max_retries", "playable_margin", "fallback_recipe", "biome", "grounds"});
     TerrainCatalogConfig c;
     c.enabled = true;
     if (t["seed"]) c.seed = t["seed"].as<std::int32_t>();
@@ -10542,8 +10542,14 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         return fail("with placements the stamps are where they are put: stamps, max_retries and fallback_recipe do not apply");
     }
     if (placed && random) return fail("placements make a fixed map: seed -1 does not apply");
-    if (!t["map_size"] || (!t["recipe"] && !random) || !t["ground_maps"] || (!t["stamps"] && !placed)) {
-        return fail("requires map_size, recipe (unless seed is -1), ground_maps and stamps (or placements)");
+    // A biome's ground is rolled (D7): no painted ground maps, no hand placing.
+    const bool biome = static_cast<bool>(t["biome"]);
+    if (biome && (t["ground_maps"] || placed)) {
+        return fail("with biome the ground is rolled: ground_maps and placements do not apply");
+    }
+    if (t["grounds"] && !biome) return fail("grounds (the two-tier retry) re-rolls a biome's ground: it needs biome");
+    if (!t["map_size"] || (!t["recipe"] && !random) || (!t["ground_maps"] && !biome) || (!t["stamps"] && !placed)) {
+        return fail("requires map_size, recipe (unless seed is -1), ground_maps (or biome) and stamps (or placements)");
     }
     keys(t["map_size"], {"x", "z"});
     auto cells = [&](float metres) {
@@ -10599,9 +10605,42 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         if (n["min_placed"]) c.accept.min_placed = n["min_placed"].as<std::int32_t>();
     }
 
+    if (biome) {
+        const YAML::Node b = t["biome"];
+        keys(b, {"pick"});
+        if (!b["pick"] || !b["pick"].IsSequence() || b["pick"].size() == 0) return fail("biome needs a non-empty pick list");
+        for (const YAML::Node& p : b["pick"]) {
+            keys(p, {"type", "weight"});
+            if (!p["type"]) return fail("biome pick needs a type (desert, highland)");
+            const std::string type = p["type"].as<std::string>();
+            TerrainCatalogConfig::BiomePick pick;
+            if (type == "desert") pick.biome = 1;
+            else if (type == "highland") pick.biome = 2;
+            else return fail("biome pick type " + type + " is not desert or highland");
+            if (p["weight"]) {
+                const std::int64_t w = p["weight"].as<std::int64_t>();
+                if (w < 1 || w > 1000000) return fail("biome pick weight must be 1 or more");
+                pick.weight = static_cast<std::uint32_t>(w);
+            }
+            for (const auto& other : c.biome_pick)
+                if (other.biome == pick.biome) return fail("biome pick lists " + type + " twice");
+            c.biome_pick.push_back(pick);
+        }
+        // Highland stands 12 levels up with ridges up to 16 more.
+        if (c.base.terrace.levels < 32) return fail("biome needs terrace levels of at least 32");
+    }
+    if (const YAML::Node g = t["grounds"]) {
+        keys(g, {"max", "stamp_retries"});
+        if (g["max"]) c.max_grounds = g["max"].as<std::int32_t>();
+        if (g["stamp_retries"]) c.stamp_retries_per_ground = g["stamp_retries"].as<std::int32_t>();
+        if (c.max_grounds < 1 || c.max_grounds > 64 || c.stamp_retries_per_ground < 1) {
+            return fail("grounds needs max within 1..64 and stamp_retries of at least 1");
+        }
+    }
+
     // Ground maps, in listed order (the recipe names one by index).
-    if (!t["ground_maps"].IsSequence() || t["ground_maps"].size() == 0) return fail("ground_maps must list at least one map");
-    for (const YAML::Node& entry : t["ground_maps"]) {
+    if (!biome && (!t["ground_maps"].IsSequence() || t["ground_maps"].size() == 0)) return fail("ground_maps must list at least one map");
+    for (const YAML::Node& entry : biome ? YAML::Node(YAML::NodeType::Sequence) : t["ground_maps"]) {
         const std::string file = source.resolve_path(base_path, entry);
         terrain::GroundMapAsset g;
         std::string error;
@@ -10683,13 +10722,33 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         c.layout.stamp_count = static_cast<std::int32_t>(c.fixed_placements->size());
     }
     const YAML::Node st = placed ? YAML::Node(YAML::NodeType::Map) : t["stamps"];
-    keys(st, {"count", "min_count", "pool"});
-    if (!placed && !st["count"]) return fail("stamps requires count");
+    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share"});
+    const bool by_area = static_cast<bool>(st["density"]);
+    if (!placed && by_area && (st["count"] || st["min_count"])) {
+        return fail("stamps takes count / min_count or density (with min, max, min_share), not both");
+    }
+    if (!by_area && (st["min"] || st["max"] || st["min_share"])) return fail("stamps min, max and min_share go with density");
+    if (!placed && !st["count"] && !by_area) return fail("stamps requires count or density");
     if (!placed) {
+    if (by_area) {
+        // Counts by usable area (docs/BIOME_FRAMEWORK_SPEC.md §8.2): m2 per stamp.
+        c.stamp_density_m2 = st["density"].as<double>();
+        if (st["min"]) c.stamp_count_min = st["min"].as<std::int32_t>();
+        if (st["max"]) c.stamp_count_max = st["max"].as<std::int32_t>();
+        if (st["min_share"]) c.stamp_min_share = st["min_share"].as<double>();
+        if (!std::isfinite(c.stamp_density_m2) || c.stamp_density_m2 <= 0.0 || c.stamp_count_min < 0 || c.stamp_count_max < 0 ||
+            (c.stamp_count_max > 0 && c.stamp_count_min > c.stamp_count_max) || !std::isfinite(c.stamp_min_share) ||
+            c.stamp_min_share <= 0.0 || c.stamp_min_share > 1.0) {
+            return fail("stamps needs a positive density, 0 <= min <= max (0 = no bound) and min_share within (0, 1]");
+        }
+        // What layout gets before a ground's count is known: the upper bound.
+        c.layout.stamp_count = c.stamp_count_max > 0 ? c.stamp_count_max : 12;
+    } else {
     c.layout.stamp_count = st["count"].as<std::int32_t>();
     if (st["min_count"]) c.min_stamp_count = st["min_count"].as<std::int32_t>();
     if (c.layout.stamp_count < 0 || c.min_stamp_count < 0 || c.min_stamp_count > c.layout.stamp_count) {
         return fail("stamps count / min_count out of range");
+    }
     }
     if (st["pool"]) {
         for (const YAML::Node& id_node : st["pool"]) {
@@ -10703,7 +10762,10 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
     if (t["fallback_recipe"]) {
         c.fallback_recipe = source.load_bytes(source.resolve_path(base_path, t["fallback_recipe"]));
     }
-    // The recipe's parameters must stand on their own.
+    // The recipe's parameters must stand on their own. A biome's ground does
+    // not exist until the server rolls it, so only its terrace is checked
+    // (by the roll and the recipe parser then).
+    if (biome) return c;
     terrain::TerrainRecipe probe = c.base;
     std::string error;
     if (!terrain::validate_recipe(probe, c.library, &error)) fail(error);

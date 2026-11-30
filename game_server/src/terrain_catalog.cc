@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "game_server/src/scene_table.h"
+#include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
@@ -58,6 +59,7 @@ std::vector<std::uint8_t> read_cooked_terrain_recipe(
 
 bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* out, dtNavMesh** navmesh, std::string* error,
     const terrain::ContentCheck& content_check) {
+    out->report.clear();
     terrain::GenerateRequest req;
     req.content_check = content_check;
     req.base = t.base;
@@ -67,6 +69,34 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
     req.max_retries = t.max_retries;
     req.accept = t.accept;
     req.fixed = t.fixed_placements;
+    req.stamp_density_m2 = t.stamp_density_m2;
+    req.stamp_min_share = t.stamp_min_share;
+    req.stamp_count_min = t.stamp_count_min;
+    req.stamp_count_max = t.stamp_count_max;
+    if (!t.biome_pick.empty()) {
+        // The biome and the first ground seed, both from the layout seed, so a
+        // cooked or random map is the same for the same seed (D7).
+        std::uint64_t total = 0;
+        for (const auto& p : t.biome_pick) total += p.weight;
+        std::uint64_t roll = terrain::program_rng_seed(t.seed, 0, 0xB10Eu) % total;
+        std::uint16_t biome = t.biome_pick.front().biome;
+        for (const auto& p : t.biome_pick) {
+            if (roll < p.weight) { biome = p.biome; break; }
+            roll -= p.weight;
+        }
+        const std::int32_t ground_seed = static_cast<std::int32_t>(terrain::program_rng_seed(t.seed, 0, 0x6E0Du) & 0x7fffffffu);
+        terrain::RollReport rolled;
+        if (!terrain::roll_ground_program(biome, ground_seed, &req.base, &rolled, error)) {
+            *error = "terrain biome roll: " + *error;
+            return false;
+        }
+        out->report.push_back(rolled.summary);
+        if (t.max_grounds > 1) {
+            req.max_grounds = t.max_grounds;
+            req.stamp_retries_per_ground = t.stamp_retries_per_ground;
+            req.next_ground = terrain::biome_ground_source(biome, ground_seed);
+        }
+    }
     const std::uint64_t library_hash = terrain::terrain_library_hash(t.library);
     if (!t.fallback_recipe.empty()) {
         terrain::StoredRecipe fb;
@@ -84,7 +114,6 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
     }
     terrain::GenerateResult res;
     const bool ok = terrain::generate_terrain(req, t.library, &res, error);
-    out->report.clear();
     for (const terrain::AttemptReport& a : res.attempts) out->report.push_back(terrain::format_attempt(a, t.library));
     if (!ok) return false;
     out->recipe.recipe = std::move(res.recipe);

@@ -140,6 +140,38 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         reachable_total, nests_total);
 }
 
+// The biome level (scene template 8, D7): the server rolls desert or highland
+// from the seed, both come up, the stamp count stays within the scene's
+// [min, max], and a client preparing the same scene from the recipe the
+// server sends composes the same ground.
+void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, int seeds) {
+    std::printf("=== level_biome_648 (biome roll)\n");
+    int desert = 0, highland = 0;
+    for (int seed = 1; seed <= seeds; ++seed) {
+        gs::SceneCatalogSource source;
+        source.bundle = bundle;
+        source.entry_path = kEntry;
+        source.seed_override = seed;
+        gs::PreparedScene server = gs::prepare_scene(source, "level_biome_648", kSlot);
+        if (!server.ok) std::fprintf(stderr, "seed %d: %s\n", seed, server.error.c_str());
+        require(server.ok);
+        const gs::terrain::TerrainRecipe& recipe = server.terrain_recipe.recipe;
+        require(recipe.program.active());
+        require(recipe.program.biome == 1 || recipe.program.biome == 2);
+        (recipe.program.biome == 1 ? desert : highland) += 1;
+        require(recipe.placements.size() >= 2u && recipe.placements.size() <= 24u);
+        require(!server.recipe_bytes.empty());
+        gs::PreparedScene client = gs::prepare_scene(source, "level_biome_648", kSlot, gs::TerrainRole::kClient,
+            std::span<const std::uint8_t>(server.recipe_bytes));
+        if (!client.ok) std::fprintf(stderr, "client seed %d: %s\n", seed, client.error.c_str());
+        require(client.ok);
+        require(gs::terrain::height_grid_hash(client.terrain_heights) == server.terrain_recipe.heights_hash);
+        std::printf("seed %2d: %s, %zu stamps, client hash matches\n", seed, recipe.program.biome == 1 ? "desert" : "highland",
+            recipe.placements.size());
+    }
+    require(desert > 0 && highland > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -151,6 +183,10 @@ int main() {
     check_level(bundle, "level_random_432", 432.0f, 5);
     check_level(bundle, "level_random_648", 648.0f, 5);
     check_level(bundle, "level_random_864", 864.0f, 5);
+    check_level(bundle, "level_biome_648", 648.0f, 3);
+    // Seeds 1-7 all draw desert (by the hash; 18 / 12 over seeds 1-30), 8 is
+    // the first highland.
+    check_biome_level(bundle, 8);
     std::printf("scene_level_content_test passed\n");
     return 0;
 }
