@@ -364,6 +364,40 @@ namespace NetworkExample.Kernel
                 handle, slot, x0, z0, width, depth, heightsCm, (uint)heightsCm.Length);
         }
 
+        // Whether the native game server answers the terrain feature queries.
+        public static bool TerrainFeaturesSupported =>
+            (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainFeatures) != 0UL;
+
+        // The slot's biome (GameServerConstants.TerrainBiome*); false when the
+        // slot has no terrain.
+        public static bool TryGetTerrainFeatureInfo(Kernel kernel, uint slot, out GameServerTerrainFeatureInfo info)
+        {
+            IntPtr handle = RequireTerrainFeatures(kernel);
+            info = new GameServerTerrainFeatureInfo { struct_size = GameServerTerrainFeatureInfo.StructSize };
+            if (GameServerNative.GameServer_GetSceneTerrainFeatureInfo(handle, slot, ref info))
+            {
+                return true;
+            }
+            info = default;
+            return false;
+        }
+
+        // One byte per height sample over the same rectangle CopyTerrainHeights
+        // takes, laid out the same way (rows south first): the feature in the
+        // low seven bits (GameServerConstants.TerrainFeature*), and
+        // TerrainSampleOutcrop on an outcrop's body.
+        public static bool CopyTerrainFeatures(
+            Kernel kernel, uint slot, uint x0, uint z0, uint width, uint depth, byte[] features)
+        {
+            IntPtr handle = RequireTerrainFeatures(kernel);
+            if (features == null)
+            {
+                throw new ArgumentNullException(nameof(features));
+            }
+            return GameServerNative.GameServer_CopySceneTerrainFeatures(
+                handle, slot, x0, z0, width, depth, features, (uint)features.Length);
+        }
+
         // Every stamp the slot's recipe placed; empty if it has no terrain.
         public static GameServerTerrainPlacement[] GetTerrainPlacements(Kernel kernel, uint slot)
         {
@@ -448,6 +482,17 @@ namespace NetworkExample.Kernel
             {
                 throw new ArgumentNullException(nameof(bundleBytes));
             }
+        }
+
+        private static IntPtr RequireTerrainFeatures(Kernel kernel)
+        {
+            IntPtr handle = RequireSupported(kernel);
+            if (!TerrainFeaturesSupported)
+            {
+                throw new NotSupportedException(
+                    "The native game server has no terrain features (GAME_SERVER_CAPABILITY_TERRAIN_FEATURES).");
+            }
+            return handle;
         }
 
         private static IntPtr RequireSupported(Kernel kernel)

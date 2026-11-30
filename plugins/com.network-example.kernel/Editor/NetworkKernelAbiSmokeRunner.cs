@@ -274,6 +274,12 @@ namespace NetworkExample.Kernel.Editor
                 (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilitySceneSlots) != 0UL,
                 "Game server scene table mismatch.");
             Require(
+                GameServerTerrainFeatureInfo.StructSize == 8 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainFeatureInfo>("has_features") == 6 &&
+                GameServerConstants.TerrainFeatureRock == 2 && GameServerConstants.TerrainSampleOutcrop == 0x80 &&
+                (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainFeatures) != 0UL,
+                "Game server terrain features mismatch.");
+            Require(
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("status_direction_authored") == 132 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("suspend_rise_speed") == 136 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("suspend_drift_speed") == 140 &&

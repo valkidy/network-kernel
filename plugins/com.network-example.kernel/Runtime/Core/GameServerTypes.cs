@@ -25,6 +25,28 @@ namespace NetworkExample.Kernel
         // The scene table: the SCENE_* and OPEN_UI messages below and
         // GameServerSceneTable. Optional, like the terrain queries.
         public const ulong CapabilitySceneSlots = 0x0000000000000200UL;
+        // GameServer_GetSceneTerrainFeatureInfo / CopySceneTerrainFeatures:
+        // a terrain level's biome and the feature under each height sample,
+        // to texture it. Optional, like the terrain queries.
+        public const ulong CapabilityTerrainFeatures = 0x0000000000000400UL;
+
+        // GameServerTerrainFeatureInfo.biome.
+        public const ushort TerrainBiomeNone = 0;
+        public const ushort TerrainBiomeDesert = 1;
+        public const ushort TerrainBiomeHighland = 2;
+
+        // One byte per height sample (GameServerSceneTable.CopyTerrainFeatures):
+        // the low seven bits are the feature the sample's zone is, the top bit
+        // marks a rock outcrop's body. A map without a ground program reads
+        // TerrainFeatureNone everywhere. Zones meet hard; the ground blends
+        // across a border, the ids do not.
+        public const byte TerrainFeaturePlain = 0;
+        public const byte TerrainFeatureDunes = 1;
+        public const byte TerrainFeatureRock = 2;
+        public const byte TerrainFeatureRidge = 3;
+        public const byte TerrainFeatureNone = 0x7F;
+        public const byte TerrainFeatureMask = 0x7F;
+        public const byte TerrainSampleOutcrop = 0x80;
 
         // KernelGameMessage.message_type values game_server sends and reads.
         // Bodies are little-endian and packed; see game_server_types.h.
@@ -192,6 +214,20 @@ namespace NetworkExample.Kernel
         public byte reserved1;
 
         public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainPlacement>();
+    }
+
+    // A terrain level's biome (GameServer_GetSceneTerrainFeatureInfo).
+    // has_features 1: CopyTerrainFeatures has per-sample ids for this map.
+    // 8 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GameServerTerrainFeatureInfo
+    {
+        public uint struct_size;
+        public ushort biome;
+        public byte has_features;
+        public byte reserved0;
+
+        public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainFeatureInfo>();
     }
 
     // A mesh level's static collision scene (catalog static_collision_scene
