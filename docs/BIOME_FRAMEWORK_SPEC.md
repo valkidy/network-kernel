@@ -443,10 +443,34 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | D4 ✅ | compose 的掛點：逐點 cliff、terrace 最後加疊加層、`riser_free`；navmesh 排除 blocked；layout 讀 no_stamp 和依區過濾（`stamp_allowed`）。`claude/biome-d4-hooks` `803b3423`，疊在 D3 上 | 既有地形的 `heights_hash` 不變；掛點測試；server 生成和 client compose 的 hash 一致 | compose、navmesh、layout |
 | D5 ✅ | 沙漠和高地的模組（D5a–D5c，見 §11） | 跟原型一致（疊加層 ±1 mm）；Linux、Windows 的 golden hash 由使用者確認 | — |
 | D6a ✅ | server 擲骰（S0）和 golden hash：沙漠、高地 × 216 / 648 / 1440 m。`claude/biome-d6-roll` `ca5c0353`，疊在 D5c 上；E4（`d3785de4`）接在它後面 | 尺寸規則、同 seed 同位元組、各區比例、結構在區內；648 m 生成後 client compose 的 hash 一致 | — |
-| D6b | 依可用面積算 stamp 數量；接上兩層重試（A 要手動合併） | — | — |
-| D6c | 失敗分類量測，跟原型比較 | — | — |
+| D6b ✅ | 依可用面積算 stamp 數量（`usable_stamp_area_m2`、`stamp_density_m2`）；兩層重試（A cherry-pick，欄位每張地面建一次）；`biome_ground_source` 換地面時重新擲骰。`claude/biome-d6b-generate` `6755ddbd`，疊在 E4 上 | 216 m 沙漠、648 m 高地生成後 client compose 的 hash 一致 | — |
+| D6c ✅ | 失敗分類量測，跟原型比較（§13.1）。`biome_ground_measure`，`claude/biome-d6c-measure` `ca52661d` | — | — |
 | D7 | catalog：`biome_templates/` 和 scene template 的 `biome` 欄位 | ⚠️ 要重 build package，由使用者處理 | catalog 格式 |
 | D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
+
+### 13.1 D6c 量測（2026-11-30）
+
+正式版的擲骰經過 `level_random_648` 的 layout、accept 規則、stamp library 和 `per_map_limits`，地圖縮放到指定尺寸、terrace 32 層。20 個 seed，1440 m 是 5 個。原型的數字是沙漠計畫 §10.8 的最後一版。
+
+| 地圖 | 沙漠：原型 → 正式版 | 高地：原型 → 正式版 | 高地 + 兩層重試（4 張地面）：原型 → 正式版 |
+|---|---|---|---|
+| 216 m，2 個 stamp | 2/20 → **1/20** 失敗 | 0/20 → 0/20 | — |
+| 648 m，12 個（最少 10） | 0/20 → 0/20 | 1/20 → **0/20** | 0/20 → 0/20 |
+| 1440 m，12 個（最少 10） | 0/5 → 0/5 | 1/5 → **0/5** | 0/5 → 0/5 |
+
+依可用面積決定 stamp 數量（每個 35,000 m²，下限 0.83 倍），加上兩層重試（4 張地面）：
+
+| 地圖 | 沙漠 | 高地 |
+|---|---|---|
+| 216 m | 0/20 失敗，平均 1 個 stamp；2 張靠換地面才通過 | 0/20，平均 1 個；1 張換地面 |
+| 648 m | 0/20，平均 9.3 個 | 0/20，平均 10.8 個 |
+| 1440 m | 0/5，平均 48 個 | 0/5，平均 56 個 |
+
+- **失敗的分類：** 沙漠 216 m 唯一的失敗（seed 5）是整張沙丘的地圖，8 次嘗試都放不下 2 個 stamp，跟原型 §10.5 的情況相同。在依面積的模式裡，同一個 seed 換到第 2 張地面就通過了。其他被拒絕的嘗試幾乎都是 stamp 放不下，另有少數是走不到的面積（每組 1 次）。
+- **高地沒有再出現峽谷的死角。** 648 m 的 20 張都放了 1 條峽谷，1440 m 的 5 張都放了 2 條。正式版的擲骰亂數和原型不同，是不同的樣本，所以 1/20 → 0/20 不足以證明問題已經消失；兩層重試仍然保留。
+- **可用面積只代表大小，不代表放得下。** 整張沙丘的 216 m 地圖可用面積平均 38,751 m²，但仍可能放不下 stamp（§8.2 的注意事項）。
+- **時間（server，單一流程）：** 648 m 每個 seed 0.7–0.9 s，1440 m 3.6–4.4 s。依面積的模式在 1440 m 放 48–56 個 stamp，比固定 12 個多約 0.5 s。
+- **待使用者決定：** 預設密度下，216 m 只會放 1 個 stamp，1440 m 會放到 48–56 個。這是 §8.2 原本的公式，D7 做 catalog 時可以調整密度或加上下限、上限。
 
 **ABI 和 schema：**
 - D1–D6 改的是 recipe 的位元組格式，不是 kernel ABI，也不是 snapshot schema。
