@@ -114,6 +114,12 @@ const BiomeTemplate kHighland = [] {
     t.canyon_width_mm = {3500, 5000};
     t.canyon_depth = {5, 8};
     t.canyon_bend_q16 = fq(20);
+    // Dense outcrops, as the desert's (user, 2026-11-30): with the common
+    // rule's few large ones, stamps carved most of them away.
+    t.rock_spacing_m = {20, 30};
+    t.rock_radius_min_mm = 7000;
+    t.rock_radius_max_mm = 18000;
+    t.rock_passage_m = {6, 12};
     return t;
 }();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }

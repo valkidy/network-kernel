@@ -31,18 +31,22 @@ plain_steps: {steps: [1, 3], steps_max: 1, wavelength: [80, 200], wavelength_sca
 # Taller, tighter, rockier than the plain (user, 2026-11-30); a level every
 # `run` at most, by the slope limiter.
 ridge: {wavelength_percent: [20, 35], levels: [10, 16], cliff_percent: 35, run: 3.0}
+# Dense outcrops as the desert's (user, 2026-11-30): the common rule's few
+# large ones were mostly carved away by stamps. 6 m passages: giants mostly
+# cannot thread them.
 rock:
-  passage: [8, 20]
+  passage: [6, 12]
   strata: [2, 5]
   top_percent: [50, 90]
   elongation_percent: [0, 80]
-  radius_max: 60
+  radius_max: 18
   radius_max_percent: 8
-  radius_min: 15
+  radius_min: 7
   height_max: 30
   height_max_percent: 5
   height_min: 14
   skip_one_in: 5
+  spacing: [20, 30]
 # Slot canyons narrower than the giant's 6 m capsule; none under min_edge (C5),
 # count_large from large_edge.
 canyon:
