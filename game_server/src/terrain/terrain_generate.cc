@@ -1,5 +1,7 @@
 #include "game_server/src/terrain/terrain_generate.h"
 
+#include "game_server/src/terrain/terrain_biome_modules.h"
+
 #include "game_server/src/terrain/terrain_zoning.h"
 
 #include <DetourNavMesh.h>
@@ -39,6 +41,29 @@ void apply_content_check(const GenerateRequest& req, const TerrainRecipe& r, con
     if (!a->reason.empty() || !req.content_check) return;
     const std::string why = req.content_check(r, h);
     if (!why.empty()) a->reason = "limits: " + why + "; ";
+}
+
+// Removes from r's program every outcrop whose cliff ring (+3 m) touches a
+// placement's claim (footprint + ring); returns how many.
+std::int32_t carve_outcrops(TerrainRecipe* r, const TerrainLibrary& lib) {
+    auto& st = r->program.structures;
+    const auto before = st.size();
+    st.erase(std::remove_if(st.begin(), st.end(), [&](const ProgramBlock& b) {
+        if (b.id != kModuleRock) return false;
+        Outcrop o;
+        if (!decode(b.payload, &o)) return false;
+        const std::int64_t reach = static_cast<std::int64_t>(o.major_mm) * 115 / 100 + 3000;
+        for (const TerrainPlacement& p : r->placements) {
+            const std::int64_t e = static_cast<std::int64_t>(lib.stamps[p.stamp].cells_x) * kCellMm;
+            const std::int64_t x0 = static_cast<std::int64_t>(p.x_cells) * kCellMm - p.ring_mm, x1 = x0 + e + 2 * p.ring_mm;
+            const std::int64_t z0 = static_cast<std::int64_t>(p.z_cells) * kCellMm - p.ring_mm, z1 = z0 + e + 2 * p.ring_mm;
+            const std::int64_t dx = std::max<std::int64_t>({x0 - o.cx_mm, 0, o.cx_mm - x1});
+            const std::int64_t dz = std::max<std::int64_t>({z0 - o.cz_mm, 0, o.cz_mm - z1});
+            if (dx * dx + dz * dz <= reach * reach) return true;
+        }
+        return false;
+    }), st.end());
+    return static_cast<std::int32_t>(before - st.size());
 }
 
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
@@ -138,6 +163,20 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         BiomeFields gstore;
         const BiomeFields* gfields = nullptr;
         if (!fields_for(base, req, &gstore, &gfields, error)) return false;
+        // Stamps before outcrops: the same ground without them, for the layout.
+        const bool carve = req.carve_outcrops_for_stamps && base.program.active() &&
+            std::any_of(base.program.structures.begin(), base.program.structures.end(),
+                [](const ProgramBlock& b) { return b.id == kModuleRock; });
+        BiomeFields bare_store;
+        const BiomeFields* bare_fields = gfields;
+        if (carve) {
+            TerrainRecipe bare = base;
+            auto& st = bare.program.structures;
+            st.erase(std::remove_if(st.begin(), st.end(), [](const ProgramBlock& b) { return b.id == kModuleRock; }), st.end());
+            const ModuleRegistry& reg = req.registry != nullptr ? *req.registry : builtin_modules();
+            if (!build_biome_fields(bare, reg, &bare_store, error)) return false;
+            bare_fields = &bare_store;
+        }
         // Stamp counts: as given, or by this ground's usable area (§8.2).
         std::int32_t count = req.layout.stamp_count, min_count = req.min_stamp_count;
         double usable = 0;
@@ -170,10 +209,20 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
                 TerrainRecipe r = base;
                 r.seed = a.seed;
                 const auto t0 = Clock::now();
-                if (!layout_stamps(&r, glib, lp, &a.layout, error, gfields)) return false;
+                if (!layout_stamps(&r, glib, lp, &a.layout, error, bare_fields)) return false;
                 a.layout_ms = ms_since(t0);
+                const BiomeFields* afields = gfields;
+                BiomeFields carved_store;
+                if (carve) {
+                    a.outcrops_carved = carve_outcrops(&r, glib);
+                    if (a.outcrops_carved > 0) {
+                        const ModuleRegistry& reg = req.registry != nullptr ? *req.registry : builtin_modules();
+                        if (!build_biome_fields(r, reg, &carved_store, error)) return false;
+                        afields = &carved_store;
+                    }
+                }
                 HeightGrid h;
-                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, gfields);
+                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields);
                 if (mesh == nullptr) return false;
                 a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
                 apply_content_check(req, r, h, &a);

@@ -97,6 +97,14 @@ struct GenerateRequest {
     // ground's own zones -> features); unset: anywhere. Becomes the layout's
     // stamp_allowed; hand-placed (fixed) stamps are not filtered.
     std::function<bool(std::uint32_t stamp, std::uint8_t feature)> stamp_feature_allowed;
+    // Stamps before outcrops: on a ground program with outcrops (rock
+    // structures), the layout runs on the ground without them, then every
+    // outcrop whose cliff ring (+3 m) touches a stamp's claim (footprint +
+    // ring) leaves the program, so dense rock never crowds stamps out and
+    // they stand where the bare ground suits them. Counts by usable area
+    // still read the ground with its outcrops. Off: the layout works around
+    // the outcrops as they are.
+    bool carve_outcrops_for_stamps = true;
 };
 
 struct AttemptReport {
@@ -110,6 +118,7 @@ struct AttemptReport {
     bool accepted = false;
     std::string reason;                      // why it was turned down
     double usable_area_m2 = 0;               // its ground's, when counts follow it
+    std::int32_t outcrops_carved = 0;        // outcrops removed for its stamps
     std::int32_t stamp_target = 0;           // the stage's stamp count
 };
 

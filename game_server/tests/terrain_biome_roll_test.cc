@@ -278,6 +278,79 @@ void rock_spacing() {
     std::printf("rock spacing 40-60 m: %d outcrops on %d rock maps (built-in rule %d); maps without rock unchanged\n", after, maps, before);
 }
 
+// Stamps before outcrops (carve_outcrops_for_stamps): on a densely rocked
+// desert the layout sees the bare ground, the outcrops under stamp claims
+// leave the program, none is left touching a claim, the client composes the
+// carved recipe to the same hash; with carving off, stamps stay out of rock.
+void carve_outcrops() {
+    const terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::BiomeTemplate dense = *terrain::builtin_biome_template(terrain::kBiomeDesert);
+    dense.rock_spacing_m = {20, 30};
+    dense.rock_radius_min_mm = 7000;
+    dense.rock_radius_max_mm = 18000;
+    dense.rock_passage_m = {6, 12};
+    int in_rock[2] = {0, 0}, carved = 0, maps = 0;
+    for (std::int32_t seed = 1; seed <= 8 && maps < 2; ++seed) {
+        terrain::TerrainRecipe probe = base(lib, 648);
+        terrain::RollReport rep;
+        std::string error;
+        require(terrain::roll_ground_program(dense, seed, &probe, &rep, &error));
+        if (rep.outcrops == 0) continue;
+        ++maps;
+        for (int on = 1; on >= 0; --on) {
+            terrain::GenerateRequest req;
+            req.base = probe;
+            req.seed = 31;
+            req.layout.center_clear_m = 16.0;
+            req.stamp_density_m2 = 35000.0;
+            req.stamp_count_min = 2;
+            req.carve_outcrops_for_stamps = on == 1;
+            terrain::GenerateResult res;
+            if (!terrain::generate_terrain(req, lib, &res, &error)) std::fprintf(stderr, "%s\n", error.c_str());
+            require(res.outcome != terrain::GenerateOutcome::kFailed);
+            const terrain::AttemptReport& a = res.attempts.back();
+            terrain::BiomeFields f;
+            require(terrain::build_biome_fields(res.recipe, terrain::builtin_modules(), &f, &error));
+            for (const terrain::TerrainPlacement& pl : res.recipe.placements) {
+                const std::int32_t half = lib.stamps[pl.stamp].cells_x / 2;
+                in_rock[on] += res.recipe.program.feature_ids[f.zone[f.at(pl.x_cells + half, pl.z_cells + half)]] == terrain::kFeatureRock;
+            }
+            if (on == 1) {
+                carved += a.outcrops_carved;
+                int left = 0;
+                for (const terrain::ProgramBlock& b : res.recipe.program.structures) left += b.id == terrain::kModuleRock;
+                require(left + a.outcrops_carved == rep.outcrops);
+                // No outcrop left touches a claim (its cliff ring + 3 m).
+                for (const terrain::ProgramBlock& b : res.recipe.program.structures) {
+                    if (b.id != terrain::kModuleRock) continue;
+                    terrain::Outcrop o;
+                    require(terrain::decode(b.payload, &o));
+                    const std::int64_t reach = static_cast<std::int64_t>(o.major_mm) * 115 / 100 + 3000;
+                    for (const terrain::TerrainPlacement& pl : res.recipe.placements) {
+                        const std::int64_t e = static_cast<std::int64_t>(lib.stamps[pl.stamp].cells_x) * terrain::kCellMm;
+                        const std::int64_t x0 = static_cast<std::int64_t>(pl.x_cells) * terrain::kCellMm - pl.ring_mm, x1 = x0 + e + 2 * pl.ring_mm;
+                        const std::int64_t z0 = static_cast<std::int64_t>(pl.z_cells) * terrain::kCellMm - pl.ring_mm, z1 = z0 + e + 2 * pl.ring_mm;
+                        const std::int64_t dx = std::max<std::int64_t>({x0 - o.cx_mm, 0, o.cx_mm - x1});
+                        const std::int64_t dz = std::max<std::int64_t>({z0 - o.cz_mm, 0, o.cz_mm - z1});
+                        require(dx * dx + dz * dz > reach * reach);
+                    }
+                }
+                terrain::StoredRecipe got;
+                require(terrain::parse_recipe(terrain::write_recipe({res.recipe, terrain::terrain_library_hash(lib), res.hash}), &got, &error));
+                terrain::HeightGrid client;
+                require(terrain::compose(got.recipe, lib, &client, &error));
+                require(terrain::height_grid_hash(client) == res.hash);
+            } else {
+                require(a.outcrops_carved == 0);
+            }
+            dtFreeNavMesh(res.navmesh);
+        }
+    }
+    require(maps == 2 && carved > 0 && in_rock[1] > in_rock[0]);
+    std::printf("carving: 2 dense rock maps, %d outcrops carved, stamps in rock %d (carving off: %d); client hash matches\n", carved,
+        in_rock[1], in_rock[0]);
+}
+
 struct Golden {
     std::uint16_t biome;
     std::int32_t edge_m;
@@ -339,6 +412,7 @@ int main() {
     tiers_and_density();
     density_bounds();
     rock_spacing();
+    carve_outcrops();
     golden_hashes();
     std::printf("terrain_biome_roll_test passed\n");
     return 0;

@@ -10,6 +10,7 @@
 //        STAMP_RETRIES=<n>  layouts per ground and stage (default 3)
 //        DENSITY=<m2>       stamp count by usable area (§8.2; min share 0.83)
 //        DENSITY_MIN / DENSITY_MAX  bounds on that count (0 = none)
+//        NO_CARVE=1                 stamps work around outcrops (no carving)
 //        ROCK_SPACING=<lo>,<hi>     the built-in template with rock.spacing set
 //        ROCK_PASSAGE=<lo>,<hi>     ... rock.passage (whole metres)
 //        ROCK_RADIUS=<min>,<max>    ... rock.radius_min / radius_max (whole metres)
@@ -33,6 +34,7 @@
 
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
+#include "game_server/src/terrain/terrain_biome_modules.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_generate.h"
@@ -109,6 +111,7 @@ int main(int argc, char** argv) {
             req.next_ground = terrain::biome_ground_source(biome, s);
         }
         req.stamp_density_m2 = density;
+        { const char* nc = std::getenv("NO_CARVE"); req.carve_outcrops_for_stamps = nc == nullptr || *nc == 0; }
         if (const char* v = std::getenv("DENSITY_MIN")) req.stamp_count_min = std::atoi(v);
         if (const char* v = std::getenv("DENSITY_MAX")) req.stamp_count_max = std::atoi(v);
         terrain::GenerateResult res;
@@ -135,8 +138,21 @@ int main(int argc, char** argv) {
         if (!ok || res.outcome == terrain::GenerateOutcome::kFailed) ++failed;
         if (ok && res.ground > 0) ++rerolled;
         const terrain::AttemptReport* last = res.attempts.empty() ? nullptr : &res.attempts.back();
-        std::printf("seed %3d %s | %s | %zu attempt(s), ground %d, %zu stamps (target %d, usable %.0f m2), %.1f s%s%s\n", s,
-            ok && res.outcome != terrain::GenerateOutcome::kFailed ? "ok  " : "FAIL", rep.summary.c_str(), res.attempts.size(), res.ground,
+        // Stamps whose centre stands in the rock zone.
+        int in_rock = 0;
+        if (ok) {
+            terrain::BiomeFields zf;
+            std::string ze;
+            if (terrain::build_biome_fields(res.recipe, terrain::builtin_modules(), &zf, &ze)) {
+                for (const terrain::TerrainPlacement& pl : res.recipe.placements) {
+                    const std::int32_t half = t.library.stamps[pl.stamp].cells_x / 2;
+                    in_rock += res.recipe.program.feature_ids[zf.zone[zf.at(pl.x_cells + half, pl.z_cells + half)]] == terrain::kFeatureRock;
+                }
+            }
+        }
+        std::printf("seed %3d %s | %s | carved %d, %d stamps in rock | %zu attempt(s), ground %d, %zu stamps (target %d, usable %.0f m2), %.1f s%s%s\n", s,
+            ok && res.outcome != terrain::GenerateOutcome::kFailed ? "ok  " : "FAIL", rep.summary.c_str(), last ? last->outcrops_carved : 0, in_rock,
+            res.attempts.size(), res.ground,
             res.recipe.placements.size(), last ? last->stamp_target : 0, last ? last->usable_area_m2 : 0.0, sec,
             classes.empty() ? "" : " | turned down: ", classes.c_str());
         if (!ok) std::printf("    %s\n", e.c_str());
