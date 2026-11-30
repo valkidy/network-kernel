@@ -310,11 +310,21 @@ terrain:
     pick: [{type: desert, weight: 1}, {type: highland, weight: 1}]
   terrace: {level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.2, wavelength: 12.0}
-  stamps: {density_m2: 35000, min_share: 0.83}     # 依可用面積計算，§8.2
+  stamps: {density: 35000, min: 2, max: 24, min_share: 0.83}   # 每個 stamp 的 m²，依可用面積計算，§8.2
   accept: {...}
   max_retries: 8
   grounds: {max: 4, stamp_retries: 3}              # 兩層重試，§8.1
 ```
+
+> **D7a 已實作**（`claude/biome-d7a-catalog` `b84b4f89`，疊在 D6c 上）：
+> - `biome.pick`、`stamps` 的 `density` / `min` / `max` / `min_share`、`grounds` 的 `max` / `stamp_retries` 都照上面的寫法。
+> - 規則：
+>   - 有 `biome` 時不能有 `ground_maps` 和 `placements`，terrace 至少 32 層；
+>   - `density` 和 `count` / `min_count` 只能擇一；
+>   - `grounds` 只能跟 `biome` 一起用。
+> - 生態和第一張地面的 `ground_seed` 都由 layout 的 `seed` 推導，所以同一個 seed 會得到同一張地圖，cook 出來的和隨機的都一樣。
+> - 新的 scene：`8_scene_level_biome_648`，沙漠和高地各半，stamp 的數字是暫定值。
+> - 擲骰的參數範圍仍然是內建的，`biome_templates/` 在 D7b 才加。
 
 **生態定義**放在新的 catalog 目錄 `biome_templates/`，每個生態一個檔，依 `$id_biome_$name` 的命名規則（例如 `1_biome_desert.yaml`）。內容包括：
 - 特徵清單；
@@ -447,7 +457,9 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 | D6a ✅ | server 擲骰（S0）和 golden hash：沙漠、高地 × 216 / 648 / 1440 m。`claude/biome-d6-roll` `ca5c0353`，疊在 D5c 上；E4（`d3785de4`）接在它後面 | 尺寸規則、同 seed 同位元組、各區比例、結構在區內；648 m 生成後 client compose 的 hash 一致 | — |
 | D6b ✅ | 依可用面積算 stamp 數量（`usable_stamp_area_m2`、`stamp_density_m2`）；兩層重試（A cherry-pick，欄位每張地面建一次）；`biome_ground_source` 換地面時重新擲骰。`claude/biome-d6b-generate` `6755ddbd`，疊在 E4 上 | 216 m 沙漠、648 m 高地生成後 client compose 的 hash 一致 | — |
 | D6c ✅ | 失敗分類量測，跟原型比較（§13.1）。`biome_ground_measure`，`claude/biome-d6c-measure` `ca52661d` | — | — |
-| D7 | catalog：`biome_templates/` 和 scene template 的 `biome` 欄位 | ⚠️ 要重 build package，由使用者處理 | catalog 格式 |
+| D7a ✅ | catalog：scene template 的 `terrain.biome`、依面積的 `stamps`、`grounds`，接到 server 的生成；新 scene 8。`claude/biome-d7a-catalog` `b84b4f89` | scene 8 的 8 個 seed：沙漠和高地都出現，stamp 數在 [2, 24]，client 從 recipe compose 的 hash 一致；九種錯誤寫法都會被拒絕。⚠️ 要重 build package，由使用者處理 | catalog 格式 |
+| D7b | `biome_templates/`：各模組參數的範圍、尺寸規則、組合權重改由 catalog 提供（取代擲骰的內建值） | golden hash 不變（內建值搬進 catalog） | catalog 格式 |
+| D7c | stamp 標註允許的生態和特徵（§9），layout 依區域過濾 | — | catalog 格式 |
 | D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
 
 ### 13.1 D6c 量測（2026-11-30）
