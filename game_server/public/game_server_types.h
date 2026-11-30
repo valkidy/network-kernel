@@ -28,6 +28,28 @@
  * per-slot GameServer_GetSceneTerrainInfo / CopySceneTerrainHeights /
  * CopySceneTerrainPlacements / GetSceneStaticMeshInfo / CopySceneStaticMesh. */
 #define GAME_SERVER_CAPABILITY_SCENE_SLOTS UINT64_C(0x0000000000000200)
+/* GameServer_GetSceneTerrainFeatureInfo / CopySceneTerrainFeatures: which
+ * biome a terrain level is and which feature each height sample lies in, for
+ * the client to texture it. Additive within GAME_SERVER_ABI_VERSION 6. */
+#define GAME_SERVER_CAPABILITY_TERRAIN_FEATURES UINT64_C(0x0000000000000400)
+
+/* GameServerTerrainFeatureInfo::biome. */
+#define GAME_SERVER_TERRAIN_BIOME_NONE 0u
+#define GAME_SERVER_TERRAIN_BIOME_DESERT 1u
+#define GAME_SERVER_TERRAIN_BIOME_HIGHLAND 2u
+
+/* One byte per height sample (GameServer_CopySceneTerrainFeatures): the low
+ * seven bits are the feature the sample's zone is, the top bit marks the body
+ * of a rock outcrop (whatever zone it stands in). A map without a ground
+ * program (has_features 0) reads NONE everywhere. Zones meet hard: the
+ * generator blends the ground across a border, the ids do not. */
+#define GAME_SERVER_TERRAIN_FEATURE_PLAIN 0u
+#define GAME_SERVER_TERRAIN_FEATURE_DUNES 1u
+#define GAME_SERVER_TERRAIN_FEATURE_ROCK 2u
+#define GAME_SERVER_TERRAIN_FEATURE_RIDGE 3u
+#define GAME_SERVER_TERRAIN_FEATURE_NONE 0x7Fu
+#define GAME_SERVER_TERRAIN_FEATURE_MASK 0x7Fu
+#define GAME_SERVER_TERRAIN_SAMPLE_OUTCROP 0x80u
 
 /*
  * Game messages game_server sends and reads (KernelGameMessage::message_type;
@@ -309,6 +331,14 @@ typedef struct GameServerTerrainPlacement {
  * triangle, in the order that is the front face (cross(b - a, c - a) points
  * out of the surface). Bounds are of the vertices.
  */
+/* A terrain level's biome (GameServer_GetSceneTerrainFeatureInfo). */
+typedef struct GameServerTerrainFeatureInfo {
+    uint32_t struct_size;
+    uint16_t biome;          /* GAME_SERVER_TERRAIN_BIOME_* */
+    uint8_t has_features;    /* 1: CopySceneTerrainFeatures has per-sample ids */
+    uint8_t reserved0;
+} GameServerTerrainFeatureInfo;
+
 typedef struct GameServerStaticSceneMeshInfo {
     uint32_t struct_size;
     uint32_t vertex_count;

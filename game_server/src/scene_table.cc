@@ -520,6 +520,7 @@ PreparedScene prepare_scene(
             place_level_content(&config, prepared.heights, prepared.recipe.recipe);
             out.terrain_heights = std::move(prepared.heights);
             out.terrain_recipe = std::move(prepared.recipe);
+            out.terrain_features = std::move(prepared.features);
         } else {
             const std::string& scene = config.static_collision_scene.entry_path;
             const std::string& navmesh = config.navigation_mesh.entry_path;

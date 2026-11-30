@@ -104,6 +104,8 @@ struct PreparedScene {
     // A terrain level's composed heights and recipe, for a client to draw.
     terrain::HeightGrid terrain_heights;
     terrain::StoredRecipe terrain_recipe;
+    // PreparedTerrain::features: per height sample, empty without a ground program.
+    std::vector<std::uint8_t> terrain_features;
     // The NKTR recipe when this map was generated here rather than read from
     // the bundle: what clients must be sent. Empty otherwise.
     std::vector<std::uint8_t> recipe_bytes;
