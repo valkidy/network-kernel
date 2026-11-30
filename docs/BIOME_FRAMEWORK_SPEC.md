@@ -1,0 +1,384 @@
+# 生態系框架規格（C）
+
+狀態：草案（2026-11-30），待使用者確認 §12 的問題。分支 `claude/desert-biome-plan`。
+
+**依據：**
+- `docs/DESERT_BIOME_PLAN.md`：§1–§9 是沙漠的設計，§10 是 A 和 B 的量測與決議。
+- 原型：`claude/desert-p0` `dc8b6624`（PROTOTYPE，不 merge）。
+- A（兩層重試和 per_map_limits）：`claude/terrain-two-tier-retry` `d6d66379`。
+
+**這份規格定義：** 所有生態共用的部分，也就是生成流程、模組介面、recipe 格式、catalog 格式、決定性、效能和重試規則。沙漠和高地只是第一批模組。之後新增生態時，只要寫模組和參數表（§11），不必再改 recipe 的版本。
+
+---
+
+## 0. 名詞
+
+| 名詞 | 意思 |
+|---|---|
+| **生態（biome）** | 一張地圖的地形類型，例如沙漠、高地。決定可以用哪些特徵、權重和參數範圍。 |
+| **特徵（feature）** | 生態裡的子地貌，例如沙原、沙丘帶、岩丘、山脊。每張地圖會選 1–3 種。 |
+| **模組（module）** | 實作一種特徵或結構的程式。它讀 recipe 裡自己的參數，把結果寫進共用的輸出欄位。 |
+| **結構（structure）** | 有明確位置和形狀的單一物件，例如一座岩丘、一條峽谷。由 server 擲出位置，寫進 recipe。 |
+| **分區（zoning）** | 決定每個格點屬於哪個特徵，結果是一張區域圖。 |
+| **輸出欄位（fields）** | 模組共同寫入的五份逐點資料：level、疊加層 mm、cliff 比例、blocked、no_stamp。 |
+| **ground program** | recipe 裡描述「怎麼生成地面」的區塊。它取代了 v1 用 `ground_map` 指定手繪地面的方式。 |
+
+---
+
+## 1. 設計原則
+
+1. **server 擲骰，client 照做。**
+   - 所有隨機決定（生態、特徵組合、比例、分界線、模組參數、結構的位置）都在 server 端擲出，然後寫進 recipe。
+   - client 不擲骰，也不查 catalog 的範圍，只照 recipe 算出同一張地。
+2. **結果用 hash 驗證。**
+   - `heights_hash` 照舊驗證，client 和 server 算出的地面必須逐位元相同。
+   - `library_hash` 照舊涵蓋 stamp 和手繪地面。
+   - 新增 `program_hash`，涵蓋框架版本和 client 支援的模組清單（§5.4）。
+3. **純整數。**
+   - client 端只有整數運算。三角函數只在 server 擲骰時用，結果以 Q16 存進 recipe（例如 tan、cos、sin）。
+   - 正規化一律用固定的理論範圍，不用整張地圖的最低和最高值，否則就不能分 tile 計算。
+4. **亂數要用 hash 初始化。**
+   - 每個模組、每個用途的亂數，初始值都是 `hash(ground_seed, module_id, salt)`。
+   - 不可以用 `seed × 常數`：原型就因為這樣，seed k 等於 seed 1 往後挪幾步（§10.6）。
+5. **可以分 tile 計算。**
+   - 每一步要嘛是逐點獨立的；要嘛是有明確影響半徑的全域運算（distance transform、坡度限制器），可以用 tile 加 halo 的方式平行處理。
+   - 需要搜尋整張地圖的動作（例如結構放在哪裡）只在 server 端做，結果寫進 recipe。
+6. **加新生態不必升版。** recipe 的模組區塊是「id + 版本 + 長度 + 內容」的可擴充格式。新模組只要註冊新的 id。
+7. **stamp 不合就做新的 stamp。** 不改生成規則去遷就舊的 stamp（§10.7）。
+
+---
+
+## 2. 生成流程
+
+```
+S0 擲骰（只在 server）
+   生態 → 特徵組合（依地圖大小）→ 比例 → 分區參數 → 各模組參數 → 結構的位置
+   → 寫進 recipe 的 ground program
+       │
+S1 分區 ─────────── 區域圖（每個 0.3 m 格點一個特徵 id）
+S2 特徵權重 ─────── 每個特徵一份 distance transform → 交界混合權重
+S3 模組，固定順序 ── 寫入五份輸出欄位
+   S3a 基準 level
+   S3b level 類模組（山脊加坡度限制器、沙原台地）
+   S3c 結構類模組（峽谷、岩丘），會覆寫前面的結果
+   S3d 疊加層類模組（沙原起伏、沙丘）
+   S3e 出生點平台（同時壓平 level 和疊加層）
+       │
+S4 compose
+   terrace（逐點 cliff 比例）→ 加上疊加層 → detail + 錐形 → 寫入 stamp
+       │
+S5 只在 server
+   layout（看得到疊加層；no_stamp 視同 cliff）
+   → navmesh bake（排除 blocked）→ accept 檢查 + content_check → 兩層重試
+```
+
+**各階段在哪裡跑：**
+
+| 階段 | server | client | 說明 |
+|---|---|---|---|
+| S0 | ✅ | — | 結果寫進 recipe |
+| S1–S4 | ✅ | ✅ | 必須逐位元相同 |
+| S5 | ✅ | — | layout 的結果（stamp 的位置）寫進 recipe 的 placements，跟 v1 一樣 |
+
+**疊加層加在 terrace 階段的最後，不是 detail 階段。** 因為 layout 用 `build_terrace_mm` 的結果判斷 cliff 和 stamp 的底座高度，疊加層要在那之前加上，layout 才看得到（§10.2，Q6）。
+
+---
+
+## 3. 分區
+
+### 3.1 介面
+
+```
+zone(recipe.zoning, nx, nz) -> region[nx*nz]   // 每個格點一個特徵 id（0 到 feature_count-1）
+```
+
+### 3.2 預設：分界線分區（§10.3 決議）
+
+- 1 個特徵：整張地圖同一區。
+- 2 個特徵：一條分界線。
+- 3 個特徵：兩條分界線。第二條只在第一條的一側有效，所以會接在第一條上，形成 T 字。
+- 每條線：方向（cos、sin，Q16）、位置、彎曲、蜿蜒幅度、蜿蜒波長、seed salt，共 6 個值。
+- **server 擲骰時的規則：**
+  - 出生點所在的特徵佔中心那一側。
+  - 每條線的位置用二分搜尋調整，讓各區面積接近擲出的比例。
+  - 第一條線離中心至少 45 m，每區至少佔 5%。
+- **client 只照 recipe 裡的線算出區域圖，不做搜尋。**
+
+### 3.3 選項：Voronoi 分區
+
+保留給要「很多小塊交錯」的生態。量測顯示它在小地圖上很容易放不下 stamp：216 m 的沙漠放 12 個 stamp 時 17/20 失敗（§10.3）。
+
+### 3.4 比例
+
+- 平均分配：每個特徵的比例是平均值加減 10%，下限 20%（§10.4）。
+- 特徵數量依地圖大小（§10.5）：
+
+| 地圖邊長 | 特徵數量 |
+|---|---|
+| ≥ 1440 m | 最多三種 |
+| 280–1440 m | 兩種 |
+| < 280 m | 一種 |
+
+---
+
+## 4. 特徵權重和交界混合
+
+- 每個特徵算兩份 chamfer distance：
+  - 區內的點到區外的距離；
+  - 區外的點到區內的距離。
+- 上限是半個混合寬度。
+- 權重 `w`：在該特徵區內，從邊界的 0.5 平滑升到 1；在區外，從 0.5 平滑降到 0。這樣權重處處連續。
+- **不能用「最近兩個區」的寫法。** 原型在 Voronoi 頂點附近會出現裂縫，因為第二近的區一換，權重就跳動（§10.2）。
+- **硬邊界：** 有些特徵必須在另一種特徵的邊界前歸零，例如沙丘遇到岩丘。這時再乘上到那個特徵的距離權重。
+- **分 tile：** chamfer 的影響半徑是混合寬度的一半（≤ 40 m），所以 tile 加 40 m 的 halo 就能獨立計算。
+
+---
+
+## 5. 模組
+
+### 5.1 共用的輸出欄位（取代原型的 `BiomeField`）
+
+| 欄位 | 型別 | 內容 | 誰會讀 |
+|---|---|---|---|
+| `level` | u8 | terrace 的層數 | compose terrace |
+| `overlay_mm` | i32 | 加在 terrace 結果上的連續高度 | compose terrace 的最後一步 |
+| `cliff_q16` | u16 | 這個點的 riser 變成 cliff 的比例，取代全圖共用的 `cliff_share` | compose terrace |
+| `blocked` | u8 | 1 = 不產生 navmesh（岩丘本體） | navmesh bake |
+| `no_stamp` | u8 | 1 = layout 不放 stamp | layout |
+
+`blocked` 和 `no_stamp` 只在 server 用（navmesh 和 layout 都只在 server 跑），client 不必算。
+
+### 5.2 模組介面（C++ 示意）
+
+```cpp
+struct ModuleContext {
+    const TerrainRecipe& recipe;      // 含 ground program
+    std::int32_t nx, nz;              // 0.3 m 格點數
+    std::int64_t edge_mm;
+    const std::vector<std::uint8_t>& region;
+    const FeatureWeights& weights;    // S2 的結果，依需要算
+    Tile tile;                        // 這次要算的範圍（含 halo）
+    std::uint64_t rng_seed(std::uint32_t salt) const;   // hash(ground_seed, module id, salt)
+};
+
+class Module {
+public:
+    virtual std::uint8_t id() const = 0;
+    virtual std::uint8_t version() const = 0;
+    virtual Stage stage() const = 0;                            // S3b / S3c / S3d
+    virtual std::int32_t halo_mm() const = 0;                   // 影響半徑，用來切 tile
+    virtual bool decode(std::span<const std::uint8_t>, std::string* error) = 0;
+    virtual void apply(const ModuleContext&, Fields*) const = 0;
+    // 只在 server：從 catalog 範圍擲出參數和結構，寫進 recipe。
+    virtual void roll(const CatalogRanges&, RollContext*, std::vector<std::uint8_t>* payload) const = 0;
+};
+```
+
+**規則：**
+- `apply` 只依賴 recipe、區域圖、權重和自己的亂數，不讀其他模組的內部狀態。
+- 跨模組只透過五份輸出欄位溝通，而且依 §2 的固定順序。
+- 結構類模組在 S3c 覆寫 level 和 cliff，並且要告訴 S3d 不要在結構上疊加疊加層。例如岩丘本體上沒有沙，峽谷谷底有。
+
+### 5.3 結構
+
+- **由 server 擲出、寫進 recipe：** 每個結構一筆「類型 + 位置 + 角度 + 尺寸」。client 不做任何搜尋。
+- **為什麼不讓 client 自己推導：**
+  - 原型的岩丘位置要搜尋「離區域邊界、地圖邊緣、峽谷都夠遠」的空位（§10.4），峽谷要搜尋 128 個位置乘以 8 個角度（§10.6）。這些都是全域搜尋，client 重算很慢，也很難分 tile。
+  - stamp 本來就是這樣做的：位置寫在 recipe 的 placements 裡。
+- **大小估計：** 每個結構約 16–24 B。1440 m 的地圖約 40 座岩丘加 2 條峽谷，不到 1 KB。recipe 本來就分段傳送，多幾個 chunk 而已。
+
+### 5.4 模組登錄和 `program_hash`
+
+- 每個模組有固定的 `id`（u8）和 `version`（u8）。
+- `program_hash` = hash(框架版本, 依 id 排序的 (id, version) 清單)。
+  - server 把它寫進 recipe。
+  - client 用自己的模組清單算出 hash 比對。不一致時拒絕，並且明確報錯「client 不支援模組 X 版本 Y」，而不是算出另一張地。
+- 模組只要改了任何會影響輸出的地方，就要升 `version`。
+
+### 5.5 出生點規則
+
+- 出生點固定在地圖中心。
+- 中心所在的區是出生點的特徵：有沙原就是沙原，否則是第一個特徵。
+- S3e 平台：12 m 內完全平坦，12–36 m 用斜坡接回。**同時套用在 level 和疊加層上**（§10.2 的發現 5）。
+- 結構離出生點至少 50 m。
+
+---
+
+## 6. Recipe 格式（NKTR v2）
+
+### 6.1 原則
+
+- v1 的欄位全部保留，位置不變。v2 在 placements 之前插入 ground program。
+- `biome = 0`：沿用 v1 的手繪地面（`ground_map` 和 `ground_orientation`）。這時沒有 ground program，行為和 v1 完全相同。
+- **之後新增生態或模組，不再升 NKTR 的版本**，只新增模組 id。
+
+### 6.2 ground program（`biome != 0` 時）
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `biome` | u16 | 生態 id（0 = 手繪地面） |
+| `framework_version` | u16 | 從 1 開始 |
+| `program_hash` | u64 | §5.4 |
+| `ground_seed` | i32 | 地面亂數的種子，跟 stamp layout 的 `seed` 分開。兩層重試換地面時就是換它 |
+| `base_level` | u8 | 基準 level |
+| `zoning_kind` | u8 | 0 = 分界線，1 = Voronoi |
+| `feature_count` | u8 | 1–3 |
+| 保留 | u8 | 0 |
+| `feature_ids[3]` | u8 × 3 | 依區域順序 |
+| `spawn_feature` | u8 | 出生點的特徵 |
+| `share_q16[3]` | u16 × 3 | 各區比例，只供紀錄和量測 |
+| `blend_mm` | i32 | 交界混合寬度 |
+| 分界線 | u8 數量 + 每條 24 B | `cos_q16`、`sin_q16`、`off_mm`、`bend_q16`、`meander_mm`、`meander_wl_mm`；salt 由 `ground_seed` 加線的序號推導 |
+| （或）Voronoi | 24 B | `region_mm`、`warp_mm`、站點數，站點由 `ground_seed` 推導 |
+| 模組 | u8 數量 + 每個 `u8 id, u8 version, u16 length, payload` | 各模組的參數，見 §11 |
+| 結構 | u16 數量 + 每個 `u8 type, u8 version, u16 length, payload` | 岩丘、峽谷等 |
+
+**大小估計：**
+- 648 m 的沙漠：表頭和分區約 80 B，三個模組約 120 B，十幾個結構約 300 B，總共約 0.5 KB。
+- 1440 m：約 1.5 KB，加上 v1 的 placements 約 1.5 KB。
+
+### 6.3 驗證
+
+| 檢查 | 時機 | 失敗時 |
+|---|---|---|
+| `library_hash` | 跟 v1 一樣 | 拒絕 |
+| `program_hash` | client 讀到 recipe 時 | 拒絕，並指出不支援的模組 |
+| `heights_hash` | client compose 完 | 拒絕 |
+
+---
+
+## 7. Catalog 格式（⚠️ 要重 build package）
+
+scene template 的 `terrain` 底下新增 `biome`。手繪地面的 scene 不變。
+
+```yaml
+terrain:
+  map_size: {x: 648.0, z: 648.0}
+  seed: -1
+  biome:
+    pick: [{type: desert, weight: 1}, {type: highland, weight: 1}]
+  terrace: {level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_width: 0.3, cliff_wavelength: 25.0}
+  detail: {amplitude: 0.2, wavelength: 12.0}
+  stamps: {density_m2: 35000, min_share: 0.83}     # 依可用面積計算，§8.2
+  accept: {...}
+  max_retries: 8
+  grounds: {max: 4, stamp_retries: 3}              # 兩層重試，§8.1
+```
+
+**生態定義**放在新的 catalog 目錄 `biome_templates/`，每個生態一個檔，依 `$id_biome_$name` 的命名規則（例如 `1_biome_desert.yaml`）。內容包括：
+- 特徵清單；
+- 依地圖大小的組合權重；
+- 比例規則；
+- 分區方式；
+- 各模組參數的 `[min, max]` 範圍；
+- 結構的數量規則；
+- 每個特徵允許的 stamp 池（§9）。
+
+**範圍的縮放：** 依地圖邊長裁切的參數，在 catalog 裡寫成 `{range: [a, b], cap_edge: 0.03}` 的形式。
+
+---
+
+## 8. 重試和 stamp 數量
+
+### 8.1 兩層重試（A 已實作）
+
+- **第一層：換地面。** 生態和特徵組合不變，換一個 `ground_seed` 重擲分區、模組參數和結構。
+  - 觸發條件：只放地面就檢查不過；或同一張地面試了 `stamp_retries` 次 stamp 擺法都失敗。
+- **第二層：換 stamp 擺法。** 地面不變，換 layout 的 `seed`。
+- **content_check（`per_map_limits`）** 每次嘗試都檢查，不足時算一次被拒絕的嘗試。
+- **fallback recipe** 也要通過同樣的檢查。
+
+### 8.2 stamp 數量依可用面積計算
+
+- 可用面積 = 地圖面積 − no_stamp 的面積 − layout 的 cliff 格子 − 出生點的保留區。
+- stamp 數量 = 可用面積 ÷ `density_m2`（預設 35,000 m²）；下限是它乘上 `min_share`（預設 0.83）。
+- **為什麼：** 216 m 的沙漠和高地，放 12 個 stamp 時失敗都是因為可用面積不夠（§10.5、§10.6）。
+- **注意：** 可用面積大不代表放得下。216 m 整張沙丘的地圖有 40% 的面積沒被 no_stamp 擋住，但最大只能放約 29 m 的正方形。這是 stamp 尺寸的問題，靠 §9 解決。
+
+---
+
+## 9. stamp 和生態
+
+- 每個 stamp 在 catalog 標註**允許的生態和特徵**，例如「只能放在沙丘帶的平地」。
+- layout 依照區域圖過濾候選位置：一個位置所在的特徵，不在該 stamp 的允許清單裡，就跳過。
+- **生態專用的 stamp 由使用者製作**（§10.7）：
+  - Claude 提供定案的裸地形 OBJ；
+  - 第一批是沙漠，在 `biome_previews/desert_stamp_terrain/`。
+- 在專用的 stamp 做好之前，該生態先用現有的 stamp 池。放不下的情況（216 m 的沙丘）就照實回報，不改生成規則。
+
+---
+
+## 10. 決定性和效能
+
+### 10.1 決定性
+
+- S1–S4 只用整數運算。
+- 每個模組的亂數初始值都經過 hash（§1.4）。
+- **golden hash：** Mac、Linux、Windows 對同一組 recipe 必須得到相同的 `heights_hash`。
+  - 每個生態至少 3 組 golden recipe：216 m、648 m、1440 m 各一組。
+  - Linux 由使用者用 WSL2 docker 跑；Windows 原生環境還沒驗證過。
+
+### 10.2 效能
+
+| 項目 | 原型（單執行緒） | 目標 |
+|---|---|---|
+| 648 m 生成地面 | 1.3–2.0 s | ≤ 0.5 s |
+| 1440 m 生成地面 | 6.5–9.5 s | ≤ 2 s，8 執行緒 |
+
+**怎麼達成：**
+- S1–S3 以 128 m 的 tile 切開，每個 tile 加上所有參與模組中最大的 `halo_mm`。
+- 逐點的 noise（分界線蜿蜒、沙原起伏、兩層沙丘）是最主要的成本。
+- 分區可以先在 1.2 m 的格上算，再內插到 0.3 m。這要先驗證不會影響 `heights_hash` 的穩定性。
+
+D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案。原型目前沒有拆解。
+
+---
+
+## 11. 第一批模組
+
+| id | 模組 | 階段 | 輸出 | 主要參數（細節見沙漠計畫 §4 和 §10） |
+|---|---|---|---|---|
+| 1 | 沙原 | S3b + S3d | 台地 level、cliff 比例（單向落差）、起伏疊加層 | 起伏幅度和波長、台地層數和波長、cliff 比例 |
+| 2 | 沙丘帶 | S3d | 疊加層、no_stamp | 間距、高度、高度差異、迎風坡和背風坡的 tan、稜線銳利度、連續性、扭曲、次級沙丘、平地比例 |
+| 3 | 岩丘 | S3c（結構） | level、cliff = 100%、blocked、no_stamp | 每座：位置、角度、長短軸、高度、層數、頂部比例 |
+| 4 | 山脊 | S3b | level（經過坡度限制器）、cliff 比例 | 波長、層數、每層最小水平距離 |
+| 5 | 峽谷 | S3c（結構） | level（谷底和緩坡）、cliff（兩條長邊） | 每條：位置、角度、長度、寬度、深度、彎曲、兩端緩坡的頂層 |
+
+**生態對模組的組合：**
+- 沙漠：{1, 2, 3}
+- 高地：{1, 4, 3}，加上結構 5
+
+---
+
+## 12. 待使用者決定
+
+| # | 問題 | 建議 |
+|---|---|---|
+| C1 | 結構（岩丘、峽谷）在 server 擲出並寫進 recipe，client 不重新搜尋 | 同意（§5.3） |
+| C2 | 一個 scene template 可以列多個生態讓 server 抽選，還是一個 scene 一個生態 | 可以抽選（`biome.pick`） |
+| C3 | Voronoi 分區保留成選項，還是刪除 | 保留，但目前沒有生態使用 |
+| C4 | client 生成地面的時間目標（§10.2） | 1440 m ≤ 2 s |
+| C5 | 216 m 的地圖放不下峽谷（出生點留空加上峽谷尺寸）。要縮小 216 m 的峽谷尺寸和留空距離，還是 216 m 不放峽谷 | 216 m 不放 |
+| C6 | 每個 stamp 標註允許的生態和特徵（§9） | 同意 |
+| C7 | 生態定義放在新目錄 `biome_templates/` | 同意 |
+| Q8 | 玩家站在岩頂時 AI 的反應（沙漠計畫 Q8） | 要在遊戲裡實際跑，不在這份規格的範圍 |
+
+---
+
+## 13. D 的實作順序
+
+| 步驟 | 內容 | 驗證 | 影響範圍 |
+|---|---|---|---|
+| D1 | 讀寫 NKTR v2：ground program 的容器和 `program_hash`；`biome = 0` 的行為不變 | 既有地形測試全綠；v1 和 v2 往返讀寫 | recipe 格式 |
+| D2 | 框架骨架：`Fields`、`Module` 介面、登錄、hash 化的亂數、tile 加 halo 的排程 | 單元測試 | 只在 game_server |
+| D3 | 分區（分界線，加上 Voronoi 選項）和特徵權重 | 跟原型輸出逐點比對 | — |
+| D4 | compose 的掛點：逐點 cliff、terrace 最後加疊加層；navmesh 排除 blocked；layout 讀 no_stamp 和特徵過濾 | 既有地形的 `heights_hash` 不變 | compose、navmesh、layout |
+| D5 | 沙漠和高地的模組 | 量測結果跟原型一致；Mac、Linux、Windows 的 golden hash | — |
+| D6 | server 擲骰（S0）、依可用面積算 stamp 數量、接上兩層重試 | 失敗分類量測 | — |
+| D7 | catalog：`biome_templates/` 和 scene template 的 `biome` 欄位 | ⚠️ 要重 build package，由使用者處理 | catalog 格式 |
+| D8 | C# mirror（如果 client 端需要讀生態欄位），放在 `claude/*-csharp` | — | C# |
+
+**ABI 和 schema：**
+- D1–D6 改的是 recipe 的位元組格式，不是 kernel ABI，也不是 snapshot schema。
+- 但 client 和 server 必須用同一版 game_server native，因為 client 要能讀 v2 的 recipe 並且有相同的模組。
+- D7 改了 catalog 格式，所以 `bundle.bytes` 要重新產生。
