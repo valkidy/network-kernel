@@ -421,7 +421,7 @@ public static class NetworkKernelManagedAbiSmoke
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerPortalCreateInfo>("forward") == 52 &&
             (info.capability_flags & KernelConstants.CapabilityServerPortals) != 0UL &&
             (info.capability_flags & KernelConstants.CapabilityServerPortalExitRotation) != 0UL &&
-            GameServerConstants.AbiVersion == 6 &&
+            GameServerConstants.AbiVersion == 7 &&
             GameServerConstants.SceneGateNone == 0 &&
             GameServerConstants.SceneGatePending == 1 &&
             GameServerConstants.SceneGateOpen == 2,
@@ -753,6 +753,14 @@ public static class NetworkKernelManagedAbiSmoke
 
         }
 
+        void Q(float x, float y, float z, float w)
+
+        {
+
+            foreach (float v in new[] { x, y, z, w }) { System.BitConverter.GetBytes(v).CopyTo(payload, at); at += 4; }
+
+        }
+
         U8(GameServerConstants.SceneFlowGateOpen);
 
         U8(1);
@@ -779,6 +787,10 @@ public static class NetworkKernelManagedAbiSmoke
 
         F3(-1.0f, 0.0f, 0.0f);
 
+        // A hatch lying face up: its forward alone says upright.
+
+        Q(-0.5f, -0.5f, 0.5f, 0.5f);
+
         U8(GameServerConstants.SceneGatePending);
 
         U32(0U);
@@ -790,6 +802,8 @@ public static class NetworkKernelManagedAbiSmoke
         F3(4.05f, 0.5f, -3.0f);
 
         F3(-1.0f, 0.0f, 0.0f);
+
+        Q(0.0f, -0.70710677f, 0.0f, 0.70710677f);
 
         U8(1);
 
@@ -829,7 +843,7 @@ public static class NetworkKernelManagedAbiSmoke
 
         Require(
 
-            at == 142 &&
+            at == 174 &&
 
             GameServerSceneState.TryDecode(in message, out GameServerSceneState state) &&
 
@@ -847,6 +861,10 @@ public static class NetworkKernelManagedAbiSmoke
 
             state.LevelGate.Exit.x == 4100.0f && state.LevelGate.ExitForward.x == -1.0f &&
 
+            state.LevelGate.ExitRotation.x == -0.5f && state.LevelGate.ExitRotation.w == 0.5f &&
+
+            state.ReturnGate.ExitRotation.y == -0.70710677f &&
+
             state.ReturnGate.IsPending && state.ReturnGate.EntranceNetId == 0U &&
 
             state.ReturnGate.Entrance.x == 4103.0f && state.ReturnGate.Exit.x == 4.05f &&
@@ -856,6 +874,16 @@ public static class NetworkKernelManagedAbiSmoke
             state.Slots.Count == 1 && state.Slots[0].TemplateId == 5 && state.Slots[0].Name == "lvl",
 
             "SCENE_STATE gate records did not decode.");
+
+        // The ABI 6 body (gates without the exit rotation) no longer decodes.
+
+        message.payload_size = 142U;
+
+        Require(
+
+            !GameServerSceneState.TryDecode(in message, out _),
+
+            "SCENE_STATE accepted the ABI 6 layout.");
 
         // The ABI 5 body (33 bytes, no slots) is too short now.
 

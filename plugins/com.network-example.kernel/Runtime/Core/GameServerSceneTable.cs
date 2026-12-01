@@ -31,10 +31,13 @@ namespace NetworkExample.Kernel
     // EntranceForward is the way a player walks into it, Exit where its
     // arrivals step out (the exit prop's place while Open; zero for the level
     // gate until its level is ready) and ExitForward the way they face. The
-    // exit prop's net id is EntranceNetId + 1.
+    // exit prop's net id is EntranceNetId + 1. ExitRotation is how the exit
+    // prop is turned (GameServer ABI 7): upright facing ExitForward, or a
+    // level's hatch lying face up or hanging face down, which ExitForward
+    // alone does not say.
     public readonly struct GameServerSceneGate
     {
-        public const int WireBytes = 53;
+        public const int WireBytes = 69;
 
         public readonly byte State;
         public readonly uint EntranceNetId;
@@ -42,7 +45,9 @@ namespace NetworkExample.Kernel
         public readonly KernelVec3 EntranceForward;
         public readonly KernelVec3 Exit;
         public readonly KernelVec3 ExitForward;
+        public readonly KernelQuat ExitRotation;
 
+        // The exit stands upright, facing exitForward.
         public GameServerSceneGate(
             byte state,
             uint entranceNetId,
@@ -50,6 +55,18 @@ namespace NetworkExample.Kernel
             KernelVec3 entranceForward,
             KernelVec3 exit,
             KernelVec3 exitForward)
+            : this(state, entranceNetId, entrance, entranceForward, exit, exitForward, YawFacing(exitForward))
+        {
+        }
+
+        public GameServerSceneGate(
+            byte state,
+            uint entranceNetId,
+            KernelVec3 entrance,
+            KernelVec3 entranceForward,
+            KernelVec3 exit,
+            KernelVec3 exitForward,
+            KernelQuat exitRotation)
         {
             State = state;
             EntranceNetId = entranceNetId;
@@ -57,6 +74,7 @@ namespace NetworkExample.Kernel
             EntranceForward = entranceForward;
             Exit = exit;
             ExitForward = exitForward;
+            ExitRotation = exitRotation;
         }
 
         public bool IsOpen => State == GameServerConstants.SceneGateOpen;
@@ -71,7 +89,19 @@ namespace NetworkExample.Kernel
                 ReadVec3(p, at + 5),
                 ReadVec3(p, at + 17),
                 ReadVec3(p, at + 29),
-                ReadVec3(p, at + 41));
+                ReadVec3(p, at + 41),
+                new KernelQuat(
+                    BitConverter.ToSingle(p, at + 53),
+                    BitConverter.ToSingle(p, at + 57),
+                    BitConverter.ToSingle(p, at + 61),
+                    BitConverter.ToSingle(p, at + 65)));
+        }
+
+        // As the server turns an exit created without a rotation.
+        private static KernelQuat YawFacing(KernelVec3 forward)
+        {
+            float yaw = (float)Math.Atan2(forward.x, forward.z);
+            return new KernelQuat(0f, (float)Math.Sin(yaw * 0.5f), 0f, (float)Math.Cos(yaw * 0.5f));
         }
 
         private static KernelVec3 ReadVec3(byte[] p, int at)
@@ -90,7 +120,7 @@ namespace NetworkExample.Kernel
     public sealed class GameServerSceneState
     {
         // flow, slot, generation, outcome, owner, defeated, target; then the
-        // two gates, then slot_count (GameServer ABI 6).
+        // two gates, then slot_count (GameServer ABI 7).
         private const int FixedBytes = 15;
         private const int SlotCountAt = FixedBytes + 2 * GameServerSceneGate.WireBytes;
         private const int HeaderBytes = SlotCountAt + 1;
