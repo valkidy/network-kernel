@@ -100,8 +100,8 @@ public:
         KernelVec3 entrance_forward{1.0f, 0.0f, 0.0f};
         KernelVec3 exit{0.0f, 0.0f, 0.0f};
         KernelVec3 exit_forward{1.0f, 0.0f, 0.0f};
-        // The exit prop's own rotation (not in SCENE_STATE: clients see it on
-        // the exit's spawn).
+        // The exit prop's own rotation; without one, upright facing
+        // exit_forward. SCENE_STATE sends it either way.
         bool has_exit_rotation = false;
         KernelQuat exit_rotation{0.0f, 0.0f, 0.0f, 1.0f};
     };
