@@ -6,7 +6,7 @@
 
 #include "kernel/public/kernel_types.h"
 
-#define GAME_SERVER_ABI_VERSION 6u
+#define GAME_SERVER_ABI_VERSION 7u
 
 #define GAME_SERVER_CAPABILITY_ENEMY_MANAGER UINT64_C(0x0000000000000001)
 #define GAME_SERVER_CAPABILITY_EVENT_HANDLING UINT64_C(0x0000000000000002)
@@ -134,6 +134,11 @@
  *                            place while OPEN; zero while the level gate is
  *                            PENDING and its level is not yet ready
  *     f32 exit forward x, y, z       the way an arrival faces
+ *     f32 exit rotation x, y, z, w   how the exit prop is turned: upright
+ *                            facing the exit forward, or a level's hatch
+ *                            lying face up or hanging face down, whose
+ *                            forward alone does not say so;
+ *                            GAME_SERVER_ABI_VERSION 7
  *   }
  *   The level gate is PENDING from SCENE_SELECT until the party's gate opens,
  *   then OPEN until the level's objective is met; the return gate is PENDING

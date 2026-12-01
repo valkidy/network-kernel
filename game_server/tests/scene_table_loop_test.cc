@@ -344,6 +344,15 @@ void run(bool listen, std::uint16_t port) {
     std::printf("gate open at (%.1f, %.1f, %.1f); %zu ready\n", a.state.gate.x, a.state.gate.y, a.state.gate.z,
         server.scene_ready_count());
     require(camp_bounds.contains(a.state.gate.x));
+    {
+        // The exit's rotation as the client is told it is the exit prop's
+        // own (a hatch's forward alone does not say it lies flat).
+        const scene_state_wire::Gate& sent = a.state.level_gate;
+        const KernelQuat drawn = world.state_of(sent.entrance_net_id + 1u).rotation;
+        const float dot = sent.exit_rotation.x * drawn.x + sent.exit_rotation.y * drawn.y +
+            sent.exit_rotation.z * drawn.z + sent.exit_rotation.w * drawn.w;
+        require(std::fabs(std::fabs(dot) - 1.0f) < 1e-3f);
+    }
 
     // Walk in (put each player on the gate; the server moves them on).
     for (const std::uint32_t player : party) world.teleport(player, a.state.gate);

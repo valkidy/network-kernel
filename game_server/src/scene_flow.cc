@@ -87,6 +87,13 @@ void put_gate(std::vector<std::uint8_t>* out, const GameServer::SceneGate& gate)
         put_f32(out, v->y);
         put_f32(out, v->z);
     }
+    // As the exit prop stands: a portal created without a rotation turns its
+    // exit upright to the forward.
+    const KernelQuat rotation = gate.has_exit_rotation ? gate.exit_rotation : yaw_facing(gate.exit_forward);
+    put_f32(out, rotation.x);
+    put_f32(out, rotation.y);
+    put_f32(out, rotation.z);
+    put_f32(out, rotation.w);
 }
 
 std::vector<KernelServerEntityState> player_states(KernelHandle* kernel) {

@@ -1,5 +1,5 @@
 // SCENE_STATE as the scene tests read it (game_server_types.h,
-// GAME_SERVER_ABI_VERSION 6): the header, the two gates, then the slots.
+// GAME_SERVER_ABI_VERSION 7): the header, the two gates, then the slots.
 #ifndef GAME_SERVER_TESTS_SCENE_STATE_WIRE_H_
 #define GAME_SERVER_TESTS_SCENE_STATE_WIRE_H_
 
@@ -12,7 +12,7 @@
 namespace scene_state_wire {
 
 constexpr std::uint32_t kHeaderBytes = 15u;
-constexpr std::uint32_t kGateBytes = 53u;
+constexpr std::uint32_t kGateBytes = 69u;
 // Where slot_count sits; the slots follow it.
 constexpr std::uint32_t kSlotCountAt = kHeaderBytes + 2u * kGateBytes;
 constexpr std::uint32_t kSlotsAt = kSlotCountAt + 1u;
@@ -24,6 +24,7 @@ struct Gate {
     KernelVec3 entrance_forward{};
     KernelVec3 exit{};
     KernelVec3 exit_forward{};
+    KernelQuat exit_rotation{0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct Header {
@@ -63,6 +64,7 @@ inline Gate gate_at(const std::uint8_t* p) {
     g.entrance_forward = vec3_at(p + 17);
     g.exit = vec3_at(p + 29);
     g.exit_forward = vec3_at(p + 41);
+    g.exit_rotation = KernelQuat{f32_at(p + 53), f32_at(p + 57), f32_at(p + 61), f32_at(p + 65)};
     return g;
 }
 
