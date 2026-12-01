@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- updates to GameServer ABI 7 with gate exit rotations in SCENE_STATE and matching C# decoding
+
+
+0.7.0 release notes:
+
 - adds terrain biome and feature queries, strengthens desert relief, and supports wider-agent navmesh paths
 
 
