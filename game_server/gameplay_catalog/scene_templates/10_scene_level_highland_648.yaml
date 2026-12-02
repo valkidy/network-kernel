@@ -13,7 +13,7 @@ terrain:
     pick: [{type: highland, weight: 1}]
   stamps: {density: 35000.0, min: 2, max: 24}
   grounds: {max: 4, stamp_retries: 3}
-  terrace: {levels: 32, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
+  terrace: {levels: 44, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.4, wavelength: 12.0}
   layout: {base_step: 1.5, ring_slope_degrees: 30.0, min_ring: 4.0, max_ring: 24.0, center_clear: 16.0}
   accept: {min_reach: 0.995, max_unreachable_area: 400.0, max_seam_breaks: 0}

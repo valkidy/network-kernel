@@ -10614,7 +10614,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     };
 
     keys(y, {"id", "name", "base_level", "feature_sets", "shares", "blend", "zoning", "sand", "plain_steps", "dunes", "ridge", "rock",
-                "canyon"});
+                "canyon", "roads"});
     terrain::BiomeTemplate t;
     if (!y["id"] || !y["name"]) fail("needs id and name");
     const std::int64_t id = y["id"].as<std::int64_t>();
@@ -10670,11 +10670,16 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         t.plain_cliff_q16 = q16s(n, "cliff_percent");
     }
     if (const YAML::Node n = y["ridge"]) {
-        keys(n, {"wavelength_percent", "levels", "cliff_percent", "run"});
+        keys(n, {"wavelength_percent", "levels", "cliff_percent", "run", "curve_percent", "lift", "escarpment_cliff", "escarpment_run"});
         t.ridge_wavelength_pct = ints(n, "wavelength_percent");
         t.ridge_levels = ints(n, "levels");
         t.ridge_cliff_q16 = fixed_q16(n, "cliff_percent");
         t.ridge_run_mm = metres_mm(n, "run");
+        // Optional (2026-12-03): absent, v^2 and no plateau, as before.
+        if (n["curve_percent"]) t.ridge_curve_q16 = fixed_q16(n, "curve_percent");
+        if (n["lift"]) t.ridge_lift = ints(n, "lift");
+        if (n["escarpment_cliff"]) t.ridge_esc_cliff = ints(n, "escarpment_cliff");
+        if (n["escarpment_run"]) t.ridge_esc_run_mm = metres_mm(n, "escarpment_run");
     }
     if (const YAML::Node n = y["dunes"]) {
         keys(n, {"spacing", "spacing_cap_percent", "height", "height_cap_percent", "variation_percent", "sharpness_percent",
@@ -10712,7 +10717,10 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         if (n["spacing"]) t.rock_spacing_m = ints(n, "spacing");   // absent: 2 x radius_max + passage
     }
     if (const YAML::Node n = y["canyon"]) {
-        keys(n, {"min_edge", "large_edge", "count", "count_large", "length_percent", "length_cap", "width", "depth", "bend_percent"});
+        keys(n, {"min_edge", "large_edge", "count", "count_large", "length_percent", "length_cap", "width", "depth", "bend_percent",
+                    "zigzag_amplitude", "zigzag_period"});
+        if (n["zigzag_amplitude"]) t.canyon_zig_amp_mm = mms(n, "zigzag_amplitude");
+        if (n["zigzag_period"]) t.canyon_zig_period_mm = mms(n, "zigzag_period");
         t.has_canyon = true;
         t.canyon_min_edge_mm = metres_mm(n, "min_edge");
         t.canyon_large_edge_mm = metres_mm(n, "large_edge");
@@ -10723,6 +10731,15 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         t.canyon_width_mm = mms(n, "width");
         t.canyon_depth = ints(n, "depth");
         t.canyon_bend_q16 = fixed_q16(n, "bend_percent");
+    }
+    if (const YAML::Node n = y["roads"]) {
+        keys(n, {"spacing", "min", "max", "width", "run", "bend_percent"});
+        t.road_spacing_mm = metres_mm(n, "spacing");
+        t.road_min = static_cast<std::int32_t>(one(n, "min"));
+        t.road_max = static_cast<std::int32_t>(one(n, "max"));
+        t.road_width_mm = mms(n, "width");
+        t.road_run_mm = metres_mm(n, "run");
+        t.road_bend_pct = ints(n, "bend_percent");
     }
     std::string error;
     if (!terrain::validate_biome_template(t, &error)) fail(error);
@@ -10862,7 +10879,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         // Its base level and the ridges on it must fit the terrace.
         for (const auto& pick : c.biome_pick) {
             const auto& bt = pick.biome_template;
-            const std::int64_t top = bt.base_level + std::max<std::int64_t>(bt.ridge_levels.hi, 0);
+            const std::int64_t top = bt.base_level + std::max<std::int64_t>(bt.ridge_levels.hi, 0) + std::max<std::int64_t>(bt.ridge_lift.hi, 0);
             if (top >= c.base.terrace.levels) {
                 return fail("biome " + bt.name + " reaches level " + std::to_string(top) + ": terrace levels must be more");
             }

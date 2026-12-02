@@ -43,7 +43,7 @@ terrain::TerrainRecipe base(const terrain::TerrainLibrary& lib, std::int32_t edg
     terrain::TerrainRecipe r = terrain_test::parity_recipe(lib);
     r.placements.clear();
     r.cells_x = r.cells_z = edge_m * 1000 / terrain::kCellMm;
-    r.terrace.levels = 32;
+    r.terrace.levels = 44;   // the highland scenes' (plateau lift on top of the ridge)
     return r;
 }
 
@@ -111,6 +111,15 @@ void size_rules_shares_and_structures() {
                         require(terrain::decode(s.payload, &o));
                         require(rock_zone >= 0 && f.zone[f.at(o.cx_mm / terrain::kCellMm, o.cz_mm / terrain::kCellMm)] == rock_zone);
                         require(o.height_levels * 1200 >= 14000 - 1200 && o.minor_mm > 0 && o.major_mm >= o.minor_mm);
+                    } else if (s.id == terrain::kModuleRamp) {
+                        // A road: climbs, inside the map, as wide as the template asks.
+                        terrain::Ramp rp;
+                        require(terrain::decode(s.payload, &rp));
+                        const terrain::BiomeTemplate* hl = terrain::builtin_biome_template(terrain::kBiomeHighland);
+                        require(biome == terrain::kBiomeHighland && rp.lo < rp.hi);
+                        require(rp.width_mm >= hl->road_width_mm.lo && rp.width_mm <= hl->road_width_mm.hi);
+                        const std::int64_t edge_mm = static_cast<std::int64_t>(edge) * 1000;
+                        for (std::int32_t v : {rp.x0_mm, rp.z0_mm, rp.x2_mm, rp.z2_mm}) require(v > 0 && v < edge_mm);
                     } else {
                         require(s.id == terrain::kModuleCanyon);
                         terrain::Canyon c;
@@ -368,12 +377,12 @@ struct Golden {
 // dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland (strong relief, 2026-12-03) 216 ridge
 // only, 648 two canyons, 1440 three of four. Linux / Windows: the user's to check.
 const Golden kGolden[] = {
-    {terrain::kBiomeDesert, 216, 101, 0xf8da84e44c7a8cb7ull, 0xf16d72a7004cbd7full},
-    {terrain::kBiomeDesert, 648, 102, 0xefc31fd1764d1c2eull, 0x7c032824a6489f4bull},
-    {terrain::kBiomeDesert, 1440, 103, 0xded654ee973d28d1ull, 0xdaa8ab099623e234ull},
-    {terrain::kBiomeHighland, 216, 201, 0x3c868a5e27c901d5ull, 0xae2b99bac3ad9b8eull},
-    {terrain::kBiomeHighland, 648, 202, 0xeaacd74890359952ull, 0xe1525ca0ed32db20ull},
-    {terrain::kBiomeHighland, 1440, 203, 0x0b53563eed2067a4ull, 0x28e7092d5db8e8aaull},
+    {terrain::kBiomeDesert, 216, 101, 0x7cc411a1078fe319ull, 0xf16d72a7004cbd7full},
+    {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
+    {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
+    {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
+    {terrain::kBiomeHighland, 648, 202, 0xbb093549406c3d7full, 0x025c62601bf0f184ull},
+    {terrain::kBiomeHighland, 1440, 203, 0x56fdcc9586fcb560ull, 0xb183b837a67c1151ull},
 };
 
 void golden_hashes() {

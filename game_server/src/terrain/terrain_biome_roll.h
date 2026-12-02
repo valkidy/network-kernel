@@ -66,9 +66,22 @@ struct BiomeTemplate {
     // Plain steps (module 3).
     IntRange plain_steps, plain_wavelength_m, plain_cliff_q16;
     std::int64_t plain_steps_max = 0, plain_wavelength_scale = 1;
-    // Ridge (module 2).
+    // Ridge (module 2). curve: (1 - a) v + a v^2 at a = ridge_curve_q16
+    // (Q16, the default v^2); the plateau stands ridge_lift levels up behind
+    // an escarpment: a riser-free slope, one level every ridge_esc_run_mm,
+    // then a cliff of ridge_esc_cliff levels. Lift {0, 0}: no plateau.
     IntRange ridge_wavelength_pct, ridge_levels;
     std::int64_t ridge_cliff_q16 = 0, ridge_run_mm = 0;
+    std::int64_t ridge_curve_q16 = 65536;
+    IntRange ridge_lift, ridge_esc_cliff;
+    std::int64_t ridge_esc_run_mm = 3000;
+    // Ramps (module 7): curved roads up the plateau's escarpment, one per
+    // road_spacing_mm of ridge border (at least road_min, at most road_max);
+    // a level every road_run_mm along them, bent sideways by road_bend_pct
+    // of their length. road_spacing_mm 0: none.
+    std::int64_t road_spacing_mm = 0, road_run_mm = 0;
+    std::int32_t road_min = 0, road_max = 0;
+    IntRange road_width_mm, road_bend_pct;
     // Dunes (module 4).
     IntRange dune_spacing_m, dune_height_mm, dune_var_q16, dune_sharp_q16, dune_stoss_deg, dune_lee_deg, dune_wind,
         dune_cont_q16, dune_warp_pct, dune_sec_scale_q16, dune_sec_height_q16, dune_flat_q16;
@@ -86,6 +99,9 @@ struct BiomeTemplate {
     std::int64_t canyon_min_edge_mm = 0, canyon_large_edge_mm = 0, canyon_length_cap_mm = 0, canyon_bend_q16 = 0;
     std::int32_t canyon_count = 0, canyon_count_large = 0;
     IntRange canyon_length_pct, canyon_width_mm, canyon_depth;
+    // Zigzag walls (canyon version 2): amplitude and period drawn per map;
+    // amplitude {0, 0}: straight walls, no parameter block.
+    IntRange canyon_zig_amp_mm, canyon_zig_period_mm;
 
     bool operator==(const BiomeTemplate&) const = default;
 };
@@ -104,6 +120,7 @@ struct RollReport {
     std::int32_t canyons = 0;     // placed (the roll asks for 0-2)
     std::int32_t canyons_asked = 0;
     std::int32_t outcrops = 0;
+    std::int32_t roads = 0;       // ramps placed up the plateau
 };
 
 // Rolls recipe->program for `biome` on recipe's map size and terrace (the

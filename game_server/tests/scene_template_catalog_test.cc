@@ -698,7 +698,7 @@ void biome_scene_keys() {
     refused("[{type: desert, weight: 1}]", "[{type: desert, weight: 1}, {type: desert, weight: 2}]", "twice");
     refused("{type: desert, weight: 1}", "{type: desert, weight: 0}", "weight");
     // Highland stands 12 levels up with ridges up to 16 more.
-    refused_in("10_scene_level_highland_648.yaml", "level_highland_648", highland, "levels: 32", "levels: 19", "terrace levels must be more");
+    refused_in("10_scene_level_highland_648.yaml", "level_highland_648", highland, "levels: 44", "levels: 19", "terrace levels must be more");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, count: 12}", "not both");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {count: 12, max: 24}", "go with density");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, min: 30, max: 24}", "min <= max");

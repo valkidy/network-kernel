@@ -3,9 +3,10 @@
 # canyons. Units as in 1_biome_desert.yaml.
 id: 2
 name: highland
-# Strong relief (user, 2026-12-03: highland read as a recoloured plain).
-# Ground at level 8: ridges get 23 levels of room under the 32-level terrace
-# and canyons still cut 6-8 levels down.
+# Strong relief (user, 2026-12-03): the ridge zone is a plateau 8-12 levels
+# above the plain behind an escarpment (a slope, then a cliff), reached by
+# curved roads. Ground at level 8 so canyons still cut 6-8 levels; scenes
+# using this biome need a 44-level terrace.
 base_level: 8
 feature_sets:
   - from_edge: 1440
@@ -32,7 +33,22 @@ sand: {amplitude: [1.0, 3.0], amplitude_divisor: 3, wavelength: [60, 200]}
 plain_steps: {steps: [1, 3], steps_max: 1, wavelength: [80, 200], wavelength_scale: 2, cliff_percent: [30, 60]}
 # Tall, tight ridges (2026-12-03); a level every `run` at most, by the
 # slope limiter. Steeper runs or more cliffs left closed-off ridge pockets.
-ridge: {wavelength_percent: [12, 22], levels: [18, 23], cliff_percent: 35, run: 3.0}
+# On the plateau: curve (1 - a) v + a v^2 (a = curve_percent; 100 is the
+# old v^2), so more of the zone stands high. Escarpment: a riser-free slope,
+# a level every escarpment_run, then a cliff of escarpment_cliff levels.
+ridge:
+  wavelength_percent: [12, 22]
+  levels: [16, 22]
+  cliff_percent: 35
+  run: 3.0
+  curve_percent: 35
+  lift: [8, 12]
+  escarpment_cliff: [3, 5]
+  escarpment_run: 3.0
+# Curved roads up the escarpment: one per `spacing` of ridge border (min to
+# max), a level every `run` along them, bent sideways by bend_percent of
+# their length.
+roads: {spacing: 200, min: 2, max: 8, width: [8.0, 12.0], run: 7.0, bend_percent: [25, 50]}
 # Mesas, unlike the desert's dense small outcrops (2026-12-03): fewer,
 # broader, flat-topped, with passages a giant can take.
 rock:
@@ -48,15 +64,19 @@ rock:
   height_min: 14
   skip_one_in: 5
   spacing: [40, 60]
-# Canyons 4-8 m wide (a giant fits the wider ones), two per map, four from
-# large_edge; none under min_edge (C5).
+# Canyons 4-8 m wide (a giant fits the wider ones); shorter and more of
+# them (2026-12-03): three per map, ten from large_edge -- about the length
+# of four long ones there; none under min_edge (C5). Walls zigzag in and out
+# by up to zigzag_amplitude every zigzag_period.
 canyon:
   min_edge: 280
   large_edge: 1440
-  count: 2
-  count_large: 4
-  length_percent: [30, 50]
-  length_cap: 600
+  count: 3
+  count_large: 10
+  length_percent: [12, 20]
+  length_cap: 200
   width: [4.0, 8.0]
   depth: [6, 8]
   bend_percent: 20
+  zigzag_amplitude: [1.0, 2.0]
+  zigzag_period: [6.0, 12.0]

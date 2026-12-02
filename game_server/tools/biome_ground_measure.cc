@@ -2,7 +2,7 @@
 // roll (terrain_biome_roll.h), comparable to the desert P0 prototype's
 // (docs/DESERT_BIOME_PLAN.md §10.8, random_ground_measure on claude/desert-p0):
 // the scene template's layout, accept rules, library and per_map_limits, its
-// map resized to <map_m> with a 32-level terrace, the ground rolled per seed.
+// map resized to <map_m> with the scene's terrace (at least 32 levels), the ground rolled per seed.
 //
 //   bazel run -c opt //game_server:biome_ground_measure -- \
 //       <scene> desert|highland <seeds> <map_m> [stamps] [min_stamps]
@@ -14,6 +14,13 @@
 //        ROCK_SPACING=<lo>,<hi>     the built-in template with rock.spacing set
 //        ROCK_PASSAGE=<lo>,<hi>     ... rock.passage (whole metres)
 //        ROCK_RADIUS=<min>,<max>    ... rock.radius_min / radius_max (whole metres)
+//        RIDGE_LIFT=<lo>,<hi>       ... ridge.lift (levels); 0,0 = no plateau
+//        RIDGE_LEVELS=<lo>,<hi>     ... ridge.levels
+//        ROAD_SPACING=<m>           ... roads.spacing (whole metres)
+//        ROAD_MINMAX=<min>,<max>    ... roads.min / roads.max
+//        CANYON_LENGTH=<lo>,<hi>    ... canyon.length_percent
+//        CANYON_CAP=<m>             ... canyon.length_cap (whole metres)
+//        CANYON_COUNT=<n>,<large>   ... canyon.count / count_large
 //        SEED_FROM=<s>      first seed (default 1)
 //        HEIGHTS_DIR=<dir>  per accepted map: <biome>_<edge>m_s<seed>_cm.i16 (every
 //                           0.3 m sample, cm, little-endian) and _zone.u8 (its
@@ -64,6 +71,21 @@ int main(int argc, char** argv) {
         biome.rock_radius_min_mm = r.lo * 1000;
         biome.rock_radius_max_mm = r.hi * 1000;
     }
+    if (const char* v = std::getenv("RIDGE_LIFT")) biome.ridge_lift = two(v);            // levels
+    if (const char* v = std::getenv("RIDGE_LEVELS")) biome.ridge_levels = two(v);
+    if (const char* v = std::getenv("ROAD_SPACING")) biome.road_spacing_mm = std::atoi(v) * 1000LL;
+    if (const char* v = std::getenv("ROAD_MINMAX")) {   // min,max
+        const terrain::IntRange c = two(v);
+        biome.road_min = static_cast<std::int32_t>(c.lo);
+        biome.road_max = static_cast<std::int32_t>(c.hi);
+    }
+    if (const char* v = std::getenv("CANYON_LENGTH")) biome.canyon_length_pct = two(v);   // percent of the edge
+    if (const char* v = std::getenv("CANYON_CAP")) biome.canyon_length_cap_mm = std::atoi(v) * 1000LL;
+    if (const char* v = std::getenv("CANYON_COUNT")) {   // count,count_large
+        const terrain::IntRange c = two(v);
+        biome.canyon_count = static_cast<std::int32_t>(c.lo);
+        biome.canyon_count_large = static_cast<std::int32_t>(c.hi);
+    }
     const int grounds = std::getenv("GROUNDS") ? std::atoi(std::getenv("GROUNDS")) : 1;
     const int retries = std::getenv("STAMP_RETRIES") ? std::atoi(std::getenv("STAMP_RETRIES")) : 3;
     const double density = std::getenv("DENSITY") ? std::atof(std::getenv("DENSITY")) : 0.0;
@@ -80,7 +102,7 @@ int main(int argc, char** argv) {
     terrain::TerrainRecipe base = t.base;
     base.placements.clear();
     base.cells_x = base.cells_z = static_cast<std::int32_t>(std::lround(map_m * 10.0 / 3.0));
-    base.terrace.levels = 32;
+    base.terrace.levels = std::max(32, base.terrace.levels);   // the scene's, at least 32
     std::printf("scene %s, %s %.0f m, seeds %d..%d, stamps %d (min %d), retries %d, grounds %d x %d, density %.0f m2\n", scene.c_str(),
         biome_name.c_str(), map_m, seed_from, seed_from + seeds - 1, t.layout.stamp_count, t.min_stamp_count, t.max_retries, grounds,
         retries, density);
@@ -167,6 +189,36 @@ int main(int argc, char** argv) {
                 std::ofstream(tag + "_zone.u8", std::ios::binary).write(reinterpret_cast<const char*>(zone.data()), static_cast<std::streamsize>(zone.size()));
             }
             std::printf("    wrote %s_cm.i16 (%d x %d samples)\n", tag.c_str(), res.heights.samples_x, res.heights.samples_z);
+        }
+        // Failure picture: the first ground alone, with the reach probes.
+        if (const char* dir = std::getenv("HEIGHTS_DIR"); dir != nullptr && (!ok || res.outcome == terrain::GenerateOutcome::kFailed)) {
+            const std::string tag = std::string(dir) + "/" + biome_name + "_" + std::to_string(static_cast<int>(map_m)) + "m_s" + std::to_string(s) + "_fail";
+            terrain::BiomeFields f;
+            terrain::HeightGrid h;
+            std::string fe;
+            if (terrain::build_biome_fields(req.base, terrain::builtin_modules(), &f, &fe) &&
+                terrain::compose(req.base, t.library, &h, &fe, nullptr, &f)) {
+                terrain::NavBakeParams np = req.nav;
+                np.blocked = &f.blocked;
+                terrain::NavBakeStats bs;
+                dtNavMesh* nav = terrain::bake_terrain_navmesh(h, np, &bs, &fe);
+                terrain::NavCheck nc;
+                if (nav != nullptr && terrain::check_terrain_navmesh(*nav, h, req.base, t.library, &nc, &fe)) {
+                    std::printf("    fail picture: reach %.4f, unreachable %u cluster(s) %.0f m2, islands %u, probe grid %d\n", nc.reach_fraction(),
+                        nc.unreachable_clusters, nc.unreachable_area_m2, nc.islands, nc.probe_nx);
+                    std::ofstream(tag + "_probe.u8", std::ios::binary)
+                        .write(reinterpret_cast<const char*>(nc.probe_state.data()), static_cast<std::streamsize>(nc.probe_state.size()));
+                }
+                if (nav != nullptr) dtFreeNavMesh(nav);
+                std::ofstream(tag + "_cm.i16", std::ios::binary)
+                    .write(reinterpret_cast<const char*>(h.cm.data()), static_cast<std::streamsize>(h.cm.size() * 2));
+                std::vector<std::uint8_t> zone(f.zone.size());
+                for (std::size_t k = 0; k < zone.size(); ++k) zone[k] = f.blocked[k] ? 9 : req.base.program.feature_ids[f.zone[k]];
+                std::ofstream(tag + "_zone.u8", std::ios::binary).write(reinterpret_cast<const char*>(zone.data()), static_cast<std::streamsize>(zone.size()));
+                std::printf("    wrote %s_{cm,zone,probe}\n", tag.c_str());
+            } else {
+                std::printf("    fail picture: %s\n", fe.c_str());
+            }
         }
         if (res.navmesh != nullptr) dtFreeNavMesh(res.navmesh);
     }
