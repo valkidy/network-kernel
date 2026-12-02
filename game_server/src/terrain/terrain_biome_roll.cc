@@ -98,32 +98,39 @@ const BiomeTemplate kHighland = [] {
     BiomeTemplate t = common_template();
     t.id = kBiomeHighland;
     t.name = "highland";
-    t.base_level = 12;
+    // Strong relief (user, 2026-12-03: highland read as a recoloured plain).
+    // Ground at level 8 so ridges have 23 levels of room under the 32-level
+    // terrace and canyons still cut 6-8 levels down.
+    t.base_level = 8;
     t.sizes = size_rules(kFeatureRidge);
     t.sand_amp_mm = {1000, 3000};
     t.sand_amp_divisor = 3;
     t.plain_steps_max = 1;          // a flat, broad plain against the ridges
     t.plain_wavelength_scale = 2;
-    t.ridge_wavelength_pct = {20, 35};
-    t.ridge_levels = {10, 16};
+    // Tall, tight ridges: a level every 3 m at most (2.5 m or 50% cliffs
+    // left closed-off pockets that failed the reach check).
+    t.ridge_wavelength_pct = {12, 22};
+    t.ridge_levels = {18, 23};
     t.ridge_cliff_q16 = fq(35);
     t.ridge_run_mm = 3000;
     t.has_canyon = true;
     t.canyon_min_edge_mm = 280000;  // none on the smallest maps (C5)
     t.canyon_large_edge_mm = 1440000;
-    t.canyon_count = 1;
-    t.canyon_count_large = 2;
+    t.canyon_count = 2;
+    t.canyon_count_large = 4;
     t.canyon_length_pct = {30, 50};
     t.canyon_length_cap_mm = 600000;
-    t.canyon_width_mm = {3500, 5000};
-    t.canyon_depth = {5, 8};
+    t.canyon_width_mm = {4000, 8000};
+    t.canyon_depth = {6, 8};
     t.canyon_bend_q16 = fq(20);
-    // Dense outcrops, as the desert's (user, 2026-11-30): with the common
-    // rule's few large ones, stamps carved most of them away.
-    t.rock_spacing_m = {20, 30};
-    t.rock_radius_min_mm = 7000;
-    t.rock_radius_max_mm = 18000;
-    t.rock_passage_m = {6, 12};
+    // Mesas, unlike the desert's dense small outcrops: fewer, broader,
+    // flat-topped, with passages a giant can take.
+    t.rock_spacing_m = {40, 60};
+    t.rock_radius_min_mm = 12000;
+    t.rock_radius_max_mm = 30000;
+    t.rock_passage_m = {10, 20};
+    t.rock_strata = {1, 3};
+    t.rock_top_q16 = pq(75, 95);
     return t;
 }();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }

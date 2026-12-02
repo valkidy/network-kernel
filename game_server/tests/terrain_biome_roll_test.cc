@@ -81,7 +81,7 @@ void size_rules_shares_and_structures() {
                             p.feature_ids[k] == terrain::kFeaturePlain || p.feature_ids[k] == terrain::kFeatureRock);
                 // No canyon at 216 m (C5), and only in highland.
                 if (biome == terrain::kBiomeDesert || edge < 280) require(rep.canyons_asked == 0);
-                else require(rep.canyons_asked == 1);
+                else require(rep.canyons_asked == terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_count);
                 canyon_maps += rep.canyons > 0 ? 1 : 0;
                 // Same seed, same program bytes.
                 terrain::TerrainRecipe again = b;
@@ -115,7 +115,8 @@ void size_rules_shares_and_structures() {
                         require(s.id == terrain::kModuleCanyon);
                         terrain::Canyon c;
                         require(terrain::decode(s.payload, &c));
-                        require(c.width_mm >= 3500 && c.width_mm <= 5000);
+                        const terrain::IntRange cw = terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_width_mm;
+                        require(c.width_mm >= cw.lo && c.width_mm <= cw.hi);
                         require(c.top_levels[0] > p.base_level - c.depth_levels && c.top_levels[1] > p.base_level - c.depth_levels);
                     }
                 }
@@ -130,7 +131,7 @@ void size_rules_shares_and_structures() {
         terrain::RollReport rep;
         std::string error;
         require(terrain::roll_ground_program(terrain::kBiomeHighland, seed, &r, &rep, &error));
-        require(r.program.feature_count >= 2 && rep.canyons_asked == 2);
+        require(r.program.feature_count >= 2 && rep.canyons_asked == terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_count_large);
         three += r.program.feature_count == 3 ? 1 : 0;
     }
     require(three > 0);
@@ -364,15 +365,15 @@ struct Golden {
     std::uint64_t heights;   // height_grid_hash of the composed ground
 };
 // macOS arm64, -c opt, 2026-11-30 (E4: no spawn margin, no centre pad): desert 216 one feature, 648 plain +
-// dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland 216 ridge only, 648 one canyon,
-// 1440 two. Linux / Windows: the user's to check.
+// dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland (strong relief, 2026-12-03) 216 ridge
+// only, 648 two canyons, 1440 three of four. Linux / Windows: the user's to check.
 const Golden kGolden[] = {
     {terrain::kBiomeDesert, 216, 101, 0xf8da84e44c7a8cb7ull, 0xf16d72a7004cbd7full},
     {terrain::kBiomeDesert, 648, 102, 0xefc31fd1764d1c2eull, 0x7c032824a6489f4bull},
     {terrain::kBiomeDesert, 1440, 103, 0xded654ee973d28d1ull, 0xdaa8ab099623e234ull},
-    {terrain::kBiomeHighland, 216, 201, 0x86af2bec22f71ae2ull, 0x9f940be421f5d6f6ull},
-    {terrain::kBiomeHighland, 648, 202, 0x64054e79b094a741ull, 0x36eb944e88ba9db9ull},
-    {terrain::kBiomeHighland, 1440, 203, 0xf3c64a3bbff576b2ull, 0xb2bdfd2fc697f479ull},
+    {terrain::kBiomeHighland, 216, 201, 0x3c868a5e27c901d5ull, 0xae2b99bac3ad9b8eull},
+    {terrain::kBiomeHighland, 648, 202, 0xeaacd74890359952ull, 0xe1525ca0ed32db20ull},
+    {terrain::kBiomeHighland, 1440, 203, 0x0b53563eed2067a4ull, 0x28e7092d5db8e8aaull},
 };
 
 void golden_hashes() {
