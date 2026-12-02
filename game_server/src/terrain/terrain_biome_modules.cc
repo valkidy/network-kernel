@@ -341,7 +341,6 @@ struct RidgeModule : Module {
 struct CanyonInst : ModuleInstance {
     std::vector<Canyon> canyons;
     std::vector<std::int32_t> seeds;
-    CanyonParams zig;
     void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
         const std::int64_t step = 3700;
         for (std::size_t k = 0; k < canyons.size(); ++k) {
@@ -358,14 +357,14 @@ struct CanyonInst : ModuleInstance {
                     if (past > cn.ramp_mm[e] + 6000) continue;
                     const std::int64_t v = (-dx * cn.sin_q16 + dz * cn.cos_q16) / Q - cn.bend_q16 * (u * u / std::max<std::int64_t>(1, hl)) / Q;
                     std::int64_t hw = hw0 * (Q + 10 * gradient_noise_q16(u, 0, std::max<std::int64_t>(30000, hl / 2), seeds[k]) / 100) / Q;
-                    if (zig.zig_amp_mm > 0 && zig.zig_period_mm > 0) {
+                    if (cn.zig_amp_mm > 0 && cn.zig_period_mm > 0) {
                         // Each wall steps in and out: a triangle wave along the
                         // slot, the sides half a period apart, its phase wandering.
-                        const std::int64_t per = zig.zig_period_mm, side = v >= 0 ? 1 : 0;
+                        const std::int64_t per = cn.zig_period_mm, side = v >= 0 ? 1 : 0;
                         const std::int64_t wander = gradient_noise_q16(u, side * 7919, 4 * per, seeds[k] ^ 0x5a5a) * per / Q;
                         const std::int64_t t = floor_mod((u + side * per / 2 + wander) * Q / per, Q);
                         const std::int64_t tri = std::abs(2 * t - Q);
-                        hw = std::max<std::int64_t>(1200, hw + zig.zig_amp_mm * tri / Q - zig.zig_amp_mm / 2);
+                        hw = std::max<std::int64_t>(1200, hw + cn.zig_amp_mm * tri / Q - cn.zig_amp_mm / 2);
                     }
                     const std::int64_t av = std::abs(v);
                     if (past > cn.ramp_mm[e]) {
@@ -392,13 +391,14 @@ struct CanyonModule : Module {
     std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock* params, std::span<const ProgramBlock* const> st,
         std::string* error) const override {
         auto inst = std::make_unique<CanyonInst>();
-        if (params != nullptr && (!terrain::decode(params->payload, &inst->zig) || inst->zig.zig_amp_mm < 0 || inst->zig.zig_period_mm < 0)) {
-            *error = "canyon module: bad parameters";
+        if (params != nullptr) {   // each canyon carries its own zigzag
+            *error = "canyon module: takes no parameter block";
             return nullptr;
         }
         for (std::size_t k = 0; k < st.size(); ++k) {
             Canyon cn;
-            if (!terrain::decode(st[k]->payload, &cn) || cn.length_mm <= 0 || cn.width_mm <= 0 || cn.ramp_mm[0] < 0 || cn.ramp_mm[1] < 0) {
+            if (!terrain::decode(st[k]->payload, &cn) || cn.length_mm <= 0 || cn.width_mm <= 0 || cn.ramp_mm[0] < 0 || cn.ramp_mm[1] < 0 ||
+                cn.zig_amp_mm < 0 || cn.zig_period_mm < 0 || (cn.zig_amp_mm > 0 && cn.zig_period_mm < kCellMm)) {
                 *error = "canyon module: bad canyon " + std::to_string(k);
                 return nullptr;
             }
@@ -493,12 +493,6 @@ std::vector<std::uint8_t> encode(const RidgeParams& p) {
     o.i32(p.esc_run_mm);
     return o.b;
 }
-std::vector<std::uint8_t> encode(const CanyonParams& p) {
-    Out o;
-    o.i32(p.zig_amp_mm);
-    o.i32(p.zig_period_mm);
-    return o.b;
-}
 std::vector<std::uint8_t> encode(const Ramp& r) {
     Out o;
     o.i32(r.x0_mm); o.i32(r.z0_mm); o.i32(r.x1_mm); o.i32(r.z1_mm); o.i32(r.x2_mm); o.i32(r.z2_mm);
@@ -511,6 +505,8 @@ std::vector<std::uint8_t> encode(const Canyon& x) {
     o.i32(x.cx_mm); o.i32(x.cz_mm); o.i32(x.cos_q16); o.i32(x.sin_q16); o.i32(x.length_mm); o.i32(x.width_mm); o.i32(x.bend_q16);
     o.u8(x.depth_levels); o.u8(x.top_levels[0]); o.u8(x.top_levels[1]); o.u8(0);
     o.i32(x.ramp_mm[0]); o.i32(x.ramp_mm[1]);
+    if (x.zig_amp_mm == 0 && x.zig_period_mm == 0) return o.b;   // straight walls: the 40 B version 1 bytes
+    o.i32(x.zig_amp_mm); o.i32(x.zig_period_mm);
     return o.b;
 }
 bool decode(std::span<const std::uint8_t> b, RidgeParams* p) {
@@ -532,12 +528,6 @@ bool decode(std::span<const std::uint8_t> b, RidgeParams* p) {
     p->esc_cliff = in.u8();
     p->esc_run_mm = in.i32();
     return in.ok(20);
-}
-bool decode(std::span<const std::uint8_t> b, CanyonParams* p) {
-    In in(b);
-    p->zig_amp_mm = in.i32();
-    p->zig_period_mm = in.i32();
-    return in.ok(8);
 }
 bool decode(std::span<const std::uint8_t> b, Ramp* r) {
     In in(b);
@@ -585,7 +575,9 @@ bool decode(std::span<const std::uint8_t> b, Canyon* x) {
     x->bend_q16 = in.i32();
     x->depth_levels = in.u8(); x->top_levels[0] = in.u8(); x->top_levels[1] = in.u8(); in.u8();
     x->ramp_mm[0] = in.i32(); x->ramp_mm[1] = in.i32();
-    return in.ok(40);
+    if (b.size() == 40) { x->zig_amp_mm = x->zig_period_mm = 0; return in.ok(40); }
+    x->zig_amp_mm = in.i32(); x->zig_period_mm = in.i32();
+    return in.ok(48);
 }
 
 OutcropSample outcrop_sample(const Outcrop& o, const RockParams& p, std::int64_t dx, std::int64_t dz, std::int32_t seed) {

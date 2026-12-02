@@ -148,6 +148,12 @@ void payloads() {
     terrain::Canyon c;
     const std::vector<std::uint8_t> b = terrain::encode(slot());
     require(b.size() == 40 && terrain::decode(b, &c) && terrain::encode(c) == b && c.ramp_mm[1] == 22200 && c.top_levels[1] == 12);
+    // A zigzag canyon carries its own amplitude and period (48 B).
+    terrain::Canyon z = c, z2;
+    z.zig_amp_mm = 750;
+    z.zig_period_mm = 9000;
+    const std::vector<std::uint8_t> zb = terrain::encode(z);
+    require(zb.size() == 48 && terrain::decode(zb, &z2) && terrain::encode(z2) == zb && z2.zig_amp_mm == 750 && z2.zig_period_mm == 9000);
     std::printf("payloads: ridge parameters and canyons round-trip\n");
 }
 

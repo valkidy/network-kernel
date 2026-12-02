@@ -178,6 +178,13 @@ int main(int argc, char** argv) {
             res.recipe.placements.size(), last ? last->stamp_target : 0, last ? last->usable_area_m2 : 0.0, sec,
             classes.empty() ? "" : " | turned down: ", classes.c_str());
         if (!ok) std::printf("    %s\n", e.c_str());
+        if (std::getenv("CANYON_PRINT") != nullptr && ok)   // each canyon: centre, length, zigzag
+            for (const terrain::ProgramBlock& b : res.recipe.program.structures) {
+                terrain::Canyon c;
+                if (b.id != terrain::kModuleCanyon || !terrain::decode(b.payload, &c)) continue;
+                std::printf("    canyon at (%.0f, %.0f) m, length %.0f m, width %.1f m, zigzag %.2f m every %.1f m\n", c.cx_mm / 1000.0,
+                    c.cz_mm / 1000.0, c.length_mm / 1000.0, c.width_mm / 1000.0, c.zig_amp_mm / 1000.0, c.zig_period_mm / 1000.0);
+            }
         if (const char* dir = std::getenv("HEIGHTS_DIR"); dir != nullptr && ok) {
             const std::string tag = std::string(dir) + "/" + biome_name + "_" + std::to_string(static_cast<int>(map_m)) + "m_s" + std::to_string(s);
             std::ofstream(tag + "_cm.i16", std::ios::binary)

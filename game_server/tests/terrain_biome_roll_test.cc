@@ -59,6 +59,7 @@ void size_rules_shares_and_structures() {
     int maps = 0, canyon_maps = 0, three = 0;
     std::int64_t worst_share = 0;
     int centre_off_spawn = 0;   // maps whose centre lies outside zone 0 (allowed since E4)
+    int maps_mixed_amp = 0;     // maps whose canyons zigzag by different amounts
     for (std::uint16_t biome : {terrain::kBiomeDesert, terrain::kBiomeHighland})
         for (std::int32_t edge : {216, 324, 648}) {
             const terrain::TerrainRecipe b = base(lib, edge);
@@ -105,6 +106,8 @@ void size_rules_shares_and_structures() {
                 int rock_zone = -1;
                 for (int k = 0; k < p.feature_count; ++k)
                     if (p.feature_ids[k] == terrain::kFeatureRock) rock_zone = k;
+                std::int32_t first_amp = -1;
+                bool mixed_amp = false;
                 for (const terrain::ProgramBlock& s : p.structures) {
                     if (s.id == terrain::kModuleRock) {
                         terrain::Outcrop o;
@@ -127,9 +130,16 @@ void size_rules_shares_and_structures() {
                         const terrain::IntRange cw = terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_width_mm;
                         require(c.width_mm >= cw.lo && c.width_mm <= cw.hi);
                         require(c.top_levels[0] > p.base_level - c.depth_levels && c.top_levels[1] > p.base_level - c.depth_levels);
+                        // Each canyon draws its own zigzag inside the template's ranges.
+                        const terrain::BiomeTemplate* ht = terrain::builtin_biome_template(terrain::kBiomeHighland);
+                        require(c.zig_amp_mm >= ht->canyon_zig_amp_mm.lo && c.zig_amp_mm <= ht->canyon_zig_amp_mm.hi);
+                        require(c.zig_period_mm >= ht->canyon_zig_period_mm.lo && c.zig_period_mm <= ht->canyon_zig_period_mm.hi);
+                        if (first_amp < 0) first_amp = c.zig_amp_mm;
+                        else if (c.zig_amp_mm != first_amp) mixed_amp = true;
                     }
                 }
                 if (rock_zone >= 0) require(rep.outcrops > 0);
+                maps_mixed_amp += mixed_amp ? 1 : 0;
                 ++maps;
             }
         }
@@ -145,6 +155,7 @@ void size_rules_shares_and_structures() {
     }
     require(three > 0);
     require(canyon_maps > 0);
+    require(maps_mixed_amp > 0);
     require(worst_share <= Q * 3 / 100);
     std::printf("rolls: %d maps (216/324/648 m, both biomes) follow the size rules, roll the same bytes twice, hold every share "
                 "within %.1f%% (%d maps with the centre outside zone 0), structures in their zones; %d highland maps placed a canyon; "
@@ -381,8 +392,8 @@ const Golden kGolden[] = {
     {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
     {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
     {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
-    {terrain::kBiomeHighland, 648, 202, 0x150b9e14edd6248eull, 0x932ad9f32dd857a7ull},
-    {terrain::kBiomeHighland, 1440, 203, 0x8e3554cdb9f29b95ull, 0x87bd078a75f9b6eeull},
+    {terrain::kBiomeHighland, 648, 202, 0xcce4e7701d6192a5ull, 0x49ad57ab7653e1e0ull},
+    {terrain::kBiomeHighland, 1440, 203, 0x38059a55ac42be7eull, 0x56aa08f059b9b1ebull},
 };
 
 void golden_hashes() {

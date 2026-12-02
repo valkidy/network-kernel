@@ -401,10 +401,6 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         if (bt.rock_spacing_m.hi > 0) rock_spacing_mm = draw(rng, bt.rock_spacing_m) * 1000;
         p.modules.push_back({kModuleRock, 1, encode(rock)});
     }
-    if (bt.has_canyon && E >= bt.canyon_min_edge_mm && bt.canyon_zig_amp_mm.hi > 0) {
-        const CanyonParams zp{static_cast<std::int32_t>(draw(rng, bt.canyon_zig_amp_mm)), static_cast<std::int32_t>(draw(rng, bt.canyon_zig_period_mm))};
-        p.modules.push_back({kModuleCanyon, 2, encode(zp)});
-    }
     std::sort(p.modules.begin(), p.modules.end(), [](const ProgramBlock& a, const ProgramBlock& b) { return a.id < b.id; });
     p.program_hash = registry.hash();
     recipe->program = p;
@@ -432,6 +428,10 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
             c.width_mm = static_cast<std::int32_t>(width);
             c.bend_q16 = static_cast<std::int32_t>(bend);
             c.depth_levels = static_cast<std::uint8_t>(depth);
+            if (bt.canyon_zig_amp_mm.hi > 0) {   // each canyon its own zigzag
+                c.zig_amp_mm = static_cast<std::int32_t>(draw(rng, bt.canyon_zig_amp_mm));
+                c.zig_period_mm = static_cast<std::int32_t>(draw(rng, bt.canyon_zig_period_mm));
+            }
             auto to_map = [&](std::int64_t u, std::int64_t v, std::int64_t* x, std::int64_t* z) {
                 *x = c.cx_mm + (u * c.cos_q16 - v * c.sin_q16) / Q;
                 *z = c.cz_mm + (u * c.sin_q16 + v * c.cos_q16) / Q;

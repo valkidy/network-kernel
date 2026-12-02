@@ -67,7 +67,7 @@ rock:
 # Canyons 4-8 m wide (a giant fits the wider ones); shorter and more of
 # them (2026-12-03): three per map, ten from large_edge, each 6-13% of the
 # edge (cap 133 m); none under min_edge (C5). Walls zigzag in and out
-# by up to zigzag_amplitude every zigzag_period.
+# by up to zigzag_amplitude every zigzag_period, drawn for each canyon.
 canyon:
   min_edge: 280
   large_edge: 1440

@@ -97,14 +97,10 @@ struct RidgeParams {           // 20 B (12 B: version 1)
 };
 // Canyon (module 5): one structure block each, as the server's roll placed it
 // (ramp lengths and tops worked out against the ground at its mouths).
-// Version 2 takes an optional parameter block: its walls zigzag, each side
-// stepping in and out by up to zig_amp_mm every zig_period_mm along the
-// slot (period jittered by noise); no block or amplitude 0: straight walls.
-struct CanyonParams {          // 8 B
-    std::int32_t zig_amp_mm = 0;
-    std::int32_t zig_period_mm = 0;
-};
-struct Canyon {                // 40 B
+// Version 2: each canyon's walls may zigzag, each side stepping in and out
+// by up to zig_amp_mm every zig_period_mm along the slot (phase wandering
+// by noise); amplitude 0 -- or a 40 B version 1 block -- is straight walls.
+struct Canyon {                // 48 B (40 B: version 1, no zigzag)
     std::int32_t cx_mm = 0, cz_mm = 0;          // centre, from the map's corner
     std::int32_t cos_q16 = 65536, sin_q16 = 0;  // long axis
     std::int32_t length_mm = 0, width_mm = 0;   // floor length; width between the walls
@@ -113,6 +109,7 @@ struct Canyon {                // 40 B
     std::uint8_t top_levels[2] = {0, 0};        // ramp tops (absolute levels), -u end then +u end
     std::uint8_t pad = 0;
     std::int32_t ramp_mm[2] = {0, 0};           // ramp lengths, -u end then +u end
+    std::int32_t zig_amp_mm = 0, zig_period_mm = 0;   // this canyon's own zigzag
 };
 
 std::vector<std::uint8_t> encode(const SandParams& p);
@@ -141,11 +138,9 @@ struct Ramp {                  // 32 B
 
 std::vector<std::uint8_t> encode(const RidgeParams& p);
 std::vector<std::uint8_t> encode(const Canyon& c);
-std::vector<std::uint8_t> encode(const CanyonParams& p);
 std::vector<std::uint8_t> encode(const Ramp& r);
 bool decode(std::span<const std::uint8_t> b, RidgeParams* p);
 bool decode(std::span<const std::uint8_t> b, Canyon* c);
-bool decode(std::span<const std::uint8_t> b, CanyonParams* p);
 bool decode(std::span<const std::uint8_t> b, Ramp* r);
 
 // A ramp's centre line as kRampSegments + 1 points (mm), and the nearest
