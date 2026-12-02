@@ -131,12 +131,13 @@ const BiomeTemplate kHighland = [] {
     // the same total length as 4 long ones there.
     t.canyon_count = 3;
     t.canyon_count_large = 10;
-    t.canyon_length_pct = {12, 20};
-    t.canyon_length_cap_mm = 200000;
+    // Half to two thirds of that length again (user, 2026-12-03).
+    t.canyon_length_pct = {6, 13};
+    t.canyon_length_cap_mm = 133000;
     t.canyon_width_mm = {4000, 8000};
     t.canyon_depth = {6, 8};
     t.canyon_bend_q16 = fq(20);
-    t.canyon_zig_amp_mm = {1000, 2000};
+    t.canyon_zig_amp_mm = {250, 1500};
     t.canyon_zig_period_mm = {6000, 12000};
     // Mesas, unlike the desert's dense small outcrops: fewer, broader,
     // flat-topped, with passages a giant can take.

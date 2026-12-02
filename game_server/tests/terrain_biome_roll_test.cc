@@ -381,8 +381,8 @@ const Golden kGolden[] = {
     {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
     {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
     {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
-    {terrain::kBiomeHighland, 648, 202, 0xbb093549406c3d7full, 0x025c62601bf0f184ull},
-    {terrain::kBiomeHighland, 1440, 203, 0x56fdcc9586fcb560ull, 0xb183b837a67c1151ull},
+    {terrain::kBiomeHighland, 648, 202, 0x150b9e14edd6248eull, 0x932ad9f32dd857a7ull},
+    {terrain::kBiomeHighland, 1440, 203, 0x8e3554cdb9f29b95ull, 0x87bd078a75f9b6eeull},
 };
 
 void golden_hashes() {

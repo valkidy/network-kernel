@@ -65,18 +65,18 @@ rock:
   skip_one_in: 5
   spacing: [40, 60]
 # Canyons 4-8 m wide (a giant fits the wider ones); shorter and more of
-# them (2026-12-03): three per map, ten from large_edge -- about the length
-# of four long ones there; none under min_edge (C5). Walls zigzag in and out
+# them (2026-12-03): three per map, ten from large_edge, each 6-13% of the
+# edge (cap 133 m); none under min_edge (C5). Walls zigzag in and out
 # by up to zigzag_amplitude every zigzag_period.
 canyon:
   min_edge: 280
   large_edge: 1440
   count: 3
   count_large: 10
-  length_percent: [12, 20]
-  length_cap: 200
+  length_percent: [6, 13]
+  length_cap: 133
   width: [4.0, 8.0]
   depth: [6, 8]
   bend_percent: 20
-  zigzag_amplitude: [1.0, 2.0]
+  zigzag_amplitude: [0.25, 1.5]
   zigzag_period: [6.0, 12.0]
