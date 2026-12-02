@@ -414,15 +414,19 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
     if (bt.has_canyon && E >= bt.canyon_min_edge_mm) {   // canyons; built in: none on the smallest maps (C5)
         const int count = E >= bt.canyon_large_edge_mm ? bt.canyon_count_large : bt.canyon_count;
         report->canyons_asked = count;
-        const std::int64_t len = std::min<std::int64_t>(bt.canyon_length_cap_mm, E * draw(rng, bt.canyon_length_pct) / 100);
-        const std::int64_t width = draw(rng, bt.canyon_width_mm);
-        const int depth = static_cast<int>(draw(rng, bt.canyon_depth));
-        const std::int64_t bend = rng.range(-bt.canyon_bend_q16, bt.canyon_bend_q16);
-        const std::int64_t hl = len / 2, step = 3700, hw0 = width / 2;
-        const int floor_level = std::max(0, p.base_level - depth);
-        const std::int64_t reach_v = hw0 * 110 / 100 + 3000 + std::abs(bend) * hl / Q;
+        const std::int64_t step = 3700;
         std::vector<Canyon> placed;
+        // Along the long axis, slot + ramps + apron: the room each canyon keeps.
+        const auto reach_of = [](const Canyon& c) { return c.length_mm / 2 + std::max(c.ramp_mm[0], c.ramp_mm[1]) + 6000LL; };
         for (int ci = 0; ci < count; ++ci) {
+            // Each canyon draws its own size (user, 2026-12-03).
+            const std::int64_t len = std::min<std::int64_t>(bt.canyon_length_cap_mm, E * draw(rng, bt.canyon_length_pct) / 100);
+            const std::int64_t width = draw(rng, bt.canyon_width_mm);
+            const int depth = static_cast<int>(draw(rng, bt.canyon_depth));
+            const std::int64_t bend = rng.range(-bt.canyon_bend_q16, bt.canyon_bend_q16);
+            const std::int64_t hl = len / 2, hw0 = width / 2;
+            const int floor_level = std::max(0, p.base_level - depth);
+            const std::int64_t reach_v = hw0 * 110 / 100 + 3000 + std::abs(bend) * hl / Q;
             Canyon c;
             c.length_mm = static_cast<std::int32_t>(len);
             c.width_mm = static_cast<std::int32_t>(width);
@@ -464,14 +468,14 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
                     to_map(u, v, &x, &z);
                     ok = x > 20000 && z > 20000 && x < E - 20000 && z < E - 20000;
                 }
-                const std::int64_t reach_u = hl + std::max(c.ramp_mm[0], c.ramp_mm[1]) + 6000;
+                const std::int64_t reach_u = reach_of(c);
                 const std::int64_t dx = E / 2 - c.cx_mm, dz = E / 2 - c.cz_mm;
                 const std::int64_t u0 = (dx * c.cos_q16 + dz * c.sin_q16) / Q, v0 = (-dx * c.sin_q16 + dz * c.cos_q16) / Q;
                 // 50 m off the map centre, where a level's arrival is looked for first.
                 ok = ok && (std::abs(u0) > reach_u + 50000 || std::abs(v0) > reach_v + 50000);
                 for (const Canyon& o : placed)
                     ok = ok && isqrt((static_cast<std::int64_t>(o.cx_mm) - c.cx_mm) * (static_cast<std::int64_t>(o.cx_mm) - c.cx_mm) +
-                                         (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm) * (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm)) > 2 * reach_u;
+                                         (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm) * (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm)) > reach_u + reach_of(o);
             }
             if (!ok) continue;
             placed.push_back(c);

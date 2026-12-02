@@ -108,14 +108,17 @@ int main(int argc, char** argv) {
         retries, density);
 
     int failed = 0, attempts_total = 0, rerolled = 0;
-    double time_total = 0, time_max = 0;
+    double time_total = 0, time_max = 0, roll_total = 0;
     std::map<std::string, int> why_count;
     for (int s = seed_from; s < seed_from + seeds; ++s) {
         terrain::GenerateRequest req;
         req.base = base;
         terrain::RollReport rep;
         std::string e;
-        if (!terrain::roll_ground_program(biome, s, &req.base, &rep, &e)) {
+        const auto r0 = std::chrono::steady_clock::now();
+        const bool rolled = terrain::roll_ground_program(biome, s, &req.base, &rep, &e);
+        roll_total += std::chrono::duration<double>(std::chrono::steady_clock::now() - r0).count();
+        if (!rolled) {
             std::fprintf(stderr, "seed %d: roll: %s\n", s, e.c_str());
             return 1;
         }
@@ -231,6 +234,8 @@ int main(int argc, char** argv) {
     }
     std::printf("summary: %d/%d failed, %d accepted on a re-rolled ground, %.1f attempts/seed, %.1f s/seed (max %.1f)\n", failed, seeds,
         rerolled, static_cast<double>(attempts_total) / seeds, time_total / seeds, time_max);
+    std::printf("timing: first roll %.1f ms/seed, generate %.0f ms/seed, roll = %.2f%% of the two\n", roll_total * 1000 / seeds,
+        time_total * 1000 / seeds, 100.0 * roll_total / (roll_total + time_total));
     for (const auto& [why, n] : why_count) std::printf("  turned down %3d x %s\n", n, why.c_str());
     return 0;
 }

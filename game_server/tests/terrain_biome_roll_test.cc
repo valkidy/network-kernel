@@ -60,6 +60,7 @@ void size_rules_shares_and_structures() {
     std::int64_t worst_share = 0;
     int centre_off_spawn = 0;   // maps whose centre lies outside zone 0 (allowed since E4)
     int maps_mixed_amp = 0;     // maps whose canyons zigzag by different amounts
+    int maps_mixed_width = 0;   // maps whose canyons differ in width
     for (std::uint16_t biome : {terrain::kBiomeDesert, terrain::kBiomeHighland})
         for (std::int32_t edge : {216, 324, 648}) {
             const terrain::TerrainRecipe b = base(lib, edge);
@@ -108,6 +109,8 @@ void size_rules_shares_and_structures() {
                     if (p.feature_ids[k] == terrain::kFeatureRock) rock_zone = k;
                 std::int32_t first_amp = -1;
                 bool mixed_amp = false;
+                std::int32_t first_width = -1;
+                bool mixed_width = false;
                 for (const terrain::ProgramBlock& s : p.structures) {
                     if (s.id == terrain::kModuleRock) {
                         terrain::Outcrop o;
@@ -136,10 +139,14 @@ void size_rules_shares_and_structures() {
                         require(c.zig_period_mm >= ht->canyon_zig_period_mm.lo && c.zig_period_mm <= ht->canyon_zig_period_mm.hi);
                         if (first_amp < 0) first_amp = c.zig_amp_mm;
                         else if (c.zig_amp_mm != first_amp) mixed_amp = true;
+                        // ... and its own size.
+                        if (first_width < 0) first_width = c.width_mm;
+                        else if (c.width_mm != first_width) mixed_width = true;
                     }
                 }
                 if (rock_zone >= 0) require(rep.outcrops > 0);
                 maps_mixed_amp += mixed_amp ? 1 : 0;
+                maps_mixed_width += mixed_width ? 1 : 0;
                 ++maps;
             }
         }
@@ -155,7 +162,7 @@ void size_rules_shares_and_structures() {
     }
     require(three > 0);
     require(canyon_maps > 0);
-    require(maps_mixed_amp > 0);
+    require(maps_mixed_amp > 0 && maps_mixed_width > 0);
     require(worst_share <= Q * 3 / 100);
     std::printf("rolls: %d maps (216/324/648 m, both biomes) follow the size rules, roll the same bytes twice, hold every share "
                 "within %.1f%% (%d maps with the centre outside zone 0), structures in their zones; %d highland maps placed a canyon; "
@@ -392,8 +399,8 @@ const Golden kGolden[] = {
     {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
     {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
     {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
-    {terrain::kBiomeHighland, 648, 202, 0xcce4e7701d6192a5ull, 0x49ad57ab7653e1e0ull},
-    {terrain::kBiomeHighland, 1440, 203, 0x38059a55ac42be7eull, 0x56aa08f059b9b1ebull},
+    {terrain::kBiomeHighland, 648, 202, 0x5c4b217720b52b99ull, 0x12afd762d4006facull},
+    {terrain::kBiomeHighland, 1440, 203, 0xc1812ba214350d85ull, 0x7af02734a8505b0full},
 };
 
 void golden_hashes() {
