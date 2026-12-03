@@ -498,7 +498,7 @@ D 開始時，要先在原型裡拆解各部分的耗時，確定瓶頸再定案
 
 ### 13.1 D6c 量測（2026-11-30）
 
-正式版的擲骰經過 `level_random_648` 的 layout、accept 規則、stamp library 和 `per_map_limits`，地圖縮放到指定尺寸、terrace 32 層。20 個 seed，1440 m 是 5 個。原型的數字是沙漠計畫 §10.8 的最後一版。
+正式版的擲骰經過 `level_random_648` 的 layout、accept 規則、stamp library 和 `per_map_limits`（6 號已於 2026-12-03 退役；同樣的 layout 和 accept 現在在 `level_desert_648`，重跑時把 scene 參數換成它），地圖縮放到指定尺寸、terrace 32 層。20 個 seed，1440 m 是 5 個。原型的數字是沙漠計畫 §10.8 的最後一版。
 
 | 地圖 | 沙漠：原型 → 正式版 | 高地：原型 → 正式版 | 高地 + 兩層重試（4 張地面）：原型 → 正式版 |
 |---|---|---|---|

@@ -166,11 +166,14 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, 1-11 levels (4-7 the random level at 216, 432, 648 and
-    // 864 m, 8-11 desert and highland at 648 and 1440 m), 100-102 the test
-    // maps; only the levels are levels.
-    require(root.scene_templates.size() == 15u);
-    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 11u));
+    // 0 the camp, levels 1-3 and 8-11 (desert and highland at 648 and 1440
+    // m; 4-7, the painted random levels, are retired and their ids left
+    // unused), 100-103 the test maps; only the levels are levels.
+    require(root.scene_templates.size() == 12u);
+    for (const gs::SceneTemplateRef& t : root.scene_templates) {
+        require(t.id < 4u || t.id > 7u);
+        require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 11u)));
+    }
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
     for (std::size_t i = 1; i < root.scene_templates.size(); ++i) {
@@ -178,7 +181,7 @@ void bundle_templates() {
     }
     // Each template loads as itself. Sorting the loaded files by id once
     // overwrote one template's YAML with another's (YAML::Node assignment
-    // writes through), and level_terrain_seed2 and level_random both came
+    // writes through), and level_terrain_seed2 and level_random (now 103) both came
     // out as placed_terrain_test, as soon as the ids stopped listing in order.
     const auto terrain_of = [&](const char* name) {
         return gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, name).terrain;
@@ -186,11 +189,10 @@ void bundle_templates() {
     require(terrain_of("level_terrain_seed2").recipe_entry_path == "terrain/level_terrain_seed2.nktr");
     require(terrain_of("placed_terrain_test").recipe_entry_path == "terrain/placed_terrain_test.nktr");
     require(terrain_of("kernel_terrain_test").recipe_entry_path == "terrain/gameplay_catalog.nktr");
-    for (const auto& [name, cells] : std::vector<std::pair<const char*, std::int32_t>>{
-             {"level_random", 720}, {"level_random_432", 1440}, {"level_random_648", 2160}, {"level_random_864", 2880}}) {
-        const gs::TerrainCatalogConfig terrain = terrain_of(name);
+    {
+        const gs::TerrainCatalogConfig terrain = terrain_of("random_terrain_test");
         require(terrain.seed == gs::kTerrainSeedRandom);
-        require(terrain.base.cells_x == cells && terrain.base.cells_z == cells);
+        require(terrain.base.cells_x == 720 && terrain.base.cells_z == 720);
     }
     require(root.scene_templates[1].id == 1u && root.scene_templates[1].name == kLevel);
     require(root.scene_templates[2].id == 2u && root.scene_templates[3].id == 3u);
@@ -271,7 +273,7 @@ void bundle_templates() {
 }
 
 // Every template that can start a session has an entry of its own, which
-// plays exactly what asking for that start scene does; the random level has
+// plays exactly what asking for that start scene does; a random terrain has
 // none (docs/START_SCENE_PLAN.md).
 void start_scene_entries() {
     const std::vector<std::uint8_t> bundle = read_file("game_server/gameplay_catalog_bundle/bundle.zip");
@@ -285,8 +287,9 @@ void start_scene_entries() {
     }
     require(gs::load_gameplay_config_from_bundle_memory(bundle.data(), size, "gameplay_catalog.scene_0.yaml").weapons.catalog_hash ==
         gs::load_gameplay_config_from_bundle_memory(bundle.data(), size, kEntry).weapons.catalog_hash);
-    // The random levels (4-7, one per size) have none.
-    for (const std::uint16_t id : {4, 5, 6, 7}) {
+    // The random terrains (the biome levels 8-11 and the test map 103) have
+    // none; 4-7 are retired and have nothing at all.
+    for (const std::uint16_t id : {4, 5, 6, 7, 8, 9, 10, 11, 103}) {
         bool random_has_none = false;
         try {
             // The file itself, not a load: loading a random start scene throws too.
@@ -297,7 +300,7 @@ void start_scene_entries() {
         }
         require(random_has_none);
     }
-    std::printf("start scene entries: 0, 1, 2, 3, 100, 101 each play their template; 4-7 have none\n");
+    std::printf("start scene entries: 0, 1, 2, 3, 100, 101 each play their template; 4-11 and 103 have none\n");
 }
 
 void catalog_rules() {
@@ -405,7 +408,7 @@ void start_scene_rules() {
     refused(yaml + "map_variant: camp\n", levels, "gone in catalog_version 20");
     refused(replaced(yaml, "catalog_version: 21", "catalog_version: 19"), levels, "start_scene needs catalog_version 20");
     refused(starting_on("99"), levels, "start_scene 99 is not a scene template");
-    refused(starting_on("4"), levels, "random terrain");
+    refused(starting_on("8"), levels, "random terrain");
     LevelFiles no_camp = levels;
     no_camp.erase("0_scene_initial_camp.yaml");
     refused(yaml, no_camp, "scene template 0, the initial camp, is missing");
@@ -503,7 +506,7 @@ void level_authoring_keys() {
 
 // Stamp sites in the stamp yaml (docs/LEVEL_AUTHORING_TOOLS_PLAN.md §3.2): the
 // test catalog's stamp folder becomes a copy whose first stamp is edited, and
-// the random level -- the one that composes stamps -- is loaded from it.
+// the random terrain test map (103) -- one that composes stamps -- is loaded from it.
 void stamp_site_keys() {
     namespace fs = std::filesystem;
     const std::string yaml = shipping_yaml();
@@ -528,7 +531,7 @@ void stamp_site_keys() {
         std::ofstream(stamps / stamp_file, std::ios::trunc) << text;
     };
     const auto level = [&]() {
-        return gs::load_scene_template_config_from_catalog_file(file.string(), "level_random");
+        return gs::load_scene_template_config_from_catalog_file(file.string(), "random_terrain_test");
     };
     const auto refused_stamp = [&](const std::string& text, const std::string& expected) {
         with_stamp(text);
@@ -703,7 +706,7 @@ void biome_scene_keys() {
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {count: 12, max: 24}", "go with density");
     refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, min: 30, max: 24}", "min <= max");
     refused("grounds: {max: 4, stamp_retries: 3}", "grounds: {max: 0}", "grounds needs");
-    refused("  seed: -1\n", "  seed: -1\n  ground_maps: [terrain_assets/ground_0004.nkgl]\n", "ground_maps and placements do not apply");
+    refused("  seed: -1\n", "  seed: -1\n  ground_maps: [terrain_assets/ground_0001.nkgl]\n", "ground_maps and placements do not apply");
     std::printf("biome scene keys: the four biome levels load (pick, density bounds, grounds); nine misuses refused\n");
 
     // Biome templates: the catalog's directory copied and edited.
@@ -845,11 +848,11 @@ void level_arrival_keys() {
     LevelFiles levels = shipping_levels();
     std::string* random_level = nullptr;
     for (auto& [name, text] : levels)
-        if (name.find("_scene_level_random.yaml") != std::string::npos) random_level = &text;
+        if (name.find("_scene_random_terrain_test.yaml") != std::string::npos) random_level = &text;
     require(random_level != nullptr);
     *random_level += "level_gate:\n  arrival_choice:\n    flat: {range: 2.5}\n    sky_hatch: {pitch: 80}\n";
     const gs::GameServerGameplayConfig config =
-        gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "level_random");
+        gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "random_terrain_test");
     const gs::LevelArrivalParams& p = config.level_gate.arrival_choice;
     require(p.sky_hatch_height_meters == 7.5f);                         // the root's
     require(p.flat_range_meters == 2.5f && p.flat_radius_meters == 12.0f);  // merged per key
@@ -861,7 +864,7 @@ void level_arrival_keys() {
     const auto refused = [&](const std::string& from, const std::string& to, const std::string& expected) {
         std::string why;
         try {
-            gs::load_scene_template_config_from_catalog_file(write_catalog(replaced(shipping_yaml(), from, to), shipping_levels()), "level_random");
+            gs::load_scene_template_config_from_catalog_file(write_catalog(replaced(shipping_yaml(), from, to), shipping_levels()), "random_terrain_test");
         } catch (const std::exception& e) {
             why = e.what();
         }
