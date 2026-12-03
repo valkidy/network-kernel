@@ -586,6 +586,19 @@ int main() {
             std::uint8_t*, std::uint32_t)>(
             library,
             "GameServer_CopySceneTerrainFeatures");
+    // The canopy (giantwood K8): exported and behind its bit.
+    auto* game_server_get_scene_terrain_canopy_info =
+        load_symbol<bool(KernelHandle*, std::uint32_t, GameServerTerrainCanopyInfo*)>(
+            library,
+            "GameServer_GetSceneTerrainCanopyInfo");
+    auto* game_server_copy_scene_terrain_canopy_mesh =
+        load_symbol<bool(KernelHandle*, std::uint32_t, float*, std::uint32_t, std::uint32_t*, std::uint32_t)>(
+            library,
+            "GameServer_CopySceneTerrainCanopyMesh");
+    auto* game_server_copy_scene_terrain_canopy_trunks =
+        load_symbol<std::uint32_t(KernelHandle*, std::uint32_t, GameServerTerrainCanopyTrunk*, std::uint32_t)>(
+            library,
+            "GameServer_CopySceneTerrainCanopyTrunks");
 
     KernelAbiInfo abi_info{};
     require(kernel_get_abi_info(&abi_info, sizeof(abi_info)));
@@ -802,6 +815,16 @@ int main() {
         require(!game_server_get_scene_terrain_feature_info(nullptr, 0u, &feature_info));
         std::uint8_t one = 0u;
         require(!game_server_copy_scene_terrain_features(nullptr, 0u, 0u, 0u, 1u, 1u, &one, 1u));
+    }
+    require((game_server_abi_info.capability_flags & GAME_SERVER_CAPABILITY_TERRAIN_CANOPY) != 0);
+    {
+        GameServerTerrainCanopyInfo canopy_info{};
+        canopy_info.struct_size = sizeof(canopy_info);
+        require(!game_server_get_scene_terrain_canopy_info(nullptr, 0u, &canopy_info));
+        float position = 0.0f;
+        std::uint32_t index = 0u;
+        require(!game_server_copy_scene_terrain_canopy_mesh(nullptr, 0u, &position, 1u, &index, 1u));
+        require(game_server_copy_scene_terrain_canopy_trunks(nullptr, 0u, nullptr, 0u) == 0u);
     }
     require(!game_server_get_abi_info(nullptr, sizeof(game_server_abi_info)));
     require(!game_server_get_abi_info(

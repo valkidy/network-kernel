@@ -20,6 +20,7 @@
 #include "game_server/src/terrain_catalog.h"
 #include "game_server/src/terrain/terrain_biome_modules.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "physics/public/physics_world.h"
 #include "game_server/src/game_server.h"
 
@@ -46,7 +47,8 @@ constexpr std::uint64_t kCapabilityFlags =
     GAME_SERVER_CAPABILITY_TERRAIN_QUERY |
     GAME_SERVER_CAPABILITY_STATIC_SCENE_MESH_QUERY |
     GAME_SERVER_CAPABILITY_SCENE_SLOTS |
-    GAME_SERVER_CAPABILITY_TERRAIN_FEATURES;
+    GAME_SERVER_CAPABILITY_TERRAIN_FEATURES |
+    GAME_SERVER_CAPABILITY_TERRAIN_CANOPY;
 
 // The terrain each kernel's last catalog load composed, for the client to draw
 // (GameServer_GetTerrainInfo and friends). Keyed by kernel because a pure
@@ -62,6 +64,27 @@ struct TerrainView {
     // Per height sample (PreparedTerrain::features); empty without a ground
     // program, which GameServer_CopySceneTerrainFeatures reports as NONE.
     std::vector<std::uint8_t> features;
+
+    // The giantwood canopy, rebuilt from the recipe the first time a client
+    // asks (GameServer_GetSceneTerrainCanopyInfo): the geometry the kernel
+    // collides with, so it needs nothing from the server.
+    mutable std::once_flag canopy_built;
+    mutable bool canopy_ok = false;
+    mutable bool has_canopy = false;
+    mutable network_example::game_server::terrain::CanopyParams canopy_params;
+    mutable network_example::game_server::terrain::CanopyStructures canopy_structures;
+    mutable network_example::game_server::terrain::StaticExtras canopy;
+
+    bool build_canopy() const {
+        std::call_once(canopy_built, [this] {
+            namespace terrain = network_example::game_server::terrain;
+            std::string error;
+            canopy_ok = terrain::recipe_canopy(recipe.recipe, &canopy_params, &canopy_structures, &has_canopy, &error) &&
+                (!has_canopy || terrain::canopy_extras_for_recipe(recipe.recipe, heights, &canopy, &has_canopy, &error));
+            if (!canopy_ok) std::fprintf(stderr, "terrain canopy query: %s\n", error.c_str());
+        });
+        return canopy_ok;
+    }
 };
 
 // A mesh level's baked static scene, kept as the artifact and turned into
@@ -840,6 +863,115 @@ bool scene_terrain_feature_info(KernelHandle* kernel, std::uint32_t slot, GameSe
     return true;
 }
 
+static_assert(GAME_SERVER_TERRAIN_BIOME_FOREST == network_example::game_server::terrain::kBiomeForest);
+static_assert(GAME_SERVER_CANOPY_TRUNK_LAYER_SPIRAL == static_cast<unsigned>(network_example::game_server::terrain::CanopyTrunkKind::kLayerSpiral));
+static_assert(GAME_SERVER_CANOPY_TRUNK_ENTRANCE == static_cast<unsigned>(network_example::game_server::terrain::CanopyTrunkKind::kEntrance));
+static_assert(GAME_SERVER_CANOPY_TRUNK_SUPPORT == static_cast<unsigned>(network_example::game_server::terrain::CanopyTrunkKind::kSupport));
+static_assert(GAME_SERVER_CANOPY_TRUNK_DISC == static_cast<unsigned>(network_example::game_server::terrain::CanopyTrunkKind::kDisc));
+static_assert(GAME_SERVER_CANOPY_TRUNK_DENSITY == static_cast<unsigned>(network_example::game_server::terrain::CanopyTrunkKind::kDensity));
+
+bool scene_terrain_canopy_info(KernelHandle* kernel, std::uint32_t slot, GameServerTerrainCanopyInfo* out_info) {
+    if (kernel == nullptr || out_info == nullptr || out_info->struct_size < sizeof(GameServerTerrainCanopyInfo)) {
+        return false;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view || !view->build_canopy()) {
+        return false;
+    }
+    *out_info = GameServerTerrainCanopyInfo{};
+    out_info->struct_size = sizeof(GameServerTerrainCanopyInfo);
+    if (!view->has_canopy) {
+        return true;
+    }
+    const auto& p = view->canopy_params;
+    out_info->has_canopy = 1u;
+    out_info->layer1_only = view->canopy_structures.layer1_only ? 1u : 0u;
+    out_info->vertex_count = static_cast<std::uint32_t>(view->canopy.mesh.vertices_mm.size() / 3u);
+    out_info->triangle_count = static_cast<std::uint32_t>(view->canopy.mesh.indices.size() / 3u);
+    out_info->trunk_count = static_cast<std::uint32_t>(view->canopy_structures.trunks.size());
+    out_info->layer1_height = static_cast<float>(p.layer1_mm / 1000.0);
+    out_info->layer2_height = static_cast<float>(p.layer2_mm / 1000.0);
+    out_info->road_width = static_cast<float>(p.road_width_mm / 1000.0);
+    out_info->deck_thickness = static_cast<float>(p.deck_mm / 1000.0);
+    return true;
+}
+
+bool scene_terrain_canopy_mesh(
+    KernelHandle* kernel,
+    std::uint32_t slot,
+    float* out_positions,
+    std::uint32_t position_capacity,
+    std::uint32_t* out_indices,
+    std::uint32_t index_capacity) {
+    if (kernel == nullptr) {
+        return false;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view || !view->build_canopy()) {
+        return false;
+    }
+    const auto& mesh = view->canopy.mesh;
+    if (mesh.vertices_mm.empty()) {
+        return true;
+    }
+    if (out_positions == nullptr || out_indices == nullptr || mesh.vertices_mm.size() > position_capacity ||
+        mesh.indices.size() > index_capacity) {
+        return false;
+    }
+    for (std::size_t k = 0; k < mesh.vertices_mm.size(); ++k) {
+        out_positions[k] = static_cast<float>(mesh.vertices_mm[k] / 1000.0) + (k % 3u == 0u ? view->offset_x : 0.0f);
+    }
+    std::memcpy(out_indices, mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t));
+    return true;
+}
+
+std::uint32_t scene_terrain_canopy_trunks(
+    KernelHandle* kernel,
+    std::uint32_t slot,
+    GameServerTerrainCanopyTrunk* out_trunks,
+    std::uint32_t capacity) {
+    namespace terrain = network_example::game_server::terrain;
+    if (kernel == nullptr) {
+        return 0;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view || !view->build_canopy() || !view->has_canopy) {
+        return 0;
+    }
+    // The geometry's cylinders: each trunk's, then its flare unless it is an
+    // entrance's (terrain_canopy_geometry.cc), in trunk order.
+    const auto& trunks = view->canopy_structures.trunks;
+    const auto& cylinders = view->canopy.cylinders;
+    std::size_t c = 0;
+    for (std::size_t k = 0; k < trunks.size(); ++k) {
+        const terrain::CanopyTrunk& t = trunks[k];
+        const bool flared = t.kind != terrain::CanopyTrunkKind::kEntrance;
+        if (c + (flared ? 2u : 1u) > cylinders.size()) {
+            return 0;
+        }
+        const terrain::StaticCylinder& body = cylinders[c++];
+        const terrain::StaticCylinder* flare = flared ? &cylinders[c++] : nullptr;
+        if (out_trunks == nullptr || k >= capacity) {
+            continue;
+        }
+        GameServerTerrainCanopyTrunk& o = out_trunks[k];
+        o = GameServerTerrainCanopyTrunk{};
+        o.struct_size = sizeof(GameServerTerrainCanopyTrunk);
+        o.x = view->offset_x + static_cast<float>(t.x_mm / 1000.0);
+        o.z = static_cast<float>(t.z_mm / 1000.0);
+        o.radius = static_cast<float>(body.radius_mm / 1000.0);
+        o.bottom_y = static_cast<float>(body.bottom_mm / 1000.0);
+        o.top_y = static_cast<float>(body.top_mm / 1000.0);
+        o.ground_y = static_cast<float>(terrain::canopy_ground_mm(view->heights, t.x_mm, t.z_mm) / 1000.0);
+        if (flare != nullptr) {
+            o.flare_radius = static_cast<float>(flare->radius_mm / 1000.0);
+            o.flare_top_y = static_cast<float>(flare->top_mm / 1000.0);
+        }
+        o.kind = static_cast<std::uint8_t>(t.kind);
+    }
+    return static_cast<std::uint32_t>(trunks.size());
+}
+
 bool scene_terrain_features(
     KernelHandle* kernel,
     std::uint32_t slot,
@@ -1030,6 +1162,29 @@ bool GameServer_GetSceneStaticMeshInfo(
 bool GameServer_GetSceneTerrainFeatureInfo(
     KernelHandle* kernel, uint32_t slot, GameServerTerrainFeatureInfo* out_info) {
     return scene_terrain_feature_info(kernel, slot, out_info);
+}
+
+bool GameServer_GetSceneTerrainCanopyInfo(
+    KernelHandle* kernel, uint32_t slot, GameServerTerrainCanopyInfo* out_info) {
+    return scene_terrain_canopy_info(kernel, slot, out_info);
+}
+
+bool GameServer_CopySceneTerrainCanopyMesh(
+    KernelHandle* kernel,
+    uint32_t slot,
+    float* out_positions,
+    uint32_t position_capacity,
+    uint32_t* out_indices,
+    uint32_t index_capacity) {
+    return scene_terrain_canopy_mesh(kernel, slot, out_positions, position_capacity, out_indices, index_capacity);
+}
+
+uint32_t GameServer_CopySceneTerrainCanopyTrunks(
+    KernelHandle* kernel,
+    uint32_t slot,
+    GameServerTerrainCanopyTrunk* out_trunks,
+    uint32_t capacity) {
+    return scene_terrain_canopy_trunks(kernel, slot, out_trunks, capacity);
 }
 
 bool GameServer_CopySceneTerrainFeatures(

@@ -49,6 +49,10 @@ bool build_canopy_geometry(const CanopyStructures& s, const CanopyParams& p, con
 // The recipe's canopy as static-scene extras. *has = false (true returned)
 // for a recipe without one. False on malformed blocks or when the built
 // geometry's hash is not the one the server recorded.
+// The composed ground (mm) at a point of the centred frame: bilinear on the
+// samples, as the geometry stands trunks and feet on it.
+std::int32_t canopy_ground_mm(const HeightGrid& heights, std::int64_t x_mm, std::int64_t z_mm);
+
 bool canopy_extras_for_recipe(const TerrainRecipe& recipe, const HeightGrid& heights, StaticExtras* out, bool* has,
     std::string* error);
 

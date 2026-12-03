@@ -408,6 +408,8 @@ bool Builder::run(std::string* error) {
 
 }  // namespace
 
+std::int32_t canopy_ground_mm(const HeightGrid& heights, std::int64_t x_mm, std::int64_t z_mm) { return ground_mm(heights, x_mm, z_mm); }
+
 bool build_canopy_geometry(const CanopyStructures& s, const CanopyParams& p, const HeightGrid& heights, StaticExtras* out,
     CanopyGeometryStats* stats, std::string* error) {
     CanopyGeometryStats local;

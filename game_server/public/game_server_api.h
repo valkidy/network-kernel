@@ -209,6 +209,28 @@ bool GameServer_CopySceneTerrainFeatures(
     uint32_t depth,
     uint8_t* out_features,
     uint32_t out_count);
+/*
+ * The giantwood canopy (GAME_SERVER_CAPABILITY_TERRAIN_CANOPY), per slot:
+ * rebuilt on the client from the recipe it composed the map from (the same
+ * geometry it collides with); nothing extra crosses the network. The mesh
+ * copy needs room for 3 * vertex_count floats and 3 * triangle_count indices
+ * (false otherwise, nothing written); the trunk copy writes up to capacity
+ * records and returns how many the level has (null out_trunks: just count).
+ */
+bool GameServer_GetSceneTerrainCanopyInfo(
+    KernelHandle* kernel, uint32_t slot, GameServerTerrainCanopyInfo* out_info);
+bool GameServer_CopySceneTerrainCanopyMesh(
+    KernelHandle* kernel,
+    uint32_t slot,
+    float* out_positions,
+    uint32_t position_capacity,
+    uint32_t* out_indices,
+    uint32_t index_capacity);
+uint32_t GameServer_CopySceneTerrainCanopyTrunks(
+    KernelHandle* kernel,
+    uint32_t slot,
+    GameServerTerrainCanopyTrunk* out_trunks,
+    uint32_t capacity);
 bool GameServer_GetSceneStaticMeshInfo(
     KernelHandle* kernel, uint32_t slot, GameServerStaticSceneMeshInfo* out_info);
 bool GameServer_CopySceneStaticMesh(
