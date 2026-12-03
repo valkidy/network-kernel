@@ -24,12 +24,21 @@ namespace network_example::game_server::terrain {
 inline constexpr std::int32_t kCanopyCellSamples = 12;                            // heightfield samples per canopy cell
 inline constexpr std::int32_t kCanopyCellMm = kCanopyCellSamples * kCellMm;      // 3.6 m
 
+// A box on the ground the canopy keeps its ground structures off (a stamp's
+// claim plus a gap; user 2026-12-03, trees clear stamps). Map-centred mm.
+struct CanopyKeepOut {
+    std::int64_t x0_mm = 0, z0_mm = 0, x1_mm = 0, z1_mm = 0;
+};
+
 struct CanopyField {
     std::int32_t nx = 0, nz = 0;              // canopy cells per axis (corners, like samples)
     std::int64_t half_x_mm = 0, half_z_mm = 0;  // cell (0, 0) sits at (-half_x, -half_z)
     const HeightGrid* heights = nullptr;      // the composed ground (the caller's; outlives the field)
     std::vector<std::int32_t> ground_mm;      // ... sampled at the cells
     std::vector<std::int32_t> depth_mm;       // into the forest; 0 outside
+    // Kept off by every trunk with its flare, every spiral and the low part
+    // of every ground ramp; roads and platforms may pass high over them.
+    std::vector<CanopyKeepOut> keep_out;
     std::vector<std::int32_t> follow_mm;      // smoothed ground + margin: what the layers follow
     std::vector<std::int32_t> piece;          // layer 2 room: piece id, -1 where there is none
     std::vector<std::int64_t> piece_m2;       // per piece id (all pieces, kept or not)

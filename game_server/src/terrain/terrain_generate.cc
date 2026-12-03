@@ -70,6 +70,26 @@ std::int32_t carve_outcrops(TerrainRecipe* r, const TerrainLibrary& lib) {
     return static_cast<std::int32_t>(before - st.size());
 }
 
+// Trees clear stamps (user 2026-12-03): the canopy keeps its ground
+// structures this far beyond each placement's claim (footprint + ring).
+constexpr std::int64_t kCanopyStampGapMm = 2000;
+
+// Every placement's claim plus kCanopyStampGapMm, map-centred mm: what the
+// canopy keeps its trunks, spirals and low ramp ends off. Roads and
+// platforms may still pass high over a stamp, so layer 2 keeps its room.
+std::vector<CanopyKeepOut> canopy_keep_out(const TerrainRecipe& r, const TerrainLibrary& lib, const HeightGrid& h) {
+    std::vector<CanopyKeepOut> out;
+    const std::int64_t hx = static_cast<std::int64_t>(h.samples_x - 1) * kCellMm / 2, hz = static_cast<std::int64_t>(h.samples_z - 1) * kCellMm / 2;
+    for (const TerrainPlacement& p : r.placements) {
+        const StampAsset& st = lib.stamps[p.stamp];
+        const std::int64_t e = static_cast<std::int64_t>(std::max(st.cells_x, st.cells_z)) * kCellMm;
+        const std::int64_t grow = p.ring_mm + kCanopyStampGapMm;
+        const std::int64_t x = static_cast<std::int64_t>(p.x_cells) * kCellMm - hx, z = static_cast<std::int64_t>(p.z_cells) * kCellMm - hz;
+        out.push_back({x - grow, z - grow, x + e + grow, z + e + grow});
+    }
+    return out;
+}
+
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
 // canopy_into: the recipe itself, to receive the giantwood canopy generated on
 // the composed ground (a forest program without one yet; spec §19.7: only the
@@ -87,10 +107,12 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
     const std::span<const std::uint8_t> zones =
         fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>();
     bool generated = false;
+    const std::vector<CanopyKeepOut> keep_out =
+        canopy_into != nullptr ? canopy_keep_out(*canopy_into, lib, *heights) : std::vector<CanopyKeepOut>{};
     if (canopy_into != nullptr) {
         const auto tc = Clock::now();
         const std::size_t before = canopy_into->program.structures.size();
-        if (!add_canopy_structures(canopy_into, *heights, zones, error)) return nullptr;
+        if (!add_canopy_structures(canopy_into, *heights, zones, error, nullptr, {}, keep_out)) return nullptr;
         generated = canopy_into->program.structures.size() != before;
         if (generated) a->canopy_ms += ms_since(tc);
     }
@@ -127,7 +149,7 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
         if (!generated || a->check.tree_unreached.empty() || pass + 1 >= kCanopyFallbackPasses) return mesh;
         bool rebuilt = false;
         const auto tf = Clock::now();
-        const bool fell_back = canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error);
+        const bool fell_back = canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error, keep_out);
         a->canopy_ms += ms_since(tf);
         if (!fell_back) {
             dtFreeNavMesh(mesh);

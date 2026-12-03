@@ -64,19 +64,21 @@ struct CanopyReport {
 // drop: layer 2 pieces (field.piece ids) to leave out from the start.
 bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
     const CanopyParams& params, CanopyStructures* out, CanopyReport* report, std::string* error,
-    std::span<const std::int32_t> drop = {});
+    std::span<const std::int32_t> drop = {}, std::span<const CanopyKeepOut> keep_out = {});
 
 // For a recipe whose program carries module 8's parameter block and no module
 // 8 structures yet: generates on the composed heights and appends the blocks.
 // Anything else is left alone (true). region: zone per sample; empty builds it.
 bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    std::string* error, CanopyReport* report = nullptr, std::span<const std::int32_t> drop = {});
+    std::string* error, CanopyReport* report = nullptr, std::span<const std::int32_t> drop = {},
+    std::span<const CanopyKeepOut> keep_out = {});
 
 // The navmesh's fallback (impl plan K6): the layer 2 pieces holding the given
 // canopy nodes (indices in the recipe's canopy) join *dropped, and the canopy
 // is generated again without them. *rebuilt is false when no new piece came
 // up (only layer 1 nodes, or pieces already dropped): nothing changed.
 bool canopy_fallback(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    std::span<const std::int32_t> unreached_nodes, std::vector<std::int32_t>* dropped, bool* rebuilt, std::string* error);
+    std::span<const std::int32_t> unreached_nodes, std::vector<std::int32_t>* dropped, bool* rebuilt, std::string* error,
+    std::span<const CanopyKeepOut> keep_out = {});
 
 }  // namespace network_example::game_server::terrain

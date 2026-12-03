@@ -4,6 +4,7 @@
 // gate and the nests on the ground, reachable from the spawn, and stamp sites
 // landing where the recipe's turn and mirror really put the stamp.
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -159,7 +160,7 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
 void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, const char* level, std::uint16_t biome,
     std::size_t lo, std::size_t hi, int seeds) {
     std::printf("=== %s (biome roll)\n", level);
-    std::size_t outcrops_seen = 0;
+    std::size_t outcrops_seen = 0, stamps_in_forest = 0;
     for (int seed = 1; seed <= seeds; ++seed) {
         gs::SceneCatalogSource source;
         source.bundle = bundle;
@@ -200,8 +201,50 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
             require(!cs.nodes.empty() && !cs.trunks.empty() && cs.mesh_hash != 0u);
             std::printf("seed %2d: canopy %zu nodes, %zu roads, %zu trunks%s; server prepare %.0f ms (generation, both navmeshes)\n", seed,
                 cs.nodes.size(), cs.roads.size(), cs.trunks.size(), cs.layer1_only ? " (layer 1 only)" : "", server_ms);
+            // Trees clear stamps (user 2026-12-03): nothing of the canopy on
+            // the ground over any stamp's claim (footprint + ring) -- no trunk
+            // with its flare, no spiral -- while roads and platforms may pass
+            // over it 10 m up or more, so layer 2 keeps its room.
+            const std::int64_t half_x = static_cast<std::int64_t>(recipe.cells_x) * 150, half_z = static_cast<std::int64_t>(recipe.cells_z) * 150;
+            const auto& stamps = server.config.terrain.library.stamps;
+            const std::int32_t sx = server.terrain_heights.samples_x;
+            for (const gs::terrain::TerrainPlacement& p : recipe.placements) {
+                const std::int64_t e = static_cast<std::int64_t>(std::max(stamps[p.stamp].cells_x, stamps[p.stamp].cells_z)) * 300;
+                const std::int64_t x0 = static_cast<std::int64_t>(p.x_cells) * 300 - half_x - p.ring_mm, x1 = x0 + e + 2 * p.ring_mm;
+                const std::int64_t z0 = static_cast<std::int64_t>(p.z_cells) * 300 - half_z - p.ring_mm, z1 = z0 + e + 2 * p.ring_mm;
+                const auto off = [&](std::int64_t x, std::int64_t z) {
+                    const double dx = static_cast<double>(std::max<std::int64_t>({x0 - x, 0, x - x1}));
+                    const double dz = static_cast<double>(std::max<std::int64_t>({z0 - z, 0, z - z1}));
+                    return std::hypot(dx, dz);
+                };
+                // In the forest: the stamp's centre sample is forest floor.
+                const std::int32_t ci = p.x_cells + static_cast<std::int32_t>(e / 600), cj = p.z_cells + static_cast<std::int32_t>(e / 600);
+                if ((server.terrain_features[static_cast<std::size_t>(cj) * static_cast<std::size_t>(sx) + static_cast<std::size_t>(ci)] & 0x7Fu) ==
+                    gs::terrain::kFeaturePlain)
+                    ++stamps_in_forest;
+                for (const gs::terrain::CanopyTrunk& t : cs.trunks) {
+                    const bool spiral = t.kind == gs::terrain::CanopyTrunkKind::kEntrance || t.kind == gs::terrain::CanopyTrunkKind::kLayerSpiral;
+                    const double r = std::max(t.radius_mm * (cp.flare_q16 / 65536.0),
+                        spiral ? static_cast<double>(cp.trunk_radius_mm + cp.ring_band_mm) : 0.0);
+                    if (off(t.x_mm, t.z_mm) <= r) std::fprintf(stderr, "seed %d: trunk at (%d, %d) r %d over a stamp\n", seed, t.x_mm, t.z_mm, t.radius_mm);
+                    require(off(t.x_mm, t.z_mm) > r);
+                }
+                for (const gs::terrain::CanopyRoad& r : cs.roads)
+                    for (int k = 0; k <= 8; ++k) {
+                        const double t = k / 8.0, u = 1.0 - t;
+                        const double w[4] = {u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t};
+                        double x = 0, z = 0;
+                        for (int c = 0; c < 4; ++c) { x += w[c] * r.ctrl_mm[c][0]; z += w[c] * r.ctrl_mm[c][1]; }
+                        // Over a clearing: 10 m of headroom at least.
+                        if (off(static_cast<std::int64_t>(x), static_cast<std::int64_t>(z)) > cp.road_width_mm / 2.0) continue;
+                        const std::int32_t gi = static_cast<std::int32_t>((x + static_cast<double>(half_x)) / 300.0);
+                        const std::int32_t gj = static_cast<std::int32_t>((z + static_cast<double>(half_z)) / 300.0);
+                        require(r.y_mm[k] - server.terrain_heights.at(gi, gj) * 10 >= 10000);
+                    }
+            }
         }
         outcrops_seen += outcrop;
+        if (biome == gs::terrain::kBiomeForest) std::printf("seed %2d: %zu stamps in the forest so far, canopy clear of every claim\n", seed, stamps_in_forest);
         std::printf("seed %2d: %zu stamps, %zu bytes of recipe, client hash matches\n", seed, recipe.placements.size(),
             server.recipe_bytes.size());
         // Wide bodies path on the level's large mesh, everything else on the
@@ -227,6 +270,8 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
         }
     }
     std::printf("%s: %zu outcrop samples over the seeds\n", level, outcrops_seen);
+    // Not vacuous: some stamp stood in the forest, where trees would grow.
+    if (biome == gs::terrain::kBiomeForest) require(stamps_in_forest > 0u);
 }
 
 }  // namespace

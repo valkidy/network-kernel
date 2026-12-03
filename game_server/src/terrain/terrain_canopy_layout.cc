@@ -72,6 +72,16 @@ private:
     bool room(int layer, double x, double z) const { return f_.room(layer, mm(x), mm(z), p_); }
     V2 at(std::int32_t k) const { return {m(L_.nodes[k].x_mm), m(L_.nodes[k].z_mm)}; }
     double ring() const { return m(p_.trunk_radius_mm) + m(p_.ring_band_mm); }
+    // More than r from every keep-out box (field.keep_out).
+    bool off_stamps(double x, double z, double r) const {
+        for (const CanopyKeepOut& k : f_.keep_out) {
+            const double dx = std::max({m(k.x0_mm) - x, 0.0, x - m(k.x1_mm)}), dz = std::max({m(k.z0_mm) - z, 0.0, z - m(k.z1_mm)});
+            if (dx * dx + dz * dz <= r * r) return false;
+        }
+        return true;
+    }
+    // An anchor's ground footprint: its spiral ring, or its trunk's flare.
+    double anchor_reach() const { return std::max(ring(), m(p_.trunk_radius_mm) * p_.flare_q16 / 65536.0); }
 
     std::vector<V2> darts(ProgramRng& r, int count, int tries, double spacing, const std::vector<V2>& existing,
         const auto& ok) const;
@@ -132,12 +142,12 @@ void Builder::anchors(const CanopyAsk& ask) {
     const double sp_depth = m(ask.spiral_depth_mm);
     const std::vector<V2> spirals = f_.layer1_only ? std::vector<V2>{}
         : darts(rs, ask.layer_spirals, 20000, m(ask.spiral_gap_mm), {},
-              [&](V2 q) { return depth(q.x, q.z) >= sp_depth && room(2, q.x, q.z); });
+              [&](V2 q) { return depth(q.x, q.z) >= sp_depth && room(2, q.x, q.z) && off_stamps(q.x, q.z, anchor_reach()); });
     ProgramRng re = rng(kEntrances);
     const double lo = m(p_.entrance_depth_min_mm), hi = m(p_.entrance_depth_max_mm);
     const std::vector<V2> pool = darts(re, 400, 20000, 20.0, {}, [&](V2 q) {
         const double d = depth(q.x, q.z);
-        if (d < lo || d > hi) return false;
+        if (d < lo || d > hi || !off_stamps(q.x, q.z, anchor_reach())) return false;
         for (const V2& s : spirals)
             if (dist(q, s) < 70.0) return false;
         return true;
@@ -476,6 +486,11 @@ void Builder::ground_ramps() {
             bool digs = false;
             for (std::size_t i = 0; i < upper && !digs; ++i) digs = pts[i].y < gnd(pts[i].x, pts[i].z) + 0.5;
             if (digs) continue;
+            // Low over the ground (under 10 m of headroom): off the stamps.
+            bool over_stamp = false;
+            for (std::size_t i = 0; i < pts.size() && !over_stamp; ++i)
+                over_stamp = pts[i].y - gnd(pts[i].x, pts[i].z) < 10.0 && !off_stamps(pts[i].x, pts[i].z, m(p_.road_width_mm) / 2);
+            if (over_stamp) continue;
             double len = 0;
             for (std::size_t i = 1; i < pts.size(); ++i) len += std::hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
             const double drop = m(yb - yg);
@@ -534,6 +549,7 @@ void Builder::reach_and_edge() {
 // every layer's roads and discs and of the other trunks' flared bases.
 bool Builder::clear(double x, double z, double r, std::int32_t ignore_disc) const {
     if (depth(x, z) < r + 2) return false;
+    if (!off_stamps(x, z, r * p_.flare_q16 / 65536.0)) return false;   // the flare stays off the stamps
     if (grid_.any(x, z, r + m(p_.road_width_mm) / 2 + 1.5, [](const P3&) { return true; })) return false;
     const double flare = p_.flare_q16 / 65536.0, gap = m(p_.base_gap_mm);
     for (const CanopyTrunk& t : L_.trunks)
@@ -651,7 +667,8 @@ bool lay_out_canopy(const CanopyField& field, const CanopyParams& params, std::i
 
 
 bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    const CanopyParams& p, CanopyStructures* out, CanopyReport* report, std::string* error, std::span<const std::int32_t> drop) {
+    const CanopyParams& p, CanopyStructures* out, CanopyReport* report, std::string* error, std::span<const std::int32_t> drop,
+    std::span<const CanopyKeepOut> keep_out) {
     constexpr std::int32_t kLoosenFloorMm = 80000;   // the prototype's floor for both the spiral gap and depth
     constexpr int kAttempts = 8, kFallbackPasses = 4;
     CanopyReport rep;
@@ -659,6 +676,7 @@ bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std
     CanopyField field;
     for (int pass = 0;; ++pass) {
         if (!build_canopy_field(recipe, heights, region, p, dropped, &field, error)) return false;
+        field.keep_out.assign(keep_out.begin(), keep_out.end());
         CanopyAsk ask;
         ask.spiral_gap_mm = p.spiral_gap_mm;
         ask.spiral_depth_mm = p.spiral_depth_mm;
@@ -712,7 +730,7 @@ bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std
 }
 
 bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    std::string* error, CanopyReport* report, std::span<const std::int32_t> drop) {
+    std::string* error, CanopyReport* report, std::span<const std::int32_t> drop, std::span<const CanopyKeepOut> keep_out) {
     GroundProgram& prog = recipe->program;
     const ProgramBlock* params = nullptr;
     for (const ProgramBlock& b : prog.modules)
@@ -731,7 +749,7 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
         region = built;
     }
     CanopyStructures s;
-    if (!generate_canopy(*recipe, heights, region, p, &s, report, error, drop)) return false;
+    if (!generate_canopy(*recipe, heights, region, p, &s, report, error, drop, keep_out)) return false;
     StaticExtras geometry;   // K4: what clients build from these blocks; its hash travels with them
     if (!build_canopy_geometry(s, p, heights, &geometry, nullptr, error)) return false;
     s.mesh_hash = static_extras_hash(geometry);
@@ -746,7 +764,8 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
 
 
 bool canopy_fallback(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    std::span<const std::int32_t> unreached_nodes, std::vector<std::int32_t>* dropped, bool* rebuilt, std::string* error) {
+    std::span<const std::int32_t> unreached_nodes, std::vector<std::int32_t>* dropped, bool* rebuilt, std::string* error,
+    std::span<const CanopyKeepOut> keep_out) {
     *rebuilt = false;
     CanopyParams p;
     CanopyStructures s;
@@ -774,7 +793,7 @@ bool canopy_fallback(TerrainRecipe* recipe, const HeightGrid& heights, std::span
     std::sort(dropped->begin(), dropped->end());
     auto& st = recipe->program.structures;
     st.erase(std::remove_if(st.begin(), st.end(), [](const ProgramBlock& b) { return b.id == kModuleCanopy; }), st.end());
-    if (!add_canopy_structures(recipe, heights, region, error, nullptr, *dropped)) return false;
+    if (!add_canopy_structures(recipe, heights, region, error, nullptr, *dropped, keep_out)) return false;
     *rebuilt = true;
     return true;
 }

@@ -170,6 +170,8 @@ typedef struct GameServerTerrainCanopyTrunk {  /* 40 bytes */
 
 ## 6. 還沒做 / 已知問題
 
+- **樹避開 stamp（`claude/giantwood-trees-clear-stamps`）：**樹幹和根部外擴、螺旋坡道、地面坡道離地 10 m 以內的部分，都不會進入 stamp 的範圍（stamp 本身加過渡斜坡帶，再加 2 m）。道路和平台可以從 stamp 上空 10 m 以上經過，所以上層 2 保得住。森林的巢穴之後改用專用的新 stamp（使用者製作）。
+
 - **bench（`claude/giantwood-k7b-benches`）：**
   - `terrain_generate_bench --forest`：server 準備 1.6–1.7 秒（包含樹海 150–200 ms 和兩份 navmesh），client 0.32–0.36 秒。
   - `agent_cpu_bench --canopy`：546 個 agent，整個 tick 佔 33 ms 的 3–8%。
