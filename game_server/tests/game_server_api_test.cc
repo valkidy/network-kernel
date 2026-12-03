@@ -454,6 +454,7 @@ int main() {
     require((info.capability_flags & GAME_SERVER_CAPABILITY_WEAPON_TEMPLATE_DIRECTORY) != 0);
     require((info.capability_flags & GAME_SERVER_CAPABILITY_WEAPON_TEMPLATE_QUERY) != 0);
     require((info.capability_flags & GAME_SERVER_CAPABILITY_GAMEPLAY_CATALOG_BUNDLE) != 0);
+    require((info.capability_flags & GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES) != 0);
     require(info.weapon_template_info_size == sizeof(GameServerWeaponTemplateInfo));
     require(info.gameplay_catalog_load_result_size ==
            sizeof(KernelGameplayCatalogLoadResult));

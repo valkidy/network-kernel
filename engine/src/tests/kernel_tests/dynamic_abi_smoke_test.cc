@@ -586,6 +586,15 @@ int main() {
             std::uint8_t*, std::uint32_t)>(
             library,
             "GameServer_CopySceneTerrainFeatures");
+    // Terrain feature names: exported (both export lists) and behind their bit.
+    auto* game_server_get_scene_terrain_biome =
+        load_symbol<bool(KernelHandle*, std::uint32_t, GameServerTerrainBiomeInfo*)>(
+            library,
+            "GameServer_GetSceneTerrainBiome");
+    auto* game_server_get_scene_terrain_biome_feature =
+        load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t, GameServerTerrainBiomeFeature*)>(
+            library,
+            "GameServer_GetSceneTerrainBiomeFeature");
     // The canopy (giantwood K8): exported and behind its bit.
     auto* game_server_get_scene_terrain_canopy_info =
         load_symbol<bool(KernelHandle*, std::uint32_t, GameServerTerrainCanopyInfo*)>(
@@ -815,6 +824,15 @@ int main() {
         require(!game_server_get_scene_terrain_feature_info(nullptr, 0u, &feature_info));
         std::uint8_t one = 0u;
         require(!game_server_copy_scene_terrain_features(nullptr, 0u, 0u, 0u, 1u, 1u, &one, 1u));
+    }
+    require((game_server_abi_info.capability_flags & GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES) != 0);
+    {
+        GameServerTerrainBiomeInfo biome_info{};
+        biome_info.struct_size = sizeof(biome_info);
+        require(!game_server_get_scene_terrain_biome(nullptr, 0u, &biome_info));
+        GameServerTerrainBiomeFeature biome_feature{};
+        biome_feature.struct_size = sizeof(biome_feature);
+        require(!game_server_get_scene_terrain_biome_feature(nullptr, 0u, 0u, &biome_feature));
     }
     require((game_server_abi_info.capability_flags & GAME_SERVER_CAPABILITY_TERRAIN_CANOPY) != 0);
     {

@@ -48,7 +48,8 @@ constexpr std::uint64_t kCapabilityFlags =
     GAME_SERVER_CAPABILITY_STATIC_SCENE_MESH_QUERY |
     GAME_SERVER_CAPABILITY_SCENE_SLOTS |
     GAME_SERVER_CAPABILITY_TERRAIN_FEATURES |
-    GAME_SERVER_CAPABILITY_TERRAIN_CANOPY;
+    GAME_SERVER_CAPABILITY_TERRAIN_CANOPY |
+    GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES;
 
 // The terrain each kernel's last catalog load composed, for the client to draw
 // (GameServer_GetTerrainInfo and friends). Keyed by kernel because a pure
@@ -64,6 +65,15 @@ struct TerrainView {
     // Per height sample (PreparedTerrain::features); empty without a ground
     // program, which GameServer_CopySceneTerrainFeatures reports as NONE.
     std::vector<std::uint8_t> features;
+    // The ground program's biome template, by name
+    // (GameServer_GetSceneTerrainBiome): taken from the config that composed
+    // the map, so the names match the ids above. Empty without a program.
+    struct BiomeFeatureName {
+        std::uint8_t id = 0;
+        std::string name;
+    };
+    std::string biome_name;
+    std::vector<BiomeFeatureName> biome_features;   // the template's `features:` order
 
     // The giantwood canopy, rebuilt from the recipe the first time a client
     // asks (GameServer_GetSceneTerrainCanopyInfo): the geometry the kernel
@@ -86,6 +96,23 @@ struct TerrainView {
         return canopy_ok;
     }
 };
+
+// Copies the names of the biome the view's ground program rolled from the
+// catalog's pick list (each pick carries its template). A painted map, or a
+// biome the list lacks (it cannot: the program was rolled from it), leaves
+// them empty.
+void set_biome_names(TerrainView& view, const network_example::game_server::TerrainCatalogConfig& terrain) {
+    const auto& program = view.recipe.recipe.program;
+    if (!program.active()) return;
+    for (const auto& pick : terrain.biome_pick) {
+        if (pick.biome != program.biome) continue;
+        view.biome_name = pick.biome_template.name;
+        for (const auto& feature : pick.biome_template.features) {
+            view.biome_features.push_back(TerrainView::BiomeFeatureName{feature.id, feature.name});
+        }
+        return;
+    }
+}
 
 // A mesh level's baked static scene, kept as the artifact and turned into
 // triangles the first time a client asks (GameServer_GetStaticSceneMeshInfo).
@@ -417,6 +444,7 @@ bool load_gameplay_catalog_bundle(
         view->heights = std::move(prepared.heights);
         view->recipe = std::move(prepared.recipe);
         view->features = std::move(prepared.features);
+        set_biome_names(*view, config.terrain);
         view->stamp_template_ids = config.terrain.stamp_template_ids;
         for (const auto& stamp : config.terrain.library.stamps) view->stamp_cells.push_back(stamp.cells_x);
         pending_terrain_view = std::move(view);
@@ -770,6 +798,7 @@ bool commit_client_scene(
         view->heights = std::move(prepared.terrain_heights);
         view->recipe = std::move(prepared.terrain_recipe);
         view->features = std::move(prepared.terrain_features);
+        set_biome_names(*view, config.terrain);
         view->stamp_template_ids = config.terrain.stamp_template_ids;
         for (const auto& stamp : config.terrain.library.stamps) view->stamp_cells.push_back(stamp.cells_x);
         set_terrain_view(kernel, slot, std::move(view));
@@ -859,6 +888,51 @@ bool scene_terrain_feature_info(KernelHandle* kernel, std::uint32_t slot, GameSe
     out_info->struct_size = sizeof(GameServerTerrainFeatureInfo);
     out_info->biome = program.active() ? program.biome : GAME_SERVER_TERRAIN_BIOME_NONE;
     out_info->has_features = view->features.empty() ? 0u : 1u;
+    return true;
+}
+
+// The names fit name[33]: the catalog loader holds biome and feature names to
+// 1-32 bytes (kMaxBiomeNameBytes).
+static_assert(sizeof(GameServerTerrainBiomeInfo{}.name) == network_example::game_server::terrain::kMaxBiomeNameBytes + 1u);
+static_assert(sizeof(GameServerTerrainBiomeFeature{}.name) == network_example::game_server::terrain::kMaxBiomeNameBytes + 1u);
+static_assert(sizeof(GameServerTerrainBiomeInfo) == 44u);
+static_assert(sizeof(GameServerTerrainBiomeFeature) == 44u);
+
+bool scene_terrain_biome(KernelHandle* kernel, std::uint32_t slot, GameServerTerrainBiomeInfo* out_info) {
+    if (kernel == nullptr || out_info == nullptr || out_info->struct_size < sizeof(GameServerTerrainBiomeInfo)) {
+        return false;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view) {
+        return false;
+    }
+    const auto& program = view->recipe.recipe.program;
+    *out_info = GameServerTerrainBiomeInfo{};
+    out_info->struct_size = sizeof(GameServerTerrainBiomeInfo);
+    out_info->biome = program.active() ? program.biome : GAME_SERVER_TERRAIN_BIOME_NONE;
+    out_info->feature_count = static_cast<std::uint8_t>(view->biome_features.size());
+    copy_load_result_text(out_info->name, sizeof(out_info->name), view->biome_name);
+    return true;
+}
+
+bool scene_terrain_biome_feature(
+    KernelHandle* kernel, std::uint32_t slot, std::uint32_t index, GameServerTerrainBiomeFeature* out_feature) {
+    if (kernel == nullptr || out_feature == nullptr || out_feature->struct_size < sizeof(GameServerTerrainBiomeFeature)) {
+        return false;
+    }
+    const std::shared_ptr<const TerrainView> view = terrain_view(kernel, slot);
+    if (!view || index >= view->biome_features.size()) {
+        return false;
+    }
+    const TerrainView::BiomeFeatureName& feature = view->biome_features[index];
+    const auto& program = view->recipe.recipe.program;
+    *out_feature = GameServerTerrainBiomeFeature{};
+    out_feature->struct_size = sizeof(GameServerTerrainBiomeFeature);
+    out_feature->feature_id = feature.id;
+    for (std::uint8_t zone = 0; zone < program.feature_count && zone < 3u; ++zone) {
+        if (program.feature_ids[zone] == feature.id) out_feature->in_program = 1u;
+    }
+    copy_load_result_text(out_feature->name, sizeof(out_feature->name), feature.name);
     return true;
 }
 
@@ -1161,6 +1235,16 @@ bool GameServer_GetSceneStaticMeshInfo(
 bool GameServer_GetSceneTerrainFeatureInfo(
     KernelHandle* kernel, uint32_t slot, GameServerTerrainFeatureInfo* out_info) {
     return scene_terrain_feature_info(kernel, slot, out_info);
+}
+
+bool GameServer_GetSceneTerrainBiome(
+    KernelHandle* kernel, uint32_t slot, GameServerTerrainBiomeInfo* out_info) {
+    return scene_terrain_biome(kernel, slot, out_info);
+}
+
+bool GameServer_GetSceneTerrainBiomeFeature(
+    KernelHandle* kernel, uint32_t slot, uint32_t index, GameServerTerrainBiomeFeature* out_feature) {
+    return scene_terrain_biome_feature(kernel, slot, index, out_feature);
 }
 
 bool GameServer_GetSceneTerrainCanopyInfo(

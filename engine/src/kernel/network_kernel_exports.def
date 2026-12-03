@@ -143,6 +143,8 @@ EXPORTS
     GameServer_CopySceneStaticMesh
     GameServer_GetSceneTerrainFeatureInfo
     GameServer_CopySceneTerrainFeatures
+    GameServer_GetSceneTerrainBiome
+    GameServer_GetSceneTerrainBiomeFeature
     GameServer_GetSceneTerrainCanopyInfo
     GameServer_CopySceneTerrainCanopyMesh
     GameServer_CopySceneTerrainCanopyTrunks
