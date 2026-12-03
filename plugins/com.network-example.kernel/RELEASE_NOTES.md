@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds giantwood canopy mesh and trunk queries and supports catalog-defined biome feature IDs
+
+
+0.7.0 release notes:
+
 - updates to GameServer ABI 7 with gate exit rotations in SCENE_STATE and matching C# decoding
 
 
