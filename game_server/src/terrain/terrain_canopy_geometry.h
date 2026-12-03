@@ -1,0 +1,59 @@
+// The giantwood canopy's collision geometry, built from the recipe's module 8
+// structure blocks (docs/GIANTWOOD_CANOPY_IMPL_PLAN.md K4; spec
+// docs/GIANTWOOD_CANOPY_PLAN.md §19.4). Server and client both run it after
+// compose: integer millimetres throughout (integer Bezier, integer sine
+// series), so every platform builds the same vertices, and the server's
+// static_extras_hash travels in the canopy header for the client to check.
+//
+// Built:
+//   - roads, links and ground ramps: 8 m slabs 1 m deep along their curves;
+//     level within the platforms they join, the rise spread linearly over
+//     the span between them (a ramp fades into its platform over 20 m), so
+//     a road meets its platform with no step;
+//   - platforms: discs, a pad at every other node (two roads meeting at a
+//     bend leave a wedge open on the outside without one), and rings
+//     around anchor trunks (the upper ring of a spiral cut where the spiral
+//     arrives under it);
+//   - spirals around anchor trunks at the spiral grade, the start angle
+//     chosen away from the roads attached there; an entrance spiral starts
+//     on the real ground;
+//   - trunks: an upright cylinder from below the ground to above every layer,
+//     plus a flared base (not for entrance spirals, whose foot it would
+//     bury).
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "game_server/src/terrain/terrain_canopy_format.h"
+#include "game_server/src/terrain/terrain_physics.h"
+
+namespace network_example::game_server::terrain {
+
+struct CanopyGeometryStats {
+    std::int64_t vertices = 0, triangles = 0;
+    std::int32_t cylinders = 0;
+    // Largest height difference where a walking surface meets another: road
+    // ends against their platforms, spirals against rings and the ground,
+    // ramp feet against the ground at their edges.
+    std::int32_t max_junction_step_mm = 0;
+    const char* max_junction_at = "";   // which kind of junction that was
+    // Steepest stretch along any road, link or ramp as built (Q16 rise/run).
+    std::int32_t max_road_grade_q16 = 0;
+    std::int32_t max_road_grade_road = -1;   // which road (index in the structures)
+};
+
+bool build_canopy_geometry(const CanopyStructures& s, const CanopyParams& p, const HeightGrid& heights, StaticExtras* out,
+    CanopyGeometryStats* stats, std::string* error);
+
+// The recipe's canopy as static-scene extras. *has = false (true returned)
+// for a recipe without one. False on malformed blocks or when the built
+// geometry's hash is not the one the server recorded.
+// The composed ground (mm) at a point of the centred frame: bilinear on the
+// samples, as the geometry stands trunks and feet on it.
+std::int32_t canopy_ground_mm(const HeightGrid& heights, std::int64_t x_mm, std::int64_t z_mm);
+
+bool canopy_extras_for_recipe(const TerrainRecipe& recipe, const HeightGrid& heights, StaticExtras* out, bool* has,
+    std::string* error);
+
+}  // namespace network_example::game_server::terrain

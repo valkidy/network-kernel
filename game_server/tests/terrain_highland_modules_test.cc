@@ -115,9 +115,10 @@ terrain::TerrainRecipe highland(const terrain::TerrainLibrary& lib, bool ridge, 
     g.ground_seed = 4711;
     g.base_level = 12;
     g.feature_count = 2;
-    g.feature_ids[0] = terrain::kFeaturePlain;
-    g.feature_ids[1] = terrain::kFeatureRidge;
-    g.spawn_feature = terrain::kFeaturePlain;
+    g.feature_ids[0] = 0;   // plain (the shipped catalog's ids)
+    g.feature_ids[1] = 3;   // ridge
+    g.spawn_feature = 0;
+    terrain::bind_v2_zone_modules(&g);   // plain steps on zone 0, the ridge module on zone 1
     g.blend_mm = 40000;
     g.lines.push_back({0, -65536, 0, 6553, 15000, 120000});   // zone 0 (plain) west, zone 1 (ridge) east, bent
     if (sand) g.modules.push_back({terrain::kModuleSand, 1, terrain::encode(terrain::SandParams{500, 160000})});
@@ -148,6 +149,12 @@ void payloads() {
     terrain::Canyon c;
     const std::vector<std::uint8_t> b = terrain::encode(slot());
     require(b.size() == 40 && terrain::decode(b, &c) && terrain::encode(c) == b && c.ramp_mm[1] == 22200 && c.top_levels[1] == 12);
+    // A zigzag canyon carries its own amplitude and period (48 B).
+    terrain::Canyon z = c, z2;
+    z.zig_amp_mm = 750;
+    z.zig_period_mm = 9000;
+    const std::vector<std::uint8_t> zb = terrain::encode(z);
+    require(zb.size() == 48 && terrain::decode(zb, &z2) && terrain::encode(z2) == zb && z2.zig_amp_mm == 750 && z2.zig_period_mm == 9000);
     std::printf("payloads: ridge parameters and canyons round-trip\n");
 }
 

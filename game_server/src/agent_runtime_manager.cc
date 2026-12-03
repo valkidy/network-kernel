@@ -790,11 +790,35 @@ void AgentRuntimeManager::update_guard_homes() {
             agent.entry.active) {
             continue;
         }
+        const bool idle_with_post =
+            agent.sentry.state == AgentSentryState::kIdle && agent.has_guard_anchor;
+        const float from_post = idle_with_post
+            ? agent_steering::horizontal_distance(agent.position, agent.guard_anchor)
+            : 0.0f;
+        // A post it cannot reach is not its post. A unit a nest released by
+        // timeout, still inside the nest, takes its post there; the nest then
+        // shoves it out, and it walks at the wall for the rest of the match at
+        // full speed (2026-12-03, generated levels: a door facing rising
+        // ground). Crowded posts do the same. Short of it and getting nowhere,
+        // it stands where it is and calls that its post. Only standing well
+        // inside its post clears the count: one shoved back and forth across
+        // the arrival line touches it every few ticks and never gets there.
+        if (!idle_with_post || from_post <= kGuardAnchorArrivalMeters * 0.5f ||
+            agent_steering::horizontal_distance(
+                agent.position, agent.guard_home_progress_position) >= kGuardHomeProgressMeters) {
+            agent.guard_home_progress_position = agent.position;
+            agent.guard_home_stalled_ticks = 0;
+        }
         // A path is for one walk home from where a fight left it; anything
         // else -- the fight, a Return on the leash -- makes it stale.
-        if (agent.sentry.state != AgentSentryState::kIdle || !agent.has_guard_anchor ||
-            agent_steering::horizontal_distance(agent.position, agent.guard_anchor) <=
-                kGuardAnchorArrivalMeters) {
+        if (!idle_with_post || from_post <= kGuardAnchorArrivalMeters) {
+            agent.seek_path.clear();
+            agent.seek_next = 0;
+            continue;
+        }
+        if (++agent.guard_home_stalled_ticks >= kGuardHomeStalledTicks) {
+            agent.guard_anchor = agent.position;
+            agent.guard_home_stalled_ticks = 0;
             agent.seek_path.clear();
             agent.seek_next = 0;
             continue;

@@ -77,7 +77,7 @@ void write_blocks_body(Writer& w, const ProgramBlock& b) {
     w.bytes.insert(w.bytes.end(), b.payload.begin(), b.payload.end());
 }
 
-void write_program(Writer& w, const GroundProgram& p) {
+void write_program(Writer& w, const GroundProgram& p, bool v3) {
     w.u16(p.biome);
     w.u16(p.framework_version);
     w.u64(p.program_hash);
@@ -91,13 +91,23 @@ void write_program(Writer& w, const GroundProgram& p) {
     for (std::uint16_t v : p.share_q16) w.u16(v);
     w.u16(0);
     w.i32(p.blend_mm);
-    if (p.zoning == ZoningKind::kLines) {
+    if (v3)
+        for (std::uint32_t m : p.zone_modules) w.u32(m);
+    auto write_lines = [&]() {
         w.u8(static_cast<std::uint8_t>(p.lines.size()));
         w.u8(0); w.u8(0); w.u8(0);
         for (const ZoningLine& l : p.lines) {
             w.i32(l.cos_q16); w.i32(l.sin_q16); w.i32(l.off_mm);
             w.i32(l.bend_q16); w.i32(l.meander_mm); w.i32(l.meander_wl_mm);
         }
+    };
+    if (p.zoning == ZoningKind::kLines) {
+        write_lines();
+    } else if (p.zoning == ZoningKind::kEnclosed) {
+        const EnclosedZoning& e = p.enclosed;
+        w.i32(e.centre_x_mm); w.i32(e.centre_z_mm); w.i32(e.cos_q16); w.i32(e.sin_q16);
+        w.i32(e.semi_u_mm); w.i32(e.semi_v_mm); w.i32(e.meander_q16); w.i32(e.meander_wl_mm);
+        write_lines();
     } else {
         w.i32(p.voronoi.region_mm);
         w.i32(p.voronoi.warp_mm);
@@ -122,7 +132,7 @@ bool read_block(Reader& rd, ProgramBlock* b) {
     return rd.ok();
 }
 
-bool read_program(Reader& rd, GroundProgram* p, std::string* error) {
+bool read_program(Reader& rd, GroundProgram* p, bool v3, std::string* error) {
     auto fail = [&](const char* m) { *error = std::string("terrain recipe ground program: ") + m; return false; };
     p->biome = rd.u16();
     p->framework_version = rd.u16();
@@ -137,20 +147,34 @@ bool read_program(Reader& rd, GroundProgram* p, std::string* error) {
     for (std::uint16_t& v : p->share_q16) v = rd.u16();
     rd.u16();
     p->blend_mm = rd.i32();
+    if (v3) {
+        for (std::uint32_t& m : p->zone_modules) m = rd.u32();
+    } else {
+        bind_v2_zone_modules(p);
+    }
     if (!rd.ok()) return fail("truncated");
     if (p->biome == 0) return fail("a v2 recipe with biome 0");
-    if (zoning > static_cast<std::uint8_t>(ZoningKind::kVoronoi)) return fail("unknown zoning kind");
+    if (zoning > static_cast<std::uint8_t>(ZoningKind::kEnclosed)) return fail("unknown zoning kind");
     p->zoning = static_cast<ZoningKind>(zoning);
-    if (p->zoning == ZoningKind::kLines) {
+    auto read_lines = [&]() {
         const std::uint8_t n = rd.u8();
         rd.u8(); rd.u8(); rd.u8();
-        if (!rd.ok() || n > kMaxZoningLines) return fail("truncated, or more than 2 zoning lines");
+        if (!rd.ok() || n > kMaxZoningLines) return false;
         for (std::uint8_t k = 0; k < n; ++k) {
             ZoningLine l;
             l.cos_q16 = rd.i32(); l.sin_q16 = rd.i32(); l.off_mm = rd.i32();
             l.bend_q16 = rd.i32(); l.meander_mm = rd.i32(); l.meander_wl_mm = rd.i32();
             p->lines.push_back(l);
         }
+        return true;
+    };
+    if (p->zoning == ZoningKind::kLines) {
+        if (!read_lines()) return fail("truncated, or more than 2 zoning lines");
+    } else if (p->zoning == ZoningKind::kEnclosed) {
+        EnclosedZoning& e = p->enclosed;
+        e.centre_x_mm = rd.i32(); e.centre_z_mm = rd.i32(); e.cos_q16 = rd.i32(); e.sin_q16 = rd.i32();
+        e.semi_u_mm = rd.i32(); e.semi_v_mm = rd.i32(); e.meander_q16 = rd.i32(); e.meander_wl_mm = rd.i32();
+        if (!read_lines()) return fail("truncated, or more than 2 zoning lines");
     } else {
         p->voronoi.region_mm = rd.i32();
         p->voronoi.warp_mm = rd.i32();
@@ -177,9 +201,11 @@ bool read_program(Reader& rd, GroundProgram* p, std::string* error) {
 std::vector<std::uint8_t> write_recipe(const StoredRecipe& s) {
     const TerrainRecipe& r = s.recipe;
     const bool v2 = r.program.active();
+    // v3 only when the zones' module binding is not v2's fixed one.
+    const bool v3 = v2 && !zone_modules_are_v2(r.program);
     Writer w;
     w.bytes.insert(w.bytes.end(), {'N', 'K', 'T', 'R'});
-    w.u16(v2 ? 2 : 1);
+    w.u16(v3 ? 3 : v2 ? 2 : 1);
     w.u16(0);
     w.u64(s.library_hash);
     w.u64(s.heights_hash);
@@ -199,7 +225,7 @@ std::vector<std::uint8_t> write_recipe(const StoredRecipe& s) {
     w.i32(r.detail.amplitude_mm);
     w.i32(r.detail.wavelength_mm);
     w.i64(r.ring_tan_q16);
-    if (v2) write_program(w, r.program);
+    if (v2) write_program(w, r.program, v3);
     w.u32(static_cast<std::uint32_t>(r.placements.size()));
     for (const TerrainPlacement& p : r.placements) {
         w.u32(p.stamp);
@@ -221,8 +247,8 @@ bool parse_recipe(std::span<const std::uint8_t> bytes, StoredRecipe* out, std::s
     }
     Reader rd(bytes.subspan(4));
     const std::uint16_t version = rd.u16();
-    if ((version != 1 && version != 2) || rd.u16() != 0) {
-        *error = "terrain recipe version is not 1 or 2";
+    if ((version < 1 || version > 3) || rd.u16() != 0) {
+        *error = "terrain recipe version is not 1, 2 or 3";
         return false;
     }
     StoredRecipe s;
@@ -245,7 +271,7 @@ bool parse_recipe(std::span<const std::uint8_t> bytes, StoredRecipe* out, std::s
     r.detail.amplitude_mm = rd.i32();
     r.detail.wavelength_mm = rd.i32();
     r.ring_tan_q16 = rd.i64();
-    if (version == 2 && !read_program(rd, &r.program, error)) return false;
+    if (version >= 2 && !read_program(rd, &r.program, version == 3, error)) return false;
     const std::uint32_t n = rd.u32();
     if (!rd.ok() || n > kMaxPlacements) {
         *error = "terrain recipe is truncated or has too many placements";

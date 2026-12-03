@@ -1,5 +1,7 @@
 #include "game_server/src/terrain/terrain_navmesh.h"
 
+#include "game_server/src/terrain/terrain_canopy_format.h"
+
 #include <DetourNavMesh.h>
 #include <DetourNavMeshBuilder.h>
 #include <DetourNavMeshQuery.h>
@@ -49,7 +51,62 @@ struct BakeContext {
     std::int64_t ox_mm = 0, oz_mm = 0;
     float ymin = 0, ymax = 0;
     std::int32_t tiles_x = 0, tiles_z = 0;
+    // Extras (params.extras) as Recast input: world-metre vertices, triangles,
+    // per triangle whether it may be walkable (mesh) or is a wall (cylinder),
+    // and per tile the triangles overlapping it and its border.
+    std::vector<float> extra_verts;
+    std::vector<int> extra_tris;
+    std::vector<std::uint8_t> extra_may_walk;
+    std::vector<std::vector<int>> tile_tris;
 };
+
+constexpr int kCylinderSides = 16;
+
+// The extras as triangles, bucketed per tile (tile + border + 1 m).
+void prepare_extras(BakeContext* c, float tile_m, float border_m) {
+    const StaticExtras* e = c->p->extras;
+    if (e == nullptr || e->empty()) return;
+    auto& v = c->extra_verts;
+    auto& t = c->extra_tris;
+    for (const std::int32_t mm : e->mesh.vertices_mm) v.push_back(static_cast<float>(static_cast<double>(mm) / 1000.0));
+    for (const std::uint32_t i : e->mesh.indices) t.push_back(static_cast<int>(i));
+    c->extra_may_walk.assign(t.size() / 3, 1);
+    for (const StaticCylinder& cy : e->cylinders) {
+        const int base = static_cast<int>(v.size() / 3);
+        for (int s = 0; s < kCylinderSides; ++s) {
+            const double a = 2.0 * 3.14159265358979323846 * s / kCylinderSides;
+            const float x = static_cast<float>((cy.x_mm + cy.radius_mm * std::cos(a)) / 1000.0);
+            const float z = static_cast<float>((cy.z_mm + cy.radius_mm * std::sin(a)) / 1000.0);
+            v.insert(v.end(), {x, static_cast<float>(cy.bottom_mm / 1000.0), z, x, static_cast<float>(cy.top_mm / 1000.0), z});
+        }
+        for (int s = 0; s < kCylinderSides; ++s) {
+            const int a = base + 2 * s, b = base + 2 * ((s + 1) % kCylinderSides);
+            t.insert(t.end(), {a, b, b + 1, a, b + 1, a + 1});
+            if (s >= 1 && s + 1 < kCylinderSides) t.insert(t.end(), {base + 1, a + 1, b + 1});   // the cap, a fan
+        }
+        c->extra_may_walk.resize(t.size() / 3, 0);
+    }
+    for (std::size_t k = 1; k < v.size(); k += 3) {
+        c->ymin = std::min(c->ymin, v[k] - 1.0f);
+        c->ymax = std::max(c->ymax, v[k] + c->p->agent_height + 1.0f);
+    }
+    c->tile_tris.assign(static_cast<std::size_t>(c->tiles_x) * static_cast<std::size_t>(c->tiles_z), {});
+    const float pad = border_m + 1.0f;
+    for (std::size_t k = 0; k < t.size() / 3; ++k) {
+        float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+        for (int q = 0; q < 3; ++q) {
+            const float* p = &v[3 * static_cast<std::size_t>(t[3 * k + q])];
+            x0 = std::min(x0, p[0]); x1 = std::max(x1, p[0]);
+            z0 = std::min(z0, p[2]); z1 = std::max(z1, p[2]);
+        }
+        const int a0 = std::max(0, static_cast<int>(std::floor((x0 - pad - c->ox) / tile_m)));
+        const int a1 = std::min(c->tiles_x - 1, static_cast<int>(std::floor((x1 + pad - c->ox) / tile_m)));
+        const int b0 = std::max(0, static_cast<int>(std::floor((z0 - pad - c->oz) / tile_m)));
+        const int b1 = std::min(c->tiles_z - 1, static_cast<int>(std::floor((z1 + pad - c->oz) / tile_m)));
+        for (int b = b0; b <= b1; ++b)
+            for (int a = a0; a <= a1; ++a) c->tile_tris[static_cast<std::size_t>(b) * c->tiles_x + a].push_back(static_cast<int>(k));
+    }
+}
 
 // The nearest float to the exact position (integer mm), not an accumulated
 // i * 0.3f: Recast's cell walls are at bmin + k * cs, and a vertex a few ulps to
@@ -141,6 +198,25 @@ bool bake_tile(const BakeContext& c, std::int32_t tx, std::int32_t tz, RecastTil
     if (!rcRasterizeTriangles(&ctx, verts.data(), nverts, tris.data(), areas.data(), ntris, *hf, cfg.walkableClimb)) {
         *error = "Recast rasterization failed";
         return false;
+    }
+    // The extras overlapping this tile: walkable where they face up and are
+    // gentle enough; cylinder triangles never.
+    if (!c.tile_tris.empty()) {
+        const std::vector<int>& mine = c.tile_tris[static_cast<std::size_t>(tz) * c.tiles_x + tx];
+        if (!mine.empty()) {
+            std::vector<int> et;
+            et.reserve(mine.size() * 3);
+            for (const int k : mine) et.insert(et.end(), {c.extra_tris[3 * k], c.extra_tris[3 * k + 1], c.extra_tris[3 * k + 2]});
+            const int en = static_cast<int>(mine.size()), ev = static_cast<int>(c.extra_verts.size() / 3);
+            std::vector<unsigned char> ea(static_cast<std::size_t>(en), 0);
+            rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, c.extra_verts.data(), ev, et.data(), en, ea.data());
+            for (int k = 0; k < en; ++k)
+                if (!c.extra_may_walk[static_cast<std::size_t>(mine[static_cast<std::size_t>(k)])]) ea[static_cast<std::size_t>(k)] = 0;
+            if (!rcRasterizeTriangles(&ctx, c.extra_verts.data(), ev, et.data(), ea.data(), en, *hf, cfg.walkableClimb)) {
+                *error = "Recast rasterization of the extras failed";
+                return false;
+            }
+        }
     }
     rcFilterLowHangingWalkableObstacles(&ctx, cfg.walkableClimb, *hf);
     rcFilterLedgeSpans(&ctx, cfg.walkableHeight, cfg.walkableClimb, *hf);
@@ -236,6 +312,8 @@ dtNavMesh* bake_terrain_navmesh(const HeightGrid& grid, const NavBakeParams& p, 
     c.tiles_x = (grid.samples_x - 2) / p.tile_cells + 1;
     c.tiles_z = (grid.samples_z - 2) / p.tile_cells + 1;
     const std::int32_t ntiles = c.tiles_x * c.tiles_z;
+    prepare_extras(&c, static_cast<float>(p.tile_cells) * p.cell_size,
+        static_cast<float>(static_cast<int>(std::ceil(p.agent_radius / p.cell_size)) + 3) * p.cell_size);
 
     std::vector<RecastTile> tiles(static_cast<std::size_t>(ntiles));
     std::vector<std::string> errors(static_cast<std::size_t>(ntiles));
@@ -529,6 +607,36 @@ bool check_terrain_navmesh(const dtNavMesh& nav, const HeightGrid& g, const Terr
                         if (out->probe_state[kk] == 2 && !seen[kk]) { seen[kk] = 1; stack.push_back(static_cast<std::int32_t>(kk)); }
                     }
             }
+        }
+    }
+
+    // Canopy nodes, each at its layer's height (spec §20.5).
+    {
+        CanopyParams cp;
+        CanopyStructures cs;
+        bool has = false;
+        if (!recipe_canopy(recipe, &cp, &cs, &has, error)) return false;
+        const float ext[3] = {1.5f, 1.0f, 1.5f};
+        for (std::size_t k = 0; has && k < cs.nodes.size(); ++k) {
+            const CanopyNode& nd = cs.nodes[k];
+            ++out->tree_nodes;
+            const float y = static_cast<float>(nd.y_mm / 1000.0);
+            const bool ring = nd.kind == CanopyNodeKind::kAnchor;
+            const double rr = (cp.trunk_radius_mm + cp.ring_band_mm / 2.0) / 1000.0;
+            bool on = false, reached = false;
+            for (int t = 0; t < (ring ? 12 : 1) && !reached; ++t) {
+                const double ang = t * 3.14159265358979323846 / 6.0;
+                const float c[3] = {static_cast<float>(nd.x_mm / 1000.0 + (ring ? rr * std::cos(ang) : 0.0)), y,
+                    static_cast<float>(nd.z_mm / 1000.0 + (ring ? rr * std::sin(ang) : 0.0))};
+                dtPolyRef ref = 0;
+                float pt[3];
+                if (dtStatusFailed(q->findNearestPoly(c, ext, &filter, &ref, pt)) || ref == 0 || std::fabs(pt[1] - y) >= 1.0f) continue;
+                on = true;
+                reached = component_of(ref) == main;
+            }
+            out->tree_nodes_on_mesh += on;
+            out->tree_nodes_reached += reached;
+            if (!reached) out->tree_unreached.push_back(static_cast<std::int32_t>(k));
         }
     }
 

@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_compose.h"
+#include "game_server/src/terrain/terrain_physics.h"
 
 class dtNavMesh;
 
@@ -45,6 +46,10 @@ struct NavBakeParams {
     // Per height sample (samples_x * samples_z), 1 = no navmesh on any cell
     // touching it: a ground program's blocked field (outcrops). Not owned.
     const std::vector<std::uint8_t>* blocked = nullptr;
+    // Static geometry beside the ground (the giantwood canopy, K5): its mesh
+    // is rasterized with the ground (walkable where it faces up and is not
+    // too steep); its cylinders as solid walls. Not owned; null = ground only.
+    const StaticExtras* extras = nullptr;
     float region_min_size = 0.0f;
     float region_merge_size = 0.0f;
     float edge_max_length = 12.0f;
@@ -93,7 +98,13 @@ struct NavCheck {
     std::int32_t probe_nx = 0;
     std::vector<std::uint8_t> probe_state;
     std::vector<float> seam_failures_xz;   // pairs of map metres
+    // Giantwood canopy (spec §20.5): each node probed at its layer's height
+    // (an anchor on its ring, 12 points round), on the navmesh within 1 m and
+    // on the ground's component.
+    std::uint32_t tree_nodes = 0, tree_nodes_on_mesh = 0, tree_nodes_reached = 0;
+    std::vector<std::int32_t> tree_unreached;   // node indices in the recipe's canopy, ascending
 
+    double tree_reach_fraction() const { return tree_nodes == 0 ? 1.0 : static_cast<double>(tree_nodes_reached) / tree_nodes; }
     double reach_fraction() const { return probes_on_mesh == 0 ? 0.0 : static_cast<double>(probes_reached) / probes_on_mesh; }
 };
 

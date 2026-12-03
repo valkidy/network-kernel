@@ -1,6 +1,7 @@
 #ifndef GAME_SERVER_GAMEPLAY_CONFIG_H_
 #define GAME_SERVER_GAMEPLAY_CONFIG_H_
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -718,15 +719,18 @@ struct StampContentConfig {
     // anywhere, on any map. Painted maps ignore it.
     bool has_biomes = false;
     struct BiomeFeatures {
-        std::string biome;          // a biome template's name
-        std::uint32_t features = 0; // bit (1 << terrain::BiomeFeature)
+        std::string biome;                       // a biome template's name
+        std::vector<std::string> feature_names;  // as tagged
+        // Their catalog feature ids, resolved against the biome template's
+        // `features:` when a biome scene reads the templates (biome T2).
+        std::vector<std::uint8_t> features;
     };
     std::vector<BiomeFeatures> biomes;
     // Whether the stamp may stand on `feature`'s zone of a `biome` map.
     bool allows(const std::string& biome, std::uint8_t feature) const {
         if (!has_biomes) return true;
         for (const BiomeFeatures& b : biomes)
-            if (b.biome == biome) return ((b.features >> feature) & 1u) != 0u;
+            if (b.biome == biome) return std::find(b.features.begin(), b.features.end(), feature) != b.features.end();
         return false;
     }
 };

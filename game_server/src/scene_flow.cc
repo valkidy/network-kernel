@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 #include <spdlog/spdlog.h>
 
 #include "game_server/src/game_server.h"
+#include "game_server/src/spawner_director.h"
 
 namespace network_example::game_server {
 namespace {
@@ -343,6 +345,13 @@ void GameServer::place_level_nests() {
     const GameServerGameplayConfig* level = scene_config(kPartyLevelSlot);
     const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
     if (level == nullptr || level_ai == nullptr) return;
+    // Eight ways round: a door 3 m out with exits a metre apart finds open
+    // ground at one of them wherever a nest can stand at all.
+    constexpr std::uint32_t kNestDoorTurns = 8;
+    const SpawnerCarrierConfig* door_carrier = nullptr;
+    for (const SpawnerCarrierConfig& carrier : level->spawner_carriers) {
+        if (carrier.entity_template_id == level->level_nests.entity_template_id) door_carrier = &carrier;
+    }
     std::uint32_t placed = 0;
     for (const KernelVec3& position : level->level_nests.positions) {
         // Only where the party can walk to it: a nest on a walled-in stamp
@@ -361,6 +370,17 @@ void GameServer::place_level_nests() {
         create.entity_template_id = level->level_nests.entity_template_id;
         create.position = position;
         create.rotation = KernelQuat{0.0f, 0.0f, 0.0f, 1.0f};
+        // Its door towards ground its units can walk out over: facing a rise,
+        // every unit timed out inside the nest and stood guard in it.
+        if (door_carrier != nullptr) {
+            create.rotation = choose_carrier_door_rotation(
+                door_carrier->spawner, position, kNestDoorTurns,
+                [&](const KernelVec3& start, const KernelVec3& exit) {
+                    const std::optional<bool> line =
+                        level_ai->patrol_navigation().walkable_line(start, exit, 2.0f);
+                    return line.has_value() && *line;
+                });
+        }
         std::uint32_t net_id = 0;
         if (Kernel_ServerCreateEntity(kernel_, &create, &net_id)) ++placed;
     }

@@ -20,6 +20,7 @@
 
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/terrain/terrain_generate.h"
+#include "game_server/src/terrain/terrain_physics.h"
 #include "game_server/src/terrain/terrain_recipe.h"
 
 class dtNavMesh;
@@ -37,10 +38,13 @@ struct PreparedTerrain {
     std::vector<std::uint8_t> collision_artifact;   // for KernelStaticCollisionSceneConfig
     bool generated = false;                         // no cooked recipe: generated here
     // Per height sample, for a client to draw (GameServer_CopySceneTerrain-
-    // Features): the ground program's feature id there (terrain::kFeature*,
+    // Features): the ground program's catalog feature id there (biome template `features:`,
     // from the sample's zone), with kSampleOutcrop set on an outcrop's body.
     // Empty for a map without a ground program.
     std::vector<std::uint8_t> features;
+    // The giantwood canopy's collision (module 8; empty without one), also in
+    // collision_artifact: for exporters to draw.
+    terrain::StaticExtras canopy;
     std::vector<std::string> report;                // one line per generation attempt
 };
 

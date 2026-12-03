@@ -35,7 +35,35 @@ std::int32_t zoning_line_seed(std::int32_t ground_seed, std::size_t k);
 void zone_lines(std::int32_t nx, std::int32_t nz, std::span<const ZoningLine> lines, std::span<const std::int32_t> seeds,
     std::int32_t zones, std::uint8_t* region, std::int32_t threads = 0);
 
-// The region map of a recipe's ground program (lines or Voronoi).
+// Enclosed zoning (kind 2; giantwood canopy plan §19.1, impl plan K2): the
+// ellipse equation minus 1 plus meander, Q16; < 0 is inside (zone 0). dx / dz
+// in mm from the map centre.
+std::int64_t enclosed_value_q16(const EnclosedZoning& zone, std::int32_t seed, std::int64_t dx, std::int64_t dz);
+
+// The meander noise seed of an enclosed zone: hashed from the ground seed.
+std::int32_t zoning_enclosed_seed(std::int32_t ground_seed);
+
+// What the server draws for an enclosed zone. Defaults are the prototype's
+// (canopy plan §12, §13.2, §19.1): aspect 1-1.8, meander x0.5-2 of 0.10 at
+// 57 m, centre within 7.7% of the map edge of the middle.
+struct EnclosedRoll {
+    std::int64_t share_q16 = 22938;              // the zone's share of the map (0.35)
+    std::int64_t aspect_max_q16 = 117965;        // 1.8
+    std::int64_t meander_q16 = 6554;             // 0.10
+    std::int64_t meander_scale_lo_q16 = 32768;   // x0.5
+    std::int64_t meander_scale_hi_q16 = 131072;  // x2
+    std::int32_t meander_wl_mm = 57000;
+    std::int64_t centre_jitter_q16 = 5046;       // of the longer map edge
+};
+
+// Draws a shape (centre, one of 8 directions, aspect, meander) and slides its
+// size until zone 0 holds share_q16 of a 64 x 64 sample of the map. Integer
+// only, so a seed rolls the same zone on every server. *share_q16 (optional):
+// the share on that sample.
+bool roll_enclosed_zoning(ProgramRng& rng, std::int32_t ground_seed, std::int32_t nx, std::int32_t nz,
+    const EnclosedRoll& roll, EnclosedZoning* out, std::int64_t* share_q16, std::string* error);
+
+// The region map of a recipe's ground program (lines, Voronoi or enclosed).
 bool build_region_map(const TerrainRecipe& recipe, std::vector<std::uint8_t>* region, std::string* error,
     std::int32_t threads = 0);
 
@@ -59,6 +87,12 @@ ZoneDistance zone_distance(std::span<const std::uint8_t> region, std::int32_t nx
 // are measured to (a zone border and the map's edge, say).
 ZoneDistance source_distance(std::int32_t nx, std::int32_t nz, const SampleBox& core, std::int32_t cap_mm,
     const std::function<bool(std::int32_t i, std::int32_t j)>& source);
+
+// Depth into a zone (giantwood canopy plan §19.1): for every sample of the
+// map, the chamfer distance in mm to the nearest sample outside `zone` or on
+// the map's edge, capped at cap_mm; 0 outside the zone. Whole map.
+std::vector<std::int32_t> zone_depth(std::span<const std::uint8_t> region, std::int32_t nx, std::int32_t nz,
+    std::uint8_t zone, std::int32_t cap_mm);
 
 // The halo, in samples, a module needs for distances capped at cap_mm.
 std::int32_t zone_distance_halo(std::int32_t cap_mm);

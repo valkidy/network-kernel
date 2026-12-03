@@ -7,6 +7,18 @@
 id: 1
 name: desert
 base_level: 3
+# Modules and features (biome T2, 2026-12-03): `modules` run map-wide (sand,
+# canyon); each feature binds the modules that shape its zone (plain_steps,
+# dunes, rock, ridge; canopy for a forest floor). Feature ids are catalog-wide
+# -- one name, one id -- and are the terrain feature byte the client reads
+# (GAME_SERVER_TERRAIN_FEATURE_*). Listed in spawn preference: a set's zone 0
+# is its feature listed first. A module's block below is there exactly when
+# something binds it.
+modules: [sand]
+features:
+  - {id: 0, name: plain, modules: [plain_steps]}
+  - {id: 1, name: dunes, modules: [dunes]}
+  - {id: 2, name: rock, modules: [rock]}
 # By the map's edge, the first rule it reaches: all three features only from
 # 1440 m, two of three from 280 m (outcrops need 14 m, 5% of the edge), one
 # below (user, 2026-11-30); weights 3 / 2 / 2 / 3 (Q3).

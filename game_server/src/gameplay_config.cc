@@ -10521,13 +10521,7 @@ StampContentConfig stamp_content_from_yaml(
             StampContentConfig::BiomeFeatures bf;
             bf.biome = entry.first.as<std::string>();
             if (!entry.second.IsSequence()) throw std::runtime_error("stamp biomes " + bf.biome + " needs a list of features: " + file);
-            for (const YAML::Node& f : entry.second) {
-                const std::string name = f.as<std::string>();
-                const std::uint32_t bit = name == "plain" ? terrain::kFeaturePlain : name == "dunes" ? terrain::kFeatureDunes
-                    : name == "rock" ? terrain::kFeatureRock : name == "ridge" ? terrain::kFeatureRidge : 32u;
-                if (bit == 32u) throw std::runtime_error("stamp biomes " + bf.biome + " names feature " + name + ", not plain, dunes, rock or ridge: " + file);
-                bf.features |= 1u << bit;
-            }
+            for (const YAML::Node& f : entry.second) bf.feature_names.push_back(f.as<std::string>());
             content.biomes.push_back(std::move(bf));
         }
     }
@@ -10604,17 +10598,33 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         if (!n || !n.IsMap()) fail(std::string("needs ") + key);
         return n;
     };
-    const auto feature = [&](const std::string& name) -> std::uint8_t {
-        if (name == "plain") return terrain::kFeaturePlain;
-        if (name == "dunes") return terrain::kFeatureDunes;
-        if (name == "rock") return terrain::kFeatureRock;
-        if (name == "ridge") return terrain::kFeatureRidge;
-        fail("feature " + name + " is not plain, dunes, rock or ridge");
+    // Module names (biome T2): the built-in modules a template may bind.
+    const auto module_id = [&](const std::string& name) -> std::uint8_t {
+        if (name == "sand") return terrain::kModuleSand;
+        if (name == "ridge") return terrain::kModuleRidge;
+        if (name == "plain_steps") return terrain::kModulePlainSteps;
+        if (name == "dunes") return terrain::kModuleDunes;
+        if (name == "canyon") return terrain::kModuleCanyon;
+        if (name == "rock") return terrain::kModuleRock;
+        if (name == "canopy") return terrain::kModuleCanopy;
+        fail("module " + name + " is not sand, ridge, plain_steps, dunes, canyon, rock or canopy");
         return 0;
     };
+    const auto module_list = [&](const YAML::Node& n, const std::string& what) {
+        std::vector<std::uint8_t> list;
+        if (!n) return list;
+        if (!n.IsSequence()) fail(what + " modules must be a list");
+        for (const YAML::Node& m : n) {
+            const std::uint8_t id = module_id(m.as<std::string>());
+            if (std::find(list.begin(), list.end(), id) != list.end()) fail(what + " names module " + m.as<std::string>() + " twice");
+            list.push_back(id);
+        }
+        std::sort(list.begin(), list.end());
+        return list;
+    };
 
-    keys(y, {"id", "name", "base_level", "feature_sets", "shares", "blend", "zoning", "sand", "plain_steps", "dunes", "ridge", "rock",
-                "canyon"});
+    keys(y, {"id", "name", "base_level", "modules", "features", "feature_sets", "shares", "blend", "zoning", "sand", "plain_steps", "dunes",
+                "ridge", "rock", "canyon", "roads", "forest", "stamps"});
     terrain::BiomeTemplate t;
     if (!y["id"] || !y["name"]) fail("needs id and name");
     const std::int64_t id = y["id"].as<std::int64_t>();
@@ -10624,6 +10634,39 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     const std::int64_t base = one(y, "base_level");
     if (base < 0 || base > 255) fail("base_level must be 0-255");
     t.base_level = static_cast<std::uint8_t>(base);
+    // Map-wide modules and the features with theirs (biome T2).
+    t.modules = module_list(y["modules"], "biome");
+    const YAML::Node fl = y["features"];
+    if (!fl || !fl.IsSequence() || fl.size() == 0u) fail("needs features");
+    for (const YAML::Node& n : fl) {
+        keys(n, {"id", "name", "modules"});
+        if (!n["id"] || !n["name"]) fail("a feature needs id and name");
+        const std::int64_t fid = n["id"].as<std::int64_t>();
+        if (fid < 0 || fid > 126) fail("feature id must be 0-126");
+        terrain::BiomeTemplate::Feature f;
+        f.id = static_cast<std::uint8_t>(fid);
+        f.name = n["name"].as<std::string>();
+        f.modules = module_list(n["modules"], "feature " + f.name);
+        t.features.push_back(std::move(f));
+    }
+    const auto feature = [&](const std::string& name) -> std::uint8_t {
+        const int fid = terrain::biome_feature_id(t, name);
+        if (fid < 0) fail("feature " + name + " is not in features");
+        return static_cast<std::uint8_t>(fid);
+    };
+    // A module's block is there exactly when the template binds the module.
+    const auto block_for = [&](const char* key, std::uint8_t module) {
+        const bool uses = terrain::biome_uses_module(t, module);
+        if (uses && !y[key]) fail(std::string("binds module ") + key + " but has no " + key + " block");
+        if (!uses && y[key]) fail(std::string("has a ") + key + " block but no feature or modules entry binds it");
+    };
+    block_for("sand", terrain::kModuleSand);
+    block_for("plain_steps", terrain::kModulePlainSteps);
+    block_for("dunes", terrain::kModuleDunes);
+    block_for("ridge", terrain::kModuleRidge);
+    block_for("rock", terrain::kModuleRock);
+    block_for("canyon", terrain::kModuleCanyon);
+    block_for("forest", terrain::kModuleCanopy);
     const YAML::Node rules = y["feature_sets"];
     if (!rules || !rules.IsSequence() || rules.size() == 0u) fail("needs feature_sets");
     for (const YAML::Node& r : rules) {
@@ -10656,11 +10699,12 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     t.meander_pct = ints(zo, "meander_percent");
     t.line_wavelength_pct = ints(zo, "wavelength_percent");
     t.min_zone_q16 = fixed_q16(zo, "min_zone_percent");
-    const YAML::Node sa = block("sand");
-    keys(sa, {"amplitude", "amplitude_divisor", "wavelength"});
-    t.sand_amp_mm = mms(sa, "amplitude");
-    t.sand_amp_divisor = sa["amplitude_divisor"] ? one(sa, "amplitude_divisor") : 1;
-    t.sand_wavelength_m = ints(sa, "wavelength");
+    if (const YAML::Node sa = y["sand"]) {
+        keys(sa, {"amplitude", "amplitude_divisor", "wavelength"});
+        t.sand_amp_mm = mms(sa, "amplitude");
+        t.sand_amp_divisor = sa["amplitude_divisor"] ? one(sa, "amplitude_divisor") : 1;
+        t.sand_wavelength_m = ints(sa, "wavelength");
+    }
     if (const YAML::Node n = y["plain_steps"]) {
         keys(n, {"steps", "steps_max", "wavelength", "wavelength_scale", "cliff_percent"});
         t.plain_steps = ints(n, "steps");
@@ -10670,11 +10714,16 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         t.plain_cliff_q16 = q16s(n, "cliff_percent");
     }
     if (const YAML::Node n = y["ridge"]) {
-        keys(n, {"wavelength_percent", "levels", "cliff_percent", "run"});
+        keys(n, {"wavelength_percent", "levels", "cliff_percent", "run", "curve_percent", "lift", "escarpment_cliff", "escarpment_run"});
         t.ridge_wavelength_pct = ints(n, "wavelength_percent");
         t.ridge_levels = ints(n, "levels");
         t.ridge_cliff_q16 = fixed_q16(n, "cliff_percent");
         t.ridge_run_mm = metres_mm(n, "run");
+        // Optional (2026-12-03): absent, v^2 and no plateau, as before.
+        if (n["curve_percent"]) t.ridge_curve_q16 = fixed_q16(n, "curve_percent");
+        if (n["lift"]) t.ridge_lift = ints(n, "lift");
+        if (n["escarpment_cliff"]) t.ridge_esc_cliff = ints(n, "escarpment_cliff");
+        if (n["escarpment_run"]) t.ridge_esc_run_mm = metres_mm(n, "escarpment_run");
     }
     if (const YAML::Node n = y["dunes"]) {
         keys(n, {"spacing", "spacing_cap_percent", "height", "height_cap_percent", "variation_percent", "sharpness_percent",
@@ -10712,8 +10761,10 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         if (n["spacing"]) t.rock_spacing_m = ints(n, "spacing");   // absent: 2 x radius_max + passage
     }
     if (const YAML::Node n = y["canyon"]) {
-        keys(n, {"min_edge", "large_edge", "count", "count_large", "length_percent", "length_cap", "width", "depth", "bend_percent"});
-        t.has_canyon = true;
+        keys(n, {"min_edge", "large_edge", "count", "count_large", "length_percent", "length_cap", "width", "depth", "bend_percent",
+                    "zigzag_amplitude", "zigzag_period"});
+        if (n["zigzag_amplitude"]) t.canyon_zig_amp_mm = mms(n, "zigzag_amplitude");
+        if (n["zigzag_period"]) t.canyon_zig_period_mm = mms(n, "zigzag_period");
         t.canyon_min_edge_mm = metres_mm(n, "min_edge");
         t.canyon_large_edge_mm = metres_mm(n, "large_edge");
         t.canyon_count = static_cast<std::int32_t>(one(n, "count"));
@@ -10723,6 +10774,42 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         t.canyon_width_mm = mms(n, "width");
         t.canyon_depth = ints(n, "depth");
         t.canyon_bend_q16 = fixed_q16(n, "bend_percent");
+    }
+    if (const YAML::Node n = y["roads"]) {
+        keys(n, {"spacing", "min", "max", "width", "run", "bend_percent"});
+        t.road_spacing_mm = metres_mm(n, "spacing");
+        t.road_min = static_cast<std::int32_t>(one(n, "min"));
+        t.road_max = static_cast<std::int32_t>(one(n, "max"));
+        t.road_width_mm = mms(n, "width");
+        t.road_run_mm = metres_mm(n, "run");
+        t.road_bend_pct = ints(n, "bend_percent");
+    }
+    // Giantwood forest (canopy impl plan K7): the enclosed zone and the canopy
+    // parameters, each canopy key optional over the built-in default.
+    if (const YAML::Node n = y["forest"]) {
+        keys(n, {"share_percent", "aspect_max", "min_edge", "canopy"});
+        t.forest_share_pct = ints(n, "share_percent");
+        if (n["aspect_max"]) t.forest_aspect_max_q16 = std::llround(n["aspect_max"].as<double>() * 65536.0);
+        if (n["min_edge"]) t.forest_min_edge_mm = metres_mm(n, "min_edge");
+        if (const YAML::Node c = n["canopy"]) {
+            if (!c.IsMap()) fail("forest canopy must be a map");
+            for (const auto& kv : c) {
+                const std::string key = kv.first.as<std::string>();
+                const auto fields = terrain::canopy_param_fields();
+                const auto it = std::find_if(fields.begin(), fields.end(), [&](const terrain::CanopyParamField& f) { return key == f.key; });
+                if (it == fields.end()) fail("forest canopy has no parameter " + key);
+                const std::int64_t v = terrain::canopy_param_value(it->unit, kv.second.as<double>());
+                if (v < INT32_MIN || v > INT32_MAX) fail("forest canopy " + key + " is out of range");
+                t.canopy.*(it->member) = static_cast<std::int32_t>(v);
+            }
+        }
+    }
+    // Which stamps may stand on this biome's maps: `any` (untagged ones too)
+    // or `tagged_only` (those whose `biomes:` names this biome).
+    if (const YAML::Node n = y["stamps"]) {
+        const std::string v = n.IsScalar() ? n.as<std::string>() : std::string();
+        if (v == "tagged_only") t.stamps_tagged_only = true;
+        else if (v != "any") fail("stamps must be any or tagged_only");
     }
     std::string error;
     if (!terrain::validate_biome_template(t, &error)) fail(error);
@@ -10837,8 +10924,16 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
             if (std::filesystem::path(file).stem().string() != expected) {
                 throw std::runtime_error("biome template file must be named " + expected + ".yaml: " + file);
             }
-            for (const terrain::BiomeTemplate& other : templates)
+            for (const terrain::BiomeTemplate& other : templates) {
                 if (other.id == bt.id || other.name == bt.name) throw std::runtime_error("duplicate biome template " + bt.name + ": " + file);
+                // One name, one id across the catalog (biome T2): the
+                // exported feature byte indexes one material table.
+                for (const auto& f : bt.features)
+                    for (const auto& g : other.features)
+                        if ((f.id == g.id) != (f.name == g.name))
+                            throw std::runtime_error("biome template feature " + f.name + " (id " + std::to_string(f.id) + ") clashes with " +
+                                other.name + "'s " + g.name + " (id " + std::to_string(g.id) + "): one name, one id across the catalog: " + file);
+            }
             templates.push_back(std::move(bt));
         }
         for (const YAML::Node& p : b["pick"]) {
@@ -10862,7 +10957,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         // Its base level and the ridges on it must fit the terrace.
         for (const auto& pick : c.biome_pick) {
             const auto& bt = pick.biome_template;
-            const std::int64_t top = bt.base_level + std::max<std::int64_t>(bt.ridge_levels.hi, 0);
+            const std::int64_t top = bt.base_level + std::max<std::int64_t>(bt.ridge_levels.hi, 0) + std::max<std::int64_t>(bt.ridge_lift.hi, 0);
             if (top >= c.base.terrace.levels) {
                 return fail("biome " + bt.name + " reaches level " + std::to_string(top) + ": terrace levels must be more");
             }
@@ -10921,10 +11016,20 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
     std::sort(stamps.begin(), stamps.end(), [](const Loaded& a, const Loaded& b) { return a.id < b.id; });
     // A stamp's biome tags name templates the catalog has (D7c); checked on a
     // biome scene, where the templates are read.
-    for (const Loaded& l : stamps)
-        for (const auto& bf : l.content.biomes)
-            if (biome && std::none_of(biome_templates.begin(), biome_templates.end(), [&](const terrain::BiomeTemplate& bt) { return bt.name == bf.biome; }))
+    // Its feature names resolve to the template's catalog feature ids (T2).
+    for (Loaded& l : stamps)
+        for (auto& bf : l.content.biomes) {
+            if (!biome) continue;
+            const auto bt = std::find_if(biome_templates.begin(), biome_templates.end(), [&](const terrain::BiomeTemplate& t) { return t.name == bf.biome; });
+            if (bt == biome_templates.end())
                 throw std::runtime_error("stamp " + l.stamp.name + " names biome " + bf.biome + ", which has no biome template");
+            bf.features.clear();
+            for (const std::string& name : bf.feature_names) {
+                const int id = terrain::biome_feature_id(*bt, name);
+                if (id < 0) throw std::runtime_error("stamp " + l.stamp.name + " names feature " + name + ", which biome " + bf.biome + " does not list");
+                bf.features.push_back(static_cast<std::uint8_t>(id));
+            }
+        }
     if (stamps.empty()) return fail("stamp_template_dir holds no stamps");
     for (Loaded& l : stamps) {
         c.stamp_template_ids.push_back(l.id);

@@ -13,6 +13,7 @@
 
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
@@ -95,12 +96,46 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
             return false;
         }
         out->report.push_back(rolled.summary);
-        // Stamp tags (D7c): a tagged stamp only where its biome's features allow.
-        const bool tagged = std::any_of(t.stamp_contents.begin(), t.stamp_contents.end(), [](const StampContentConfig& c) { return c.has_biomes; });
+        // Stamp tags (D7c): a tagged stamp only where its biome's features
+        // allow; on a `stamps: tagged_only` biome, no untagged stamp at all.
+        const bool tagged_only = biome->stamps_tagged_only;
+        const bool tagged = tagged_only ||
+            std::any_of(t.stamp_contents.begin(), t.stamp_contents.end(), [](const StampContentConfig& c) { return c.has_biomes; });
         if (tagged) {
-            req.stamp_feature_allowed = [&t, name = biome->name](std::uint32_t stamp, std::uint8_t feature) {
-                return stamp < t.stamp_contents.size() && t.stamp_contents[stamp].allows(name, feature);
+            req.stamp_feature_allowed = [&t, tagged_only, name = biome->name](std::uint32_t stamp, std::uint8_t feature) {
+                if (stamp >= t.stamp_contents.size()) return false;
+                const StampContentConfig& c = t.stamp_contents[stamp];
+                return (c.has_biomes || !tagged_only) && c.allows(name, feature);
             };
+        }
+        // A tagged-only biome draws its layout from the stamps tagged for it
+        // (within the scene's pool, if any): drawing the others would only
+        // leave their slots empty. None yet (its own stamps still to be
+        // authored): a map with no stamps -- and so no stamp nests -- when the
+        // scene allows none, else refused.
+        std::vector<std::uint32_t> biome_pool;
+        if (tagged_only) {
+            const auto names_biome = [&](const StampContentConfig& c) {
+                return c.has_biomes && std::any_of(c.biomes.begin(), c.biomes.end(),
+                    [&](const StampContentConfig::BiomeFeatures& b) { return b.biome == biome->name && !b.features.empty(); });
+            };
+            for (std::uint32_t k = 0; k < t.stamp_contents.size(); ++k) {
+                const auto& pool = req.layout.stamp_pool;
+                if (names_biome(t.stamp_contents[k]) && (pool.empty() || std::find(pool.begin(), pool.end(), k) != pool.end()))
+                    biome_pool.push_back(k);
+            }
+            if (!biome_pool.empty()) req.layout.stamp_pool = biome_pool;
+        }
+        if (tagged_only && biome_pool.empty()) {
+            const bool by_area = t.stamp_density_m2 > 0.0;
+            if (by_area ? t.stamp_count_min > 0 : t.min_stamp_count > 0) {
+                *error = "terrain biome " + biome->name + " takes only stamps tagged for it and no stamp (in the pool) is; its scene needs stamps min 0";
+                return false;
+            }
+            out->report.push_back("biome " + biome->name + ": no stamp is tagged for it, no stamps");
+            req.stamp_density_m2 = 0.0;
+            req.layout.stamp_count = 0;
+            req.min_stamp_count = 0;
         }
         if (t.max_grounds > 1) {
             req.max_grounds = t.max_grounds;
@@ -208,8 +243,18 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         }
     }
 
+    // The canopy's collision, rebuilt from the recipe on both sides; a client
+    // whose build makes other geometry than the server's is refused here.
+    bool has_canopy = false;
+    if (!terrain::canopy_extras_for_recipe(out->recipe.recipe, out->heights, &out->canopy, &has_canopy, error)) {
+        *error = t.recipe_entry_path + ": " + *error;
+        dtFreeNavMesh(nav);
+        return false;
+    }
+    terrain::TerrainArtifactOptions artifact_options;
+    if (has_canopy) artifact_options.extras = &out->canopy;
     terrain::TerrainArtifactStats stats;
-    if (!terrain::build_static_scene_artifact(out->heights, terrain::TerrainArtifactOptions{}, &out->collision_artifact, &stats, error)) {
+    if (!terrain::build_static_scene_artifact(out->heights, artifact_options, &out->collision_artifact, &stats, error)) {
         dtFreeNavMesh(nav);
         return false;
     }
@@ -218,6 +263,7 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
             terrain::NavBakeStats bake;
             terrain::NavBakeParams np;
             if (have_fields) np.blocked = &fields.blocked;
+            if (has_canopy) np.extras = &out->canopy;
             nav = terrain::bake_terrain_navmesh(out->heights, np, &bake, error);
             if (nav == nullptr) return false;
         }
@@ -227,6 +273,7 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         terrain::NavBakeParams large;
         large.agent_radius = kLargeAgentNavRadiusMeters;
         if (have_fields) large.blocked = &fields.blocked;
+        if (has_canopy) large.extras = &out->canopy;   // wide bodies may climb too (impl plan D3)
         dtNavMesh* wide = terrain::bake_terrain_navmesh(out->heights, large, &large_bake, error);
         if (wide == nullptr) {
             dtFreeNavMesh(nav);

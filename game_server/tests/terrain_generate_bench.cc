@@ -9,12 +9,26 @@
 // into a physics world), then one whole server attempt (layout, compose, bake,
 // checks). The heights / placements hashes catch an optimization that changed
 // a result.
+//
+// Then the giantwood forest (impl plan K7): level_forest_648 from the catalog,
+// a few seeds, the whole server prepare (ground roll, stamps, canopy, accept
+// check with its fallback, collision artifact, both navmeshes) and the
+// client's build from the recipe (compose, canopy geometry, artifact).
+//
+//   bazel run -c opt //game_server:terrain_generate_bench -- --forest   (forest only)
 
 #include <DetourNavMesh.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <string>
 #include <thread>
+
+#include "game_server/src/gameplay_config.h"
+#include "game_server/src/terrain_catalog.h"
+#include "game_server/src/terrain/terrain_canopy_format.h"
+#include "game_server/src/terrain/terrain_recipe.h"
 
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_physics.h"
@@ -30,9 +44,59 @@ double ms(std::chrono::steady_clock::time_point a, std::chrono::steady_clock::ti
     return std::chrono::duration<double, std::milli>(b - a).count();
 }
 
+// Measured 2026-12-03 (-c opt, seeds 1-3, all accepted first attempt): server
+// 1.58-1.69 s (layout ~40, compose ~80, canopy 150-200, bake ~200, check
+// ~115 ms per attempt; the rest the artifact and the wide navmesh), client
+// 0.32-0.36 s; recipe 13-14 KB, artifact 8.5 MB, navmesh 0.92 MB, wide 0.74 MB.
+int forest_bench() {
+    namespace gs = network_example::game_server;
+    const std::string catalog = "game_server/gameplay_catalog/gameplay_catalog.yaml";
+    std::printf("forest: level_forest_648, server prepare (generation + canopy + accept + artifact + both navmeshes) and client build\n");
+    for (const std::int32_t seed : {1, 2, 3}) {
+        gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(catalog, "level_forest_648");
+        config.terrain.seed = seed;
+        gs::PreparedTerrain server;
+        std::string e;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (!gs::prepare_catalog_terrain(&config, {}, gs::TerrainRole::kServer, &server, &e)) {
+            std::fprintf(stderr, "seed %d server: %s\n", seed, e.c_str());
+            return 1;
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        const std::vector<std::uint8_t> bytes = terrain::write_recipe(server.recipe);
+        gs::GameServerGameplayConfig client_config = gs::load_scene_template_config_from_catalog_file(catalog, "level_forest_648");
+        gs::PreparedTerrain client;
+        const auto t2 = std::chrono::steady_clock::now();
+        if (!gs::prepare_catalog_terrain(&client_config, bytes, gs::TerrainRole::kClient, &client, &e)) {
+            std::fprintf(stderr, "seed %d client: %s\n", seed, e.c_str());
+            return 1;
+        }
+        const auto t3 = std::chrono::steady_clock::now();
+        terrain::CanopyParams cp;
+        terrain::CanopyStructures cs;
+        bool has = false;
+        if (!terrain::recipe_canopy(server.recipe.recipe, &cp, &cs, &has, &e) || !has) {
+            std::fprintf(stderr, "seed %d: no canopy %s\n", seed, e.c_str());
+            return 1;
+        }
+        std::printf("seed %d: server %.0f ms (%zu attempt(s)), client %.0f ms | canopy %zu trunks, %zu nodes, %zu tris%s | recipe %.1f KB, "
+                    "artifact %.1f MB, navmesh %.2f MB, wide navmesh %.2f MB | heights %016llx canopy %016llx\n",
+            seed, ms(t0, t1),
+            static_cast<std::size_t>(std::count_if(server.report.begin(), server.report.end(),
+                [](const std::string& l) { return l.find(" seed=") != std::string::npos; })),
+            ms(t2, t3), cs.trunks.size(), cs.nodes.size(), server.canopy.mesh.indices.size() / 3,
+            cs.layer1_only ? " (layer 1 only)" : "", bytes.size() / 1024.0, server.collision_artifact.size() / 1048576.0,
+            config.navigation_mesh.artifact.size() / 1048576.0, config.navigation_mesh.large_artifact.size() / 1048576.0,
+            static_cast<unsigned long long>(server.recipe.heights_hash), static_cast<unsigned long long>(cs.mesh_hash));
+        for (const std::string& line : server.report) std::printf("    %s\n", line.c_str());
+    }
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--forest") return forest_bench();
     terrain::TerrainLibrary lib = terrain_test::load_library();
     const terrain::GroundMapAsset src = lib.ground_maps[0];   // 181 x 181, 216 m
     std::printf("hardware threads: %u, static scene limit %u MB\n", std::thread::hardware_concurrency(),
@@ -108,5 +172,5 @@ int main() {
         std::printf("%9s server: %s\n", name.c_str(), terrain::format_attempt(res.attempts.front(), lib).c_str());
         dtFreeNavMesh(res.navmesh);
     }
-    return 0;
+    return forest_bench();
 }

@@ -32,17 +32,35 @@
  * biome a terrain level is and which feature each height sample lies in, for
  * the client to texture it. Additive within GAME_SERVER_ABI_VERSION 6. */
 #define GAME_SERVER_CAPABILITY_TERRAIN_FEATURES UINT64_C(0x0000000000000400)
+/* GameServer_GetSceneTerrainCanopyInfo / CopySceneTerrainCanopyMesh /
+ * CopySceneTerrainCanopyTrunks: a forest level's giantwood canopy (roads,
+ * platforms and spirals as triangles; one record per trunk), for the client
+ * to draw. Additive within GAME_SERVER_ABI_VERSION 6. */
+#define GAME_SERVER_CAPABILITY_TERRAIN_CANOPY UINT64_C(0x0000000000000800)
 
 /* GameServerTerrainFeatureInfo::biome. */
 #define GAME_SERVER_TERRAIN_BIOME_NONE 0u
 #define GAME_SERVER_TERRAIN_BIOME_DESERT 1u
 #define GAME_SERVER_TERRAIN_BIOME_HIGHLAND 2u
+#define GAME_SERVER_TERRAIN_BIOME_FOREST 3u
+
+/* GameServerTerrainCanopyTrunk::kind: what the trunk is for. A layer spiral
+ * climbs from layer 1 to layer 2 around it, an entrance spiral from the
+ * ground to layer 1; support trunks stand under roads, disc trunks under a
+ * disc platform, density trunks fill the forest. */
+#define GAME_SERVER_CANOPY_TRUNK_LAYER_SPIRAL 0u
+#define GAME_SERVER_CANOPY_TRUNK_ENTRANCE 1u
+#define GAME_SERVER_CANOPY_TRUNK_SUPPORT 2u
+#define GAME_SERVER_CANOPY_TRUNK_DISC 3u
+#define GAME_SERVER_CANOPY_TRUNK_DENSITY 4u
 
 /* One byte per height sample (GameServer_CopySceneTerrainFeatures): the low
  * seven bits are the feature the sample's zone is, the top bit marks the body
  * of a rock outcrop (whatever zone it stands in). A map without a ground
  * program (has_features 0) reads NONE everywhere. Zones meet hard: the
- * generator blends the ground across a border, the ids do not. */
+ * generator blends the ground across a border, the ids do not. Feature ids
+ * are catalog data (biome templates' `features:`, 0-126, one name one id
+ * across the catalog); the four below are the shipped catalog's. */
 #define GAME_SERVER_TERRAIN_FEATURE_PLAIN 0u
 #define GAME_SERVER_TERRAIN_FEATURE_DUNES 1u
 #define GAME_SERVER_TERRAIN_FEATURE_ROCK 2u
@@ -343,6 +361,43 @@ typedef struct GameServerTerrainFeatureInfo {
     uint8_t has_features;    /* 1: CopySceneTerrainFeatures has per-sample ids */
     uint8_t reserved0;
 } GameServerTerrainFeatureInfo;
+
+/* A terrain level's canopy (GameServer_GetSceneTerrainCanopyInfo). has_canopy
+ * 0: the level has none (every count 0). The mesh is what the kernel collides
+ * with and the navmesh walks: world space, the slot's offset applied, three
+ * indices per triangle, front face as GameServerStaticSceneMeshInfo's. The
+ * heights are the catalog's (layers above the smoothed ground). */
+typedef struct GameServerTerrainCanopyInfo {
+    uint32_t struct_size;
+    uint8_t has_canopy;
+    uint8_t layer1_only;     /* 1: this map has no layer 2 */
+    uint16_t reserved0;
+    uint32_t vertex_count;
+    uint32_t triangle_count;
+    uint32_t trunk_count;
+    float layer1_height;     /* metres above the smoothed ground */
+    float layer2_height;
+    float road_width;
+    float deck_thickness;
+} GameServerTerrainCanopyInfo;
+
+/* One trunk (GameServer_CopySceneTerrainCanopyTrunks), as the kernel collides
+ * with it: an upright cylinder, and around its base a wider, shorter one (the
+ * flare; flare_radius 0 for an entrance spiral's trunk, which has none).
+ * World space, the slot's offset applied. */
+typedef struct GameServerTerrainCanopyTrunk {
+    uint32_t struct_size;
+    float x;
+    float z;
+    float radius;
+    float bottom_y;          /* below the ground */
+    float top_y;             /* above the highest layer */
+    float ground_y;          /* the composed ground at its centre */
+    float flare_radius;
+    float flare_top_y;
+    uint8_t kind;            /* GAME_SERVER_CANOPY_TRUNK_* */
+    uint8_t reserved0[3];
+} GameServerTerrainCanopyTrunk;
 
 typedef struct GameServerStaticSceneMeshInfo {
     uint32_t struct_size;

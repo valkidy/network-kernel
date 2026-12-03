@@ -23,8 +23,20 @@
 //   zoning lines:   u8 count, u8[3] 0, per line i32 cos_q16, sin_q16, off_mm,
 //                   bend_q16, meander_mm, meander_wl_mm
 //   zoning Voronoi: i32 region_mm, i32 warp_mm, u16 sites, u16 0
+//   zoning enclosed (kind 2, giantwood canopy impl plan K2): i32 centre_x_mm,
+//                   centre_z_mm, cos_q16, sin_q16, semi_u_mm, semi_v_mm,
+//                   meander_q16, meander_wl_mm, then the lines block (0-1
+//                   lines, splitting the outside). An older parser refuses it
+//                   as an unknown zoning kind.
 //   u8 module count, u8[3] 0, per module:    u8 id, u8 version, u16 length, payload
 //   u16 structure count, u16 0, per structure: u8 id, u8 version, u16 length, payload
+//
+// NKTR v3 (biome T2, catalog features): v2 with version 3 and, right after
+// blend_mm, u32 zone_modules[3] -- each zone's zone-bound modules, bit
+// (1 << module id). Written only when the program's binding is not v2's
+// fixed one (GroundProgram::zone_modules, v2_zone_modules); every program
+// the shipped biomes roll is still v2, byte for byte. A v2 recipe reads
+// back with the fixed binding.
 #pragma once
 
 #include <cstdint>

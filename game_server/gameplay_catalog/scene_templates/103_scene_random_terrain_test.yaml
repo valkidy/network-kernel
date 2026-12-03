@@ -1,9 +1,12 @@
-# The camp's ground with a new stamp layout every time it opens: the server
-# generates the map and sends clients the recipe (seed -1).
-id: 4
-name: level_random
-level:
-  display_name: Random terrain test
+# The camp's painted ground (ground_0001) with a new stamp layout every time
+# it opens: the server generates the map and sends clients the recipe (seed
+# -1). Not a level: what was the first-generation random level (4), kept as
+# the fixture for the tests and tools that need a painted ground with a random
+# layout, nests and a clear centre (stamp_sites_test, scene_level_content_test,
+# scene_template_catalog_test, agent_cpu_bench, random_ground_measure). The
+# biome levels (8-11) replaced it in the terminal.
+id: 103
+name: random_terrain_test
 terrain:
   map_size: {x: 216.0, z: 216.0}
   seed: -1

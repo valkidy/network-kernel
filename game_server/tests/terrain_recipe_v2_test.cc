@@ -51,6 +51,7 @@ terrain::GroundProgram desert_program() {
     p.feature_count = 3;
     p.feature_ids[0] = 0; p.feature_ids[1] = 1; p.feature_ids[2] = 2;
     p.spawn_feature = 0;
+    terrain::bind_v2_zone_modules(&p);
     p.share_q16[0] = 21845; p.share_q16[1] = 21845; p.share_q16[2] = 21846;
     p.blend_mm = 40000;
     p.lines.push_back({60547, 25080, -45000, -13107, 32000, 210000});
@@ -75,7 +76,8 @@ bool same_program(const terrain::GroundProgram& a, const terrain::GroundProgram&
     return a.biome == b.biome && a.framework_version == b.framework_version && a.program_hash == b.program_hash &&
         a.ground_seed == b.ground_seed && a.base_level == b.base_level && a.zoning == b.zoning &&
         a.feature_count == b.feature_count && std::memcmp(a.feature_ids, b.feature_ids, 3) == 0 &&
-        a.spawn_feature == b.spawn_feature && std::memcmp(a.share_q16, b.share_q16, sizeof(a.share_q16)) == 0 &&
+        a.spawn_feature == b.spawn_feature && std::memcmp(a.zone_modules, b.zone_modules, sizeof(a.zone_modules)) == 0 &&
+        std::memcmp(a.share_q16, b.share_q16, sizeof(a.share_q16)) == 0 &&
         a.blend_mm == b.blend_mm && a.voronoi.region_mm == b.voronoi.region_mm &&
         a.voronoi.warp_mm == b.voronoi.warp_mm && a.voronoi.sites == b.voronoi.sites &&
         same_blocks(a.modules, b.modules) && same_blocks(a.structures, b.structures);
@@ -119,8 +121,64 @@ void v2_round_trip() {
     terrain::StoredRecipe vback;
     require(terrain::parse_recipe(terrain::write_recipe(vs), &vback, &error));
     require(same_program(vback.recipe.program, vs.recipe.program));
-    std::printf("v2: %zu bytes (program %zu), round trip identical, Voronoi too\n", bytes.size(),
+    // Enclosed zoning (kind 2): its block, then the one line splitting the outside.
+    terrain::StoredRecipe es = base_recipe();
+    es.recipe.program = desert_program();
+    es.recipe.program.zoning = terrain::ZoningKind::kEnclosed;
+    es.recipe.program.lines.resize(1);
+    es.recipe.program.enclosed = {-21000, 13500, 46341, 46341, 168000, 121000, 7864, 57000};
+    const std::vector<std::uint8_t> ebytes = terrain::write_recipe(es);
+    terrain::StoredRecipe eback;
+    require(terrain::parse_recipe(ebytes, &eback, &error));
+    require(same_program(eback.recipe.program, es.recipe.program));
+    require(std::memcmp(&eback.recipe.program.enclosed, &es.recipe.program.enclosed, sizeof(terrain::EnclosedZoning)) == 0);
+    require(terrain::write_recipe(eback) == ebytes);
+    // The zoning byte sits at 109 (header 8, hashes 16, fixed 68, then biome,
+    // framework, program hash, ground seed, base level); kind 3 is refused.
+    require(ebytes[109] == 2);
+    std::vector<std::uint8_t> unknown = ebytes;
+    unknown[109] = 3;
+    require(!terrain::parse_recipe(unknown, &eback, &error) && error.find("zoning kind") != std::string::npos);
+    // Two lines with an enclosed zone are refused.
+    terrain::StoredRecipe two_lines = es;
+    two_lines.recipe.program.lines.resize(2);
+    require(!terrain::parse_recipe(terrain::write_recipe(two_lines), &eback, &error));
+    std::printf("v2: %zu bytes (program %zu), round trip identical, Voronoi and enclosed too\n", bytes.size(),
         bytes.size() - terrain::write_recipe(base_recipe()).size());
+}
+
+// v3 (biome T2): a zone binding other than v2's fixed one -- a catalog
+// feature id the fixed table does not know, binding plain steps -- adds the
+// three masks after blend_mm; the fixed binding stays v2 byte for byte.
+void v3_zone_modules() {
+    terrain::StoredRecipe s = base_recipe();
+    s.recipe.program = desert_program();
+    const std::vector<std::uint8_t> v2 = terrain::write_recipe(s);
+    require(v2[4] == 2 && terrain::zone_modules_are_v2(s.recipe.program));
+    s.recipe.program.feature_ids[0] = 40;                 // e.g. a "meadow" feature
+    s.recipe.program.spawn_feature = 40;
+    s.recipe.program.zone_modules[0] = 1u << 3;           // plain steps, as plain had
+    require(!terrain::zone_modules_are_v2(s.recipe.program));
+    const std::vector<std::uint8_t> bytes = terrain::write_recipe(s);
+    require(bytes[4] == 3 && bytes.size() == v2.size() + 12);
+    terrain::StoredRecipe back;
+    std::string error;
+    require(terrain::parse_recipe(bytes, &back, &error));
+    require(same_program(back.recipe.program, s.recipe.program));
+    require(terrain::zone_of_module(back.recipe.program, 3) == 0 && terrain::zone_of_module(back.recipe.program, 4) == 1 &&
+            terrain::zone_of_module(back.recipe.program, 6) == 2 && terrain::zone_of_module(back.recipe.program, 2) == -1);
+    require(terrain::write_recipe(back) == bytes);
+    // A module bound to two zones, or a feature id of 127, is refused.
+    terrain::StoredRecipe twice = s;
+    twice.recipe.program.zone_modules[1] |= 1u << 3;
+    require(!terrain::parse_recipe(terrain::write_recipe(twice), &back, &error) && error.find("two zones") != std::string::npos);
+    terrain::StoredRecipe none = s;
+    none.recipe.program.feature_ids[1] = 127;
+    require(!terrain::parse_recipe(terrain::write_recipe(none), &back, &error) && error.find("over 126") != std::string::npos);
+    // v2 bytes read back with the fixed binding.
+    require(terrain::parse_recipe(v2, &back, &error) && terrain::zone_modules_are_v2(back.recipe.program) &&
+            back.recipe.program.zone_modules[1] == (1u << 4));
+    std::printf("v3: zone binding round trip identical (+12 bytes), fixed binding stays v2, bad bindings refused\n");
 }
 
 void damaged_refused() {
@@ -138,10 +196,10 @@ void damaged_refused() {
     std::vector<std::uint8_t> longer = bytes;
     longer.push_back(0);
     require(!terrain::parse_recipe(longer, &back, &error));
-    // Version 3, biome 0 in a v2 recipe, a zoning kind past Voronoi, four features, three lines.
+    // Version 4, biome 0 in a v2 recipe, a zoning kind past Voronoi, four features, three lines.
     const std::size_t prog = 8 + 16 + 68;   // the program starts where v1 has its placement count
     auto mutated = [&](std::size_t at, std::uint8_t v) { std::vector<std::uint8_t> m = bytes; m[at] = v; return m; };
-    require(!terrain::parse_recipe(mutated(4, 3), &back, &error));
+    require(!terrain::parse_recipe(mutated(4, 4), &back, &error));
     {
         std::vector<std::uint8_t> m = bytes;
         m[prog] = 0; m[prog + 1] = 0;
@@ -195,6 +253,7 @@ void compose_refuses_program() {
 int main() {
     v1_unchanged();
     v2_round_trip();
+    v3_zone_modules();
     damaged_refused();
     support_checked();
     compose_refuses_program();

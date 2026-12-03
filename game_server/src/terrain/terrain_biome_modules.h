@@ -8,8 +8,11 @@
 //   4 dunes     overlay     cusp dunes by the dune zone's weight, no_stamp
 //   5 canyon    structures  (D5c)
 //   6 rock      structures  (D5b)
-// Feature ids (GroundProgram::feature_ids) are the prototype's: plain 0,
-// dunes 1, rock 2, ridge 3.
+//   7 ramp      structures  curved roads up a ridge plateau's escarpment
+// Features are catalog data (biome templates' `features:`, ids 0-126): a
+// zone-bound module (plain steps, dunes, rock, ridge) finds its zone through
+// GroundProgram::zone_modules, never by a feature id. Dunes also keep off the
+// zone the rock module is bound to.
 //
 // Each module's per-sample formula is a free function taking its noise seed,
 // so it can be checked against the prototype with the prototype's seeds; the
@@ -24,8 +27,6 @@
 
 namespace network_example::game_server::terrain {
 
-enum BiomeFeature : std::uint8_t { kFeaturePlain = 0, kFeatureDunes = 1, kFeatureRock = 2, kFeatureRidge = 3 };
-
 enum BiomeModuleId : std::uint8_t {
     kModuleSand = 1,
     kModuleRidge = 2,
@@ -33,7 +34,12 @@ enum BiomeModuleId : std::uint8_t {
     kModuleDunes = 4,
     kModuleCanyon = 5,
     kModuleRock = 6,
+    kModuleRamp = 7,
 };
+// The modules that look their zone up in GroundProgram::zone_modules: the
+// only ones a biome feature's `modules:` may bind to a zone on the wire.
+inline constexpr std::uint32_t kZoneBoundModules =
+    (1u << kModuleRidge) | (1u << kModulePlainSteps) | (1u << kModuleDunes) | (1u << kModuleRock);
 
 // ---- parameters (payloads, little-endian; version 1 each)
 
@@ -76,16 +82,29 @@ struct Outcrop {               // 28 B
 
 // Ridge (module 2): ridged fBm levels by the ridge zone's weight, then a
 // slope limiter (each level step at least run_mm apart, lowering only).
-struct RidgeParams {           // 12 B
+// Version 2 adds the curve and the plateau: the whole ridge zone stands
+// lift levels up, its border an escarpment -- from the zone's edge a slope
+// of (lift - esc_cliff) levels, one every esc_run_mm (riser-free), then a
+// cliff of esc_cliff levels -- added after the limiter, so the limiter never
+// wears the escarpment down. A 12-byte (version 1) payload decodes as
+// curve Q16 (v^2), no lift.
+struct RidgeParams {           // 20 B (12 B: version 1)
     std::int32_t wavelength_mm = 0;
-    std::uint8_t levels = 0;          // full height, in levels above the base
+    std::uint8_t levels = 0;          // full height, in levels above the base (and the lift)
     std::uint8_t pad = 0;
     std::uint16_t cliff_q16 = 0;      // cliff share on its flanks, scaled by the weight
     std::int32_t run_mm = 0;          // the limiter's horizontal run a level
+    std::uint16_t curve_q16 = 65536 - 1;   // height shape (1 - a) v + a v^2; >= 65535 is v^2 (version 1)
+    std::uint8_t lift = 0;            // plateau, in levels above the base
+    std::uint8_t esc_cliff = 0;       // the escarpment's top levels that are one cliff
+    std::int32_t esc_run_mm = 3000;   // its slope's run a level
 };
 // Canyon (module 5): one structure block each, as the server's roll placed it
 // (ramp lengths and tops worked out against the ground at its mouths).
-struct Canyon {                // 40 B
+// Version 2: each canyon's walls may zigzag, each side stepping in and out
+// by up to zig_amp_mm every zig_period_mm along the slot (phase wandering
+// by noise); amplitude 0 -- or a 40 B version 1 block -- is straight walls.
+struct Canyon {                // 48 B (40 B: version 1, no zigzag)
     std::int32_t cx_mm = 0, cz_mm = 0;          // centre, from the map's corner
     std::int32_t cos_q16 = 65536, sin_q16 = 0;  // long axis
     std::int32_t length_mm = 0, width_mm = 0;   // floor length; width between the walls
@@ -94,6 +113,7 @@ struct Canyon {                // 40 B
     std::uint8_t top_levels[2] = {0, 0};        // ramp tops (absolute levels), -u end then +u end
     std::uint8_t pad = 0;
     std::int32_t ramp_mm[2] = {0, 0};           // ramp lengths, -u end then +u end
+    std::int32_t zig_amp_mm = 0, zig_period_mm = 0;   // this canyon's own zigzag
 };
 
 std::vector<std::uint8_t> encode(const SandParams& p);
@@ -106,10 +126,36 @@ std::vector<std::uint8_t> encode(const RockParams& p);
 std::vector<std::uint8_t> encode(const Outcrop& o);
 bool decode(std::span<const std::uint8_t> b, RockParams* p);
 bool decode(std::span<const std::uint8_t> b, Outcrop* o);
+// Ramp (module 7): a road up a plateau's escarpment, one structure block
+// each, rolled by the server on the ridge zone's border. Its centre line is
+// the quadratic Bezier p0 -> p2 bent by the control point p1 (never a
+// straight line); across width_mm it stands at levels lo (p0, the low end)
+// to hi (p2) by the distance along it, cliff-free and riser-free.
+struct Ramp {                  // 32 B
+    std::int32_t x0_mm = 0, z0_mm = 0;   // from the map's corner
+    std::int32_t x1_mm = 0, z1_mm = 0;   // control point
+    std::int32_t x2_mm = 0, z2_mm = 0;
+    std::int32_t width_mm = 0;
+    std::uint8_t lo = 0, hi = 0;         // absolute levels at p0, p2
+    std::uint16_t pad = 0;
+};
+
 std::vector<std::uint8_t> encode(const RidgeParams& p);
 std::vector<std::uint8_t> encode(const Canyon& c);
+std::vector<std::uint8_t> encode(const Ramp& r);
 bool decode(std::span<const std::uint8_t> b, RidgeParams* p);
 bool decode(std::span<const std::uint8_t> b, Canyon* c);
+bool decode(std::span<const std::uint8_t> b, Ramp* r);
+
+// A ramp's centre line as kRampSegments + 1 points (mm), and the nearest
+// point of it to (x, z): squared distance and the share along it (Q16).
+constexpr int kRampSegments = 24;
+void ramp_polyline(const Ramp& r, std::int64_t* xs, std::int64_t* zs);
+void ramp_nearest(const std::int64_t* xs, const std::int64_t* zs, std::int64_t x, std::int64_t z, std::int64_t* d2, std::int64_t* t_q16);
+// The level ramp r gives the sample nearest along it at share t_q16.
+int ramp_level(const Ramp& r, std::int64_t t_q16);
+// The escarpment's lift (levels) at distance d_mm inside the ridge zone.
+int ridge_lift_levels(const RidgeParams& p, std::int64_t d_mm);
 
 // The ridge's raw height in levels at full weight (before the limiter).
 std::int64_t ridge_raw_q16(const RidgeParams& p, std::int64_t x, std::int64_t z, std::int32_t seed);

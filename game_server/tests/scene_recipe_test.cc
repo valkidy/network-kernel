@@ -355,9 +355,12 @@ void stop(World* world, CApiServer server) {
 }
 
 
-constexpr std::uint16_t kRandomLevel = 4u;
+// A random level: the server rolls it anew every time it opens and sends the
+// recipe. The painted random levels (4-7) are retired; the biome ones remain.
+constexpr std::uint16_t kRandomLevel = 8u;   // level_desert_648
 constexpr std::uint16_t kBundleLevel = 1u;
 constexpr std::uint16_t kDesertLevel = 8u;   // level_desert_648: a ground program
+constexpr std::uint16_t kForestLevel = 12u;  // level_forest_648: a giantwood canopy
 
 // Chunks: split, shuffled, repeated, replaced by a newer transfer.
 void assembler() {
@@ -410,6 +413,17 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
     require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 30.0));
     require(a->state.slots.at(1u).source == GAME_SERVER_SCENE_SOURCE_BUNDLE && a->state.slots.at(1u).hash == 0u);
     require(a->chunks_seen == 0);
+    {
+        // A painted ground has no ground program: no biome, every sample NONE.
+        require(world.until([&] { return a->ready(1u); }, 30.0));
+        GameServerTerrainFeatureInfo features{};
+        features.struct_size = sizeof(features);
+        require(GameServer_GetSceneTerrainFeatureInfo(a->kernel, 1u, &features));
+        require(features.biome == GAME_SERVER_TERRAIN_BIOME_NONE && features.has_features == 0u);
+        std::vector<std::uint8_t> ids(16u * 16u, 0u);
+        require(GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 0u, 0u, 16u, 16u, ids.data(), 256u));
+        require(std::all_of(ids.begin(), ids.end(), [](std::uint8_t v) { return v == GAME_SERVER_TERRAIN_FEATURE_NONE; }));
+    }
     abort_level(owner);
     require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->loads.empty(); }, 10.0));
 
@@ -436,20 +450,25 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
     std::printf("random level: hash %016llx, recovered after a lost chunk (%d chunks seen)\n",
         static_cast<unsigned long long>(first.hash), a->chunks_seen);
     {
-        // No ground program on this map: no biome, every sample NONE.
+        // A ground program on this map: the desert's features reach the client.
         GameServerTerrainFeatureInfo features{};
         features.struct_size = sizeof(features);
         require(GameServer_GetSceneTerrainFeatureInfo(a->kernel, 1u, &features));
-        require(features.biome == GAME_SERVER_TERRAIN_BIOME_NONE && features.has_features == 0u);
+        require(features.biome == GAME_SERVER_TERRAIN_BIOME_DESERT && features.has_features == 1u);
         std::vector<std::uint8_t> ids(16u * 16u, 0u);
         require(GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 0u, 0u, 16u, 16u, ids.data(), 256u));
-        require(std::all_of(ids.begin(), ids.end(), [](std::uint8_t v) { return v == GAME_SERVER_TERRAIN_FEATURE_NONE; }));
         // Out of the map, or a short buffer: refused.
         require(!GameServer_CopySceneTerrainFeatures(a->kernel, 1u, info.samples_x - 8u, 0u, 16u, 16u, ids.data(), 256u));
         require(!GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 0u, 0u, 16u, 16u, ids.data(), 255u));
         GameServerTerrainFeatureInfo short_info{};
         short_info.struct_size = sizeof(short_info) - 1u;
         require(!GameServer_GetSceneTerrainFeatureInfo(a->kernel, 1u, &short_info));
+        // ... and no canopy.
+        GameServerTerrainCanopyInfo canopy{};
+        canopy.struct_size = sizeof(canopy);
+        require(GameServer_GetSceneTerrainCanopyInfo(a->kernel, 1u, &canopy));
+        require(canopy.has_canopy == 0u && canopy.vertex_count == 0u && canopy.trunk_count == 0u);
+        require(GameServer_CopySceneTerrainCanopyTrunks(a->kernel, 1u, nullptr, 0u) == 0u);
     }
 
     // Standing on the generated ground, on both sides.
@@ -535,6 +554,59 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
                 require(part[j * 40u + i] == on_client[(200u + j) * map.samples_x + 100u + i]);
         std::printf("desert level: plain %zu, dunes %zu, rock %zu samples, %zu outcrop; client == host\n", count[0], count[1],
             count[2], outcrop);
+        abort_level(owner);
+        require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->loads.empty(); }, 10.0));
+
+        // A forest level (giantwood K8): the client rebuilt the canopy from
+        // the recipe, and it is the host's, vertex for vertex.
+        select_level(owner, kForestLevel);
+        require(world.until([&] {
+            return a->state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN && a->ready(1u);
+        }, 120.0));
+        std::vector<float> positions[2];
+        std::vector<std::uint32_t> indices[2];
+        std::vector<GameServerTerrainCanopyTrunk> trunks[2];
+        GameServerTerrainCanopyInfo canopy[2]{};
+        for (int side = 0; side < 2; ++side) {
+            KernelHandle* kernel = side == 0 ? a->kernel : server.kernel;
+            GameServerTerrainFeatureInfo features{};
+            features.struct_size = sizeof(features);
+            require(GameServer_GetSceneTerrainFeatureInfo(kernel, 1u, &features));
+            require(features.biome == GAME_SERVER_TERRAIN_BIOME_FOREST);
+            canopy[side].struct_size = sizeof(canopy[side]);
+            require(GameServer_GetSceneTerrainCanopyInfo(kernel, 1u, &canopy[side]));
+            require(canopy[side].has_canopy == 1u && canopy[side].triangle_count > 0u && canopy[side].trunk_count > 0u);
+            positions[side].resize(3u * canopy[side].vertex_count);
+            indices[side].resize(3u * canopy[side].triangle_count);
+            // Short buffers are refused.
+            require(!GameServer_CopySceneTerrainCanopyMesh(kernel, 1u, positions[side].data(),
+                static_cast<std::uint32_t>(positions[side].size()) - 1u, indices[side].data(), static_cast<std::uint32_t>(indices[side].size())));
+            require(GameServer_CopySceneTerrainCanopyMesh(kernel, 1u, positions[side].data(), static_cast<std::uint32_t>(positions[side].size()),
+                indices[side].data(), static_cast<std::uint32_t>(indices[side].size())));
+            require(GameServer_CopySceneTerrainCanopyTrunks(kernel, 1u, nullptr, 0u) == canopy[side].trunk_count);
+            trunks[side].resize(canopy[side].trunk_count);
+            require(GameServer_CopySceneTerrainCanopyTrunks(kernel, 1u, trunks[side].data(), canopy[side].trunk_count) ==
+                canopy[side].trunk_count);
+        }
+        require(positions[0] == positions[1] && indices[0] == indices[1]);
+        require(std::memcmp(trunks[0].data(), trunks[1].data(), trunks[0].size() * sizeof(GameServerTerrainCanopyTrunk)) == 0);
+        for (std::size_t k = 0; k < positions[0].size(); k += 3u) require(level.contains(positions[0][k]));
+        for (const std::uint32_t v : indices[0]) require(v < canopy[0].vertex_count);
+        std::size_t entrances = 0;
+        for (const GameServerTerrainCanopyTrunk& t : trunks[0]) {
+            require(t.struct_size == sizeof(t) && level.contains(t.x) && t.kind <= GAME_SERVER_CANOPY_TRUNK_DENSITY);
+            require(t.bottom_y < t.ground_y && t.ground_y + canopy[0].layer1_height < t.top_y);
+            if (t.kind == GAME_SERVER_CANOPY_TRUNK_ENTRANCE) {
+                ++entrances;
+                require(t.flare_radius == 0.0f);
+            } else {
+                require(t.flare_radius > t.radius && t.flare_top_y > t.ground_y && t.flare_top_y < t.top_y);
+            }
+        }
+        require(entrances > 0u);
+        std::printf("forest level: canopy %u vertices, %u triangles, %u trunks (%zu entrances)%s; client == host\n",
+            canopy[0].vertex_count, canopy[0].triangle_count, canopy[0].trunk_count, entrances,
+            canopy[0].layer1_only ? ", layer 1 only" : "");
         abort_level(owner);
         require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->loads.empty(); }, 10.0));
     }

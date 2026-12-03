@@ -204,6 +204,38 @@ int main() {
     run(5);
     require(horizontal(agent_of(manager, guard).guard_anchor, posted.anchor) <= 1.5f);
 
+    // A post it cannot reach. A nest whose door is blocked releases its unit
+    // still inside, and the post it takes is there; out in the open it walked
+    // at the nest wall at full speed for good (2026-12-03, generated levels).
+    // Short of it and getting nowhere, it settles where it stands.
+    const KernelVec3 nest_at{-30.0f, 0.0f, 10.0f};
+    const std::uint32_t nest = create(kernel, template_id_of(config, "gingerbread_nest"), nest_at);
+    gs::AgentControllerSpec inside = posted;
+    inside.anchor = nest_at;
+    require(manager.set_behavior(guard, inside) == Result::kAccepted);
+    int ticks_walking = 0;
+    float speed = 0.0f;
+    for (int tick = 0; tick < 600; ++tick) {
+        run(1);
+        KernelServerEntityState state{};
+        state.struct_size = sizeof(state);
+        require(Kernel_ServerGetEntityState(kernel, guard, &state));
+        speed = std::hypot(state.velocity.x, state.velocity.z);
+        if (speed > 0.2f) ticks_walking = tick + 1;
+    }
+    const KernelVec3 settled = position_of(kernel, guard);
+    const gs::AgentRuntimeState& held = agent_of(manager, guard);
+    std::printf("[anchor] unreachable post: %.1f m from the nest, last walked at tick %d, speed %.2f\n",
+        horizontal(settled, nest_at), ticks_walking, speed);
+    require(horizontal(settled, nest_at) > 1.9f);   // outside the nest's hitbox
+    require(horizontal(settled, nest_at) < 4.0f);   // and it did walk there
+    require(held.sentry.state == gs::AgentSentryState::kIdle);
+    require(horizontal(held.guard_anchor, settled) <= 1.0f);
+    require(ticks_walking < 500);
+    require(speed <= 0.2f);
+    destroy(kernel, nest);
+    run(1);
+
     // Only a guard takes a post, and only a finite one.
     gs::AgentControllerSpec wrong = posted;
     wrong.role = gs::AgentControllerRole::kHunter;

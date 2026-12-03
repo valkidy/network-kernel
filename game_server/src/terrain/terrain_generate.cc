@@ -1,6 +1,8 @@
 #include "game_server/src/terrain/terrain_generate.h"
 
 #include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
+#include "game_server/src/terrain/terrain_canopy_layout.h"
 
 #include "game_server/src/terrain/terrain_zoning.h"
 
@@ -27,6 +29,8 @@ std::string turned_down(const NavCheck& c, const LayoutReport& l, const AcceptRu
     if (c.reach_fraction() < rules.min_reach_fraction) why << "reach " << c.probes_reached << "/" << c.probes_on_mesh << "; ";
     if (c.unreachable_area_m2 > rules.max_unreachable_m2) why << "unreachable " << c.unreachable_area_m2 << " m2; ";
     if (c.seams_failed > rules.max_seam_failures) why << "seam breaks " << c.seams_failed << "; ";
+    if (c.tree_reach_fraction() < rules.min_tree_reach_fraction)
+        why << "tree nodes " << c.tree_nodes_reached << "/" << c.tree_nodes << "; ";
     return why.str();
 }
 
@@ -66,21 +70,95 @@ std::int32_t carve_outcrops(TerrainRecipe* r, const TerrainLibrary& lib) {
     return static_cast<std::int32_t>(before - st.size());
 }
 
+// Trees clear stamps (user 2026-12-03): the canopy keeps its ground
+// structures this far beyond each placement's claim (footprint + ring).
+constexpr std::int64_t kCanopyStampGapMm = 2000;
+
+// Every placement's claim plus kCanopyStampGapMm, map-centred mm: what the
+// canopy keeps its trunks, spirals and low ramp ends off. Roads and
+// platforms may still pass high over a stamp, so layer 2 keeps its room.
+std::vector<CanopyKeepOut> canopy_keep_out(const TerrainRecipe& r, const TerrainLibrary& lib, const HeightGrid& h) {
+    std::vector<CanopyKeepOut> out;
+    const std::int64_t hx = static_cast<std::int64_t>(h.samples_x - 1) * kCellMm / 2, hz = static_cast<std::int64_t>(h.samples_z - 1) * kCellMm / 2;
+    for (const TerrainPlacement& p : r.placements) {
+        const StampAsset& st = lib.stamps[p.stamp];
+        const std::int64_t e = static_cast<std::int64_t>(std::max(st.cells_x, st.cells_z)) * kCellMm;
+        const std::int64_t grow = p.ring_mm + kCanopyStampGapMm;
+        const std::int64_t x = static_cast<std::int64_t>(p.x_cells) * kCellMm - hx, z = static_cast<std::int64_t>(p.z_cells) * kCellMm - hz;
+        out.push_back({x - grow, z - grow, x + e + grow, z + e + grow});
+    }
+    return out;
+}
+
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
+// canopy_into: the recipe itself, to receive the giantwood canopy generated on
+// the composed ground (a forest program without one yet; spec §19.7: only the
+// server generates it). Null where the recipe is only compared. A canopy
+// generated here gets the fallback (spec §19.2, impl plan K6): layer 2 nodes
+// the navmesh cannot reach from the ground take their whole piece out, and the
+// canopy is generated, built and baked again.
 dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, const NavBakeParams& nav,
-    HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr) {
+    HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr,
+    TerrainRecipe* canopy_into = nullptr) {
+    constexpr int kCanopyFallbackPasses = 3;
     const auto t0 = Clock::now();
     if (!compose(recipe, lib, heights, error, nullptr, fields)) return nullptr;
     a->compose_ms = ms_since(t0);
-    NavBakeParams np = nav;
-    if (fields != nullptr) np.blocked = &fields->blocked;
-    dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
-    if (mesh == nullptr) return nullptr;
-    if (!check_terrain_navmesh(*mesh, *heights, recipe, lib, &a->check, error)) {
-        dtFreeNavMesh(mesh);
-        return nullptr;
+    const std::span<const std::uint8_t> zones =
+        fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>();
+    bool generated = false;
+    const std::vector<CanopyKeepOut> keep_out =
+        canopy_into != nullptr ? canopy_keep_out(*canopy_into, lib, *heights) : std::vector<CanopyKeepOut>{};
+    if (canopy_into != nullptr) {
+        const auto tc = Clock::now();
+        const std::size_t before = canopy_into->program.structures.size();
+        if (!add_canopy_structures(canopy_into, *heights, zones, error, nullptr, {}, keep_out)) return nullptr;
+        generated = canopy_into->program.structures.size() != before;
+        if (generated) a->canopy_ms += ms_since(tc);
     }
-    return mesh;
+    const TerrainRecipe& final = canopy_into != nullptr ? *canopy_into : recipe;
+    std::vector<std::int32_t> dropped;
+    for (int pass = 0;; ++pass) {
+        // Fields plus the trunk interiors of a canopy generated here (a recorded
+        // recipe's fields already carry them: module 8 writes them).
+        BiomeFields with_trunks;
+        const BiomeFields* use = fields;
+        CanopyParams cp;
+        CanopyStructures cs;
+        bool has = false;
+        if (!recipe_canopy(final, &cp, &cs, &has, error)) return nullptr;
+        if (generated && fields != nullptr) {
+            with_trunks = *fields;
+            mark_canopy_blocked(cs.trunks, cp.flare_q16, with_trunks.nx, with_trunks.nz, SampleBox{0, 0, with_trunks.nx, with_trunks.nz}, &with_trunks.blocked);
+            use = &with_trunks;
+        }
+        NavBakeParams np = nav;
+        if (use != nullptr) np.blocked = &use->blocked;
+        // The canopy is part of the walkable world (K5).
+        StaticExtras canopy;
+        const auto tg = Clock::now();
+        if (!canopy_extras_for_recipe(final, *heights, &canopy, &has, error)) return nullptr;
+        if (generated) a->canopy_ms += ms_since(tg);
+        if (has) np.extras = &canopy;
+        dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
+        if (mesh == nullptr) return nullptr;
+        if (!check_terrain_navmesh(*mesh, *heights, final, lib, &a->check, error)) {
+            dtFreeNavMesh(mesh);
+            return nullptr;
+        }
+        if (!generated || a->check.tree_unreached.empty() || pass + 1 >= kCanopyFallbackPasses) return mesh;
+        bool rebuilt = false;
+        const auto tf = Clock::now();
+        const bool fell_back = canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error, keep_out);
+        a->canopy_ms += ms_since(tf);
+        if (!fell_back) {
+            dtFreeNavMesh(mesh);
+            return nullptr;
+        }
+        if (!rebuilt) return mesh;   // only layer 1 nodes, or pieces already dropped: the accept rules decide
+        dtFreeNavMesh(mesh);
+        ++a->canopy_fallbacks;
+    }
 }
 
 // A ground program's fields for `base`, or null for a painted ground.
@@ -119,7 +197,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         if (!place_fixed_stamps(&r, lib, req.layout, *req.fixed, &a.layout, error, fields)) return false;
         a.layout_ms = ms_since(t0);
         HeightGrid h;
-        dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, fields);
+        dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, fields, &r);
         if (mesh == nullptr) return false;
         AcceptRules rules = req.accept;
         rules.min_placed = a.layout.placed;  // every one of them, by construction
@@ -222,7 +300,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
                     }
                 }
                 HeightGrid h;
-                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields);
+                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields, &r);
                 if (mesh == nullptr) return false;
                 a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
                 apply_content_check(req, r, h, &a);
@@ -272,7 +350,8 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         BiomeFields fstore;
         const BiomeFields* ffields = nullptr;
         if (!fields_for(*req.fallback, req, &fstore, &ffields, error)) return false;
-        dtNavMesh* mesh = evaluate(*req.fallback, lib, req.nav, &h, &a, error, ffields);
+        TerrainRecipe fb = *req.fallback;
+        dtNavMesh* mesh = evaluate(fb, lib, req.nav, &h, &a, error, ffields, &fb);
         if (mesh == nullptr) return false;
         const std::uint64_t hash = height_grid_hash(h);
         if (hash != req.fallback_hash) {
@@ -286,7 +365,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         out->attempts.push_back(a);
         if (a.accepted) {
             out->outcome = GenerateOutcome::kFallback;
-            out->recipe = *req.fallback;
+            out->recipe = std::move(fb);
             out->heights = std::move(h);
             out->hash = hash;
             out->navmesh = mesh;
@@ -320,6 +399,9 @@ std::string format_attempt(const AttemptReport& a, const TerrainLibrary& lib) {
       << static_cast<int>(a.layout_ms) << " ms, compose " << static_cast<int>(a.compose_ms) << " ms, bake "
       << static_cast<int>(a.bake.bake_ms) << " ms (" << a.bake.tiles << " tiles, " << a.bake.polys << " polys), check "
       << static_cast<int>(a.check.check_ms) << " ms";
+    if (a.check.tree_nodes > 0)
+        s << "; canopy " << static_cast<int>(a.canopy_ms) << " ms, tree nodes " << a.check.tree_nodes_reached << "/" << a.check.tree_nodes
+          << ", " << a.canopy_fallbacks << " fallback(s)";
     if (!a.reason.empty()) s << " -- " << a.reason;
     return s.str();
 }

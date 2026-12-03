@@ -84,6 +84,42 @@ std::uint32_t spawner_free_exit_slot(const std::vector<std::uint32_t>& held) {
     return slot;
 }
 
+KernelQuat choose_carrier_door_rotation(
+    const SpawnerConfig& spawner,
+    const KernelVec3& at,
+    std::uint32_t turns,
+    const std::function<bool(const KernelVec3& start, const KernelVec3& exit)>& walkable) {
+    if (!spawner.entry.authored || spawner.entry.exits.empty() || turns == 0u) {
+        return kIdentityRotation;
+    }
+    const std::uint32_t slots = std::max(
+        1u, spawner.max_live_agents != 0u ? spawner.max_live_agents : spawner.count_max);
+    const auto door_count = static_cast<std::uint32_t>(spawner.entry.exits.size());
+    KernelServerEntityState carrier{};
+    carrier.position = at;
+    KernelQuat best = kIdentityRotation;
+    std::uint32_t best_open = 0;
+    for (std::uint32_t turn = 0; turn < turns; ++turn) {
+        const float half = 3.14159265358979f * static_cast<float>(turn) / static_cast<float>(turns);
+        carrier.rotation = KernelQuat{0.0f, std::sin(half), 0.0f, std::cos(half)};
+        std::uint32_t open = 0;
+        for (std::uint32_t slot = 0; slot < slots; ++slot) {
+            const SpawnerEntryExit& door = spawner.entry.exits[slot % door_count];
+            if (walkable(
+                    carrier_world_point(carrier, door.start),
+                    carrier_world_point(carrier, spawner_member_exit(door, slot / door_count)))) {
+                ++open;
+            }
+        }
+        if (open > best_open) {
+            best_open = open;
+            best = carrier.rotation;
+        }
+        if (open == slots) break;
+    }
+    return best;
+}
+
 std::string validate_spawner_config(const SpawnerConfig& spawner) {
     const std::string composition_error = validate_spawn_composition(
         spawner.composition, spawner.count_min, spawner.count_max);

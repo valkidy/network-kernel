@@ -76,6 +76,11 @@ const AgentBehavior* agent_behavior_for_role(AgentControllerRole role);
 
 // How close a guard comes to its post before it counts as back on it.
 inline constexpr float kGuardAnchorArrivalMeters = 1.0f;
+// A guard walking home that covers less than this in kGuardHomeStalledTicks is
+// blocked, and takes its post where it stands (agent_runtime_manager.cc,
+// update_guard_homes). 3 s at 30 Hz: long enough for a crowd to part.
+inline constexpr float kGuardHomeProgressMeters = 0.5f;
+inline constexpr std::uint32_t kGuardHomeStalledTicks = 90;
 
 // Which behavior an agent runs this tick. A squad slot decides before the
 // role does: whatever its role, an agent the squad placed answers to the squad.

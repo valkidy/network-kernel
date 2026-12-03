@@ -37,6 +37,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -45,6 +46,8 @@
 #include "game_server/src/agent_runtime.h"
 #include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/gameplay_config.h"
+#include "game_server/src/terrain_catalog.h"
+#include "game_server/src/terrain/terrain_canopy_format.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
 #include "game_server/src/terrain/terrain_physics.h"
@@ -1007,6 +1010,9 @@ struct OpenWorldRow {
     double moving_share = -1.0;
     double stepped_share = -1.0;
     double character_move_us = 0.0;   // per tick, inside kernel_us
+    // On a heightfield: share of agents ending the sample more than 3 m over
+    // the ground under them (on a canopy deck).
+    double elevated_share = -1.0;
 };
 
 // An even grid over the square, inset so no agent starts on the edge it could
@@ -1038,14 +1044,27 @@ OpenWorldRow measure_open_world(
     const std::vector<std::uint8_t>* navmesh = nullptr,
     float engaged_fraction = 0.0f,
     float player_run_speed = 0.0f,
-    std::size_t runner_count = 0) {
-    // On a heightfield, everything spawns 1 m over the ground under it.
-    const auto on_ground = [&](KernelVec3 p) {
-        if (ground == nullptr) return p;
+    std::size_t runner_count = 0,
+    const std::function<float(float, float)>* surface = nullptr,
+    const std::vector<KernelVec3>* agent_spots = nullptr,
+    const std::function<KernelVec3(KernelVec3)>* clear = nullptr) {
+    const auto ground_y = [&](float x, float z) {
         const float half = static_cast<float>(ground->samples_x - 1) * 0.3f * 0.5f;
-        const int i = std::clamp(static_cast<int>((p.x + half) / 0.3f), 0, ground->samples_x - 1);
-        const int j = std::clamp(static_cast<int>((p.z + half) / 0.3f), 0, ground->samples_z - 1);
-        p.y = static_cast<float>(ground->at(i, j)) / 100.0f + 1.0f;
+        const int i = std::clamp(static_cast<int>((x + half) / 0.3f), 0, ground->samples_x - 1);
+        const int j = std::clamp(static_cast<int>((z + half) / 0.3f), 0, ground->samples_z - 1);
+        return static_cast<float>(ground->at(i, j)) / 100.0f;
+    };
+    // On a heightfield, everything spawns 1 m over the ground under it, or
+    // over `surface` (the highest deck there) when one is given. `clear`
+    // (when given) first moves the spot out of anything solid.
+    const auto on_ground = [&](KernelVec3 p) {
+        if (clear != nullptr) p = (*clear)(p);
+        if (surface != nullptr) {
+            p.y = (*surface)(p.x, p.z) + 1.0f;
+            return p;
+        }
+        if (ground == nullptr) return p;
+        p.y = ground_y(p.x, p.z) + 1.0f;
         return p;
     };
     KernelConfig config{};
@@ -1109,11 +1128,13 @@ OpenWorldRow measure_open_world(
                 KernelQuat{0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)}));
             continue;
         }
+        // agent_spots (when given) replace the even grid.
         agents.push_back(spawn_actor(
             kernel,
             chaser->actor_template_id,
             network_example::game_server::kActorTypeAgent,
-            on_ground(open_world_agent_position(index, agent_count, half_extent))));
+            on_ground(agent_spots != nullptr ? (*agent_spots)[index % agent_spots->size()]
+                                             : open_world_agent_position(index, agent_count, half_extent))));
     }
     // Running players circle 15 m around where they started, so a chasing
     // crowd keeps chasing instead of arriving and standing.
@@ -1226,9 +1247,15 @@ OpenWorldRow measure_open_world(
         kernel, 0u, census.data(),
         static_cast<std::uint32_t>(census.size()));
     row.lowest_actor_y = 0.0f;
+    std::size_t census_agents = 0, elevated = 0;
     for (std::uint32_t index = 0; index < row.world_entities; ++index) {
         row.lowest_actor_y = std::min(row.lowest_actor_y, census[index].position.y);
+        if (ground == nullptr || census[index].actor_type != network_example::game_server::kActorTypeAgent) continue;
+        ++census_agents;
+        const KernelVec3 at = census[index].position;
+        if (at.y > ground_y(at.x, at.z) + 3.0f) ++elevated;
     }
+    if (census_agents > 0) row.elevated_share = static_cast<double>(elevated) / static_cast<double>(census_agents);
     row.agents_driven = static_cast<std::uint32_t>(manager.agent_count());
     row.relevant_per_session = static_cast<double>(relevant_agent_total) /
         static_cast<double>(sample_ticks * sessions.size());
@@ -1323,7 +1350,7 @@ void print_open_world_table(const Catalog& catalog) {
 // the 3600-tile StaticCompound, nothing else); the generated terrain without
 // and with its navmesh (route queries now run); players in one party.
 //
-// The terrain is the level_random scene's painted ground mirror-tiled to 2880
+// The terrain is the random_terrain_test scene's painted ground mirror-tiled to 2880
 // m with 237 stamps (648 m density), as random_ground_measure makes it. Its
 // collision artifact is ~145 MB, over KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES:
 // running the 2880 rows needs that limit raised in a local build (the 1 km
@@ -1361,7 +1388,7 @@ BigMap build_big_map(float edge_m) {
     network_example::game_server::GameServerGameplayConfig config =
         network_example::game_server::load_scene_template_config_from_catalog_file(
             (runfiles_root() / "game_server" / "gameplay_catalog" / "gameplay_catalog.yaml").string(),
-            "level_random");
+            "random_terrain_test");
     network_example::game_server::TerrainCatalogConfig& t = config.terrain;
     const terrain::GroundMapAsset src = t.library.ground_maps[t.base.ground_map];
     require(src.is_levels());
@@ -1680,12 +1707,198 @@ void print_engaged_table(const Catalog& catalog) {
     }
 }
 
+// L. Giantwood canopy (2026-12-03): level_forest_648 seed 1, 546 agents (the
+// 1300 per km2 of table K, scaled to 648 m), 16 players spread 162 m. Rows:
+// the bare heightfield with a navmesh baked without the canopy (the
+// baseline), then the forest's own collision artifact (heightfield + canopy
+// mesh + trunk cylinders) and navmesh, first with agents spawned on the
+// ground, then on the canopy (along its roads, players on layer nodes,
+// targets lifted onto any deck above them). "on deck" is the share of agents
+// more than 3 m over the ground at the end of the sample.
+//
+//   bazel run -c opt //game_server:agent_cpu_bench -- --canopy
+//
+// Measured 2026-12-03 on claude/giantwood-k7b-benches (load 3-4), ground
+// placements cleared of trunks: kernel 0.85 / 1.66 ms without the canopy
+// (stand / 50% engaged), 0.83 / 1.73 ms with it and agents on the ground --
+// the canopy costs ground agents nothing -- and 0.66 / 1.48 / 2.04 ms with
+// them on the deck (50% / 100% engaged), cheaper than bare ground. Whole tick
+// 2.7-7.1% of 33 ms. Engaged deck crowds follow targets down: 63% / 24%
+// still on a deck at the end.
+void print_canopy_table(const Catalog& catalog) {
+    namespace gs = network_example::game_server;
+    gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(
+        (runfiles_root() / "game_server" / "gameplay_catalog" / "gameplay_catalog.yaml").string(), "level_forest_648");
+    config.terrain.seed = 1;
+    gs::PreparedTerrain forest;
+    std::string error;
+    if (!gs::prepare_catalog_terrain(&config, {}, gs::TerrainRole::kServer, &forest, &error)) {
+        std::fprintf(stderr, "prepare_catalog_terrain: %s\n", error.c_str());
+        require(false);
+    }
+    terrain::CanopyParams params;
+    terrain::CanopyStructures structures;
+    bool has = false;
+    require(terrain::recipe_canopy(forest.recipe.recipe, &params, &structures, &has, &error) && has);
+    const std::vector<std::uint8_t> canopy_navmesh = config.navigation_mesh.artifact;
+
+    std::vector<std::uint8_t> ground_scene;
+    terrain::TerrainArtifactStats stats;
+    require(terrain::build_static_scene_artifact(forest.heights, terrain::TerrainArtifactOptions{}, &ground_scene, &stats, &error));
+    std::vector<std::uint8_t> ground_navmesh;
+    {
+        terrain::NavBakeStats bake;
+        dtNavMesh* nav = terrain::bake_terrain_navmesh(forest.heights, terrain::NavBakeParams{}, &bake, &error);
+        require(nav != nullptr);
+        ground_navmesh = terrain::write_navmesh_tiles(*nav);
+        dtFreeNavMesh(nav);
+    }
+
+    // The highest upward-facing canopy triangle over (x, z), else the ground:
+    // triangles bucketed into 4 m cells.
+    const terrain::HeightGrid& g = forest.heights;
+    const float half = static_cast<float>(g.samples_x - 1) * 0.3f * 0.5f;
+    constexpr float kCell = 4.0f;
+    const int cells = static_cast<int>(std::ceil(2.0f * half / kCell)) + 1;
+    struct Tri { float ax, ay, az, bx, by, bz, cx, cy, cz; };
+    std::vector<Tri> tris;
+    std::vector<std::vector<std::uint32_t>> buckets(static_cast<std::size_t>(cells) * cells);
+    const terrain::StaticMesh& mesh = forest.canopy.mesh;
+    const auto cell_of = [&](float w) { return std::clamp(static_cast<int>((w + half) / kCell), 0, cells - 1); };
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        const auto v = [&](int k, int c) { return static_cast<float>(mesh.vertices_mm[mesh.indices[t + k] * 3 + c]) / 1000.0f; };
+        const Tri tri{v(0, 0), v(0, 1), v(0, 2), v(1, 0), v(1, 1), v(1, 2), v(2, 0), v(2, 1), v(2, 2)};
+        // y of (b - a) x (c - a): positive for a face whose normal points up.
+        const float ny = (tri.bz - tri.az) * (tri.cx - tri.ax) - (tri.bx - tri.ax) * (tri.cz - tri.az);
+        if (ny <= 0.0f) continue;
+        const int i0 = cell_of(std::min({tri.ax, tri.bx, tri.cx})), i1 = cell_of(std::max({tri.ax, tri.bx, tri.cx}));
+        const int j0 = cell_of(std::min({tri.az, tri.bz, tri.cz})), j1 = cell_of(std::max({tri.az, tri.bz, tri.cz}));
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i)
+                buckets[static_cast<std::size_t>(j) * cells + i].push_back(static_cast<std::uint32_t>(tris.size()));
+        tris.push_back(tri);
+    }
+    const std::function<float(float, float)> deck = [&](float x, float z) {
+        const int i = std::clamp(static_cast<int>((x + half) / 0.3f), 0, g.samples_x - 1);
+        const int j = std::clamp(static_cast<int>((z + half) / 0.3f), 0, g.samples_z - 1);
+        float best = static_cast<float>(g.at(i, j)) / 100.0f;
+        for (const std::uint32_t k : buckets[static_cast<std::size_t>(cell_of(z)) * cells + cell_of(x)]) {
+            const Tri& t = tris[k];
+            const float d = (t.bz - t.cz) * (t.ax - t.cx) + (t.cx - t.bx) * (t.az - t.cz);
+            if (std::fabs(d) < 1e-9f) continue;
+            const float l0 = ((t.bz - t.cz) * (x - t.cx) + (t.cx - t.bx) * (z - t.cz)) / d;
+            const float l1 = ((t.cz - t.az) * (x - t.cx) + (t.ax - t.cx) * (z - t.cz)) / d;
+            const float l2 = 1.0f - l0 - l1;
+            if (l0 < 0.0f || l1 < 0.0f || l2 < 0.0f) continue;
+            best = std::max(best, l0 * t.ay + l1 * t.by + l2 * t.cy);
+        }
+        return best;
+    };
+
+    // Agents along the roads and links (not ground ramps): agent a on road
+    // a % roads, at t stepping by the golden ratio.
+    std::vector<const terrain::CanopyRoad*> roads;
+    for (const terrain::CanopyRoad& r : structures.roads)
+        if (r.kind != terrain::CanopyRoadKind::kGroundRamp) roads.push_back(&r);
+    require(!roads.empty());
+    constexpr std::size_t kAgents = 546;
+    std::vector<KernelVec3> spots;
+    for (std::size_t a = 0; a < kAgents; ++a) {
+        const terrain::CanopyRoad& r = *roads[a % roads.size()];
+        const float t = 0.1f + 0.8f * std::fmod(0.618034f * static_cast<float>(a / roads.size()), 1.0f);
+        const float u = 1.0f - t;
+        const float w[4] = {u * u * u, 3.0f * u * u * t, 3.0f * u * t * t, t * t * t};
+        KernelVec3 p{0.0f, 0.0f, 0.0f};
+        for (int c = 0; c < 4; ++c) {
+            p.x += w[c] * static_cast<float>(r.ctrl_mm[c][0]) / 1000.0f;
+            p.z += w[c] * static_cast<float>(r.ctrl_mm[c][1]) / 1000.0f;
+        }
+        spots.push_back(p);
+    }
+    // Ground placements (spawns, engaged spawns, runner targets every tick)
+    // inside a trunk or its root flare move out radially to 1.5 m past it.
+    // Without this ~8% of a standing crowd spawned inside trunks: each guard
+    // anchors where it spawned, is pushed out of the cylinder, and walks back
+    // into the trunk for the whole sample (7.3% moving, +0.4 ms kernel).
+    const std::function<KernelVec3(KernelVec3)> clear_trunks = [&](KernelVec3 p) {
+        for (int pass = 0; pass < 4; ++pass) {
+            bool moved = false;
+            for (const terrain::CanopyTrunk& t : structures.trunks) {
+                const float r = static_cast<float>(t.radius_mm) / 1000.0f *
+                    (t.kind == terrain::CanopyTrunkKind::kEntrance ? 1.0f : static_cast<float>(params.flare_q16) / 65536.0f) + 1.5f;
+                const float dx = p.x - static_cast<float>(t.x_mm) / 1000.0f, dz = p.z - static_cast<float>(t.z_mm) / 1000.0f;
+                const float d = std::hypot(dx, dz);
+                if (d >= r) continue;
+                const float ux = d > 1e-3f ? dx / d : 1.0f, uz = d > 1e-3f ? dz / d : 0.0f;
+                p.x = static_cast<float>(t.x_mm) / 1000.0f + ux * r;
+                p.z = static_cast<float>(t.z_mm) / 1000.0f + uz * r;
+                moved = true;
+            }
+            if (!moved) break;
+        }
+        return p;
+    };
+    // Players on 16 non-anchor nodes, spread through the list.
+    std::vector<const terrain::CanopyNode*> nodes;
+    for (const terrain::CanopyNode& n : structures.nodes)
+        if (n.kind != terrain::CanopyNodeKind::kAnchor) nodes.push_back(&n);
+    require(nodes.size() >= kOpenWorldSessions);
+    std::vector<KernelVec3> deck_players;
+    for (std::size_t p = 0; p < kOpenWorldSessions; ++p) {
+        const terrain::CanopyNode& n = *nodes[p * nodes.size() / kOpenWorldSessions];
+        deck_players.push_back(KernelVec3{static_cast<float>(n.x_mm) / 1000.0f, 0.0f, static_cast<float>(n.z_mm) / 1000.0f});
+    }
+
+    std::printf("L. GIANTWOOD CANOPY, level_forest_648 seed 1 (%zu trunks, %zu nodes, %zu roads, %zu tris), %zu agents, %zu sessions\n",
+        structures.trunks.size(), structures.nodes.size(), structures.roads.size(), mesh.indices.size() / 3, kAgents,
+        kOpenWorldSessions);
+    std::printf("scenes: ground %.1f MB, canopy %.1f MB; navmesh ground %.2f MB, canopy %.2f MB\n",
+        ground_scene.size() / 1048576.0, forest.collision_artifact.size() / 1048576.0, ground_navmesh.size() / 1048576.0,
+        canopy_navmesh.size() / 1048576.0);
+    std::printf("%-40s %8s %8s %8s %9s %10s %12s %11s %9s\n", "row", "moving", "stepped", "on deck", "ai us",
+        "kernel us", "char move us", "snap/tick", "% of 33ms");
+    enum class Where { kGroundOnly, kCanopyGround, kCanopyDeck };
+    struct Case { const char* name; Where where; float engaged; float run; std::size_t runners; };
+    // 84 runners + 16 players = 100 targets: table K's 200, scaled by area.
+    const Case cases[] = {
+        {"no canopy, 0% engaged, stand", Where::kGroundOnly, 0.0f, 0.0f, 0},
+        {"no canopy, 50% engaged, 100 run", Where::kGroundOnly, 0.5f, 2.2f, 84},
+        {"canopy, on ground, 0% engaged, stand", Where::kCanopyGround, 0.0f, 0.0f, 0},
+        {"canopy, on ground, 50% engaged, 100 run", Where::kCanopyGround, 0.5f, 2.2f, 84},
+        {"canopy, on deck, 0% engaged, stand", Where::kCanopyDeck, 0.0f, 0.0f, 0},
+        {"canopy, on deck, 50% engaged, 100 run", Where::kCanopyDeck, 0.5f, 2.2f, 84},
+        {"canopy, on deck, 100% engaged, 100 run", Where::kCanopyDeck, 1.0f, 2.2f, 84},
+    };
+    const char* only_case = std::getenv("BENCH_CASE");   // index into cases, for profiling one
+    for (std::size_t ci = 0; ci < std::size(cases); ++ci) {
+        const Case& c = cases[ci];
+        if (only_case != nullptr && static_cast<std::size_t>(std::atoi(only_case)) != ci) continue;
+        const bool on_deck = c.where == Where::kCanopyDeck;
+        const bool canopy = c.where != Where::kGroundOnly;
+        const OpenWorldRow row = measure_open_world(catalog, c.name, canopy ? forest.collision_artifact : ground_scene,
+            324.0f, kAgents, on_deck ? deck_players : spread_players(162.0f), next_port++, &forest.heights,
+            canopy ? &canopy_navmesh : &ground_navmesh, c.engaged, c.run, c.runners, on_deck ? &deck : nullptr,
+            on_deck ? &spots : nullptr, on_deck ? nullptr : &clear_trunks);
+        const double snapshot_per_tick_us = row.snapshot_round_us * static_cast<double>(kOpenWorldSnapshotRate) /
+            static_cast<double>(kServerTickRate);
+        const double total_us = row.ai_us + row.kernel_us + snapshot_per_tick_us;
+        std::printf("%-40s %7.1f%% %7.1f%% %7.1f%% %9.1f %10.1f %12.1f %11.1f %9.1f\n", c.name, row.moving_share * 100.0,
+            row.stepped_share * 100.0, row.elevated_share * 100.0, row.ai_us, row.kernel_us, row.character_move_us,
+            snapshot_per_tick_us, total_us / (1'000'000.0 / kServerTickRate) * 100.0);
+        std::fflush(stdout);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const Catalog catalog = load_catalog();
     if (argc > 1 && std::string(argv[1]) == "--engaged") {
         print_engaged_table(catalog);
+        return 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--canopy") {
+        print_canopy_table(catalog);
         return 0;
     }
     if (argc > 1 && std::string(argv[1]) == "--open-world-2880") {

@@ -2,7 +2,10 @@
 // P1.7 / P1.8): the artifact loads through PhysicsWorld::load_static_scene, its
 // surface matches the int16 heights (including on tile seams), a character
 // capsule walks across tile seams without catching, and how big the artifact
-// gets (T5: the 16 MB KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES).
+// gets (T5: the 16 MB KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES). Static extras
+// beside the heightfield (giantwood canopy plan K1): a mesh a capsule walks up
+// onto and along, a cylinder that stops it, the extras hash, and an artifact
+// without extras unchanged.
 
 #include <algorithm>
 #include <cmath>
@@ -103,12 +106,13 @@ struct Walk {
     float slowest_tick = 1e9f;   // horizontal metres in one tick
 };
 
-// A player-sized capsule pushed at 5 m/s from `from` toward `to`, 30 Hz.
-Walk walk(const terrain::HeightGrid& g, glm::vec2 from, glm::vec2 to, int ticks) {
+// A player-sized capsule pushed at 5 m/s from `from` toward `to`, 30 Hz,
+// starting on the topmost surface under `from`.
+Walk walk(const std::vector<std::uint8_t>& artifact, glm::vec2 from, glm::vec2 to, int ticks, glm::vec3* end = nullptr) {
     physics::PhysicsWorld world;
     require(world.valid());
     std::string error;
-    require(world.load_static_scene(artifact_for(g, terrain::TerrainArtifactOptions{}), terrain_identity(), &error));
+    require(world.load_static_scene(artifact, terrain_identity(), &error));
     world.optimize_broad_phase();
     physics::CharacterDescriptor c;
     c.character_id = 77;
@@ -148,7 +152,115 @@ Walk walk(const terrain::HeightGrid& g, glm::vec2 from, glm::vec2 to, int ticks)
         ++w.ticks;
     }
     w.expected = 5.0f * dt * static_cast<float>(ticks);
+    if (end != nullptr) *end = pos;
     return w;
+}
+
+Walk walk(const terrain::HeightGrid& g, glm::vec2 from, glm::vec2 to, int ticks) {
+    return walk(artifact_for(g, terrain::TerrainArtifactOptions{}), from, to, ticks);
+}
+
+float flat(float, float);
+
+// A quad as two triangles, a b c d counter-clockwise seen from above (normal up).
+void quad(terrain::StaticMesh* m, glm::ivec3 a, glm::ivec3 b, glm::ivec3 c, glm::ivec3 d) {
+    const auto base = static_cast<std::uint32_t>(m->vertices_mm.size() / 3);
+    for (const glm::ivec3& v : {a, b, c, d}) {
+        m->vertices_mm.push_back(v.x);
+        m->vertices_mm.push_back(v.y);
+        m->vertices_mm.push_back(v.z);
+    }
+    for (const std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) m->indices.push_back(base + i);
+}
+
+// On the flat 20 m field (96 m map): a 20% ramp from the ground at x = -40 m up
+// to a deck at 24 m, the deck on to x = 20 m, 8 m wide (z -4..4); a trunk
+// cylinder (r 5 m) standing on the ground off the road at (0, 20).
+terrain::StaticExtras canopy_sample() {
+    terrain::StaticExtras e;
+    // Seen from above (+y), x right and z down the screen is clockwise for
+    // (-x,-z) (+x,-z) (+x,+z): the up-facing order is (-x,+z) (+x,+z) (+x,-z) (-x,-z).
+    quad(&e.mesh, {-40000, 20000, 4000}, {-20000, 24000, 4000}, {-20000, 24000, -4000}, {-40000, 20000, -4000});
+    quad(&e.mesh, {-20000, 24000, 4000}, {20000, 24000, 4000}, {20000, 24000, -4000}, {-20000, 24000, -4000});
+    e.cylinders.push_back(terrain::StaticCylinder{0, 20000, 15000, 60000, 5000});
+    return e;
+}
+
+// The first triangle's normal, from the mesh as given: up for a walkable face.
+float first_normal_y(const terrain::StaticMesh& m) {
+    auto v = [&](std::uint32_t i) {
+        return glm::vec3(m.vertices_mm[3 * i], m.vertices_mm[3 * i + 1], m.vertices_mm[3 * i + 2]);
+    };
+    return glm::normalize(glm::cross(v(m.indices[1]) - v(m.indices[0]), v(m.indices[2]) - v(m.indices[0]))).y;
+}
+
+void check_extras() {
+    const terrain::HeightGrid g = synthetic(320, flat);
+    const terrain::StaticExtras e = canopy_sample();
+    require(first_normal_y(e.mesh) > 0.9f);
+    std::string error;
+    require(terrain::check_static_extras(e, &error));
+
+    // Null and empty extras: the heightfield-only artifact, byte for byte.
+    const std::vector<std::uint8_t> plain = artifact_for(g, terrain::TerrainArtifactOptions{});
+    terrain::StaticExtras none;
+    terrain::TerrainArtifactOptions with_none;
+    with_none.extras = &none;
+    require(artifact_for(g, with_none) == plain);
+
+    terrain::TerrainArtifactOptions o;
+    o.extras = &e;
+    const std::vector<std::uint8_t> a = artifact_for(g, o);
+    require(a != plain);
+    // Same extras, same hash and bytes; one vertex 1 mm off, another hash.
+    const terrain::StaticExtras again = canopy_sample();
+    require(terrain::static_extras_hash(again) == terrain::static_extras_hash(e));
+    require(artifact_for(g, o) == a);
+    terrain::StaticExtras moved = canopy_sample();
+    moved.mesh.vertices_mm[1] += 1;
+    require(terrain::static_extras_hash(moved) != terrain::static_extras_hash(e));
+    terrain::StaticExtras fat = canopy_sample();
+    fat.cylinders[0].radius_mm += 1;
+    require(terrain::static_extras_hash(fat) != terrain::static_extras_hash(e));
+
+    // Malformed extras are refused, not built.
+    terrain::StaticExtras bad = canopy_sample();
+    bad.mesh.indices.back() = 99;
+    require(!terrain::check_static_extras(bad, &error));
+    std::vector<std::uint8_t> out;
+    terrain::TerrainArtifactOptions ob;
+    ob.extras = &bad;
+    require(!terrain::build_static_scene_artifact(g, ob, &out, nullptr, &error));
+
+    // The surface: deck at 24 m, ramp halfway at 22 m, ground beside the road.
+    {
+        physics::PhysicsWorld world;
+        require(world.valid());
+        require(world.load_static_scene(a, terrain_identity(), &error));
+        world.optimize_broad_phase();
+        float y = 0;
+        require(height_at(world, 0.37f, 0.11f, &y) && std::fabs(y - 24.0f) < 0.01f);
+        require(height_at(world, -30.0f, 0.11f, &y) && std::fabs(y - 22.0f) < 0.01f);
+        require(height_at(world, 0.37f, 10.0f, &y) && std::fabs(y - 20.0f) < 0.01f);
+        require(height_at(world, 0.37f, 20.0f, &y) && std::fabs(y - 60.0f) < 0.01f);   // trunk top
+    }
+
+    // Up the ramp from the ground and along the deck.
+    glm::vec3 end;
+    const Walk up = walk(a, {-45.0f, 0.0f}, {15.0f, 0.0f}, 300, &end);
+    std::printf("walk %-8s travelled %.2f of %.2f m, grounded %d/%d ticks, slowest tick %.3f m, ends at (%.2f, %.2f, %.2f)\n",
+        "canopy", up.travelled, up.expected, up.grounded_ticks, up.ticks, up.slowest_tick, end.x, end.y, end.z);
+    require(up.travelled >= 0.95f * up.expected);
+    require(up.grounded_ticks >= up.ticks - 10);
+    require(end.x > 0.0f && end.x < 20.0f && std::fabs(end.y - 24.0f) < 0.1f);
+
+    // Into the trunk: stopped at its side (r 5 m + capsule r 0.4 m), on the ground.
+    const Walk into = walk(a, {-20.0f, 20.0f}, {20.0f, 20.0f}, 240, &end);
+    std::printf("walk %-8s travelled %.2f m, ends at (%.2f, %.2f, %.2f)\n", "trunk", into.travelled, end.x, end.y, end.z);
+    require(end.x < -5.0f && end.x > -5.6f && std::fabs(end.y - 20.0f) < 0.1f);
+    // Beside it, unstopped.
+    const Walk past = walk(a, {-20.0f, 28.0f}, {20.0f, 28.0f}, 240, &end);
+    require(past.travelled >= 0.95f * past.expected);
 }
 
 float flat(float, float) { return 20.0f; }
@@ -210,6 +322,7 @@ int main() {
     check_walk("corner", synthetic(320, flat), {-14.0f, -14.0f}, {14.0f, 14.0f});
     check_walk("ramp", synthetic(320, ramp), {-20.0f, 1.0f}, {20.0f, 1.0f});
     check_walk("rolling", synthetic(320, rolling), {-20.0f, -12.0f}, {20.0f, 12.0f});
+    check_extras();
     std::printf("terrain_physics_test passed\n");
     return 0;
 }

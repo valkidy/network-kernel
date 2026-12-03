@@ -2,9 +2,12 @@
 // lines zoning equals the prototype's sample for sample, windowed distances
 // equal the prototype's whole-map chamfer for every tiling, Voronoi zoning is
 // thread-independent and deals every zone, and recipes are turned into
-// region maps or refused.
+// region maps or refused. Enclosed zoning (kind 2, giantwood canopy K2): the
+// roll hits its share and is seed-stable, the line only splits the outside,
+// and zone depth stays inside the zone and its map-edge bound.
 
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -188,6 +191,81 @@ void region_maps() {
         count[0], count[1], count[2]);
 }
 
+void enclosed() {
+    std::string error;
+    constexpr std::int32_t n = 2161;   // 648 m
+    double deepest_035 = 0;
+    for (const std::int64_t target : {19661ll, 22938ll, 29491ll}) {   // 0.30, 0.35, 0.45
+        for (std::int32_t seed = 1; seed <= 4; ++seed) {
+            terrain::TerrainRecipe r = recipe_with(terrain::ZoningKind::kEnclosed, 3);
+            r.program.ground_seed = seed;
+            r.program.lines.resize(1);
+            terrain::EnclosedRoll roll;
+            roll.share_q16 = target;
+            terrain::ProgramRng rng(terrain::program_rng_seed(seed, 0, 7));
+            std::int64_t got = 0;
+            require(terrain::roll_enclosed_zoning(rng, seed, n, n, roll, &r.program.enclosed, &got, &error));
+            // The same seed rolls the same zone.
+            terrain::ProgramRng again(terrain::program_rng_seed(seed, 0, 7));
+            terrain::EnclosedZoning same;
+            require(terrain::roll_enclosed_zoning(again, seed, n, n, roll, &same, nullptr, &error));
+            require(std::memcmp(&same, &r.program.enclosed, sizeof(same)) == 0);
+            const terrain::EnclosedZoning& e = r.program.enclosed;
+            const double aspect = static_cast<double>(e.semi_u_mm) / e.semi_v_mm;
+            require(aspect >= 0.999 && aspect <= 1.801);
+            std::vector<std::uint8_t> a, b;
+            require(terrain::build_region_map(r, &a, &error, 8));
+            require(terrain::build_region_map(r, &b, &error, 1));
+            require(a == b);
+            std::size_t count[3] = {0, 0, 0};
+            for (std::uint8_t v : a) ++count[v];
+            const double share = static_cast<double>(count[0]) / a.size();
+            require(std::abs(share - static_cast<double>(target) / Q) <= 0.03);
+            require(count[1] > 0 && count[2] > 0);
+            // The line splits only the outside: zone 0 is the curve alone.
+            const std::int32_t es = terrain::zoning_enclosed_seed(seed);
+            for (std::int32_t j = 0; j < n; j += 7)
+                for (std::int32_t i = 0; i < n; i += 7) {
+                    const std::int64_t dx = static_cast<std::int64_t>(i) * 300 - 324000, dz = static_cast<std::int64_t>(j) * 300 - 324000;
+                    require((a[static_cast<std::size_t>(j) * n + i] == 0) == (terrain::enclosed_value_q16(e, es, dx, dz) < 0));
+                }
+            // Depth: 0 outside and on the map edge, never past the map-edge distance.
+            const std::vector<std::int32_t> d = terrain::zone_depth(a, n, n, 0, 300000);
+            std::int32_t deepest = 0;
+            for (std::int32_t j = 0; j < n; ++j)
+                for (std::int32_t i = 0; i < n; ++i) {
+                    const std::size_t s = static_cast<std::size_t>(j) * n + i;
+                    if (a[s] != 0) require(d[s] == 0);
+                    const std::int32_t edge = std::min({i, j, n - 1 - i, n - 1 - j}) * 300;
+                    require(d[s] <= edge);
+                    deepest = std::max(deepest, d[s]);
+                }
+            require(deepest > 0);
+            if (target == 22938) deepest_035 = std::max(deepest_035, deepest / 1000.0);
+            std::printf("enclosed share %.2f seed %d: rolled %.3f, map %.3f, semi %.0f x %.0f m, meander %.3f, deepest %.0f m, outside %zu / %zu\n",
+                static_cast<double>(target) / Q, seed, static_cast<double>(got) / Q, share, e.semi_u_mm / 1000.0, e.semi_v_mm / 1000.0,
+                static_cast<double>(e.meander_q16) / Q, deepest / 1000.0, count[1], count[2]);
+        }
+    }
+    // Layer 2 needs depth >= 75 m (canopy plan §19.2): a 0.35 forest on 648 m has it.
+    require(deepest_035 >= 75.0);
+    // Two zones need no line; three need one.
+    terrain::TerrainRecipe two = recipe_with(terrain::ZoningKind::kEnclosed, 2);
+    two.program.lines.clear();
+    terrain::ProgramRng rng(terrain::program_rng_seed(5, 0, 7));
+    require(terrain::roll_enclosed_zoning(rng, 5, n, n, terrain::EnclosedRoll{}, &two.program.enclosed, nullptr, &error));
+    std::vector<std::uint8_t> a;
+    require(terrain::build_region_map(two, &a, &error));
+    for (std::uint8_t v : a) require(v < 2);
+    terrain::TerrainRecipe three = two;
+    three.program.feature_count = 3;
+    require(!terrain::build_region_map(three, &a, &error) && error.find("split the outside") != std::string::npos);
+    terrain::TerrainRecipe empty = two;
+    empty.program.enclosed.semi_u_mm = 0;
+    require(!terrain::build_region_map(empty, &a, &error));
+    std::printf("enclosed: shares within 3%%, seed-stable, thread-independent, line splits only the outside, depth bounded (deepest at 0.35: %.0f m)\n", deepest_035);
+}
+
 }  // namespace
 
 int main() {
@@ -195,6 +273,7 @@ int main() {
     distances_match_prototype();
     weights();
     region_maps();
+    enclosed();
     std::printf("terrain_zoning_test passed\n");
     return 0;
 }
