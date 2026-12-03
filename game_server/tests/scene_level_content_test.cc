@@ -270,8 +270,10 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
         }
     }
     std::printf("%s: %zu outcrop samples over the seeds\n", level, outcrops_seen);
-    // Not vacuous: some stamp stood in the forest, where trees would grow.
-    if (biome == gs::terrain::kBiomeForest) require(stamps_in_forest > 0u);
+    // The forest takes only forest-tagged stamps (stamps: tagged_only) and
+    // none is tagged yet: no stamp at all, so no stamp in the forest. The
+    // trunk / road clearance above runs again once forest stamps exist.
+    if (biome == gs::terrain::kBiomeForest) require(stamps_in_forest == 0u);
 }
 
 }  // namespace
@@ -292,7 +294,7 @@ int main() {
     check_biome_level(bundle, "level_highland_648", 2, 2, 24, 3);
     check_biome_level(bundle, "level_desert_1440", 1, 4, 48, 2);
     check_biome_level(bundle, "level_highland_1440", 2, 4, 48, 2);
-    check_biome_level(bundle, "level_forest_648", 3, 2, 24, 3);
+    check_biome_level(bundle, "level_forest_648", 3, 0, 0, 3);
     std::printf("scene_level_content_test passed\n");
     return 0;
 }

@@ -10614,7 +10614,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     };
 
     keys(y, {"id", "name", "base_level", "feature_sets", "shares", "blend", "zoning", "sand", "plain_steps", "dunes", "ridge", "rock",
-                "canyon", "roads", "forest"});
+                "canyon", "roads", "forest", "stamps"});
     terrain::BiomeTemplate t;
     if (!y["id"] || !y["name"]) fail("needs id and name");
     const std::int64_t id = y["id"].as<std::int64_t>();
@@ -10761,6 +10761,13 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
                 t.canopy.*(it->member) = static_cast<std::int32_t>(v);
             }
         }
+    }
+    // Which stamps may stand on this biome's maps: `any` (untagged ones too)
+    // or `tagged_only` (those whose `biomes:` names this biome).
+    if (const YAML::Node n = y["stamps"]) {
+        const std::string v = n.IsScalar() ? n.as<std::string>() : std::string();
+        if (v == "tagged_only") t.stamps_tagged_only = true;
+        else if (v != "any") fail("stamps must be any or tagged_only");
     }
     std::string error;
     if (!terrain::validate_biome_template(t, &error)) fail(error);

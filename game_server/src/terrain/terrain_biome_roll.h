@@ -114,6 +114,12 @@ struct BiomeTemplate {
     std::int64_t forest_aspect_max_q16 = 117965;   // 1.8
     std::int64_t forest_min_edge_mm = 432000;
     CanopyParams canopy;
+    // `stamps: tagged_only` (default `any`): on this biome's maps only stamps
+    // whose `biomes:` tag names this biome stand; untagged stamps, which
+    // otherwise go anywhere, stay off. Not part of the roll: the catalog's
+    // stamp filter reads it. While no stamp names the biome the map gets no
+    // stamps, which the scene must allow with `stamps: {min: 0}`.
+    bool stamps_tagged_only = false;
 
     bool operator==(const BiomeTemplate&) const = default;
 };

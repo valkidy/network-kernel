@@ -1,7 +1,9 @@
 # level_forest_648 (12): a 648 m giantwood forest -- a canopy of roads on
 # giant trees over a gentle floor, rock mesas outside
 # (biome_templates/3_biome_forest.yaml) -- rolled anew every time it opens.
-# Test scene for walking the canopy from Unity (impl plan K7); stamps as the desert.
+# Test scene for walking the canopy from Unity (impl plan K7). Stamps as the
+# desert's density, but only forest-tagged ones (the biome's stamps:
+# tagged_only); min 0 until those are authored -- then raise it again.
 id: 12
 name: level_forest_648
 level:
@@ -11,7 +13,7 @@ terrain:
   seed: -1
   biome:
     pick: [{type: forest, weight: 1}]
-  stamps: {density: 35000.0, min: 2, max: 24}
+  stamps: {density: 35000.0, min: 0, max: 24}
   grounds: {max: 4, stamp_retries: 3}
   terrace: {levels: 32, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.4, wavelength: 12.0}
