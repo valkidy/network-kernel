@@ -29,11 +29,27 @@ namespace NetworkExample.Kernel
         // a terrain level's biome and the feature under each height sample,
         // to texture it. Optional, like the terrain queries.
         public const ulong CapabilityTerrainFeatures = 0x0000000000000400UL;
+        // GameServer_GetSceneTerrainCanopyInfo / CopySceneTerrainCanopyMesh /
+        // CopySceneTerrainCanopyTrunks: a forest level's giantwood canopy
+        // (roads, platforms and spirals as triangles; one record per trunk),
+        // to draw. Optional, like the terrain queries.
+        public const ulong CapabilityTerrainCanopy = 0x0000000000000800UL;
 
         // GameServerTerrainFeatureInfo.biome.
         public const ushort TerrainBiomeNone = 0;
         public const ushort TerrainBiomeDesert = 1;
         public const ushort TerrainBiomeHighland = 2;
+        public const ushort TerrainBiomeForest = 3;
+
+        // GameServerTerrainCanopyTrunk.kind: what the trunk is for. A layer
+        // spiral climbs from layer 1 to layer 2 around it, an entrance spiral
+        // from the ground to layer 1; support trunks stand under roads, disc
+        // trunks under a disc platform, density trunks fill the forest.
+        public const byte CanopyTrunkLayerSpiral = 0;
+        public const byte CanopyTrunkEntrance = 1;
+        public const byte CanopyTrunkSupport = 2;
+        public const byte CanopyTrunkDisc = 3;
+        public const byte CanopyTrunkDensity = 4;
 
         // One byte per height sample (GameServerSceneTable.CopyTerrainFeatures):
         // the low seven bits are the feature the sample's zone is, the top bit
@@ -228,6 +244,55 @@ namespace NetworkExample.Kernel
         public byte reserved0;
 
         public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainFeatureInfo>();
+    }
+
+    // A terrain level's canopy (GameServer_GetSceneTerrainCanopyInfo).
+    // has_canopy 0: the level has none (every count 0). The mesh is what the
+    // kernel collides with and the navmesh walks: world space, the slot's
+    // offset applied, three indices per triangle, front face as
+    // GameServerStaticSceneMeshInfo's. The heights are the catalog's (metres
+    // above the smoothed ground). 36 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GameServerTerrainCanopyInfo
+    {
+        public uint struct_size;
+        public byte has_canopy;
+        public byte layer1_only;
+        public ushort reserved0;
+        public uint vertex_count;
+        public uint triangle_count;
+        public uint trunk_count;
+        public float layer1_height;
+        public float layer2_height;
+        public float road_width;
+        public float deck_thickness;
+
+        public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainCanopyInfo>();
+    }
+
+    // One trunk (GameServer_CopySceneTerrainCanopyTrunks), as the kernel
+    // collides with it: an upright cylinder, and around its base a wider,
+    // shorter one (the flare; flare_radius 0 for an entrance spiral's trunk,
+    // which has none). World space, the slot's offset applied. kind is
+    // GameServerConstants.CanopyTrunk*. 40 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GameServerTerrainCanopyTrunk
+    {
+        public uint struct_size;
+        public float x;
+        public float z;
+        public float radius;
+        public float bottom_y;
+        public float top_y;
+        public float ground_y;
+        public float flare_radius;
+        public float flare_top_y;
+        public byte kind;
+        public byte reserved0;
+        public byte reserved1;
+        public byte reserved2;
+
+        public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainCanopyTrunk>();
     }
 
     // A mesh level's static collision scene (catalog static_collision_scene

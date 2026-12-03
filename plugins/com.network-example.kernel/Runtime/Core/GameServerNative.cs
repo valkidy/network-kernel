@@ -201,6 +201,32 @@ namespace NetworkExample.Kernel
             [Out] byte[] outFeatures,
             uint outCount);
 
+        // GameServerConstants.CapabilityTerrainCanopy.
+        [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool GameServer_GetSceneTerrainCanopyInfo(
+            IntPtr kernel,
+            uint slot,
+            ref GameServerTerrainCanopyInfo outInfo);
+
+        [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool GameServer_CopySceneTerrainCanopyMesh(
+            IntPtr kernel,
+            uint slot,
+            [Out] float[] outPositions,
+            uint positionCapacity,
+            [Out] uint[] outIndices,
+            uint indexCapacity);
+
+        // Null outTrunks (capacity 0): just the count.
+        [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint GameServer_CopySceneTerrainCanopyTrunks(
+            IntPtr kernel,
+            uint slot,
+            [Out] GameServerTerrainCanopyTrunk[] outTrunks,
+            uint capacity);
+
         [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
         internal static extern bool GameServer_GetSceneStaticMeshInfo(
