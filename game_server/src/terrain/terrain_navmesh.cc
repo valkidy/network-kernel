@@ -224,7 +224,13 @@ bool bake_tile(const BakeContext& c, std::int32_t tx, std::int32_t tz, RecastTil
     CompactPtr chf(rcAllocCompactHeightfield());
     if (!chf || !rcBuildCompactHeightfield(&ctx, cfg.walkableHeight, cfg.walkableClimb, *hf, *chf) ||
         !rcErodeWalkableArea(&ctx, cfg.walkableRadius, *chf) || !rcBuildDistanceField(&ctx, *chf) ||
-        !rcBuildRegions(&ctx, *chf, cfg.borderSize, cfg.minRegionArea, cfg.mergeRegionArea)) {
+        // Layer regions, not watershed: a watershed region can wind more than
+        // a turn round a canopy spiral, its contour then overlaps itself and
+        // fails to triangulate -- whole quarter turns of ramp lost, others
+        // left as slivers at the outer edge (2026-12-04: the main cause of
+        // ~40% of noise forest maps failing full reach; wide bodies too).
+        // Layer regions never overlap in plan.
+        !rcBuildLayerRegions(&ctx, *chf, cfg.borderSize, cfg.minRegionArea)) {
         *error = "Recast compact heightfield / regions failed";
         return false;
     }

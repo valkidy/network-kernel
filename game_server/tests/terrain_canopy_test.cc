@@ -44,7 +44,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0x0f67da0f62f223c3ull;
+constexpr std::uint64_t kGeometryGolden = 0x1421c41d3bcf453dull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -495,11 +495,11 @@ NavResult bake_and_walk(const Map& m, const terrain::CanopyStructures& s, const 
 // ground ramps: nothing else leaves the ground); wide bodies too (D3).
 void navmesh() {
     const terrain::CanopyParams p;
-    // relief, seed. +-20 m seed 4 left for seed 7 when entrances got lowered
-    // (2026-12-04): the strict all-nodes reach fails on ~40% of these
-    // synthetic maps with or without the lowering (12 vs 13 of 30); the
-    // server's accept check turns such maps down and retries.
-    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 7}, {20, 5}};
+    // relief, seed. +-20 m seeds 6 and 10 failed full reach before
+    // 2026-12-04 (a spiral's top cut off from its ring; watershed regions
+    // losing ramp): 12 of 30 noise maps failed then, 1 now (4 L2 roads leave
+    // no room for a mouth: a layout question).
+    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 4}, {20, 5}, {20, 6}, {20, 10}};
     for (const auto& [relief, seed] : cases) {
         Map m = make_map(relief, seed);
         m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
