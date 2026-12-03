@@ -266,7 +266,7 @@ cc_test(
         "//game_server/gameplay_catalog_bundle:bundle",
         "//game_server/tests/test_mesh_assets:cooked_test_mesh_assets",
     ] + glob([
-        # --open-world-2880 generates its terrain from the level_random scene.
+        # --open-world-2880 generates its terrain from the random_terrain_test scene.
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
         "gameplay_catalog/terrain_assets/*.nkgm",

@@ -355,17 +355,18 @@ void listen_host(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP);
 
     // A client can list the levels from its own synced catalog.
-    require(GameServer_GetSceneTemplateCount(a->kernel) == 12u);  // levels 1-12
+    require(GameServer_GetSceneTemplateCount(a->kernel) == 8u);  // levels 1-3 and 8-12
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
     require(GameServer_GetSceneTemplate(a->kernel, 1u, &info));
     require(info.template_id == index && std::string(info.name) == kLevel);
     require(std::string(info.display_name) == "Mission test");
-    require(!GameServer_GetSceneTemplate(a->kernel, 12u, &info));
+    require(!GameServer_GetSceneTemplate(a->kernel, 8u, &info));
 
-    // The camp (0) and a test map (100) are scene templates but not levels:
-    // neither is listed above, and asking for one opens nothing.
-    for (const std::uint16_t not_a_level : {std::uint16_t{0}, std::uint16_t{100}}) {
+    // The camp (0) and the test maps (100, and 103 the retired random level)
+    // are scene templates but not levels: none is listed above, and asking
+    // for one opens nothing.
+    for (const std::uint16_t not_a_level : {std::uint16_t{0}, std::uint16_t{100}, std::uint16_t{103}}) {
         select_level(server.kernel, not_a_level);
         world.settle(0.5);
         require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->state.slots.empty());

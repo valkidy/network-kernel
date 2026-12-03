@@ -36,7 +36,7 @@ void require_impl(bool condition, int line, const char* text) {
 #define require(condition) require_impl((condition), __LINE__, #condition)
 
 constexpr const char* kEntry = "gameplay_catalog.yaml";
-constexpr const char* kLevel = "level_random";
+constexpr const char* kLevel = "random_terrain_test";  // scene template 103
 constexpr int kSeeds = 20;
 
 std::vector<std::uint8_t> read_bundle() {
