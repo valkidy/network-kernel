@@ -2750,8 +2750,22 @@ cc_binary(
     name = "terrain_generate_bench",
     testonly = True,
     srcs = ["tests/terrain_generate_bench.cc"],
-    data = glob(["tests/testdata/terrain/*"]),
+    # The forest section loads level_forest_648 from the catalog.
+    data = glob([
+        "tests/testdata/terrain/*",
+        "gameplay_catalog/**/*.yaml",
+        "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/terrain_assets/*.nkgm",
+        "gameplay_catalog/terrain_assets/*.nkgl",
+    ]) + [
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
+    ],
     deps = [
+        ":game_server",
         ":terrain_generate",
         ":terrain_physics",
         ":terrain_test_data",

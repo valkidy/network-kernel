@@ -122,6 +122,9 @@ struct AttemptReport {
     std::int32_t outcrops_carved = 0;        // outcrops removed for its stamps
     std::int32_t stamp_target = 0;           // the stage's stamp count
     std::int32_t canopy_fallbacks = 0;       // canopy rebuilds without unreachable layer 2 pieces
+    // A canopy generated in this attempt: generation (with its count loop and
+    // every fallback rebuild) and building its geometry, over all passes.
+    double canopy_ms = 0;
 };
 
 enum class GenerateOutcome { kGenerated, kRelaxed, kFallback, kFixed, kFailed };

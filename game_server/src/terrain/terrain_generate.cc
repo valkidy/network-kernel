@@ -88,9 +88,11 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
         fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>();
     bool generated = false;
     if (canopy_into != nullptr) {
+        const auto tc = Clock::now();
         const std::size_t before = canopy_into->program.structures.size();
         if (!add_canopy_structures(canopy_into, *heights, zones, error)) return nullptr;
         generated = canopy_into->program.structures.size() != before;
+        if (generated) a->canopy_ms += ms_since(tc);
     }
     const TerrainRecipe& final = canopy_into != nullptr ? *canopy_into : recipe;
     std::vector<std::int32_t> dropped;
@@ -112,7 +114,9 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
         if (use != nullptr) np.blocked = &use->blocked;
         // The canopy is part of the walkable world (K5).
         StaticExtras canopy;
+        const auto tg = Clock::now();
         if (!canopy_extras_for_recipe(final, *heights, &canopy, &has, error)) return nullptr;
+        if (generated) a->canopy_ms += ms_since(tg);
         if (has) np.extras = &canopy;
         dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
         if (mesh == nullptr) return nullptr;
@@ -122,7 +126,10 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
         }
         if (!generated || a->check.tree_unreached.empty() || pass + 1 >= kCanopyFallbackPasses) return mesh;
         bool rebuilt = false;
-        if (!canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error)) {
+        const auto tf = Clock::now();
+        const bool fell_back = canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error);
+        a->canopy_ms += ms_since(tf);
+        if (!fell_back) {
             dtFreeNavMesh(mesh);
             return nullptr;
         }
@@ -370,6 +377,9 @@ std::string format_attempt(const AttemptReport& a, const TerrainLibrary& lib) {
       << static_cast<int>(a.layout_ms) << " ms, compose " << static_cast<int>(a.compose_ms) << " ms, bake "
       << static_cast<int>(a.bake.bake_ms) << " ms (" << a.bake.tiles << " tiles, " << a.bake.polys << " polys), check "
       << static_cast<int>(a.check.check_ms) << " ms";
+    if (a.check.tree_nodes > 0)
+        s << "; canopy " << static_cast<int>(a.canopy_ms) << " ms, tree nodes " << a.check.tree_nodes_reached << "/" << a.check.tree_nodes
+          << ", " << a.canopy_fallbacks << " fallback(s)";
     if (!a.reason.empty()) s << " -- " << a.reason;
     return s.str();
 }
