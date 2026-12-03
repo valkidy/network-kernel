@@ -58,8 +58,12 @@ struct CanopyField {
     std::size_t cell(std::int64_t x_mm, std::int64_t z_mm) const;
     std::int32_t depth(std::int64_t x_mm, std::int64_t z_mm) const { return depth_mm[cell(x_mm, z_mm)]; }
     std::int32_t ground(std::int64_t x_mm, std::int64_t z_mm) const;   // bilinear on the 0.3 m samples
+    // What the layers follow at a point (bilinear on follow_mm).
+    std::int32_t follow(std::int64_t x_mm, std::int64_t z_mm) const;
     // A layer's walking surface (1 or 2): layer height + follow (bilinear) + undulation.
     std::int32_t layer_y(int layer, std::int64_t x_mm, std::int64_t z_mm, const CanopyParams& p) const;
+    // The same over a given follow height (the layout lowers it near entrances).
+    std::int32_t layer_y_over(int layer, std::int64_t x_mm, std::int64_t z_mm, std::int64_t follow_at, const CanopyParams& p) const;
     // Whether a layer has room at a point: layer 1 by depth; layer 2 by its kept room.
     bool room(int layer, std::int64_t x_mm, std::int64_t z_mm, const CanopyParams& p) const;
 };

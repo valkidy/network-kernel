@@ -107,15 +107,22 @@ std::int32_t CanopyField::ground(std::int64_t x_mm, std::int64_t z_mm) const {
     return static_cast<std::int32_t>(rdiv(top * (kCellMm - v) + bottom * v, static_cast<std::int64_t>(kCellMm) * kCellMm));
 }
 
-std::int32_t CanopyField::layer_y(int layer, std::int64_t x_mm, std::int64_t z_mm, const CanopyParams& p) const {
+std::int32_t CanopyField::follow(std::int64_t x_mm, std::int64_t z_mm) const {
     const std::int64_t fx = std::clamp<std::int64_t>(x_mm + half_x_mm, 0, static_cast<std::int64_t>(nx - 1) * C - 1);
     const std::int64_t fz = std::clamp<std::int64_t>(z_mm + half_z_mm, 0, static_cast<std::int64_t>(nz - 1) * C - 1);
     const std::int32_t i = static_cast<std::int32_t>(fx / C), j = static_cast<std::int32_t>(fz / C);
     const std::int64_t u = fx - i * C, v = fz - j * C;
     const std::int64_t a = follow_mm[at(i, j)], b = follow_mm[at(i + 1, j)], c = follow_mm[at(i, j + 1)], d = follow_mm[at(i + 1, j + 1)];
-    const std::int64_t f = rdiv((a * (C - u) + b * u) * (C - v) + (c * (C - u) + d * u) * v, C * C);
+    return static_cast<std::int32_t>(rdiv((a * (C - u) + b * u) * (C - v) + (c * (C - u) + d * u) * v, C * C));
+}
+
+std::int32_t CanopyField::layer_y(int layer, std::int64_t x_mm, std::int64_t z_mm, const CanopyParams& p) const {
+    return layer_y_over(layer, x_mm, z_mm, follow(x_mm, z_mm), p);
+}
+
+std::int32_t CanopyField::layer_y_over(int layer, std::int64_t x_mm, std::int64_t z_mm, std::int64_t follow_at, const CanopyParams& p) const {
     const std::int64_t base = layer == 1 ? p.layer1_mm : p.layer2_mm;
-    return static_cast<std::int32_t>(base + f + undulation(p, undulation_seed[layer == 1 ? 0 : 1], x_mm, z_mm));
+    return static_cast<std::int32_t>(base + follow_at + undulation(p, undulation_seed[layer == 1 ? 0 : 1], x_mm, z_mm));
 }
 
 bool CanopyField::room(int layer, std::int64_t x_mm, std::int64_t z_mm, const CanopyParams& p) const {

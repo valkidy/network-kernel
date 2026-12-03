@@ -36,6 +36,8 @@ struct CanopyLayout {
     // What came out, for the count loop and the tests.
     std::int32_t area_factor_q16 = 0;    // forest area / (0.35 x 648 m x 648 m)
     std::int32_t layer_spirals = 0, entrances = 0, links = 0, ground_ramps = 0;
+    std::int32_t entrances_lowered = 0;     // layer surface lowered there to keep the spiral within 3 turns
+    std::int32_t entrances_over_turns = 0;  // still over 3 turns: hills around kept the surface up
     std::int32_t links_wanted = 0, ramps_wanted = 0;
     std::int64_t edge_max_mm = 0, edge_median_mm = 0;   // forest edge to the nearest way up
     std::int32_t unreachable_layer1 = 0, unreachable_layer2 = 0;
