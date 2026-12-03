@@ -173,7 +173,8 @@ typedef struct GameServerTerrainCanopyTrunk {  /* 40 bytes */
 - **bench（`claude/giantwood-k7b-benches`）：**
   - `terrain_generate_bench --forest`：server 準備 1.6–1.7 秒（包含樹海 150–200 ms 和兩份 navmesh），client 0.32–0.36 秒。
   - `agent_cpu_bench --canopy`：546 個 agent，整個 tick 佔 33 ms 的 3–8%。
-  - agent 在地面時，樹海讓 kernel 多花 0.4–0.5 ms。站著的 agent 有 7% 在動，原因沒有查。
+  - agent 在地面時，樹海不增加成本。agent 在樹上時，比在裸地面還便宜。
+- **guard 生成在樹幹裡會一直卡著走：**guard 的 anchor 就是生成點。生成點如果落在樹幹或根部外擴的範圍裡，Jolt 會把它推出圓柱，之後它每個 tick 都往 anchor 走，一直頂著樹幹。bench 裡有 8% 的 agent 這樣，所以 bench 現在會把地面上的位置推到樹幹外面。遊戲裡的 spawner（巢穴、巡邏）會不會也把 agent 放進樹幹，還沒有查。
 - **大地形起伏時上層 1 可能走不到：**起伏 ±30–40 m 時，偶爾有上層 1 的節點走不到（K6 D2 量測，16 張圖中 2 張）。accept 檢查會把這種圖退回、重試，所以不會出貨。原因沒有查。生態 3 的地面很平緩，目前碰不到。
 - **寬體單位：**半徑 3 m 的寬體單位在樹海上只走得到一部分，因為 6 m 的螺旋和環形平台被 navmesh 侵蝕掉了（K5）。巨人要不要上樹是設計問題（§19.5）。
 - **地面坡道兩側沒有碰撞，掉落規則 E 也還沒定**（實作計畫第 0 節，之後另開單）。

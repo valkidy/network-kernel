@@ -1046,7 +1046,8 @@ OpenWorldRow measure_open_world(
     float player_run_speed = 0.0f,
     std::size_t runner_count = 0,
     const std::function<float(float, float)>* surface = nullptr,
-    const std::vector<KernelVec3>* agent_spots = nullptr) {
+    const std::vector<KernelVec3>* agent_spots = nullptr,
+    const std::function<KernelVec3(KernelVec3)>* clear = nullptr) {
     const auto ground_y = [&](float x, float z) {
         const float half = static_cast<float>(ground->samples_x - 1) * 0.3f * 0.5f;
         const int i = std::clamp(static_cast<int>((x + half) / 0.3f), 0, ground->samples_x - 1);
@@ -1054,8 +1055,10 @@ OpenWorldRow measure_open_world(
         return static_cast<float>(ground->at(i, j)) / 100.0f;
     };
     // On a heightfield, everything spawns 1 m over the ground under it, or
-    // over `surface` (the highest deck there) when one is given.
+    // over `surface` (the highest deck there) when one is given. `clear`
+    // (when given) first moves the spot out of anything solid.
     const auto on_ground = [&](KernelVec3 p) {
+        if (clear != nullptr) p = (*clear)(p);
         if (surface != nullptr) {
             p.y = (*surface)(p.x, p.z) + 1.0f;
             return p;
@@ -1715,14 +1718,12 @@ void print_engaged_table(const Catalog& catalog) {
 //
 //   bazel run -c opt //game_server:agent_cpu_bench -- --canopy
 //
-// Measured 2026-12-03 on claude/giantwood-k8-canopy-api (load 3-4): kernel
-// 0.83 / 1.78 ms without the canopy (stand / 50% engaged), 1.24 / 2.29 ms
-// with it and agents on the ground, 0.67 / 1.43 / 1.92 ms with them on the
-// deck (50% / 100% engaged). Whole tick 3.2-7.8% of 33 ms. On the ground the
-// canopy adds ~0.4-0.5 ms: 7% of a standing crowd moves (spawned against
-// trunks and under decks, not investigated) and each character move costs
-// more (4.2 -> 5.8 us per stepped actor standing). On the deck it is cheaper
-// than the bare ground. Engaged deck crowds follow targets down: 63% / 24%
+// Measured 2026-12-03 on claude/giantwood-k7b-benches (load 3-4), ground
+// placements cleared of trunks: kernel 0.85 / 1.66 ms without the canopy
+// (stand / 50% engaged), 0.83 / 1.73 ms with it and agents on the ground --
+// the canopy costs ground agents nothing -- and 0.66 / 1.48 / 2.04 ms with
+// them on the deck (50% / 100% engaged), cheaper than bare ground. Whole tick
+// 2.7-7.1% of 33 ms. Engaged deck crowds follow targets down: 63% / 24%
 // still on a deck at the end.
 void print_canopy_table(const Catalog& catalog) {
     namespace gs = network_example::game_server;
@@ -1814,6 +1815,29 @@ void print_canopy_table(const Catalog& catalog) {
         }
         spots.push_back(p);
     }
+    // Ground placements (spawns, engaged spawns, runner targets every tick)
+    // inside a trunk or its root flare move out radially to 1.5 m past it.
+    // Without this ~8% of a standing crowd spawned inside trunks: each guard
+    // anchors where it spawned, is pushed out of the cylinder, and walks back
+    // into the trunk for the whole sample (7.3% moving, +0.4 ms kernel).
+    const std::function<KernelVec3(KernelVec3)> clear_trunks = [&](KernelVec3 p) {
+        for (int pass = 0; pass < 4; ++pass) {
+            bool moved = false;
+            for (const terrain::CanopyTrunk& t : structures.trunks) {
+                const float r = static_cast<float>(t.radius_mm) / 1000.0f *
+                    (t.kind == terrain::CanopyTrunkKind::kEntrance ? 1.0f : static_cast<float>(params.flare_q16) / 65536.0f) + 1.5f;
+                const float dx = p.x - static_cast<float>(t.x_mm) / 1000.0f, dz = p.z - static_cast<float>(t.z_mm) / 1000.0f;
+                const float d = std::hypot(dx, dz);
+                if (d >= r) continue;
+                const float ux = d > 1e-3f ? dx / d : 1.0f, uz = d > 1e-3f ? dz / d : 0.0f;
+                p.x = static_cast<float>(t.x_mm) / 1000.0f + ux * r;
+                p.z = static_cast<float>(t.z_mm) / 1000.0f + uz * r;
+                moved = true;
+            }
+            if (!moved) break;
+        }
+        return p;
+    };
     // Players on 16 non-anchor nodes, spread through the list.
     std::vector<const terrain::CanopyNode*> nodes;
     for (const terrain::CanopyNode& n : structures.nodes)
@@ -1854,7 +1878,7 @@ void print_canopy_table(const Catalog& catalog) {
         const OpenWorldRow row = measure_open_world(catalog, c.name, canopy ? forest.collision_artifact : ground_scene,
             324.0f, kAgents, on_deck ? deck_players : spread_players(162.0f), next_port++, &forest.heights,
             canopy ? &canopy_navmesh : &ground_navmesh, c.engaged, c.run, c.runners, on_deck ? &deck : nullptr,
-            on_deck ? &spots : nullptr);
+            on_deck ? &spots : nullptr, on_deck ? nullptr : &clear_trunks);
         const double snapshot_per_tick_us = row.snapshot_round_us * static_cast<double>(kOpenWorldSnapshotRate) /
             static_cast<double>(kServerTickRate);
         const double total_us = row.ai_us + row.kernel_us + snapshot_per_tick_us;
