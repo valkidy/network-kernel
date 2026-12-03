@@ -2591,6 +2591,7 @@ cc_library(
     deps = [
         ":terrain_canopy_geometry",
         ":terrain_compose",
+        ":terrain_physics",
         "@recastnavigation//:detour",
         "@recastnavigation//:recast",
     ],
@@ -2642,6 +2643,7 @@ cc_test(
         ":terrain_canopy_geometry",
         ":terrain_compose",
         ":terrain_generate",
+        "@recastnavigation//:detour",
     ],
 )
 

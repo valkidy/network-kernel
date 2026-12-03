@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_compose.h"
+#include "game_server/src/terrain/terrain_physics.h"
 
 class dtNavMesh;
 
@@ -45,6 +46,10 @@ struct NavBakeParams {
     // Per height sample (samples_x * samples_z), 1 = no navmesh on any cell
     // touching it: a ground program's blocked field (outcrops). Not owned.
     const std::vector<std::uint8_t>* blocked = nullptr;
+    // Static geometry beside the ground (the giantwood canopy, K5): its mesh
+    // is rasterized with the ground (walkable where it faces up and is not
+    // too steep); its cylinders as solid walls. Not owned; null = ground only.
+    const StaticExtras* extras = nullptr;
     float region_min_size = 0.0f;
     float region_merge_size = 0.0f;
     float edge_max_length = 12.0f;

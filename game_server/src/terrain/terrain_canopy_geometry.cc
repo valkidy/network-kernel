@@ -10,11 +10,12 @@ namespace {
 
 constexpr std::int64_t kTurn = 1 << 24;                 // angles: 1/2^24 turn
 constexpr std::int64_t kTwoPiQ32 = 26986075409;         // round(2 pi 2^32)
-constexpr std::int64_t kOpen = kTurn * 30 / 100;        // spiral mouth under the upper ring (0.3 turn)
+constexpr std::int64_t kOpenMin = kTurn * 30 / 100;     // spiral mouth under the upper ring: at least 0.3 turn ...
+constexpr std::int64_t kHeadroomMm = 3000;              // ... and wide enough that what is under a ring keeps 3 m
 constexpr std::int64_t kBlendFadeMm = 20000;            // a road's height fades into its platform's over 20 m
 constexpr std::int64_t kPadMarginMm = 600;              // pad radius = half the road width + 0.6 m
 constexpr std::int64_t kTrunkBelowMm = 3000, kFlareTopMm = 6000, kTrunkAboveMm = 30000;
-constexpr int kDiscSegments = 40, kPadSegments = 20, kRingSegments = 40, kCylinderCandidates = 36, kSpiralPerTurn = 48;
+constexpr int kDiscSegments = 40, kPadSegments = 20, kRingSegments = 40, kCylinderCandidates = 72, kSpiralPerTurn = 48;
 
 std::int64_t fdiv(std::int64_t a, std::int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 std::int64_t rdiv(std::int64_t a, std::int64_t b) { return fdiv(2 * a + b, 2 * b); }
@@ -108,7 +109,7 @@ private:
     void slab(const std::vector<Section>& secs);
     void foot(std::vector<Section>* secs, bool at_start);
     void disc(std::int64_t cx, std::int64_t cz, std::int64_t y, std::int64_t r, int segments);
-    void ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t cut_at);
+    void ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t cut_at, std::int64_t open);
     void road(const CanopyRoad& r);
     void spiral(std::size_t anchor);
     void step(std::int64_t a, std::int64_t b, const char* at) {
@@ -180,11 +181,14 @@ void Builder::disc(std::int64_t cx, std::int64_t cz, std::int64_t y, std::int64_
     }
 }
 
-void Builder::ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t cut_at) {
+void Builder::ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t cut_at, std::int64_t open) {
     const std::int64_t r0 = p_.trunk_radius_mm, r1 = r0 + p_.ring_band_mm;
     for (int k = 0; k < kRingSegments; ++k) {
         const std::int64_t a0 = k * kTurn / kRingSegments, a1 = (k + 1) * kTurn / kRingSegments, am = (a0 + a1) / 2;
-        if (cut && ((cut_at - am) % kTurn + kTurn) % kTurn <= kOpen) continue;
+        // Cut every segment that reaches into the mouth, not just those centred in it.
+        if (cut && (((cut_at - a0) % kTurn + kTurn) % kTurn <= open || ((cut_at - a1) % kTurn + kTurn) % kTurn <= open ||
+                       ((cut_at - am) % kTurn + kTurn) % kTurn <= open))
+            continue;
         std::int64_t c0, s0, c1, s1;
         cos_sin_q30(a0, &c0, &s0);
         cos_sin_q30(a1, &c1, &s1);
@@ -277,6 +281,11 @@ void Builder::spiral(std::size_t a) {
     const std::int64_t ylo0 = an.low > 0 ? s_.nodes[static_cast<std::size_t>(node[an.low])].y_mm : ground_mm(g_, cx, cz);
     const std::int64_t circ = (rm * kTwoPiQ32) >> 32, rise_per_turn = std::max<std::int64_t>(1, p_.spiral_grade_q16 * circ / 65536);
     const std::int64_t span = std::max<std::int64_t>(kTurn, (yhi - ylo0) * kTurn / rise_per_turn);
+    // Where the spiral is less than deck + 3 m under a ring: the mouth cut out
+    // of the upper ring, and on the lower ring the stretch roads should not
+    // join (spec §19.4; a 0.3 turn mouth left 2.2 m, which Recast's voxels cut
+    // below the 2 m agent: a layer spiral at +-20 m relief was unreachable).
+    const std::int64_t open = std::clamp<std::int64_t>((p_.deck_mm + kHeadroomMm) * kTurn / rise_per_turn, kOpenMin, kTurn * 3 / 4);
     // Attachments: where roads meet the ring on each layer, as directions.
     struct Dir { std::int64_t x, z, len; };
     std::vector<Dir> att[3];
@@ -286,25 +295,31 @@ void Builder::spiral(std::size_t a) {
             const std::int64_t dx = r.ctrl_mm[end][0] - cx, dz = r.ctrl_mm[end][1] - cz;
             att[s_.nodes[static_cast<std::size_t>(nd)].layer].push_back({dx, dz, std::max<std::int64_t>(1, isqrt(dx * dx + dz * dz))});
         }
-    auto closeness = [](const std::vector<Dir>& ds, std::int64_t angle) {   // the largest cosine to any (Q30)
-        std::int64_t c, s, best = std::numeric_limits<std::int64_t>::min();
-        cos_sin_q30(angle, &c, &s);
-        for (const Dir& d : ds) best = std::max(best, (d.x * c + d.z * s) / d.len);
+    // How close any attachment comes to a sector of the ring: the largest
+    // cosine between one and a point of the sector (Q30; 1 when inside).
+    auto closeness = [](const std::vector<Dir>& ds, std::int64_t from, std::int64_t to) {
+        constexpr int kSamples = 16;
+        std::int64_t best = std::numeric_limits<std::int64_t>::min();
+        for (int k = 0; k <= kSamples; ++k) {
+            std::int64_t c, s;
+            cos_sin_q30(from + (to - from) * k / kSamples, &c, &s);
+            for (const Dir& d : ds) best = std::max(best, (d.x * c + d.z * s) / d.len);
+        }
         return best;
     };
     std::int64_t th0 = 0, best = std::numeric_limits<std::int64_t>::max();
     for (int k = 0; k < kCylinderCandidates; ++k) {
         const std::int64_t t0 = k * kTurn / kCylinderCandidates, t1 = t0 + span;
-        std::int64_t score = closeness(att[an.high], t1 - kOpen / 2);
-        if (an.low > 0) score = std::max(score, closeness(att[an.low], t0));
+        std::int64_t score = closeness(att[an.high], t1 - open, t1);                 // the mouth in the upper ring
+        if (an.low > 0) score = std::max(score, closeness(att[an.low], t0, t0 + open));   // low headroom over the lower ring
         if (score < best) { best = score; th0 = t0; }
     }
     const std::int64_t th1 = th0 + span;
     std::int64_t c0, s0;
     cos_sin_q30(th0, &c0, &s0);
     const std::int64_t ylo = an.low > 0 ? ylo0 : ground_mm(g_, polar(cx, rm, c0), polar(cz, rm, s0));
-    if (an.low > 0) ring(cx, cz, ylo, false, 0);
-    ring(cx, cz, yhi, true, th1);
+    if (an.low > 0) ring(cx, cz, ylo, false, 0, 0);
+    ring(cx, cz, yhi, true, th1, open);
     const std::int64_t n = std::max<std::int64_t>(kSpiralPerTurn, span * kSpiralPerTurn / kTurn);
     std::vector<Section> secs;
     for (std::int64_t i = 0; i <= n; ++i) {

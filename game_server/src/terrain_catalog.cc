@@ -229,6 +229,7 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
             terrain::NavBakeStats bake;
             terrain::NavBakeParams np;
             if (have_fields) np.blocked = &fields.blocked;
+            if (has_canopy) np.extras = &out->canopy;
             nav = terrain::bake_terrain_navmesh(out->heights, np, &bake, error);
             if (nav == nullptr) return false;
         }
@@ -238,6 +239,7 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         terrain::NavBakeParams large;
         large.agent_radius = kLargeAgentNavRadiusMeters;
         if (have_fields) large.blocked = &fields.blocked;
+        if (has_canopy) large.extras = &out->canopy;   // wide bodies may climb too (impl plan D3)
         dtNavMesh* wide = terrain::bake_terrain_navmesh(out->heights, large, &large_bake, error);
         if (wide == nullptr) {
             dtFreeNavMesh(nav);

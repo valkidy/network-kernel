@@ -11,6 +11,9 @@
 // fallback's dropped pieces and "layer 1 only" take effect, and the same input
 // builds the same field.
 
+#include <DetourNavMesh.h>
+#include <DetourNavMeshQuery.h>
+
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -22,6 +25,7 @@
 #include "game_server/src/terrain/terrain_canopy.h"
 #include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "game_server/src/terrain/terrain_canopy_layout.h"
+#include "game_server/src/terrain/terrain_navmesh.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 
 namespace {
@@ -39,7 +43,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0xbbd293203e5ee207ull;
+constexpr std::uint64_t kGeometryGolden = 0x9f096cb16352cb31ull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -401,6 +405,116 @@ void geometry() {
     }
 }
 
+struct NavResult {
+    int found[3] = {}, reached[3] = {}, total[3] = {};
+    std::uint32_t polys = 0;
+    double ms = 0;
+    std::size_t bytes = 0;
+};
+
+// Bakes (ground + canopy when given) and paths from a ground point outside the
+// forest to every tree node on its layer: anchors on their ring (12 tries
+// around it, spec §20.1), the rest at their centre.
+NavResult bake_and_walk(const Map& m, const terrain::CanopyStructures& s, const terrain::CanopyParams& p,
+    const std::vector<std::uint8_t>& blocked, const terrain::StaticExtras* extras, float radius) {
+    NavResult r;
+    terrain::NavBakeParams np;
+    np.agent_radius = radius;
+    np.blocked = &blocked;
+    np.extras = extras;
+    terrain::NavBakeStats st;
+    std::string error;
+    dtNavMesh* nav = terrain::bake_terrain_navmesh(m.heights, np, &st, &error);
+    require(nav != nullptr);
+    r.polys = st.polys;
+    r.ms = st.bake_ms;
+    r.bytes = terrain::write_navmesh_tiles(*nav).size();
+    dtNavMeshQuery q;
+    require(dtStatusSucceed(q.init(nav, 65535)));
+    dtQueryFilter filter;
+    const float ext[3] = {1.5f, 1.0f, 1.5f};
+    auto nearest = [&](float x, float y, float z, dtPolyRef* ref, float* at) {
+        const float c[3] = {x, y, z};
+        *ref = 0;
+        return dtStatusSucceed(q.findNearestPoly(c, ext, &filter, ref, at)) && *ref != 0 && std::abs(at[1] - y) < 1.0f;
+    };
+    // Start: on the ground in a map corner (outside the forest).
+    dtPolyRef start = 0;
+    float sp[3];
+    for (int k = 0; k < 20 && start == 0; ++k) {
+        const float x = -300.0f + k, z = -300.0f + k;
+        const std::int64_t xi = std::llround(x * 1000), zi = std::llround(z * 1000);
+        const float y = m.heights.at(static_cast<std::int32_t>((xi + 324000) / 300), static_cast<std::int32_t>((zi + 324000) / 300)) / 100.0f;
+        nearest(x, y, z, &start, sp);
+    }
+    require(start != 0);
+    std::vector<dtPolyRef> path(16384);
+    for (const terrain::CanopyNode& n : s.nodes) {
+        ++r.total[n.layer];
+        const float y = n.y_mm / 1000.0f;
+        dtPolyRef end = 0;
+        float ep[3];
+        if (n.kind == terrain::CanopyNodeKind::kAnchor) {
+            const double rr = (p.trunk_radius_mm + p.ring_band_mm / 2.0) / 1000.0;
+            for (int k = 0; k < 12 && end == 0; ++k)
+                nearest(static_cast<float>(n.x_mm / 1000.0 + rr * std::cos(k * 0.5235988)), y,
+                    static_cast<float>(n.z_mm / 1000.0 + rr * std::sin(k * 0.5235988)), &end, ep);
+        } else {
+            nearest(n.x_mm / 1000.0f, y, n.z_mm / 1000.0f, &end, ep);
+        }
+        if (end == 0) continue;
+        ++r.found[n.layer];
+        int count = 0;
+        if (dtStatusSucceed(q.findPath(start, end, sp, ep, &filter, path.data(), &count, static_cast<int>(path.size()))) && count > 0 &&
+            path[static_cast<std::size_t>(count - 1)] == end) {
+            ++r.reached[n.layer];
+        } else if (std::getenv("CANOPY_NAV_DEBUG") != nullptr && radius < 1.0f) {
+            float last[3] = {0, 0, 0};
+            if (count > 0) q.closestPointOnPoly(path[static_cast<std::size_t>(count - 1)], ep, last, nullptr);
+            int roads = 0;
+            for (const terrain::CanopyRoad& rd : s.roads)
+                if (s.nodes[static_cast<std::size_t>(rd.from)].x_mm == n.x_mm && s.nodes[static_cast<std::size_t>(rd.from)].z_mm == n.z_mm) ++roads;
+                else if (rd.to >= 0 && s.nodes[static_cast<std::size_t>(rd.to)].x_mm == n.x_mm && s.nodes[static_cast<std::size_t>(rd.to)].z_mm == n.z_mm) ++roads;
+            std::printf("  unreached: node (%.1f, %.1f, %.1f) layer %d kind %d roads %d; path ends at (%.1f, %.1f, %.1f)\n", n.x_mm / 1e3, y,
+                n.z_mm / 1e3, n.layer, static_cast<int>(n.kind), roads, last[0], last[1], last[2]);
+        }
+    }
+    dtFreeNavMesh(nav);
+    return r;
+}
+
+// K5: the canopy in the navmesh -- every tree node is on the navmesh at its
+// layer and a ground agent paths up to it (only by entrance spirals and
+// ground ramps: nothing else leaves the ground); wide bodies too (D3).
+void navmesh() {
+    const terrain::CanopyParams p;
+    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 4}, {20, 5}};   // relief, seed
+    for (const auto& [relief, seed] : cases) {
+        Map m = make_map(relief, seed);
+        m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
+        std::string error;
+        require(terrain::add_canopy_structures(&m.recipe, m.heights, m.region, &error));
+        terrain::CanopyParams pp;
+        terrain::CanopyStructures s;
+        bool has = false;
+        require(terrain::recipe_canopy(m.recipe, &pp, &s, &has, &error) && has);
+        terrain::StaticExtras extras;
+        require(terrain::canopy_extras_for_recipe(m.recipe, m.heights, &extras, &has, &error) && has);
+        std::vector<std::uint8_t> blocked(m.heights.cm.size(), 0);
+        terrain::mark_canopy_blocked(s.trunks, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
+        const NavResult ground = bake_and_walk(m, s, p, blocked, nullptr, 0.6f);
+        require(ground.found[1] == 0 && ground.found[2] == 0);   // without the canopy, nothing up there
+        const NavResult with = bake_and_walk(m, s, p, blocked, &extras, 0.6f);
+        const NavResult wide = bake_and_walk(m, s, p, blocked, &extras, 3.0f);
+        std::printf("navmesh +-%d m seed %d: ground only %u polys %.0f ms %.2f MB; with canopy %u polys %.0f ms %.2f MB; "
+                    "nodes found / reached L1 %d/%d of %d, L2 %d/%d of %d; wide (r 3 m) L1 %d/%d, L2 %d/%d\n",
+            relief, seed, ground.polys, ground.ms, ground.bytes / 1e6, with.polys, with.ms, with.bytes / 1e6, with.found[1], with.reached[1],
+            with.total[1], with.found[2], with.reached[2], with.total[2], wide.found[1], wide.reached[1], wide.found[2], wide.reached[2]);
+        require(with.found[1] == with.total[1] && with.reached[1] == with.total[1]);
+        require(with.found[2] == with.total[2] && with.reached[2] == with.total[2]);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -410,6 +524,7 @@ int main() {
     layout();
     generation();
     geometry();
+    navmesh();
     std::printf("terrain_canopy_test passed\n");
     return 0;
 }

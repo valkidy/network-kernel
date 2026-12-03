@@ -1,6 +1,7 @@
 #include "game_server/src/terrain/terrain_generate.h"
 
 #include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "game_server/src/terrain/terrain_canopy_layout.h"
 
 #include "game_server/src/terrain/terrain_zoning.h"
@@ -95,6 +96,12 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
     }
     NavBakeParams np = nav;
     if (fields != nullptr) np.blocked = &fields->blocked;
+    // The canopy (generated just now, or carried by a recorded recipe) is
+    // part of the walkable world (K5).
+    StaticExtras canopy;
+    bool has_canopy = false;
+    if (!canopy_extras_for_recipe(canopy_into != nullptr ? *canopy_into : recipe, *heights, &canopy, &has_canopy, error)) return nullptr;
+    if (has_canopy) np.extras = &canopy;
     dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
     if (mesh == nullptr) return nullptr;
     if (!check_terrain_navmesh(*mesh, *heights, recipe, lib, &a->check, error)) {
