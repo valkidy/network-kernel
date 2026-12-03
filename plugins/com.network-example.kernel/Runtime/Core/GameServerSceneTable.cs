@@ -428,6 +428,77 @@ namespace NetworkExample.Kernel
                 handle, slot, x0, z0, width, depth, features, (uint)features.Length);
         }
 
+        // Whether the native game server answers the canopy queries.
+        public static bool TerrainCanopySupported =>
+            (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainCanopy) != 0UL;
+
+        // The slot's canopy counts and heights; false when the slot has no
+        // terrain. A terrain level without a canopy answers true with
+        // has_canopy 0 and every count 0.
+        public static bool TryGetTerrainCanopyInfo(Kernel kernel, uint slot, out GameServerTerrainCanopyInfo info)
+        {
+            IntPtr handle = RequireTerrainCanopy(kernel);
+            info = new GameServerTerrainCanopyInfo { struct_size = GameServerTerrainCanopyInfo.StructSize };
+            if (GameServerNative.GameServer_GetSceneTerrainCanopyInfo(handle, slot, ref info))
+            {
+                return true;
+            }
+            info = default;
+            return false;
+        }
+
+        // The slot's whole canopy mesh (three floats per vertex, three
+        // indices per triangle); empty arrays when the level has no canopy,
+        // false when the slot has no terrain.
+        public static bool TryCopyTerrainCanopyMesh(
+            Kernel kernel,
+            uint slot,
+            out GameServerTerrainCanopyInfo info,
+            out float[] positions,
+            out uint[] indices)
+        {
+            positions = null;
+            indices = null;
+            if (!TryGetTerrainCanopyInfo(kernel, slot, out info))
+            {
+                return false;
+            }
+            var copiedPositions = new float[(long)info.vertex_count * 3];
+            var copiedIndices = new uint[(long)info.triangle_count * 3];
+            if (!GameServerNative.GameServer_CopySceneTerrainCanopyMesh(
+                    kernel.Handle,
+                    slot,
+                    copiedPositions,
+                    (uint)copiedPositions.Length,
+                    copiedIndices,
+                    (uint)copiedIndices.Length))
+            {
+                return false;
+            }
+            positions = copiedPositions;
+            indices = copiedIndices;
+            return true;
+        }
+
+        // Every canopy trunk on the slot; empty when it has none.
+        public static GameServerTerrainCanopyTrunk[] GetTerrainCanopyTrunks(Kernel kernel, uint slot)
+        {
+            IntPtr handle = RequireTerrainCanopy(kernel);
+            uint count = GameServerNative.GameServer_CopySceneTerrainCanopyTrunks(handle, slot, null, 0U);
+            var trunks = new GameServerTerrainCanopyTrunk[count];
+            if (count == 0U)
+            {
+                return trunks;
+            }
+            uint total = GameServerNative.GameServer_CopySceneTerrainCanopyTrunks(handle, slot, trunks, count);
+            if (total != count)
+            {
+                throw new InvalidOperationException(
+                    $"Canopy trunk count changed while copying ({count} -> {total}).");
+            }
+            return trunks;
+        }
+
         // Every stamp the slot's recipe placed; empty if it has no terrain.
         public static GameServerTerrainPlacement[] GetTerrainPlacements(Kernel kernel, uint slot)
         {
@@ -521,6 +592,17 @@ namespace NetworkExample.Kernel
             {
                 throw new NotSupportedException(
                     "The native game server has no terrain features (GAME_SERVER_CAPABILITY_TERRAIN_FEATURES).");
+            }
+            return handle;
+        }
+
+        private static IntPtr RequireTerrainCanopy(Kernel kernel)
+        {
+            IntPtr handle = RequireSupported(kernel);
+            if (!TerrainCanopySupported)
+            {
+                throw new NotSupportedException(
+                    "The native game server has no terrain canopy (GAME_SERVER_CAPABILITY_TERRAIN_CANOPY).");
             }
             return handle;
         }

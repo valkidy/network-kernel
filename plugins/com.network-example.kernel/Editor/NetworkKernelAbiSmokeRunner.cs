@@ -280,6 +280,17 @@ namespace NetworkExample.Kernel.Editor
                 (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainFeatures) != 0UL,
                 "Game server terrain features mismatch.");
             Require(
+                GameServerTerrainCanopyInfo.StructSize == 36 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainCanopyInfo>("layer1_only") == 5 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainCanopyInfo>("trunk_count") == 16 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainCanopyInfo>("deck_thickness") == 32 &&
+                GameServerTerrainCanopyTrunk.StructSize == 40 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainCanopyTrunk>("flare_top_y") == 32 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainCanopyTrunk>("kind") == 36 &&
+                GameServerConstants.TerrainBiomeForest == 3 && GameServerConstants.CanopyTrunkDensity == 4 &&
+                (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainCanopy) != 0UL,
+                "Game server terrain canopy mismatch.");
+            Require(
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("status_direction_authored") == 132 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("suspend_rise_speed") == 136 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("suspend_drift_speed") == 140 &&
