@@ -218,13 +218,9 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
 
 int main() {
     auto bundle = std::make_shared<const std::vector<std::uint8_t>>(read_bundle());
-    // Every size of the random level (scene templates 4-7). The 216 m one gets
-    // the most seeds; a big map costs up to ~1.6 s a seed, so the others get a
-    // few each.
-    check_level(bundle, "level_random", 216.0f, 30);
-    check_level(bundle, "level_random_432", 432.0f, 5);
-    check_level(bundle, "level_random_648", 648.0f, 5);
-    check_level(bundle, "level_random_864", 864.0f, 5);
+    // The painted ground with a random layout (scene template 103, what the
+    // retired random level 4 was): the most seeds, it is the cheapest map.
+    check_level(bundle, "random_terrain_test", 216.0f, 30);
     // The biome levels: desert and highland at 648 and 1440 m.
     check_level(bundle, "level_desert_648", 648.0f, 3);
     check_level(bundle, "level_highland_648", 648.0f, 3);

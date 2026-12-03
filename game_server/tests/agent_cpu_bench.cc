@@ -1323,7 +1323,7 @@ void print_open_world_table(const Catalog& catalog) {
 // the 3600-tile StaticCompound, nothing else); the generated terrain without
 // and with its navmesh (route queries now run); players in one party.
 //
-// The terrain is the level_random scene's painted ground mirror-tiled to 2880
+// The terrain is the random_terrain_test scene's painted ground mirror-tiled to 2880
 // m with 237 stamps (648 m density), as random_ground_measure makes it. Its
 // collision artifact is ~145 MB, over KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES:
 // running the 2880 rows needs that limit raised in a local build (the 1 km
@@ -1361,7 +1361,7 @@ BigMap build_big_map(float edge_m) {
     network_example::game_server::GameServerGameplayConfig config =
         network_example::game_server::load_scene_template_config_from_catalog_file(
             (runfiles_root() / "game_server" / "gameplay_catalog" / "gameplay_catalog.yaml").string(),
-            "level_random");
+            "random_terrain_test");
     network_example::game_server::TerrainCatalogConfig& t = config.terrain;
     const terrain::GroundMapAsset src = t.library.ground_maps[t.base.ground_map];
     require(src.is_levels());
