@@ -1,6 +1,7 @@
 #include "game_server/src/terrain/terrain_generate.h"
 
 #include "game_server/src/terrain/terrain_biome_modules.h"
+#include "game_server/src/terrain/terrain_canopy_layout.h"
 
 #include "game_server/src/terrain/terrain_zoning.h"
 
@@ -67,11 +68,18 @@ std::int32_t carve_outcrops(TerrainRecipe* r, const TerrainLibrary& lib) {
 }
 
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
+// canopy_into: the recipe itself, to receive the giantwood canopy generated on
+// the composed ground (a forest program without one yet; spec §19.7: only the
+// server generates it). Null where the recipe is only compared.
 dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, const NavBakeParams& nav,
-    HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr) {
+    HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr,
+    TerrainRecipe* canopy_into = nullptr) {
     const auto t0 = Clock::now();
     if (!compose(recipe, lib, heights, error, nullptr, fields)) return nullptr;
     a->compose_ms = ms_since(t0);
+    if (canopy_into != nullptr &&
+        !add_canopy_structures(canopy_into, *heights, fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>(), error))
+        return nullptr;
     NavBakeParams np = nav;
     if (fields != nullptr) np.blocked = &fields->blocked;
     dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
@@ -119,7 +127,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         if (!place_fixed_stamps(&r, lib, req.layout, *req.fixed, &a.layout, error, fields)) return false;
         a.layout_ms = ms_since(t0);
         HeightGrid h;
-        dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, fields);
+        dtNavMesh* mesh = evaluate(r, lib, req.nav, &h, &a, error, fields, &r);
         if (mesh == nullptr) return false;
         AcceptRules rules = req.accept;
         rules.min_placed = a.layout.placed;  // every one of them, by construction
@@ -222,7 +230,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
                     }
                 }
                 HeightGrid h;
-                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields);
+                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields, &r);
                 if (mesh == nullptr) return false;
                 a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
                 apply_content_check(req, r, h, &a);
@@ -272,7 +280,8 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         BiomeFields fstore;
         const BiomeFields* ffields = nullptr;
         if (!fields_for(*req.fallback, req, &fstore, &ffields, error)) return false;
-        dtNavMesh* mesh = evaluate(*req.fallback, lib, req.nav, &h, &a, error, ffields);
+        TerrainRecipe fb = *req.fallback;
+        dtNavMesh* mesh = evaluate(fb, lib, req.nav, &h, &a, error, ffields, &fb);
         if (mesh == nullptr) return false;
         const std::uint64_t hash = height_grid_hash(h);
         if (hash != req.fallback_hash) {
@@ -286,7 +295,7 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
         out->attempts.push_back(a);
         if (a.accepted) {
             out->outcome = GenerateOutcome::kFallback;
-            out->recipe = *req.fallback;
+            out->recipe = std::move(fb);
             out->heights = std::move(h);
             out->hash = hash;
             out->navmesh = mesh;

@@ -9,6 +9,8 @@
 // fallback's dropped pieces and "layer 1 only" take effect, and the same input
 // builds the same field.
 
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -214,6 +216,89 @@ void layout() {
     }
 }
 
+// K3c: the whole generation with the count loop and fallback, its structure
+// blocks, and the recipe hook.
+void generation() {
+    const terrain::CanopyParams p;
+    for (const std::int32_t seed : {3, 4, 5}) {
+        const Map m = make_map(20, seed);
+        terrain::CanopyStructures s, again;
+        terrain::CanopyReport rep, rep2;
+        std::string error;
+        const auto t0 = std::chrono::steady_clock::now();
+        require(terrain::generate_canopy(m.recipe, m.heights, m.region, p, &s, &rep, &error));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        require(terrain::generate_canopy(m.recipe, m.heights, m.region, p, &again, &rep2, &error));
+        const std::vector<terrain::ProgramBlock> blocks = terrain::encode_canopy(s), blocks2 = terrain::encode_canopy(again);
+        require(blocks.size() == blocks2.size());
+        std::size_t bytes = 0;
+        for (std::size_t k = 0; k < blocks.size(); ++k) {
+            require(blocks[k].payload == blocks2[k].payload);
+            bytes += blocks[k].payload.size() + 4;   // + id, version, u16 length
+        }
+        std::vector<const terrain::ProgramBlock*> ptrs;
+        for (const terrain::ProgramBlock& b : blocks) ptrs.push_back(&b);
+        terrain::CanopyStructures back;
+        require(terrain::decode_canopy(ptrs, &back, &error));
+        const std::vector<terrain::ProgramBlock> blocks3 = terrain::encode_canopy(back);
+        for (std::size_t k = 0; k < blocks.size(); ++k) require(blocks3[k].payload == blocks[k].payload);
+
+        const terrain::CanopyLayout& l = rep.layout;
+        const std::int32_t cap = std::max(2, static_cast<int>(std::lround(p.entrance_cap * l.area_factor_q16 / 65536.0)));
+        require(l.entrances <= cap);
+        require(l.edge_max_mm <= p.entrance_max_edge_mm || rep.ask.entrances == p.entrance_cap);
+        require(rep.counts_met);
+        require(l.unreachable_layer1 == 0 && l.unreachable_layer2 == 0);
+        int kinds[5] = {};
+        for (const terrain::CanopyTrunk& t : s.trunks) ++kinds[static_cast<int>(t.kind)];
+        require(kinds[0] == l.layer_spirals && kinds[1] == l.entrances);
+        std::printf("generate seed %d (+-20 m): sigma %.0f m; L2 kept %.1f of %.1f ha (dropped %zu); %d layouts, fallback %d; "
+                    "entrances %d (asked %d), spirals %d in %d..%d; edge max %.0f m; trunks %zu (support %d disc %d density %d); "
+                    "nodes %zu roads %zu; %zu blocks, %zu bytes; %.0f ms\n",
+            seed, s.sigma_mm / 1e3, rep.layer2_kept_m2 / 1e4, rep.layer2_all_m2 / 1e4, rep.dropped_pieces.size(), rep.layouts,
+            rep.fallback_passes, l.entrances, rep.ask.entrances, l.layer_spirals, rep.spiral_floor, rep.spiral_cap, l.edge_max_mm / 1e3,
+            s.trunks.size(), kinds[2], kinds[3], kinds[4], s.nodes.size(), s.roads.size(), blocks.size(), bytes, ms);
+    }
+
+    // Malformed blocks are refused.
+    {
+        terrain::CanopyStructures s;
+        s.nodes.push_back({0, 0, 1, terrain::CanopyNodeKind::kNode, -1, 0});
+        terrain::CanopyRoad r;
+        r.from = 0;
+        r.to = 5;   // out of range
+        s.roads.push_back(r);
+        const std::vector<terrain::ProgramBlock> blocks = terrain::encode_canopy(s);
+        std::vector<const terrain::ProgramBlock*> ptrs;
+        for (const terrain::ProgramBlock& b : blocks) ptrs.push_back(&b);
+        terrain::CanopyStructures back;
+        std::string error;
+        require(!terrain::decode_canopy(ptrs, &back, &error));
+        std::swap(ptrs[0], ptrs[1]);   // node before the header
+        require(!terrain::decode_canopy(ptrs, &back, &error));
+    }
+
+    // The recipe hook: a program with module 8's parameters gets the blocks once.
+    {
+        Map m = make_map(6, 4);
+        m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
+        std::string error;
+        terrain::TerrainRecipe plain = m.recipe;
+        plain.program.modules.clear();
+        require(terrain::add_canopy_structures(&plain, m.heights, {}, &error) && plain.program.structures.empty());
+        require(terrain::add_canopy_structures(&m.recipe, m.heights, {}, &error));
+        const std::size_t n = m.recipe.program.structures.size();
+        require(n > 100);
+        require(terrain::add_canopy_structures(&m.recipe, m.heights, {}, &error));
+        require(m.recipe.program.structures.size() == n);
+        std::vector<const terrain::ProgramBlock*> ptrs;
+        for (const terrain::ProgramBlock& b : m.recipe.program.structures) ptrs.push_back(&b);
+        const terrain::ModuleContext ctx{m.recipe, m.recipe.program};
+        require(terrain::builtin_modules().find(terrain::kModuleCanopy)->decode(ctx, &m.recipe.program.modules.back(), ptrs, &error) != nullptr);
+        std::printf("hook: %zu blocks added once; module 8 decodes them\n", n);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -221,6 +306,7 @@ int main() {
     field();
     drops_and_layer1_only();
     layout();
+    generation();
     std::printf("terrain_canopy_test passed\n");
     return 0;
 }

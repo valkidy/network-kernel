@@ -4,6 +4,8 @@
 #include <cmath>
 #include <numeric>
 
+#include "game_server/src/terrain/terrain_zoning.h"
+
 namespace network_example::game_server::terrain {
 namespace {
 
@@ -12,7 +14,7 @@ constexpr double kSampleCellM = 12.0;     // the crossing-check grid
 constexpr double kSkipEndsM = 14.0;       // a road's ends may meet others (at its nodes)
 
 // Salts (module 8): 11/12 undulation (terrain_canopy.cc); here one per step.
-enum Salt : std::uint32_t { kSpirals = 21, kEntrances = 22, kNodes = 23, kEdges = 24, kTips = 25, kDiscs = 26, kCurves = 27, kLinks = 28, kRamps = 29 };
+enum Salt : std::uint32_t { kSpirals = 21, kEntrances = 22, kNodes = 23, kEdges = 24, kTips = 25, kDiscs = 26, kCurves = 27, kLinks = 28, kRamps = 29, kTrees = 30 };
 
 double uni(ProgramRng& r, double lo, double hi) {
     return lo + (hi - lo) * static_cast<double>(r.next() >> 11) * 0x1.0p-53;
@@ -23,11 +25,6 @@ std::int32_t mm(double metres) { return static_cast<std::int32_t>(std::llround(m
 
 struct V2 { double x = 0, z = 0; };
 double dist(V2 a, V2 b) { return std::hypot(a.x - b.x, a.z - b.z); }
-
-double bez(double t, double a, double b, double c, double d) {
-    const double u = 1 - t;
-    return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
-}
 
 // Road centre-line samples (x, y, z) in metres, for the crossing checks.
 struct P3 { double x, y, z; };
@@ -85,6 +82,8 @@ private:
     void links();
     void ground_ramps();
     void reach_and_edge();
+    void trees();
+    bool clear(double x, double z, double r, std::int32_t ignore_disc) const;
 
     // Curves and checks.
     void set_curve(CanopyRoad* road, V2 p0, V2 p3, double bend) const;
@@ -94,7 +93,8 @@ private:
     std::vector<std::uint8_t> reach() const;
     void add_road(const CanopyRoad& road) {
         L_.roads.push_back(road);
-        grid_.add(dense(road));
+        road_pts_.push_back(dense(road));
+        grid_.add(road_pts_.back());
     }
 
     const CanopyField& f_;
@@ -106,6 +106,7 @@ private:
     std::vector<std::int32_t> deg_;
     std::vector<std::int32_t> anchor_node_[2];                   // per anchor: its node on layer 1 / 2 (-1: none)
     std::vector<V2> ramp_feet_;
+    std::vector<std::vector<P3>> road_pts_;   // per road, as checked
 };
 
 std::vector<V2> Builder::darts(ProgramRng& r, int count, int tries, double spacing, const std::vector<V2>& existing,
@@ -527,6 +528,74 @@ void Builder::reach_and_edge() {
     L_.edge_max_mm = mm(d.back());
 }
 
+// Step 12: trunks from the ground through every layer -- supports under every
+// hanging road, supports at disc rims, then density trees -- each clear of
+// every layer's roads and discs and of the other trunks' flared bases.
+bool Builder::clear(double x, double z, double r, std::int32_t ignore_disc) const {
+    if (depth(x, z) < r + 2) return false;
+    if (grid_.any(x, z, r + m(p_.road_width_mm) / 2 + 1.5, [](const P3&) { return true; })) return false;
+    const double flare = p_.flare_q16 / 65536.0, gap = m(p_.base_gap_mm);
+    for (const CanopyTrunk& t : L_.trunks)
+        if (std::hypot(x - m(t.x_mm), z - m(t.z_mm)) < flare * (r + m(t.radius_mm)) + gap) return false;
+    for (std::size_t d = 0; d < L_.nodes.size(); ++d) {
+        if (L_.nodes[d].kind != CanopyNodeKind::kDisc || static_cast<std::int32_t>(d) == ignore_disc) continue;
+        if (dist({x, z}, at(static_cast<std::int32_t>(d))) < m(L_.nodes[d].disc_radius_mm) + r + 2) return false;
+    }
+    return true;
+}
+
+void Builder::trees() {
+    ProgramRng rt = rng(kTrees);
+    for (const CanopyAnchor& a : L_.anchors)
+        L_.trunks.push_back({a.x_mm, a.z_mm, p_.trunk_radius_mm, a.low == 0 ? CanopyTrunkKind::kEntrance : CanopyTrunkKind::kLayerSpiral});
+    const double every = m(p_.support_every_mm), half_w = m(p_.road_width_mm) / 2;
+    auto put = [&](double x, double z, double r, CanopyTrunkKind kind) {
+        L_.trunks.push_back({mm(x), mm(z), mm(r), kind});
+    };
+    for (std::size_t k = 0; k < L_.roads.size(); ++k) {
+        const std::vector<P3>& all = road_pts_[k];
+        const std::size_t n = L_.roads[k].kind == CanopyRoadKind::kGroundRamp ? static_cast<std::size_t>(all.size() * 0.75) : all.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const P3& q = all[i];
+            if (q.y - gnd(q.x, q.z) < 6.0) continue;
+            bool held = false;
+            for (const CanopyTrunk& t : L_.trunks) held = held || std::hypot(q.x - m(t.x_mm), q.z - m(t.z_mm)) - m(t.radius_mm) < every;
+            if (held) continue;
+            const P3& a = all[i == 0 ? 0 : i - 1];
+            const P3& b = all[std::min(i + 1, n - 1)];
+            const double tx = b.x - a.x, tz = b.z - a.z, ln = std::max(1e-9, std::hypot(tx, tz));
+            const double sx = -tz / ln, sz = tx / ln;
+            const int first = chance(rt, 32768) ? 1 : -1;
+            bool placed = false;
+            for (const int side : {first, -first}) {
+                for (const double r : {uni(rt, 8, 11), 7.0}) {
+                    const double off = half_w + r + 2.0, cx = q.x + side * sx * off, cz = q.z + side * sz * off;
+                    if (clear(cx, cz, r, -1)) { put(cx, cz, r, CanopyTrunkKind::kSupport); placed = true; break; }
+                }
+                if (placed) break;
+            }
+        }
+    }
+    for (std::size_t d = 0; d < L_.nodes.size(); ++d) {
+        if (L_.nodes[d].kind != CanopyNodeKind::kDisc) continue;
+        const double R = m(L_.nodes[d].disc_radius_mm);
+        const V2 c = at(static_cast<std::int32_t>(d));
+        int got = 0;
+        for (int k = 0; k < 24 && got < 3; ++k) {
+            const double ang = 2 * kPi * k / 24 + uni(rt, 0, 0.2), r = uni(rt, 6, 8);
+            const double cx = c.x + (R + r - 5) * std::cos(ang), cz = c.z + (R + r - 5) * std::sin(ang);
+            if (clear(cx, cz, r, static_cast<std::int32_t>(d))) { put(cx, cz, r, CanopyTrunkKind::kDisc); ++got; }
+        }
+    }
+    const double hx = m(f_.half_x_mm), hz = m(f_.half_z_mm), spacing = m(p_.density_spacing_mm);
+    for (int t = 0; t < 40000; ++t) {
+        const double x = uni(rt, -hx, hx), z = uni(rt, -hz, hz), r = uni(rt, 8, 12);
+        bool far = true;
+        for (const CanopyTrunk& o : L_.trunks) far = far && std::hypot(x - m(o.x_mm), z - m(o.z_mm)) >= spacing + (r + m(o.radius_mm) - 20) * 0.5;
+        if (far && clear(x, z, r, -1)) put(x, z, r, CanopyTrunkKind::kDensity);
+    }
+}
+
 bool Builder::run(const CanopyAsk& ask, std::string* error) {
     if (p_.node_spacing1_mm <= 0 || p_.node_spacing2_mm <= 0 || p_.link_grade_q16 <= 0 || p_.max_edge_mm <= 0) {
         *error = "canopy layout: parameters out of range";
@@ -547,28 +616,109 @@ bool Builder::run(const CanopyAsk& ask, std::string* error) {
     links();
     ground_ramps();
     reach_and_edge();
+    trees();
     return true;
 }
 
 }  // namespace
-
-void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm) {
-    const auto& c = road.ctrl_mm;
-    *x_mm = bez(t, c[0][0], c[1][0], c[2][0], c[3][0]);
-    *z_mm = bez(t, c[0][1], c[1][1], c[2][1], c[3][1]);
-}
-
-double canopy_road_y(const CanopyRoad& road, double t) {
-    const double s = std::clamp(t, 0.0, 1.0) * (kCanopyRoadSamples - 1);
-    const int i = std::min(static_cast<int>(s), kCanopyRoadSamples - 2);
-    return road.y_mm[i] + (road.y_mm[i + 1] - road.y_mm[i]) * (s - i);
-}
 
 bool lay_out_canopy(const CanopyField& field, const CanopyParams& params, std::int32_t ground_seed, const CanopyAsk& ask,
     CanopyLayout* out, std::string* error) {
     *out = CanopyLayout{};
     Builder b(field, params, ground_seed, out);
     return b.run(ask, error);
+}
+
+
+bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
+    const CanopyParams& p, CanopyStructures* out, CanopyReport* report, std::string* error) {
+    constexpr std::int32_t kLoosenFloorMm = 80000;   // the prototype's floor for both the spiral gap and depth
+    constexpr int kAttempts = 8, kFallbackPasses = 4;
+    CanopyReport rep;
+    std::vector<std::int32_t> dropped;
+    CanopyField field;
+    for (int pass = 0;; ++pass) {
+        if (!build_canopy_field(recipe, heights, region, p, dropped, &field, error)) return false;
+        CanopyAsk ask;
+        ask.spiral_gap_mm = p.spiral_gap_mm;
+        ask.spiral_depth_mm = p.spiral_depth_mm;
+        CanopyLayout l;
+        for (int attempt = 0; attempt < kAttempts; ++attempt) {
+            for (ask.entrances = p.entrance_min; ask.entrances <= p.entrance_cap; ++ask.entrances) {
+                if (!lay_out_canopy(field, p, recipe.program.ground_seed, ask, &l, error)) return false;
+                ++rep.layouts;
+                if (l.edge_max_mm <= p.entrance_max_edge_mm) break;
+            }
+            ask.entrances = std::min(ask.entrances, p.entrance_cap);
+            const double trunks = static_cast<double>(l.trunks.size());
+            const double share = field.layer2_all_m2 > 0 ? static_cast<double>(field.layer2_kept_m2) / field.layer2_all_m2 : 0.0;
+            const std::int32_t lo = field.layer2_kept_m2 > 0 ? std::max(1, static_cast<int>(std::ceil(trunks / 20 * share))) : 0;
+            const std::int32_t hi = static_cast<std::int32_t>(l.trunks.size() / 10);
+            rep.spiral_floor = lo;
+            rep.spiral_cap = hi;
+            if (attempt == 0 && ask.layer_spirals > lo) {   // fewer asked when layer 2 shrank
+                ask.layer_spirals = lo;
+                continue;
+            }
+            rep.counts_met = l.layer_spirals >= lo && l.layer_spirals <= hi;
+            if (rep.counts_met) break;
+            if (attempt + 1 == kAttempts) break;
+            if (l.layer_spirals < ask.layer_spirals) {   // darts could not fit them: loosen
+                ask.spiral_gap_mm = std::max(kLoosenFloorMm, ask.spiral_gap_mm - 20000);
+                ask.spiral_depth_mm = std::max(kLoosenFloorMm, ask.spiral_depth_mm - 10000);
+            } else {
+                ++ask.layer_spirals;
+            }
+        }
+        rep.ask = ask;
+        rep.layout = std::move(l);
+        rep.fallback_passes = pass;
+        if (rep.layout.unreachable_pieces.empty() || pass + 1 >= kFallbackPasses) break;
+        for (const std::int32_t pc : rep.layout.unreachable_pieces) dropped.push_back(pc);
+        std::sort(dropped.begin(), dropped.end());
+    }
+    rep.dropped_pieces = dropped;
+    rep.layer2_all_m2 = field.layer2_all_m2;
+    rep.layer2_kept_m2 = field.layer2_kept_m2;
+    out->sigma_mm = field.sigma_mm;
+    out->margin_mm = field.margin_mm;
+    out->layer1_only = field.layer1_only;
+    out->anchors = rep.layout.anchors;
+    out->nodes = rep.layout.nodes;
+    out->roads = rep.layout.roads;
+    out->trunks = rep.layout.trunks;
+    if (report != nullptr) *report = std::move(rep);
+    return true;
+}
+
+bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
+    std::string* error, CanopyReport* report) {
+    GroundProgram& prog = recipe->program;
+    const ProgramBlock* params = nullptr;
+    for (const ProgramBlock& b : prog.modules)
+        if (b.id == kModuleCanopy) params = &b;
+    if (!prog.active() || params == nullptr) return true;
+    for (const ProgramBlock& b : prog.structures)
+        if (b.id == kModuleCanopy) return true;   // generated already (a recorded recipe)
+    CanopyParams p;
+    if (!decode(params->payload, &p)) {
+        *error = "canopy: bad parameter block";
+        return false;
+    }
+    std::vector<std::uint8_t> built;
+    if (region.empty()) {
+        if (!build_region_map(*recipe, &built, error)) return false;
+        region = built;
+    }
+    CanopyStructures s;
+    if (!generate_canopy(*recipe, heights, region, p, &s, report, error)) return false;
+    std::vector<ProgramBlock> blocks = encode_canopy(s);
+    if (prog.structures.size() + blocks.size() > kMaxProgramStructures) {
+        *error = "canopy: too many structure blocks";
+        return false;
+    }
+    for (ProgramBlock& b : blocks) prog.structures.push_back(std::move(b));
+    return true;
 }
 
 }  // namespace network_example::game_server::terrain

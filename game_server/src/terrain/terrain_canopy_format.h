@@ -74,11 +74,69 @@ struct CanopyParams {
     std::int32_t ramp_crossing_gap_mm = 5000;
 };
 
+// A cross-layer trunk: low 0 is an entrance spiral (ground <-> layer 1),
+// low 1 a layer spiral (layer 1 <-> 2).
+struct CanopyAnchor {
+    std::int32_t x_mm = 0, z_mm = 0;
+    std::uint8_t low = 0, high = 1;
+};
+
+enum class CanopyNodeKind : std::uint8_t { kAnchor = 0, kNode = 1, kDisc = 2, kTip = 3 };
+
+struct CanopyNode {
+    std::int32_t x_mm = 0, z_mm = 0;
+    std::uint8_t layer = 1;
+    CanopyNodeKind kind = CanopyNodeKind::kNode;
+    std::int32_t anchor = -1;            // kAnchor: index into anchors
+    std::int32_t disc_radius_mm = 0;     // kDisc
+};
+
+enum class CanopyRoadKind : std::uint8_t { kRoad = 0, kLink = 1, kGroundRamp = 2 };
+
+inline constexpr int kCanopyRoadSamples = 9;   // heights at t = i / 8
+
+struct CanopyRoad {
+    CanopyRoadKind kind = CanopyRoadKind::kRoad;
+    std::uint8_t layer = 1;              // kRoad: its layer; kLink: 2 (from) to 1; kGroundRamp: 1 to the ground
+    std::int32_t from = -1, to = -1;     // node ids; a ground ramp's `to` is -1 (the ground)
+    std::int32_t ctrl_mm[4][2] = {};     // cubic Bezier in plan (x, z); ends trimmed to anchor rings
+    std::int32_t y_mm[kCanopyRoadSamples] = {};   // walking surface; a ramp's last is the ground at its foot
+};
+
+enum class CanopyTrunkKind : std::uint8_t { kLayerSpiral = 0, kEntrance = 1, kSupport = 2, kDisc = 3, kDensity = 4 };
+
+// A trunk: a cylinder from the ground through every layer (K4 sets its ends).
+struct CanopyTrunk {
+    std::int32_t x_mm = 0, z_mm = 0, radius_mm = 0;
+    CanopyTrunkKind kind = CanopyTrunkKind::kDensity;
+};
+
+// Everything the server generated, as module 8's structure blocks carry it.
+struct CanopyStructures {
+    std::int32_t sigma_mm = 0, margin_mm = 0;   // the smoothing the layers used (spec §19.7)
+    bool layer1_only = false;
+    std::vector<CanopyAnchor> anchors;
+    std::vector<CanopyNode> nodes;
+    std::vector<CanopyRoad> roads;
+    std::vector<CanopyTrunk> trunks;
+};
+
+// One block per record, the record kind in its first byte; header first, then
+// anchors, nodes, roads, trunks (the order the indices refer to).
+std::vector<ProgramBlock> encode_canopy(const CanopyStructures& s);
+// Structure blocks of module 8, in program order. False on a malformed or
+// out-of-order block, or an index out of range.
+bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures* out, std::string* error);
+
+// A point on a road's centre line, t in [0, 1] (what K4 builds from).
+void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm);
+double canopy_road_y(const CanopyRoad& road, double t);   // mm, linear between the samples
+
 std::vector<std::uint8_t> encode(const CanopyParams& p);
 bool decode(std::span<const std::uint8_t> b, CanopyParams* p);
 
-// The canopy module for a registry: decodes its blocks; writes no fields yet
-// (K4 adds the trunk interiors to `blocked`).
+// The canopy module for a registry: decodes (and so checks) its blocks;
+// writes no fields yet (K4 adds the trunk interiors to `blocked`).
 std::unique_ptr<Module> make_canopy_module();
 
 }  // namespace network_example::game_server::terrain

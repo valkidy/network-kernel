@@ -1,5 +1,6 @@
 #include "game_server/src/terrain/terrain_canopy_format.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace network_example::game_server::terrain {
@@ -7,6 +8,38 @@ namespace {
 
 static_assert(sizeof(CanopyParams) % 4 == 0, "CanopyParams is consecutive i32");
 constexpr std::size_t kParamCount = sizeof(CanopyParams) / 4;
+
+enum Record : std::uint8_t { kHeader = 0, kAnchor = 1, kNode = 2, kRoad = 3, kTrunk = 4 };
+
+double bez(double t, double a, double b, double c, double d) {
+    const double u = 1 - t;
+    return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+}
+
+struct Writer {
+    std::vector<std::uint8_t> b;
+    void u8(std::uint8_t v) { b.push_back(v); }
+    void i32(std::int32_t v) {
+        for (int k = 0; k < 4; ++k) b.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(v) >> (8 * k)));
+    }
+};
+
+struct Reader {
+    std::span<const std::uint8_t> b;
+    std::size_t at = 0;
+    bool ok = true;
+    std::uint8_t u8() {
+        if (at + 1 > b.size()) { ok = false; return 0; }
+        return b[at++];
+    }
+    std::int32_t i32() {
+        if (at + 4 > b.size()) { ok = false; at = b.size(); return 0; }
+        std::uint32_t x = 0;
+        for (int k = 0; k < 4; ++k) x |= static_cast<std::uint32_t>(b[at++]) << (8 * k);
+        return static_cast<std::int32_t>(x);
+    }
+    bool done() const { return ok && at == b.size(); }
+};
 
 class CanopyInst final : public ModuleInstance {
 public:
@@ -21,12 +54,14 @@ public:
     std::uint32_t writes() const override { return 0; }
     std::int32_t halo_cells() const override { return 0; }
     std::unique_ptr<ModuleInstance> decode(const ModuleContext&, const ProgramBlock* params,
-        std::span<const ProgramBlock* const>, std::string* error) const override {
+        std::span<const ProgramBlock* const> structures, std::string* error) const override {
         CanopyParams p;
         if (params != nullptr && !terrain::decode(params->payload, &p)) {
             *error = "canopy module: bad parameter block";
             return nullptr;
         }
+        CanopyStructures s;
+        if (!structures.empty() && !decode_canopy(structures, &s, error)) return nullptr;
         return std::make_unique<CanopyInst>();
     }
 };
@@ -53,6 +88,156 @@ bool decode(std::span<const std::uint8_t> b, CanopyParams* p) {
     }
     std::memcpy(p, v, sizeof(v));
     return true;
+}
+
+std::vector<ProgramBlock> encode_canopy(const CanopyStructures& s) {
+    std::vector<ProgramBlock> out;
+    auto put = [&](Writer& w) { out.push_back({kModuleCanopy, kCanopyVersion, std::move(w.b)}); };
+    {
+        Writer w;
+        w.u8(kHeader);
+        w.i32(s.sigma_mm);
+        w.i32(s.margin_mm);
+        w.u8(s.layer1_only ? 1 : 0);
+        put(w);
+    }
+    for (const CanopyAnchor& a : s.anchors) {
+        Writer w;
+        w.u8(kAnchor);
+        w.i32(a.x_mm);
+        w.i32(a.z_mm);
+        w.u8(a.low);
+        w.u8(a.high);
+        put(w);
+    }
+    for (const CanopyNode& n : s.nodes) {
+        Writer w;
+        w.u8(kNode);
+        w.i32(n.x_mm);
+        w.i32(n.z_mm);
+        w.u8(n.layer);
+        w.u8(static_cast<std::uint8_t>(n.kind));
+        w.i32(n.anchor);
+        w.i32(n.disc_radius_mm);
+        put(w);
+    }
+    for (const CanopyRoad& r : s.roads) {
+        Writer w;
+        w.u8(kRoad);
+        w.u8(static_cast<std::uint8_t>(r.kind));
+        w.u8(r.layer);
+        w.i32(r.from);
+        w.i32(r.to);
+        for (const auto& c : r.ctrl_mm) { w.i32(c[0]); w.i32(c[1]); }
+        for (const std::int32_t y : r.y_mm) w.i32(y);
+        put(w);
+    }
+    for (const CanopyTrunk& t : s.trunks) {
+        Writer w;
+        w.u8(kTrunk);
+        w.i32(t.x_mm);
+        w.i32(t.z_mm);
+        w.i32(t.radius_mm);
+        w.u8(static_cast<std::uint8_t>(t.kind));
+        put(w);
+    }
+    return out;
+}
+
+bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures* out, std::string* error) {
+    *out = CanopyStructures{};
+    CanopyStructures& s = *out;
+    auto fail = [&](const char* why) {
+        *error = std::string("canopy structures: ") + why;
+        return false;
+    };
+    int last = -1;
+    for (const ProgramBlock* b : blocks) {
+        if (b->id != kModuleCanopy || b->version != kCanopyVersion) return fail("foreign block or version");
+        Reader r{b->payload};
+        const std::uint8_t kind = r.u8();
+        if (!r.ok || kind > kTrunk) return fail("unknown record");
+        if (static_cast<int>(kind) < last || (last < 0) != (kind == kHeader) || (kind == kHeader && last >= 0))
+            return fail("records out of order");
+        last = kind;
+        switch (kind) {
+        case kHeader:
+            s.sigma_mm = r.i32();
+            s.margin_mm = r.i32();
+            s.layer1_only = r.u8() != 0;
+            break;
+        case kAnchor: {
+            CanopyAnchor a;
+            a.x_mm = r.i32();
+            a.z_mm = r.i32();
+            a.low = r.u8();
+            a.high = r.u8();
+            if (a.low > 1 || a.high != a.low + 1) return fail("anchor layers");
+            s.anchors.push_back(a);
+            break;
+        }
+        case kNode: {
+            CanopyNode n;
+            n.x_mm = r.i32();
+            n.z_mm = r.i32();
+            n.layer = r.u8();
+            const std::uint8_t k = r.u8();
+            n.anchor = r.i32();
+            n.disc_radius_mm = r.i32();
+            if (n.layer < 1 || n.layer > 2 || k > static_cast<std::uint8_t>(CanopyNodeKind::kTip)) return fail("node layer or kind");
+            n.kind = static_cast<CanopyNodeKind>(k);
+            const bool anchored = n.kind == CanopyNodeKind::kAnchor;
+            if (anchored != (n.anchor >= 0) || n.anchor >= static_cast<std::int32_t>(s.anchors.size())) return fail("node anchor");
+            if ((n.kind == CanopyNodeKind::kDisc) != (n.disc_radius_mm > 0)) return fail("disc radius");
+            s.nodes.push_back(n);
+            break;
+        }
+        case kRoad: {
+            CanopyRoad rd;
+            const std::uint8_t k = r.u8();
+            rd.layer = r.u8();
+            rd.from = r.i32();
+            rd.to = r.i32();
+            for (auto& c : rd.ctrl_mm) { c[0] = r.i32(); c[1] = r.i32(); }
+            for (std::int32_t& y : rd.y_mm) y = r.i32();
+            if (k > static_cast<std::uint8_t>(CanopyRoadKind::kGroundRamp) || rd.layer < 1 || rd.layer > 2) return fail("road kind or layer");
+            rd.kind = static_cast<CanopyRoadKind>(k);
+            const std::int32_t n = static_cast<std::int32_t>(s.nodes.size());
+            const bool ramp = rd.kind == CanopyRoadKind::kGroundRamp;
+            if (rd.from < 0 || rd.from >= n || (ramp ? rd.to != -1 : (rd.to < 0 || rd.to >= n))) return fail("road ends");
+            s.roads.push_back(rd);
+            break;
+        }
+        case kTrunk: {
+            CanopyTrunk t;
+            t.x_mm = r.i32();
+            t.z_mm = r.i32();
+            t.radius_mm = r.i32();
+            const std::uint8_t k = r.u8();
+            if (t.radius_mm <= 0 || k > static_cast<std::uint8_t>(CanopyTrunkKind::kDensity)) return fail("trunk");
+            t.kind = static_cast<CanopyTrunkKind>(k);
+            s.trunks.push_back(t);
+            break;
+        }
+        default:
+            break;
+        }
+        if (!r.done()) return fail("record size");
+    }
+    if (last < 0) return fail("no header");
+    return true;
+}
+
+void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm) {
+    const auto& c = road.ctrl_mm;
+    *x_mm = bez(t, c[0][0], c[1][0], c[2][0], c[3][0]);
+    *z_mm = bez(t, c[0][1], c[1][1], c[2][1], c[3][1]);
+}
+
+double canopy_road_y(const CanopyRoad& road, double t) {
+    const double s = std::clamp(t, 0.0, 1.0) * (kCanopyRoadSamples - 1);
+    const int i = std::min(static_cast<int>(s), kCanopyRoadSamples - 2);
+    return road.y_mm[i] + (road.y_mm[i + 1] - road.y_mm[i]) * (s - i);
 }
 
 std::unique_ptr<Module> make_canopy_module() { return std::make_unique<CanopyModule>(); }

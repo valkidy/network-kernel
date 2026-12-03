@@ -12,41 +12,13 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "game_server/src/terrain/terrain_canopy.h"
 
 namespace network_example::game_server::terrain {
-
-// A cross-layer trunk: low 0 is an entrance spiral (ground <-> layer 1),
-// low 1 a layer spiral (layer 1 <-> 2).
-struct CanopyAnchor {
-    std::int32_t x_mm = 0, z_mm = 0;
-    std::uint8_t low = 0, high = 1;
-};
-
-enum class CanopyNodeKind : std::uint8_t { kAnchor = 0, kNode = 1, kDisc = 2, kTip = 3 };
-
-struct CanopyNode {
-    std::int32_t x_mm = 0, z_mm = 0;
-    std::uint8_t layer = 1;
-    CanopyNodeKind kind = CanopyNodeKind::kNode;
-    std::int32_t anchor = -1;            // kAnchor: index into anchors
-    std::int32_t disc_radius_mm = 0;     // kDisc
-};
-
-enum class CanopyRoadKind : std::uint8_t { kRoad = 0, kLink = 1, kGroundRamp = 2 };
-
-inline constexpr int kCanopyRoadSamples = 9;   // heights at t = i / 8
-
-struct CanopyRoad {
-    CanopyRoadKind kind = CanopyRoadKind::kRoad;
-    std::uint8_t layer = 1;              // kRoad: its layer; kLink: 2 (from) to 1; kGroundRamp: 1 to the ground
-    std::int32_t from = -1, to = -1;     // node ids; a ground ramp's `to` is -1 (the ground)
-    std::int32_t ctrl_mm[4][2] = {};     // cubic Bezier in plan (x, z); ends trimmed to anchor rings
-    std::int32_t y_mm[kCanopyRoadSamples] = {};   // walking surface; a ramp's last is the ground at its foot
-};
 
 // What one layout attempt asks for (the count loop, K3c, varies these).
 struct CanopyAsk {
@@ -60,6 +32,7 @@ struct CanopyLayout {
     std::vector<CanopyAnchor> anchors;
     std::vector<CanopyNode> nodes;
     std::vector<CanopyRoad> roads;
+    std::vector<CanopyTrunk> trunks;   // the anchors' trunks first
     // What came out, for the count loop and the tests.
     std::int32_t area_factor_q16 = 0;    // forest area / (0.35 x 648 m x 648 m)
     std::int32_t layer_spirals = 0, entrances = 0, links = 0, ground_ramps = 0;
@@ -72,8 +45,29 @@ struct CanopyLayout {
 bool lay_out_canopy(const CanopyField& field, const CanopyParams& params, std::int32_t ground_seed, const CanopyAsk& ask,
     CanopyLayout* out, std::string* error);
 
-// A point on a road's centre line, t in [0, 1] (the same evaluation K4 uses).
-void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm);
-double canopy_road_y(const CanopyRoad& road, double t);   // mm, linear between the samples
+// The whole generation (spec §19.3 steps 3-12) with the count loop (step 10)
+// and the fallback (step 11): entrances from entrance_min up until no forest
+// edge is farther than entrance_max_edge from a way up (capped); layer
+// spirals between ceil(trunks / 20 x layer 2 kept share) and trunks / 10,
+// asking for more or loosening their gap and depth when darts cannot place
+// them; layer 2 pieces the ground cannot reach dropped and everything rebuilt.
+struct CanopyReport {
+    CanopyAsk ask;                        // what the kept layout asked for
+    std::int32_t layouts = 0, fallback_passes = 0;
+    std::int32_t spiral_floor = 0, spiral_cap = 0;
+    bool counts_met = false;              // spirals within floor..cap
+    std::vector<std::int32_t> dropped_pieces;
+    std::int64_t layer2_all_m2 = 0, layer2_kept_m2 = 0;
+    CanopyLayout layout;                  // the kept one, with its measures
+};
+
+bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
+    const CanopyParams& params, CanopyStructures* out, CanopyReport* report, std::string* error);
+
+// For a recipe whose program carries module 8's parameter block and no module
+// 8 structures yet: generates on the composed heights and appends the blocks.
+// Anything else is left alone (true). region: zone per sample; empty builds it.
+bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
+    std::string* error, CanopyReport* report = nullptr);
 
 }  // namespace network_example::game_server::terrain
