@@ -1,6 +1,7 @@
 #include "game_server/src/terrain/terrain_canopy_format.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace network_example::game_server::terrain {
@@ -57,7 +58,11 @@ class CanopyModule final : public Module {
 public:
     std::uint8_t id() const override { return kModuleCanopy; }
     std::uint8_t version() const override { return kCanopyVersion; }
-    ModuleStage stage() const override { return ModuleStage::kStructures; }
+    // Last, after sand (the overlay runs by id): the canopy must not change
+    // the heights, and sand skips blocked samples -- at the structures
+    // stage a client composed the trunk interiors without sand, the server
+    // (which composed before generating the canopy) with it (K7).
+    ModuleStage stage() const override { return ModuleStage::kOverlay; }
     std::uint32_t writes() const override { return kFieldBlocked; }
     std::int32_t halo_cells() const override { return 0; }
     std::unique_ptr<ModuleInstance> decode(const ModuleContext&, const ProgramBlock* params,
@@ -275,6 +280,69 @@ void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t flare
                 const std::int64_t dx = static_cast<std::int64_t>(i) * kCellMm - hx - t.x_mm, dz = static_cast<std::int64_t>(j) * kCellMm - hz - t.z_mm;
                 if (dx * dx + dz * dz <= r * r) (*blocked)[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] = 1;
             }
+    }
+}
+
+namespace {
+const CanopyParamField kCanopyParamFields[] = {
+    {"layer1", &CanopyParams::layer1_mm, CanopyParamUnit::kMetres},
+    {"layer2", &CanopyParams::layer2_mm, CanopyParamUnit::kMetres},
+    {"undulation", &CanopyParams::undulation_mm, CanopyParamUnit::kMetres},
+    {"undulation_wl", &CanopyParams::undulation_wl_mm, CanopyParamUnit::kMetres},
+    {"road_width", &CanopyParams::road_width_mm, CanopyParamUnit::kMetres},
+    {"deck", &CanopyParams::deck_mm, CanopyParamUnit::kMetres},
+    {"layer1_depth", &CanopyParams::layer1_depth_mm, CanopyParamUnit::kMetres},
+    {"layer2_depth", &CanopyParams::layer2_depth_mm, CanopyParamUnit::kMetres},
+    {"grade_check_depth1", &CanopyParams::grade_check_depth1_mm, CanopyParamUnit::kMetres},
+    {"grade_check_depth2", &CanopyParams::grade_check_depth2_mm, CanopyParamUnit::kMetres},
+    {"sigma_start", &CanopyParams::sigma_start_mm, CanopyParamUnit::kMetres},
+    {"sigma_step", &CanopyParams::sigma_step_mm, CanopyParamUnit::kMetres},
+    {"sigma_max", &CanopyParams::sigma_max_mm, CanopyParamUnit::kMetres},
+    {"road_grade_cap_percent", &CanopyParams::road_grade_cap_q16, CanopyParamUnit::kPercent},
+    {"layer2_height_cap", &CanopyParams::layer2_height_cap_mm, CanopyParamUnit::kMetres},
+    {"layer2_piece_min_m2", &CanopyParams::layer2_piece_min_m2, CanopyParamUnit::kWhole},
+    {"layer2_min_total_m2", &CanopyParams::layer2_min_total_m2, CanopyParamUnit::kWhole},
+    {"spiral_grade_percent", &CanopyParams::spiral_grade_q16, CanopyParamUnit::kPercent},
+    {"link_grade_percent", &CanopyParams::link_grade_q16, CanopyParamUnit::kPercent},
+    {"node_spacing1", &CanopyParams::node_spacing1_mm, CanopyParamUnit::kMetres},
+    {"node_spacing2", &CanopyParams::node_spacing2_mm, CanopyParamUnit::kMetres},
+    {"max_edge", &CanopyParams::max_edge_mm, CanopyParamUnit::kMetres},
+    {"extra_edge_percent", &CanopyParams::extra_edge_q16, CanopyParamUnit::kPercent},
+    {"dead_end_percent", &CanopyParams::dead_end_q16, CanopyParamUnit::kPercent},
+    {"dead_end_min", &CanopyParams::dead_end_min_mm, CanopyParamUnit::kMetres},
+    {"dead_end_max", &CanopyParams::dead_end_max_mm, CanopyParamUnit::kMetres},
+    {"disc_gap", &CanopyParams::disc_gap_mm, CanopyParamUnit::kMetres},
+    {"disc_min", &CanopyParams::disc_min_mm, CanopyParamUnit::kMetres},
+    {"disc_max", &CanopyParams::disc_max_mm, CanopyParamUnit::kMetres},
+    {"disc_count_max", &CanopyParams::disc_count_max, CanopyParamUnit::kWhole},
+    {"trunk_radius", &CanopyParams::trunk_radius_mm, CanopyParamUnit::kMetres},
+    {"ring_band", &CanopyParams::ring_band_mm, CanopyParamUnit::kMetres},
+    {"entrance_width", &CanopyParams::entrance_width_mm, CanopyParamUnit::kMetres},
+    {"spiral_gap", &CanopyParams::spiral_gap_mm, CanopyParamUnit::kMetres},
+    {"spiral_depth", &CanopyParams::spiral_depth_mm, CanopyParamUnit::kMetres},
+    {"entrance_depth_min", &CanopyParams::entrance_depth_min_mm, CanopyParamUnit::kMetres},
+    {"entrance_depth_max", &CanopyParams::entrance_depth_max_mm, CanopyParamUnit::kMetres},
+    {"entrance_min", &CanopyParams::entrance_min, CanopyParamUnit::kWhole},
+    {"entrance_cap", &CanopyParams::entrance_cap, CanopyParamUnit::kWhole},
+    {"entrance_max_edge", &CanopyParams::entrance_max_edge_mm, CanopyParamUnit::kMetres},
+    {"link_count", &CanopyParams::link_count, CanopyParamUnit::kWhole},
+    {"ground_ramp_count", &CanopyParams::ground_ramp_count, CanopyParamUnit::kWhole},
+    {"support_every", &CanopyParams::support_every_mm, CanopyParamUnit::kMetres},
+    {"density_spacing", &CanopyParams::density_spacing_mm, CanopyParamUnit::kMetres},
+    {"flare_percent", &CanopyParams::flare_q16, CanopyParamUnit::kPercent},
+    {"base_gap", &CanopyParams::base_gap_mm, CanopyParamUnit::kMetres},
+    {"crossing_gap", &CanopyParams::crossing_gap_mm, CanopyParamUnit::kMetres},
+    {"ramp_crossing_gap", &CanopyParams::ramp_crossing_gap_mm, CanopyParamUnit::kMetres},
+};
+}  // namespace
+
+std::span<const CanopyParamField> canopy_param_fields() { return kCanopyParamFields; }
+
+std::int64_t canopy_param_value(CanopyParamUnit unit, double v) {
+    switch (unit) {
+    case CanopyParamUnit::kMetres: return std::llround(v * 1000.0);
+    case CanopyParamUnit::kPercent: return std::llround(v / 100.0 * 65536.0);
+    default: return std::llround(v);
     }
 }
 

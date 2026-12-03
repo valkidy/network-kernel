@@ -10614,7 +10614,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     };
 
     keys(y, {"id", "name", "base_level", "feature_sets", "shares", "blend", "zoning", "sand", "plain_steps", "dunes", "ridge", "rock",
-                "canyon", "roads"});
+                "canyon", "roads", "forest"});
     terrain::BiomeTemplate t;
     if (!y["id"] || !y["name"]) fail("needs id and name");
     const std::int64_t id = y["id"].as<std::int64_t>();
@@ -10740,6 +10740,27 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         t.road_width_mm = mms(n, "width");
         t.road_run_mm = metres_mm(n, "run");
         t.road_bend_pct = ints(n, "bend_percent");
+    }
+    // Giantwood forest (canopy impl plan K7): the enclosed zone and the canopy
+    // parameters, each canopy key optional over the built-in default.
+    if (const YAML::Node n = y["forest"]) {
+        keys(n, {"share_percent", "aspect_max", "min_edge", "canopy"});
+        t.has_forest = true;
+        t.forest_share_pct = ints(n, "share_percent");
+        if (n["aspect_max"]) t.forest_aspect_max_q16 = std::llround(n["aspect_max"].as<double>() * 65536.0);
+        if (n["min_edge"]) t.forest_min_edge_mm = metres_mm(n, "min_edge");
+        if (const YAML::Node c = n["canopy"]) {
+            if (!c.IsMap()) fail("forest canopy must be a map");
+            for (const auto& kv : c) {
+                const std::string key = kv.first.as<std::string>();
+                const auto fields = terrain::canopy_param_fields();
+                const auto it = std::find_if(fields.begin(), fields.end(), [&](const terrain::CanopyParamField& f) { return key == f.key; });
+                if (it == fields.end()) fail("forest canopy has no parameter " + key);
+                const std::int64_t v = terrain::canopy_param_value(it->unit, kv.second.as<double>());
+                if (v < INT32_MIN || v > INT32_MAX) fail("forest canopy " + key + " is out of range");
+                t.canopy.*(it->member) = static_cast<std::int32_t>(v);
+            }
+        }
     }
     std::string error;
     if (!terrain::validate_biome_template(t, &error)) fail(error);

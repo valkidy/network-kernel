@@ -149,6 +149,31 @@ const BiomeTemplate kHighland = [] {
     t.rock_top_q16 = pq(75, 95);
     return t;
 }();
+const BiomeTemplate kForest = [] {
+    BiomeTemplate t = common_template();
+    t.id = kBiomeForest;
+    t.name = "forest";
+    // Giantwood forest (canopy impl plan K7, D1, D6): a gentle plain floor
+    // inside the enclosed curve, the highland's mesas outside.
+    t.base_level = 3;
+    using S = BiomeTemplate::FeatureSet;
+    t.sizes = {{0, {S{{kFeaturePlain, kFeatureRock}, 1}}}};
+    t.sand_amp_mm = {1000, 3000};
+    t.sand_amp_divisor = 3;
+    t.plain_steps = {1, 2};
+    t.plain_steps_max = 1;
+    t.plain_wavelength_scale = 2;
+    t.plain_cliff_q16 = pq(0, 10);
+    t.rock_spacing_m = {40, 60};
+    t.rock_radius_min_mm = 12000;
+    t.rock_radius_max_mm = 30000;
+    t.rock_passage_m = {10, 20};
+    t.rock_strata = {1, 3};
+    t.rock_top_q16 = pq(75, 95);
+    t.has_forest = true;
+    t.forest_share_pct = {30, 45};
+    return t;
+}();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }
 std::int64_t isqrt(std::int64_t v) { return static_cast<std::int64_t>(isqrt64(static_cast<std::uint64_t>(std::max<std::int64_t>(0, v)))); }
 const char* feature_name(int f) { return f == kFeaturePlain ? "plain" : f == kFeatureDunes ? "dunes" : f == kFeatureRock ? "rock" : "ridge"; }
@@ -156,7 +181,7 @@ const char* feature_name(int f) { return f == kFeaturePlain ? "plain" : f == kFe
 }  // namespace
 
 const BiomeTemplate* builtin_biome_template(std::uint16_t biome) {
-    return biome == kBiomeDesert ? &kDesert : biome == kBiomeHighland ? &kHighland : nullptr;
+    return biome == kBiomeDesert ? &kDesert : biome == kBiomeHighland ? &kHighland : biome == kBiomeForest ? &kForest : nullptr;
 }
 
 bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
@@ -215,6 +240,22 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
     if (t.has_canyon && (!ok(t.canyon_zig_amp_mm) || t.canyon_zig_amp_mm.lo < 0 || t.canyon_zig_amp_mm.hi > t.canyon_width_mm.lo ||
                             !ok(t.canyon_zig_period_mm) || (t.canyon_zig_amp_mm.hi > 0 && t.canyon_zig_period_mm.lo < 2000)))
         return bad("canyon zigzag: amplitude up to the narrowest width, period from 2 m");
+    if (t.has_forest) {
+        for (const auto& rule : t.sizes)
+            for (const auto& set : rule.sets)
+                if (set.features.size() < 2 || std::find(set.features.begin(), set.features.end(), kFeaturePlain) == set.features.end())
+                    return bad("a forest biome's sets need plain (the forest floor) and at least one feature outside");
+        if (!ok(t.forest_share_pct) || t.forest_share_pct.lo < 10 || t.forest_share_pct.hi > 60 || t.forest_aspect_max_q16 < Q ||
+            t.forest_min_edge_mm < 1)
+            return bad("forest: share 10-60%, aspect from 1, a minimum map edge");
+        if (t.has_canyon) return bad("forest: no canyons (they would cut the forest floor under the canopy)");
+        const CanopyParams& c = t.canopy;
+        if (c.forest_zone != 0 || c.layer1_mm <= 0 || c.layer2_mm <= c.layer1_mm || c.road_width_mm <= 0 || c.deck_mm <= 0 ||
+            c.trunk_radius_mm <= 0 || c.ring_band_mm <= 0 || c.spiral_grade_q16 <= 0 || c.link_grade_q16 <= 0 || c.road_grade_cap_q16 <= 0 ||
+            c.flare_q16 < 65536 || c.node_spacing1_mm <= 0 || c.node_spacing2_mm <= 0 || c.max_edge_mm <= 0 || c.entrance_min < 1 ||
+            c.entrance_cap < c.entrance_min)
+            return bad("forest canopy: layers 0 < layer1 < layer2, positive widths, grades and spacings, flare from 100%, entrances 1 <= min <= cap");
+    }
     return true;
 }
 
@@ -278,6 +319,10 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
     // zone keeps 5%. Nothing ties zone 0 to the map's centre any more (E4): a
     // level's arrival is chosen on the finished map (game_server
     // level_arrival.h), so no zone has to give up its share to a spawn margin.
+    if (bt.has_forest && E < bt.forest_min_edge_mm) {
+        *error = "biome " + bt.name + ": the forest needs a map edge of " + std::to_string(bt.forest_min_edge_mm / 1000) + " m or more";
+        return false;
+    }
     const std::uint8_t spawn = has(kFeaturePlain) ? kFeaturePlain : features[0];
     std::int64_t spawn_share = 0;
     std::vector<std::uint8_t> others;
@@ -320,7 +365,35 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         ZoningLine A{}, B{};
         auto sa = [&](std::int64_t dx, std::int64_t dz) { return zoning_line_side(A, seeds[0], dx, dz, half); };
         auto sb = [&](std::int64_t dx, std::int64_t dz) { return zoning_line_side(B, seeds[1], dx, dz, half); };
-        for (int attempt = 0; attempt < 32; ++attempt) {
+        if (bt.has_forest) {
+            // The forest: a closed curve sized to its share; the other
+            // features split what is left in their rolled ratio, by one line
+            // (zone 1 on its negative side) when there are two.
+            p.zoning = ZoningKind::kEnclosed;
+            EnclosedRoll er;
+            er.share_q16 = Q * draw(rng, bt.forest_share_pct) / 100;
+            er.aspect_max_q16 = bt.forest_aspect_max_q16;
+            std::int64_t got = 0;
+            if (!roll_enclosed_zoning(rng, ground_seed, nx, nz, er, &p.enclosed, &got, error)) return false;
+            std::int64_t rest = 0;
+            for (const std::int64_t v : other_share) rest += v;
+            for (std::int64_t& v : other_share) v = (Q - got) * v / std::max<std::int64_t>(1, rest);
+            p.share_q16[0] = static_cast<std::uint16_t>(std::min<std::int64_t>(got, 65535));
+            for (std::size_t k = 0; k < others.size(); ++k)
+                p.share_q16[k + 1] = static_cast<std::uint16_t>(std::min<std::int64_t>(other_share[k], 65535));
+            if (zones == 3) {
+                const std::int32_t eseed = zoning_enclosed_seed(ground_seed);
+                auto outside = [&](std::int64_t dx, std::int64_t dz) { return enclosed_value_q16(p.enclosed, eseed, dx, dz) >= 0; };
+                for (int attempt = 0; attempt < 32; ++attempt) {
+                    A = make(static_cast<int>(rng.range(0, 15)));
+                    slide(&A, -E, E, other_share[0], [&](std::int64_t dx, std::int64_t dz) { return outside(dx, dz) && sa(dx, dz) < 0; });
+                    const std::int64_t z1 = frac([&](std::int64_t dx, std::int64_t dz) { return outside(dx, dz) && sa(dx, dz) < 0; });
+                    if (z1 >= bt.min_zone_q16 && Q - got - z1 >= bt.min_zone_q16) break;
+                }
+                p.lines.push_back(A);
+            }
+        }
+        for (int attempt = 0; attempt < 32 && !bt.has_forest; ++attempt) {
             const int da = static_cast<int>(rng.range(0, 15));
             A = make(da);
             B = make(da + static_cast<int>(rng.range(0, 1) ? rng.range(3, 5) : rng.range(11, 13)));
@@ -334,8 +407,10 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
             }
             if (ok) break;
         }
-        p.lines.push_back(A);
-        if (zones == 3) p.lines.push_back(B);
+        if (!bt.has_forest) {
+            p.lines.push_back(A);
+            if (zones == 3) p.lines.push_back(B);
+        }
     }
 
     // Module parameters (§4, §10).
@@ -400,6 +475,11 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         elong_max = draw(rng, bt.rock_elong_q16);
         if (bt.rock_spacing_m.hi > 0) rock_spacing_mm = draw(rng, bt.rock_spacing_m) * 1000;
         p.modules.push_back({kModuleRock, 1, encode(rock)});
+    }
+    if (bt.has_forest) {
+        CanopyParams cp = bt.canopy;
+        cp.forest_zone = 0;
+        p.modules.push_back({kModuleCanopy, kCanopyVersion, encode(cp)});
     }
     std::sort(p.modules.begin(), p.modules.end(), [](const ProgramBlock& a, const ProgramBlock& b) { return a.id < b.id; });
     p.program_hash = registry.hash();

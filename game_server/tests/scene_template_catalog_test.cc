@@ -166,11 +166,11 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, 1-11 levels (4-7 the random level at 216, 432, 648 and
-    // 864 m, 8-11 desert and highland at 648 and 1440 m), 100-102 the test
-    // maps; only the levels are levels.
-    require(root.scene_templates.size() == 15u);
-    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 11u));
+    // 0 the camp, 1-12 levels (4-7 the random level at 216, 432, 648 and
+    // 864 m, 8-11 desert and highland at 648 and 1440 m, 12 the forest at
+    // 648 m), 100-102 the test maps; only the levels are levels.
+    require(root.scene_templates.size() == 16u);
+    for (const gs::SceneTemplateRef& t : root.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 12u));
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
     for (std::size_t i = 1; i < root.scene_templates.size(); ++i) {
@@ -385,7 +385,7 @@ void start_scene_rules() {
     // The root names no spawn, so having one says it is the camp's.
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 11u));
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 12u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);
@@ -658,12 +658,13 @@ void placement_keys() {
 void biome_scene_keys() {
     const std::string yaml = shipping_yaml();
     const LevelFiles shipped = shipping_levels();
-    // The four biome levels: desert and highland, 648 and 1440 m.
+    // The biome levels: desert and highland, 648 and 1440 m; forest 648 m.
     struct Level { const char* file; const char* name; std::uint16_t biome; std::int32_t cells, lo, hi; };
     const Level kLevels[] = {{"8_scene_level_desert_648.yaml", "level_desert_648", 1, 2160, 2, 24},
         {"9_scene_level_desert_1440.yaml", "level_desert_1440", 1, 4800, 4, 48},
         {"10_scene_level_highland_648.yaml", "level_highland_648", 2, 2160, 2, 24},
-        {"11_scene_level_highland_1440.yaml", "level_highland_1440", 2, 4800, 4, 48}};
+        {"11_scene_level_highland_1440.yaml", "level_highland_1440", 2, 4800, 4, 48},
+        {"12_scene_level_forest_648.yaml", "level_forest_648", 3, 2160, 2, 24}};
     const std::string catalog_file = write_catalog(yaml, shipped);
     for (const Level& l : kLevels) {
         require(shipped.count(l.file) == 1u);

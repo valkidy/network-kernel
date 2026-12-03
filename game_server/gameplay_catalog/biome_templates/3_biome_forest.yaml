@@ -1,0 +1,47 @@
+# Giantwood forest (docs/GIANTWOOD_CANOPY_PLAN.md §19; impl plan K7, D1): a
+# closed meandering curve of forest -- a gentle plain floor (D6) under two
+# canopy layers of roads on giant trees -- with rock mesas outside. Units as
+# in 1_biome_desert.yaml.
+id: 3
+name: forest
+base_level: 3
+# Zone 0 is the forest floor (plain, required in every set); the other
+# features fill the outside (two of them: split by one line).
+feature_sets:
+  - from_edge: 0
+    sets:
+      - {features: [plain, rock], weight: 1}
+shares: {jitter_percent: 10, floor_percent: 20}
+blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
+zoning: {bend_percent: 40, meander_percent: [3, 8], wavelength_percent: [25, 50], min_zone_percent: 5}
+# Low, broad relief under the canopy: a third of 1-3 m.
+sand: {amplitude: [1.0, 3.0], amplitude_divisor: 3, wavelength: [60, 200]}
+plain_steps: {steps: [1, 2], steps_max: 1, wavelength: [80, 200], wavelength_scale: 2, cliff_percent: [0, 10]}
+# Mesas outside, as the highland's (passages a giant can take).
+rock:
+  passage: [10, 20]
+  strata: [1, 3]
+  top_percent: [75, 95]
+  elongation_percent: [0, 80]
+  radius_max: 30
+  radius_max_percent: 8
+  radius_min: 12
+  height_max: 30
+  height_max_percent: 5
+  height_min: 14
+  skip_one_in: 5
+  spacing: [40, 60]
+# The forest: its share of the map (§13, 0.3-0.45), the curve's longest
+# aspect, the smallest map it is rolled on (§19.8: 432 m). canopy: any of
+# the canopy parameters (terrain_canopy_format.h, a field's name without _mm
+# in metres, _q16 as _percent); unset ones keep the prototype's defaults --
+# layers 24 / 38 m, spirals 13%, links and road grade cap 20%, layer 2 only
+# from 2 ha (D2: layer2_min_total_m2).
+forest:
+  share_percent: [30, 45]
+  aspect_max: 1.8
+  min_edge: 432
+  canopy:
+    layer1: 24
+    layer2: 38
+    layer2_min_total_m2: 20000

@@ -72,7 +72,22 @@ struct CanopyParams {
     std::int32_t base_gap_mm = 8000;           // between trunk bases (giant capsule 6 m + 2 m)
     std::int32_t crossing_gap_mm = 6000;
     std::int32_t ramp_crossing_gap_mm = 5000;
+
+    bool operator==(const CanopyParams&) const = default;
 };
+
+// The parameters a catalog may set (impl plan K7), by key: a field's name with
+// _mm dropped (the catalog gives metres), _q16 read as _percent, any other
+// as a whole number. forest_zone is not among them (the roll sets it).
+enum class CanopyParamUnit : std::uint8_t { kMetres, kPercent, kWhole };
+struct CanopyParamField {
+    const char* key;
+    std::int32_t CanopyParams::*member;
+    CanopyParamUnit unit;
+};
+std::span<const CanopyParamField> canopy_param_fields();
+// A catalog value in a field's unit as the field holds it (mm, Q16 llround, as is).
+std::int64_t canopy_param_value(CanopyParamUnit unit, double catalog_value);
 
 // A cross-layer trunk: low 0 is an entrance spiral (ground <-> layer 1),
 // low 1 a layer spiral (layer 1 <-> 2).

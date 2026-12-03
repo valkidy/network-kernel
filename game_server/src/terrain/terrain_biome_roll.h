@@ -17,12 +17,13 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_biome.h"
+#include "game_server/src/terrain/terrain_canopy_format.h"
 #include "game_server/src/terrain/terrain_compose.h"
 #include "game_server/src/terrain/terrain_generate.h"
 
 namespace network_example::game_server::terrain {
 
-enum BiomeId : std::uint16_t { kBiomeDesert = 1, kBiomeHighland = 2 };
+enum BiomeId : std::uint16_t { kBiomeDesert = 1, kBiomeHighland = 2, kBiomeForest = 3 };
 
 // A biome's ranges (docs/BIOME_FRAMEWORK_SPEC.md §7; D7b): everything the
 // roll draws or caps, as the catalog's biome_templates/<id>_biome_<name>.yaml
@@ -102,11 +103,22 @@ struct BiomeTemplate {
     // Zigzag walls (canyon version 2): amplitude and period drawn per map;
     // amplitude {0, 0}: straight walls, no parameter block.
     IntRange canyon_zig_amp_mm, canyon_zig_period_mm;
+    // Giantwood forest (giantwood canopy impl plan K7, D1): enclosed zoning --
+    // zone 0, the spawn feature (plain, the forest floor), inside a closed
+    // meandering curve holding forest_share_pct of the map; the outside is the
+    // set's other features, split by one line when there are two. The canopy
+    // module (8) carries `canopy`; the server generates the canopy on the
+    // composed map. No forest under forest_min_edge_mm (refused).
+    bool has_forest = false;
+    IntRange forest_share_pct;
+    std::int64_t forest_aspect_max_q16 = 117965;   // 1.8
+    std::int64_t forest_min_edge_mm = 432000;
+    CanopyParams canopy;
 
     bool operator==(const BiomeTemplate&) const = default;
 };
 
-// The ranges the roll had built in (desert 1, highland 2): the shipped
+// The ranges the roll had built in (desert 1, highland 2, forest 3): the shipped
 // biome_templates/ hold these same numbers. nullptr for any other id.
 const BiomeTemplate* builtin_biome_template(std::uint16_t biome);
 
