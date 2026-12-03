@@ -19,6 +19,7 @@ kernel 端 K0–K8 已完成（2026-12-03）。這份文件說明 Unity 要接�
 | K6 | `claude/giantwood-k6-accept-check` | de932d68 | 檢查每個節點走得到；走不到的上層 2 整塊拿掉 |
 | K7 | `claude/giantwood-k7-forest-biome` | d9d0a3fc | 生態 3 forest、關卡 12 `level_forest_648` |
 | K8 | `claude/giantwood-k8-canopy-api` | 25f3f6b3 | 給 Unity 的查詢 API（這份文件在同一個分支） |
+| bench | `claude/giantwood-k7b-benches` | 45f7e293 | 兩項 bench（疊在 K8 上） |
 
 **合併的起點：**分支從 main `62a9c847` 開出來，合併時要注意兩件事：
 
@@ -169,7 +170,10 @@ typedef struct GameServerTerrainCanopyTrunk {  /* 40 bytes */
 
 ## 6. 還沒做 / 已知問題
 
-- **兩項 bench 還沒加：**`agent_cpu_bench` 的樹海那一列，和 `terrain_generate_bench`（K7）。目前從測試量到的數字是：648 m 森林在 server 端準備約 1.8 秒，包含生成和兩份 navmesh。
+- **bench（`claude/giantwood-k7b-benches`）：**
+  - `terrain_generate_bench --forest`：server 準備 1.6–1.7 秒（包含樹海 150–200 ms 和兩份 navmesh），client 0.32–0.36 秒。
+  - `agent_cpu_bench --canopy`：546 個 agent，整個 tick 佔 33 ms 的 3–8%。
+  - agent 在地面時，樹海讓 kernel 多花 0.4–0.5 ms。站著的 agent 有 7% 在動，原因沒有查。
 - **大地形起伏時上層 1 可能走不到：**起伏 ±30–40 m 時，偶爾有上層 1 的節點走不到（K6 D2 量測，16 張圖中 2 張）。accept 檢查會把這種圖退回、重試，所以不會出貨。原因沒有查。生態 3 的地面很平緩，目前碰不到。
 - **寬體單位：**半徑 3 m 的寬體單位在樹海上只走得到一部分，因為 6 m 的螺旋和環形平台被 navmesh 侵蝕掉了（K5）。巨人要不要上樹是設計問題（§19.5）。
 - **地面坡道兩側沒有碰撞，掉落規則 E 也還沒定**（實作計畫第 0 節，之後另開單）。
