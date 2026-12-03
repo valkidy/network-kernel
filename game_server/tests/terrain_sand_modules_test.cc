@@ -179,9 +179,10 @@ terrain::TerrainRecipe desert(const terrain::TerrainLibrary& lib) {
     g.ground_seed = 2026;
     g.base_level = 3;
     g.feature_count = 2;
-    g.feature_ids[0] = terrain::kFeaturePlain;
-    g.feature_ids[1] = terrain::kFeatureDunes;
-    g.spawn_feature = terrain::kFeaturePlain;
+    g.feature_ids[0] = 0;   // plain (the shipped catalog's ids)
+    g.feature_ids[1] = 1;   // dunes
+    g.spawn_feature = 0;
+    terrain::bind_v2_zone_modules(&g);   // plain steps on zone 0, the dunes module on zone 1
     g.blend_mm = 40000;
     g.lines.push_back({60547, 25080, 40000, 13107, 6000, 70000});
     g.modules.push_back({terrain::kModuleSand, 1, terrain::encode(terrain::SandParams{1500, 81000})});

@@ -99,9 +99,10 @@ terrain::TerrainRecipe rock_map(const terrain::TerrainLibrary& lib, bool sand) {
     g.ground_seed = 77;
     g.base_level = 3;
     g.feature_count = 2;
-    g.feature_ids[0] = terrain::kFeaturePlain;
-    g.feature_ids[1] = terrain::kFeatureRock;
-    g.spawn_feature = terrain::kFeaturePlain;
+    g.feature_ids[0] = 0;   // plain (the shipped catalog's ids)
+    g.feature_ids[1] = 2;   // rock
+    g.spawn_feature = 0;
+    terrain::bind_v2_zone_modules(&g);   // plain steps on zone 0, the rock module on zone 1
     g.blend_mm = 40000;
     // A straight north-south line through the centre: dir (0, -1) gives
     // u = -z, v = x, side = x, so zone 0 (plain) is the west half (x < 162 m)

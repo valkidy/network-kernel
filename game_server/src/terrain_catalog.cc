@@ -117,7 +117,7 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
         if (tagged_only) {
             const auto names_biome = [&](const StampContentConfig& c) {
                 return c.has_biomes && std::any_of(c.biomes.begin(), c.biomes.end(),
-                    [&](const StampContentConfig::BiomeFeatures& b) { return b.biome == biome->name && b.features != 0u; });
+                    [&](const StampContentConfig::BiomeFeatures& b) { return b.biome == biome->name && !b.features.empty(); });
             };
             for (std::uint32_t k = 0; k < t.stamp_contents.size(); ++k) {
                 const auto& pool = req.layout.stamp_pool;

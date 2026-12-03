@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
             if (terrain::build_biome_fields(res.recipe, terrain::builtin_modules(), &zf, &ze)) {
                 for (const terrain::TerrainPlacement& pl : res.recipe.placements) {
                     const std::int32_t half = t.library.stamps[pl.stamp].cells_x / 2;
-                    in_rock += res.recipe.program.feature_ids[zf.zone[zf.at(pl.x_cells + half, pl.z_cells + half)]] == terrain::kFeatureRock;
+                    in_rock += zf.zone[zf.at(pl.x_cells + half, pl.z_cells + half)] == terrain::zone_of_module(res.recipe.program, terrain::kModuleRock);
                 }
             }
         }

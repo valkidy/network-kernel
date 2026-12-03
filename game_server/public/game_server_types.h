@@ -58,7 +58,9 @@
  * seven bits are the feature the sample's zone is, the top bit marks the body
  * of a rock outcrop (whatever zone it stands in). A map without a ground
  * program (has_features 0) reads NONE everywhere. Zones meet hard: the
- * generator blends the ground across a border, the ids do not. */
+ * generator blends the ground across a border, the ids do not. Feature ids
+ * are catalog data (biome templates' `features:`, 0-126, one name one id
+ * across the catalog); the four below are the shipped catalog's. */
 #define GAME_SERVER_TERRAIN_FEATURE_PLAIN 0u
 #define GAME_SERVER_TERRAIN_FEATURE_DUNES 1u
 #define GAME_SERVER_TERRAIN_FEATURE_ROCK 2u

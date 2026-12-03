@@ -9,8 +9,10 @@
 //   5 canyon    structures  (D5c)
 //   6 rock      structures  (D5b)
 //   7 ramp      structures  curved roads up a ridge plateau's escarpment
-// Feature ids (GroundProgram::feature_ids) are the prototype's: plain 0,
-// dunes 1, rock 2, ridge 3.
+// Features are catalog data (biome templates' `features:`, ids 0-126): a
+// zone-bound module (plain steps, dunes, rock, ridge) finds its zone through
+// GroundProgram::zone_modules, never by a feature id. Dunes also keep off the
+// zone the rock module is bound to.
 //
 // Each module's per-sample formula is a free function taking its noise seed,
 // so it can be checked against the prototype with the prototype's seeds; the
@@ -25,8 +27,6 @@
 
 namespace network_example::game_server::terrain {
 
-enum BiomeFeature : std::uint8_t { kFeaturePlain = 0, kFeatureDunes = 1, kFeatureRock = 2, kFeatureRidge = 3 };
-
 enum BiomeModuleId : std::uint8_t {
     kModuleSand = 1,
     kModuleRidge = 2,
@@ -36,6 +36,10 @@ enum BiomeModuleId : std::uint8_t {
     kModuleRock = 6,
     kModuleRamp = 7,
 };
+// The modules that look their zone up in GroundProgram::zone_modules: the
+// only ones a biome feature's `modules:` may bind to a zone on the wire.
+inline constexpr std::uint32_t kZoneBoundModules =
+    (1u << kModuleRidge) | (1u << kModulePlainSteps) | (1u << kModuleDunes) | (1u << kModuleRock);
 
 // ---- parameters (payloads, little-endian; version 1 each)
 

@@ -39,12 +39,8 @@ private:
     bool ok_ = true;
 };
 
-// The zone index whose feature is f, or -1.
-int zone_of(const GroundProgram& p, std::uint8_t f) {
-    for (int z = 0; z < p.feature_count; ++z)
-        if (p.feature_ids[z] == f) return z;
-    return -1;
-}
+// The zone a zone-bound module is bound to (GroundProgram::zone_modules), or -1.
+int zone_of(const GroundProgram& p, std::uint8_t module_id) { return zone_of_module(p, module_id); }
 
 std::size_t at(const ModuleContext& c, std::int32_t i, std::int32_t j) {
     return static_cast<std::size_t>(j) * static_cast<std::size_t>(c.nx) + static_cast<std::size_t>(i);
@@ -88,7 +84,7 @@ struct PlainInst : ModuleInstance {
     PlainStepParams p;
     std::int32_t seed = 0;
     void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
-        const int zp = zone_of(c.program, kFeaturePlain);
+        const int zp = zone_of(c.program, kModulePlainSteps);
         if (zp < 0 || p.steps == 0) return;
         const std::int32_t half = c.program.blend_mm / 2;
         const ZoneDistance din = zone_distance(c.region, c.nx, c.nz, b, static_cast<std::uint8_t>(zp), true, half);
@@ -129,9 +125,9 @@ struct DunesInst : ModuleInstance {
     DuneParams p;
     std::int32_t seed_main = 0, seed_secondary = 0;
     void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
-        const int zd = zone_of(c.program, kFeatureDunes);
+        const int zd = zone_of(c.program, kModuleDunes);
         if (zd < 0) return;
-        const int zr = zone_of(c.program, kFeatureRock);
+        const int zr = zone_of(c.program, kModuleRock);
         const std::int32_t half = c.program.blend_mm / 2;
         const ZoneDistance din = zone_distance(c.region, c.nx, c.nz, b, static_cast<std::uint8_t>(zd), true, half);
         const ZoneDistance dout = zone_distance(c.region, c.nx, c.nz, b, static_cast<std::uint8_t>(zd), false, half);
@@ -180,7 +176,7 @@ struct RockInst : ModuleInstance {
     std::vector<Outcrop> outcrops;
     std::vector<std::int32_t> seeds;
     void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
-        const int zr = zone_of(c.program, kFeatureRock);
+        const int zr = zone_of(c.program, kModuleRock);
         if (zr < 0 || outcrops.empty()) return;
         const std::int32_t need = p.passage_mm / 2;
         const ZoneDistance room = source_distance(c.nx, c.nz, b, need + 300, [&](std::int32_t i, std::int32_t j) {
@@ -245,7 +241,7 @@ struct RidgeInst : ModuleInstance {
     RidgeParams p;
     std::int32_t seed = 0;
     void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
-        const int zr = zone_of(c.program, kFeatureRidge);
+        const int zr = zone_of(c.program, kModuleRidge);
         if (zr < 0) return;
         const std::int32_t halo = ridge_halo_cells(p);
         const SampleBox win{std::max(0, b.i0 - halo), std::max(0, b.j0 - halo), std::min(c.nx, b.i1 + halo), std::min(c.nz, b.j1 + halo)};

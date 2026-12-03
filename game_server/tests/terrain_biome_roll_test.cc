@@ -78,10 +78,15 @@ void size_rules_shares_and_structures() {
                 require(p.feature_count == (edge < 280 ? 1 : 2));
                 require(p.lines.size() == static_cast<std::size_t>(p.feature_count - 1));
                 for (int k = 0; k < p.feature_count; ++k) require(p.share_q16[k] >= Q / 5);
-                if (edge < 280) require(p.feature_ids[0] != terrain::kFeatureRock);
+                // Feature ids from the template (biome T2): plain 0, dunes 1 / ridge 3, rock 2.
+                const terrain::BiomeTemplate* bt = terrain::builtin_biome_template(biome);
+                const int rock_id = terrain::biome_feature_id(*bt, "rock");
+                if (edge < 280) require(p.feature_ids[0] != rock_id);
                 for (int k = 0; k < p.feature_count; ++k)
-                    require(p.feature_ids[k] == (biome == terrain::kBiomeDesert ? terrain::kFeatureDunes : terrain::kFeatureRidge) ||
-                            p.feature_ids[k] == terrain::kFeaturePlain || p.feature_ids[k] == terrain::kFeatureRock);
+                    require(p.feature_ids[k] == terrain::biome_feature_id(*bt, biome == terrain::kBiomeDesert ? "dunes" : "ridge") ||
+                            p.feature_ids[k] == terrain::biome_feature_id(*bt, "plain") || p.feature_ids[k] == rock_id);
+                // The shipped binding is v2's fixed one: the recipe stays NKTR v2.
+                require(terrain::zone_modules_are_v2(p));
                 // No canyon at 216 m (C5), and only in highland.
                 if (biome == terrain::kBiomeDesert || edge < 280) require(rep.canyons_asked == 0);
                 else require(rep.canyons_asked == terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_count);
@@ -105,9 +110,7 @@ void size_rules_shares_and_structures() {
                 require(p.feature_ids[0] == p.spawn_feature);
                 centre_off_spawn += p.feature_count > 1 && f.zone[f.at(f.nx / 2, f.nz / 2)] != 0 ? 1 : 0;
                 // Structures: outcrops stand in the rock zone, canyons keep 50 m off the spawn.
-                int rock_zone = -1;
-                for (int k = 0; k < p.feature_count; ++k)
-                    if (p.feature_ids[k] == terrain::kFeatureRock) rock_zone = k;
+                const int rock_zone = terrain::zone_of_module(p, terrain::kModuleRock);
                 std::int32_t first_amp = -1;
                 bool mixed_amp = false;
                 std::int32_t first_width = -1;
@@ -303,9 +306,7 @@ void rock_spacing() {
         after += rb.outcrops;
         terrain::BiomeFields f;
         require(terrain::build_biome_fields(b, terrain::builtin_modules(), &f, &error));
-        int rock_zone = -1;
-        for (int z = 0; z < b.program.feature_count; ++z)
-            if (b.program.feature_ids[z] == terrain::kFeatureRock) rock_zone = z;
+        const int rock_zone = terrain::zone_of_module(b.program, terrain::kModuleRock);
         for (const terrain::ProgramBlock& blk : b.program.structures) {
             if (blk.id != terrain::kModuleRock) continue;
             terrain::Outcrop o;
@@ -352,7 +353,7 @@ void carve_outcrops() {
             require(terrain::build_biome_fields(res.recipe, terrain::builtin_modules(), &f, &error));
             for (const terrain::TerrainPlacement& pl : res.recipe.placements) {
                 const std::int32_t half = lib.stamps[pl.stamp].cells_x / 2;
-                in_rock[on] += res.recipe.program.feature_ids[f.zone[f.at(pl.x_cells + half, pl.z_cells + half)]] == terrain::kFeatureRock;
+                in_rock[on] += f.zone[f.at(pl.x_cells + half, pl.z_cells + half)] == terrain::zone_of_module(res.recipe.program, terrain::kModuleRock);
             }
             if (on == 1) {
                 carved += a.outcrops_carved;
