@@ -34,6 +34,11 @@ namespace NetworkExample.Kernel
         // (roads, platforms and spirals as triangles; one record per trunk),
         // to draw. Optional, like the terrain queries.
         public const ulong CapabilityTerrainCanopy = 0x0000000000000800UL;
+        // GameServer_GetSceneTerrainBiome / GetSceneTerrainBiomeFeature: a
+        // terrain level's biome and its features by name, from the catalog
+        // that composed it, so the client can key its looks by name rather
+        // than by the catalog's ids. Optional, like the terrain queries.
+        public const ulong CapabilityTerrainFeatureNames = 0x0000000000001000UL;
 
         // GameServerTerrainFeatureInfo.biome.
         public const ushort TerrainBiomeNone = 0;
@@ -172,13 +177,17 @@ namespace NetworkExample.Kernel
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
         public byte[] description;
 
-        public string Name => Text(name);
-        public string DisplayName => Text(display_name);
-        public string Description => Text(description);
+        public string Name => GameServerText.Utf8(name);
+        public string DisplayName => GameServerText.Utf8(display_name);
+        public string Description => GameServerText.Utf8(description);
 
         public static uint StructSize => (uint)Marshal.SizeOf<GameServerSceneTemplateInfo>();
+    }
 
-        private static string Text(byte[] bytes)
+    // A fixed, NUL-terminated UTF-8 field as a string (empty for none).
+    internal static class GameServerText
+    {
+        internal static string Utf8(byte[] bytes)
         {
             if (bytes == null)
             {
@@ -248,6 +257,51 @@ namespace NetworkExample.Kernel
         public byte reserved0;
 
         public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainFeatureInfo>();
+    }
+
+    // A terrain level's biome by name (GameServer_GetSceneTerrainBiome): the
+    // catalog biome template the slot was composed from. biome is the
+    // catalog's id (as GameServerTerrainFeatureInfo.biome); biome 0 and an
+    // empty name for a terrain level without a ground program. feature_count
+    // is how many GameServerTerrainBiomeFeature records the slot answers.
+    // Read the name through Name. 44 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GameServerTerrainBiomeInfo
+    {
+        public uint struct_size;
+        public ushort biome;
+        public byte feature_count;
+        public byte reserved0;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 33)]
+        public byte[] name;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public byte[] reserved1;
+
+        public string Name => GameServerText.Utf8(name);
+
+        public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainBiomeInfo>();
+    }
+
+    // One of the biome template's features (GameServer_GetSceneTerrainBiomeFeature):
+    // the id CopyTerrainFeatures writes for it (low seven bits) and its
+    // catalog name, the stable key. in_program 1: the slot's ground program
+    // uses it, so the map may hold it. Read the name through Name. 44 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GameServerTerrainBiomeFeature
+    {
+        public uint struct_size;
+        public byte feature_id;
+        public byte in_program;
+        public byte reserved0;
+        public byte reserved1;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 33)]
+        public byte[] name;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public byte[] reserved2;
+
+        public string Name => GameServerText.Utf8(name);
+
+        public static uint StructSize => (uint)Marshal.SizeOf<GameServerTerrainBiomeFeature>();
     }
 
     // A terrain level's canopy (GameServer_GetSceneTerrainCanopyInfo).

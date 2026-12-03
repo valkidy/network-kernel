@@ -429,6 +429,44 @@ namespace NetworkExample.Kernel
                 handle, slot, x0, z0, width, depth, features, (uint)features.Length);
         }
 
+        // Whether the native game server answers the feature name queries.
+        public static bool TerrainFeatureNamesSupported =>
+            (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainFeatureNames) != 0UL;
+
+        // The slot's biome template by name and each of its features (id,
+        // name, whether the ground program uses it), in the catalog's order;
+        // false when the slot has no terrain. A terrain level without a
+        // ground program answers true with biome 0, an empty name and no
+        // features.
+        public static bool TryGetTerrainBiomeNames(
+            Kernel kernel,
+            uint slot,
+            out GameServerTerrainBiomeInfo info,
+            out GameServerTerrainBiomeFeature[] features)
+        {
+            IntPtr handle = RequireTerrainFeatureNames(kernel);
+            features = null;
+            info = new GameServerTerrainBiomeInfo { struct_size = GameServerTerrainBiomeInfo.StructSize };
+            if (!GameServerNative.GameServer_GetSceneTerrainBiome(handle, slot, ref info))
+            {
+                info = default;
+                return false;
+            }
+            var copied = new GameServerTerrainBiomeFeature[info.feature_count];
+            for (uint index = 0U; index < info.feature_count; ++index)
+            {
+                var feature = new GameServerTerrainBiomeFeature { struct_size = GameServerTerrainBiomeFeature.StructSize };
+                if (!GameServerNative.GameServer_GetSceneTerrainBiomeFeature(handle, slot, index, ref feature))
+                {
+                    info = default;
+                    return false;
+                }
+                copied[index] = feature;
+            }
+            features = copied;
+            return true;
+        }
+
         // Whether the native game server answers the canopy queries.
         public static bool TerrainCanopySupported =>
             (GameServerAbi.GetInfo().capability_flags & GameServerConstants.CapabilityTerrainCanopy) != 0UL;
@@ -593,6 +631,17 @@ namespace NetworkExample.Kernel
             {
                 throw new NotSupportedException(
                     "The native game server has no terrain features (GAME_SERVER_CAPABILITY_TERRAIN_FEATURES).");
+            }
+            return handle;
+        }
+
+        private static IntPtr RequireTerrainFeatureNames(Kernel kernel)
+        {
+            IntPtr handle = RequireSupported(kernel);
+            if (!TerrainFeatureNamesSupported)
+            {
+                throw new NotSupportedException(
+                    "The native game server has no terrain feature names (GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES).");
             }
             return handle;
         }

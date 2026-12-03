@@ -201,6 +201,22 @@ namespace NetworkExample.Kernel
             [Out] byte[] outFeatures,
             uint outCount);
 
+        // GameServerConstants.CapabilityTerrainFeatureNames.
+        [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool GameServer_GetSceneTerrainBiome(
+            IntPtr kernel,
+            uint slot,
+            ref GameServerTerrainBiomeInfo outInfo);
+
+        [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool GameServer_GetSceneTerrainBiomeFeature(
+            IntPtr kernel,
+            uint slot,
+            uint index,
+            ref GameServerTerrainBiomeFeature outFeature);
+
         // GameServerConstants.CapabilityTerrainCanopy.
         [DllImport(KernelNative.LibraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]

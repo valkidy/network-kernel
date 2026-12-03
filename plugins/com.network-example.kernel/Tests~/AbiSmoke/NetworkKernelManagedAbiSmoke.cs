@@ -338,6 +338,15 @@ public static class NetworkKernelManagedAbiSmoke
             (gameServerInfo.capability_flags & GameServerConstants.CapabilityTerrainCanopy) != 0UL,
             "Game server terrain canopy mismatch.");
         Require(
+            GameServerTerrainBiomeInfo.StructSize == 44 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainBiomeInfo>("feature_count") == 6 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainBiomeInfo>("name") == 8 &&
+            GameServerTerrainBiomeFeature.StructSize == 44 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainBiomeFeature>("in_program") == 5 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<GameServerTerrainBiomeFeature>("name") == 8 &&
+            (gameServerInfo.capability_flags & GameServerConstants.CapabilityTerrainFeatureNames) != 0UL,
+            "Game server terrain feature names mismatch.");
+        Require(
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("status_direction_authored") == 132 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("suspend_rise_speed") == 136 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("suspend_drift_speed") == 140 &&
