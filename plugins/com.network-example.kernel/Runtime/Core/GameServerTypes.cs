@@ -55,7 +55,11 @@ namespace NetworkExample.Kernel
         // the low seven bits are the feature the sample's zone is, the top bit
         // marks a rock outcrop's body. A map without a ground program reads
         // TerrainFeatureNone everywhere. Zones meet hard; the ground blends
-        // across a border, the ids do not.
+        // across a border, the ids do not. Feature ids are catalog data (biome
+        // templates' `features:`, 0-126, one name one id across the catalog);
+        // the four below are the shipped catalog's. Draw by id through a
+        // material table rather than assuming only these four
+        // (docs/BIOME_FRAMEWORK_SPEC.md §7.2).
         public const byte TerrainFeaturePlain = 0;
         public const byte TerrainFeatureDunes = 1;
         public const byte TerrainFeatureRock = 2;

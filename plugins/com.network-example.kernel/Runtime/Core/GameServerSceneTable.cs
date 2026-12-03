@@ -414,7 +414,8 @@ namespace NetworkExample.Kernel
 
         // One byte per height sample over the same rectangle CopyTerrainHeights
         // takes, laid out the same way (rows south first): the feature in the
-        // low seven bits (GameServerConstants.TerrainFeature*), and
+        // low seven bits (a catalog feature id, 0-126; the shipped ones are
+        // GameServerConstants.TerrainFeature*), and
         // TerrainSampleOutcrop on an outcrop's body.
         public static bool CopyTerrainFeatures(
             Kernel kernel, uint slot, uint x0, uint z0, uint width, uint depth, byte[] features)
