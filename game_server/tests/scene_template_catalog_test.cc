@@ -766,6 +766,13 @@ void biome_scene_keys() {
     refused_template("1_biome_desert.yaml", replaced(desert, "name: rock, modules: [rock]", "name: rock, modules: [rock, dunes]"),
         "bound to two features");
     refused_template("1_biome_desert.yaml", replaced(desert, "modules: [sand]\n", "modules: [sand, lava]\n"), "module lava");
+    // Names reach the client in char[33] (GameServer_GetSceneTerrainBiome):
+    // 32 bytes at most.
+    const std::string long_name(33, 'x');
+    refused_template("1_biome_desert.yaml", replaced(desert, "name: desert\n", "name: " + long_name + "\n"),
+        "biome name must be 1-32 bytes");
+    refused_template("1_biome_desert.yaml", replaced(desert, "name: rock, modules: [rock]", "name: " + long_name + ", modules: [rock]"),
+        "feature name must be 1-32 bytes");
     // An edited range loads and reaches the scene.
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -783,7 +790,7 @@ void biome_scene_keys() {
     require(spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.lo == 40 &&
         spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.hi == 60);
     fs::remove_all(dir);
-    std::printf("biome templates: the shipped ones equal the built-in ranges; an edited range loads; seven bad templates refused\n");
+    std::printf("biome templates: the shipped ones equal the built-in ranges; an edited range loads; thirteen bad templates refused\n");
 }
 
 // Stamp tags (docs/BIOME_FRAMEWORK_SPEC.md §9, D7c): every shipped stamp

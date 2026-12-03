@@ -386,7 +386,12 @@ feature byte 的意思不變：`低 7 bit = catalog 的特徵 id（0–126），
 1. **mesh**：每個頂點帶特徵 id 本身（例如 `uv2.x = id`，或交界處帶兩個 id 加一個權重），不再寫 one-hot 頂點顏色。`uv1.x` 的岩丘 bit 照舊。
 2. **材質表**：以特徵 id 為索引，一筆是「Texture2DArray 的層、tint、tile 大小」（ScriptableObject）。因為 catalog 保證一個名字一個 id，一張全域的表就夠；要讓同名特徵在不同生態長得不一樣時，再加 `(biome, feature id)` 的覆寫。
 3. **shader**：依 id 查表、從 Texture2DArray 取層；id 不在表裡或是 `NONE` 時用預設層（現在是當成 plain）。
-4. **id 的來源**：出貨的 id 在 `GAME_SERVER_TERRAIN_FEATURE_*`（C#：`GameServerConstants.TerrainFeature*`）；新增特徵時，材質表照 `biome_templates/*.yaml` 的 `features` 加一筆。之後如果要讓 Unity 直接讀 id 和名字，需要新增一個 C API（例如列出某個 slot 的生態特徵），這要另外規劃。
+4. **id 的來源**：出貨的 id 在 `GAME_SERVER_TERRAIN_FEATURE_*`（C#：`GameServerConstants.TerrainFeature*`）。執行時用名字查（`claude/terrain-feature-names`，`GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES`，ABI 仍是 7）：
+   - `GameServer_GetSceneTerrainBiome(kernel, slot, ...)`：slot 的生態範本名字、生態 id 和 `feature_count`；
+   - `GameServer_GetSceneTerrainBiomeFeature(kernel, slot, index, ...)`：依範本 `features:` 的順序，每個特徵的 id、名字，以及這張地圖的 program 有沒有用到它（`in_program`）。
+   - 名字取自組出這個 slot 的 catalog（client 上就是 server 同步的 bundle），跟 `CopySceneTerrainFeatures` 的 id 一定一致；不經過網路。手繪地面回傳 biome 0、空名字、沒有特徵。
+   - catalog 規則：生態和特徵的名字 1–32 bytes（client 以 `char[33]` 讀），一個範本最多 127 個特徵。
+   - 所以材質表可以用名字當鍵，id 在執行時解析。
 
 ---
 

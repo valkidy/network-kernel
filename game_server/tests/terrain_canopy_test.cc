@@ -44,7 +44,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0x60e8395dd6345086ull;
+constexpr std::uint64_t kGeometryGolden = 0x9d327e55c3910746ull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -495,7 +495,12 @@ NavResult bake_and_walk(const Map& m, const terrain::CanopyStructures& s, const 
 // ground ramps: nothing else leaves the ground); wide bodies too (D3).
 void navmesh() {
     const terrain::CanopyParams p;
-    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 4}, {20, 5}};   // relief, seed
+    // relief, seed. +-20 m seeds 6 and 10 failed full reach before
+    // 2026-12-04 (a spiral's top cut off from its ring; watershed regions
+    // losing ramp): 12 of 30 noise maps failed then. Seed 20 failed after
+    // that fix (four layer-2 roads left no room on a ring for its mouth); the
+    // layout now keeps that room, and all 30 reach.
+    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 4}, {20, 5}, {20, 6}, {20, 10}, {20, 20}};
     for (const auto& [relief, seed] : cases) {
         Map m = make_map(relief, seed);
         m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
@@ -736,6 +741,45 @@ void d2_measure() {
         }
 }
 
+// Entrance spirals climb at most 3 turns (issue_20261204_043043: 3.2-4.2
+// turns where hills outside the forest lifted the layers at its edge): the
+// layout lowers the layers around such an entrance, unless hills around it
+// stop the lowering (counted in entrances_over_turns).
+void entrance_turns() {
+    const terrain::CanopyParams p;
+    const double rm = (2.0 * p.trunk_radius_mm + p.ring_band_mm) / 2.0;
+    const double rise_per_turn = p.spiral_grade_q16 / 65536.0 * 2.0 * 3.14159265358979 * rm;   // mm
+    int lowered = 0, entrances = 0;
+    double most = 0;
+    for (const auto& [relief, seed] : {std::pair{0, 3}, std::pair{20, 3}, std::pair{20, 5}, std::pair{30, 3}}) {
+        const Map m = make_map(relief, seed);
+        terrain::CanopyStructures s;
+        terrain::CanopyReport rep;
+        std::string error;
+        require(terrain::generate_canopy(m.recipe, m.heights, m.region, p, &s, &rep, &error));
+        int over = 0;
+        for (const terrain::CanopyNode& n : s.nodes) {
+            if (n.kind != terrain::CanopyNodeKind::kAnchor || s.anchors[static_cast<std::size_t>(n.anchor)].low != 0) continue;
+            double ground = 1e18;
+            for (int k = 0; k < 64; ++k) {
+                const double x = n.x_mm + rm * std::cos(k * 3.14159265358979 / 32), z = n.z_mm + rm * std::sin(k * 3.14159265358979 / 32);
+                const auto i = static_cast<std::int32_t>(std::lround(x / 300.0 + (kN - 1) / 2.0)), j = static_cast<std::int32_t>(std::lround(z / 300.0 + (kN - 1) / 2.0));
+                ground = std::min(ground, m.heights.at(i, j) * 10.0);
+            }
+            const double turns = (n.y_mm - ground) / rise_per_turn;
+            most = std::max(most, turns);
+            ++entrances;
+            if (turns > 3.02) ++over;   // 0.3 m sampled ground vs the layout's bilinear
+        }
+        std::printf("entrance turns +-%d m seed %d: %d entrances, %d lowered, %d over 3 turns (reported %d)\n", relief, seed,
+            rep.layout.entrances, rep.layout.entrances_lowered, over, rep.layout.entrances_over_turns);
+        require(over <= rep.layout.entrances_over_turns);
+        lowered += rep.layout.entrances_lowered;
+    }
+    std::printf("entrance turns: %d entrances, %d lowered, most %.2f turns\n", entrances, lowered, most);
+    require(lowered > 0);   // the cases do exercise the lowering
+}
+
 }  // namespace
 
 int main() {
@@ -744,6 +788,7 @@ int main() {
     drops_and_layer1_only();
     layout();
     generation();
+    entrance_turns();
     geometry();
     navmesh();
     accept_check();

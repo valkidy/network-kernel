@@ -37,6 +37,11 @@
  * platforms and spirals as triangles; one record per trunk), for the client
  * to draw. Additive within GAME_SERVER_ABI_VERSION 6. */
 #define GAME_SERVER_CAPABILITY_TERRAIN_CANOPY UINT64_C(0x0000000000000800)
+/* GameServer_GetSceneTerrainBiome / GetSceneTerrainBiomeFeature: a terrain
+ * level's biome and its features by name, from the catalog that composed it,
+ * so the client can key its looks by name rather than by the catalog's ids.
+ * Additive within GAME_SERVER_ABI_VERSION 7. */
+#define GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES UINT64_C(0x0000000000001000)
 
 /* GameServerTerrainFeatureInfo::biome. */
 #define GAME_SERVER_TERRAIN_BIOME_NONE 0u
@@ -361,6 +366,31 @@ typedef struct GameServerTerrainFeatureInfo {
     uint8_t has_features;    /* 1: CopySceneTerrainFeatures has per-sample ids */
     uint8_t reserved0;
 } GameServerTerrainFeatureInfo;
+
+/* A terrain level's biome by name (GameServer_GetSceneTerrainBiome). The
+ * names are the biome template's (biome_templates/<id>_biome_<name>.yaml),
+ * read from the same catalog that rolled the level, so they always match the
+ * ids GameServer_CopySceneTerrainFeatures gives. Catalog names are 1-32
+ * bytes. A level without a ground program: biome 0, name "", no features. */
+typedef struct GameServerTerrainBiomeInfo {
+    uint32_t struct_size;
+    uint16_t biome;           /* GameServerTerrainFeatureInfo::biome */
+    uint8_t feature_count;    /* features the template lists, 0..127 */
+    uint8_t reserved0;
+    char name[33];            /* UTF-8, NUL-terminated */
+    uint8_t reserved1[3];
+} GameServerTerrainBiomeInfo;
+
+/* One feature of a level's biome (GameServer_GetSceneTerrainBiomeFeature), in
+ * the template's `features:` order (spawn preference). */
+typedef struct GameServerTerrainBiomeFeature {
+    uint32_t struct_size;
+    uint8_t feature_id;       /* 0-126: the low 7 bits of a feature byte */
+    uint8_t in_program;       /* 1: one of this level's zones is this feature */
+    uint8_t reserved0[2];
+    char name[33];            /* UTF-8, NUL-terminated */
+    uint8_t reserved1[3];
+} GameServerTerrainBiomeFeature;
 
 /* A terrain level's canopy (GameServer_GetSceneTerrainCanopyInfo). has_canopy
  * 0: the level has none (every count 0). The mesh is what the kernel collides
