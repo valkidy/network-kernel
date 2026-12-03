@@ -1,5 +1,7 @@
 #include "game_server/src/terrain/terrain_biome_modules.h"
 
+#include "game_server/src/terrain/terrain_canopy_format.h"
+
 #include <algorithm>
 #include <string>
 
@@ -740,6 +742,7 @@ void register_biome_modules(ModuleRegistry* r) {
     r->add(std::make_unique<DunesModule>());
     r->add(std::make_unique<RockModule>());
     r->add(std::make_unique<RampModule>());
+    r->add(make_canopy_module());
 }
 
 }  // namespace network_example::game_server::terrain

@@ -400,13 +400,15 @@ struct Golden {
 // macOS arm64, -c opt, 2026-11-30 (E4: no spawn margin, no centre pad): desert 216 one feature, 648 plain +
 // dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland (strong relief, 2026-12-03) 216 ridge
 // only, 648 two canyons, 1440 three of four. Linux / Windows: the user's to check.
+// 2026-12-03 (giantwood K3): program hashes only -- the build's module set
+// gained the canopy (8), which renames program_hash; every heights hash held.
 const Golden kGolden[] = {
-    {terrain::kBiomeDesert, 216, 101, 0x7cc411a1078fe319ull, 0xf16d72a7004cbd7full},
-    {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
-    {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
-    {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
-    {terrain::kBiomeHighland, 648, 202, 0xd453930df80a26c8ull, 0x37eb1d7cca8ee6a6ull},
-    {terrain::kBiomeHighland, 1440, 203, 0xabec04479567b6b3ull, 0x1c9a8f06a5bfc717ull},
+    {terrain::kBiomeDesert, 216, 101, 0xb2ee60a7873b2fdfull, 0xf16d72a7004cbd7full},
+    {terrain::kBiomeDesert, 648, 102, 0x1d6f2d88e7e29276ull, 0x7c032824a6489f4bull},
+    {terrain::kBiomeDesert, 1440, 103, 0x9ea6591674590539ull, 0xdaa8ab099623e234ull},
+    {terrain::kBiomeHighland, 216, 201, 0x7353473035d24106ull, 0x166e1e7dead79e31ull},
+    {terrain::kBiomeHighland, 648, 202, 0x806eb6412411a78eull, 0x37eb1d7cca8ee6a6ull},
+    {terrain::kBiomeHighland, 1440, 203, 0xe16b780ea3c44729ull, 0x1c9a8f06a5bfc717ull},
 };
 
 void golden_hashes() {
