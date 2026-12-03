@@ -98,7 +98,13 @@ struct NavCheck {
     std::int32_t probe_nx = 0;
     std::vector<std::uint8_t> probe_state;
     std::vector<float> seam_failures_xz;   // pairs of map metres
+    // Giantwood canopy (spec §20.5): each node probed at its layer's height
+    // (an anchor on its ring, 12 points round), on the navmesh within 1 m and
+    // on the ground's component.
+    std::uint32_t tree_nodes = 0, tree_nodes_on_mesh = 0, tree_nodes_reached = 0;
+    std::vector<std::int32_t> tree_unreached;   // node indices in the recipe's canopy, ascending
 
+    double tree_reach_fraction() const { return tree_nodes == 0 ? 1.0 : static_cast<double>(tree_nodes_reached) / tree_nodes; }
     double reach_fraction() const { return probes_on_mesh == 0 ? 0.0 : static_cast<double>(probes_reached) / probes_on_mesh; }
 };
 

@@ -7,8 +7,9 @@
 //
 // Built:
 //   - roads, links and ground ramps: 8 m slabs 1 m deep along their curves;
-//     their ends blend into the platform they meet (flat within it, fading
-//     over 20 m), so a road meets its platform with no step;
+//     level within the platforms they join, the rise spread linearly over
+//     the span between them (a ramp fades into its platform over 20 m), so
+//     a road meets its platform with no step;
 //   - platforms: discs, a pad at every other node (two roads meeting at a
 //     bend leave a wedge open on the outside without one), and rings
 //     around anchor trunks (the upper ring of a spiral cut where the spiral
@@ -37,6 +38,9 @@ struct CanopyGeometryStats {
     // ramp feet against the ground at their edges.
     std::int32_t max_junction_step_mm = 0;
     const char* max_junction_at = "";   // which kind of junction that was
+    // Steepest stretch along any road, link or ramp as built (Q16 rise/run).
+    std::int32_t max_road_grade_q16 = 0;
+    std::int32_t max_road_grade_road = -1;   // which road (index in the structures)
 };
 
 bool build_canopy_geometry(const CanopyStructures& s, const CanopyParams& p, const HeightGrid& heights, StaticExtras* out,

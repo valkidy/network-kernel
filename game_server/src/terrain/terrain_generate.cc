@@ -29,6 +29,8 @@ std::string turned_down(const NavCheck& c, const LayoutReport& l, const AcceptRu
     if (c.reach_fraction() < rules.min_reach_fraction) why << "reach " << c.probes_reached << "/" << c.probes_on_mesh << "; ";
     if (c.unreachable_area_m2 > rules.max_unreachable_m2) why << "unreachable " << c.unreachable_area_m2 << " m2; ";
     if (c.seams_failed > rules.max_seam_failures) why << "seam breaks " << c.seams_failed << "; ";
+    if (c.tree_reach_fraction() < rules.min_tree_reach_fraction)
+        why << "tree nodes " << c.tree_nodes_reached << "/" << c.tree_nodes << "; ";
     return why.str();
 }
 
@@ -71,44 +73,63 @@ std::int32_t carve_outcrops(TerrainRecipe* r, const TerrainLibrary& lib) {
 // Compose + bake + check one recipe. Takes ownership of nothing; returns the navmesh.
 // canopy_into: the recipe itself, to receive the giantwood canopy generated on
 // the composed ground (a forest program without one yet; spec §19.7: only the
-// server generates it). Null where the recipe is only compared.
+// server generates it). Null where the recipe is only compared. A canopy
+// generated here gets the fallback (spec §19.2, impl plan K6): layer 2 nodes
+// the navmesh cannot reach from the ground take their whole piece out, and the
+// canopy is generated, built and baked again.
 dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, const NavBakeParams& nav,
     HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr,
     TerrainRecipe* canopy_into = nullptr) {
+    constexpr int kCanopyFallbackPasses = 3;
     const auto t0 = Clock::now();
     if (!compose(recipe, lib, heights, error, nullptr, fields)) return nullptr;
     a->compose_ms = ms_since(t0);
-    BiomeFields with_trunks;   // fields plus the trunk interiors, once a canopy was added
+    const std::span<const std::uint8_t> zones =
+        fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>();
+    bool generated = false;
     if (canopy_into != nullptr) {
         const std::size_t before = canopy_into->program.structures.size();
-        if (!add_canopy_structures(canopy_into, *heights,
-                fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>(), error))
-            return nullptr;
-        if (fields != nullptr && canopy_into->program.structures.size() != before) {
-            CanopyParams cp;
-            CanopyStructures cs;
-            bool has = false;
-            if (!recipe_canopy(*canopy_into, &cp, &cs, &has, error)) return nullptr;
+        if (!add_canopy_structures(canopy_into, *heights, zones, error)) return nullptr;
+        generated = canopy_into->program.structures.size() != before;
+    }
+    const TerrainRecipe& final = canopy_into != nullptr ? *canopy_into : recipe;
+    std::vector<std::int32_t> dropped;
+    for (int pass = 0;; ++pass) {
+        // Fields plus the trunk interiors of a canopy generated here (a recorded
+        // recipe's fields already carry them: module 8 writes them).
+        BiomeFields with_trunks;
+        const BiomeFields* use = fields;
+        CanopyParams cp;
+        CanopyStructures cs;
+        bool has = false;
+        if (!recipe_canopy(final, &cp, &cs, &has, error)) return nullptr;
+        if (generated && fields != nullptr) {
             with_trunks = *fields;
-            mark_canopy_blocked(cs.trunks, with_trunks.nx, with_trunks.nz, SampleBox{0, 0, with_trunks.nx, with_trunks.nz}, &with_trunks.blocked);
-            fields = &with_trunks;
+            mark_canopy_blocked(cs.trunks, cp.flare_q16, with_trunks.nx, with_trunks.nz, SampleBox{0, 0, with_trunks.nx, with_trunks.nz}, &with_trunks.blocked);
+            use = &with_trunks;
         }
-    }
-    NavBakeParams np = nav;
-    if (fields != nullptr) np.blocked = &fields->blocked;
-    // The canopy (generated just now, or carried by a recorded recipe) is
-    // part of the walkable world (K5).
-    StaticExtras canopy;
-    bool has_canopy = false;
-    if (!canopy_extras_for_recipe(canopy_into != nullptr ? *canopy_into : recipe, *heights, &canopy, &has_canopy, error)) return nullptr;
-    if (has_canopy) np.extras = &canopy;
-    dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
-    if (mesh == nullptr) return nullptr;
-    if (!check_terrain_navmesh(*mesh, *heights, recipe, lib, &a->check, error)) {
+        NavBakeParams np = nav;
+        if (use != nullptr) np.blocked = &use->blocked;
+        // The canopy is part of the walkable world (K5).
+        StaticExtras canopy;
+        if (!canopy_extras_for_recipe(final, *heights, &canopy, &has, error)) return nullptr;
+        if (has) np.extras = &canopy;
+        dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
+        if (mesh == nullptr) return nullptr;
+        if (!check_terrain_navmesh(*mesh, *heights, final, lib, &a->check, error)) {
+            dtFreeNavMesh(mesh);
+            return nullptr;
+        }
+        if (!generated || a->check.tree_unreached.empty() || pass + 1 >= kCanopyFallbackPasses) return mesh;
+        bool rebuilt = false;
+        if (!canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error)) {
+            dtFreeNavMesh(mesh);
+            return nullptr;
+        }
+        if (!rebuilt) return mesh;   // only layer 1 nodes, or pieces already dropped: the accept rules decide
         dtFreeNavMesh(mesh);
-        return nullptr;
+        ++a->canopy_fallbacks;
     }
-    return mesh;
 }
 
 // A ground program's fields for `base`, or null for a painted ground.

@@ -1,5 +1,7 @@
 #include "game_server/src/terrain/terrain_navmesh.h"
 
+#include "game_server/src/terrain/terrain_canopy_format.h"
+
 #include <DetourNavMesh.h>
 #include <DetourNavMeshBuilder.h>
 #include <DetourNavMeshQuery.h>
@@ -605,6 +607,36 @@ bool check_terrain_navmesh(const dtNavMesh& nav, const HeightGrid& g, const Terr
                         if (out->probe_state[kk] == 2 && !seen[kk]) { seen[kk] = 1; stack.push_back(static_cast<std::int32_t>(kk)); }
                     }
             }
+        }
+    }
+
+    // Canopy nodes, each at its layer's height (spec §20.5).
+    {
+        CanopyParams cp;
+        CanopyStructures cs;
+        bool has = false;
+        if (!recipe_canopy(recipe, &cp, &cs, &has, error)) return false;
+        const float ext[3] = {1.5f, 1.0f, 1.5f};
+        for (std::size_t k = 0; has && k < cs.nodes.size(); ++k) {
+            const CanopyNode& nd = cs.nodes[k];
+            ++out->tree_nodes;
+            const float y = static_cast<float>(nd.y_mm / 1000.0);
+            const bool ring = nd.kind == CanopyNodeKind::kAnchor;
+            const double rr = (cp.trunk_radius_mm + cp.ring_band_mm / 2.0) / 1000.0;
+            bool on = false, reached = false;
+            for (int t = 0; t < (ring ? 12 : 1) && !reached; ++t) {
+                const double ang = t * 3.14159265358979323846 / 6.0;
+                const float c[3] = {static_cast<float>(nd.x_mm / 1000.0 + (ring ? rr * std::cos(ang) : 0.0)), y,
+                    static_cast<float>(nd.z_mm / 1000.0 + (ring ? rr * std::sin(ang) : 0.0))};
+                dtPolyRef ref = 0;
+                float pt[3];
+                if (dtStatusFailed(q->findNearestPoly(c, ext, &filter, &ref, pt)) || ref == 0 || std::fabs(pt[1] - y) >= 1.0f) continue;
+                on = true;
+                reached = component_of(ref) == main;
+            }
+            out->tree_nodes_on_mesh += on;
+            out->tree_nodes_reached += reached;
+            if (!reached) out->tree_unreached.push_back(static_cast<std::int32_t>(k));
         }
     }
 

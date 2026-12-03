@@ -134,10 +134,18 @@ bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures
 // false (and true returned) when the program carries no module 8 structures.
 bool recipe_canopy(const TerrainRecipe& recipe, CanopyParams* params, CanopyStructures* out, bool* has, std::string* error);
 
-// Marks blocked (no navmesh, no spawn) the samples inside a trunk, within box
-// of an nx x nz sample grid centred on the origin (spec §19.4).
-void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t nx, std::int32_t nz, const SampleBox& box,
+// Marks blocked (no navmesh, no spawn) the samples inside a trunk's collision
+// -- its flared base (flare_q16 x radius), or the trunk for an entrance spiral,
+// which has none -- within box of an nx x nz sample grid centred on the origin
+// (spec §19.4). Blocking only the trunk left the ring between it and the
+// flare as a walled-in island per tree (K6: ground reach 0.979).
+void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t flare_q16, std::int32_t nx, std::int32_t nz, const SampleBox& box,
     std::vector<std::uint8_t>* blocked);
+
+// The radius of the level platform a road meets at this node (K4 builds it):
+// an anchor's ring outer edge, a disc, else a pad half a road wide + 0.6 m.
+inline constexpr std::int32_t kCanopyPadMarginMm = 600;
+std::int64_t canopy_platform_radius_mm(const CanopyNode& n, const CanopyParams& p);
 
 // A point on a road's centre line, t in [0, 1] (what K4 builds from).
 void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm);

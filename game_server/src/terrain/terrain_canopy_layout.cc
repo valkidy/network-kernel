@@ -619,6 +619,24 @@ bool Builder::run(const CanopyAsk& ask, std::string* error) {
     reach_and_edge();
     trees();
     for (CanopyNode& n : L_.nodes) n.y_mm = f_.layer_y(n.layer, n.x_mm, n.z_mm, p_);
+    // A dead end's tip is a pad on its own: when it lies close to a wide
+    // platform, the road between their edges is all that can carry the layer's
+    // rise, so the tip is brought towards the platform's height until that
+    // stretch is within the road grade cap (K6: a tip 4 m past a 20 m disc's
+    // edge sat 4 m lower, a 45-degree ramp the navmesh cut).
+    for (const CanopyRoad& r : L_.roads) {
+        if (r.kind != CanopyRoadKind::kRoad || r.from < 0 || r.to < 0) continue;
+        for (const auto& [tip, other] : {std::pair{r.to, r.from}, std::pair{r.from, r.to}}) {
+            CanopyNode& t = L_.nodes[static_cast<std::size_t>(tip)];
+            const CanopyNode& o = L_.nodes[static_cast<std::size_t>(other)];
+            if (t.kind != CanopyNodeKind::kTip || o.kind == CanopyNodeKind::kTip) continue;
+            const std::int64_t dx = static_cast<std::int64_t>(t.x_mm) - o.x_mm, dz = static_cast<std::int64_t>(t.z_mm) - o.z_mm;
+            const std::int64_t gap = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::sqrt(static_cast<double>(dx * dx + dz * dz))) -
+                canopy_platform_radius_mm(t, p_) - canopy_platform_radius_mm(o, p_));
+            const std::int64_t most = gap * p_.road_grade_cap_q16 / 65536;
+            t.y_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(t.y_mm, o.y_mm - most, o.y_mm + most));
+        }
+    }
     return true;
 }
 
@@ -633,11 +651,11 @@ bool lay_out_canopy(const CanopyField& field, const CanopyParams& params, std::i
 
 
 bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    const CanopyParams& p, CanopyStructures* out, CanopyReport* report, std::string* error) {
+    const CanopyParams& p, CanopyStructures* out, CanopyReport* report, std::string* error, std::span<const std::int32_t> drop) {
     constexpr std::int32_t kLoosenFloorMm = 80000;   // the prototype's floor for both the spiral gap and depth
     constexpr int kAttempts = 8, kFallbackPasses = 4;
     CanopyReport rep;
-    std::vector<std::int32_t> dropped;
+    std::vector<std::int32_t> dropped(drop.begin(), drop.end());
     CanopyField field;
     for (int pass = 0;; ++pass) {
         if (!build_canopy_field(recipe, heights, region, p, dropped, &field, error)) return false;
@@ -694,7 +712,7 @@ bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std
 }
 
 bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    std::string* error, CanopyReport* report) {
+    std::string* error, CanopyReport* report, std::span<const std::int32_t> drop) {
     GroundProgram& prog = recipe->program;
     const ProgramBlock* params = nullptr;
     for (const ProgramBlock& b : prog.modules)
@@ -713,7 +731,7 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
         region = built;
     }
     CanopyStructures s;
-    if (!generate_canopy(*recipe, heights, region, p, &s, report, error)) return false;
+    if (!generate_canopy(*recipe, heights, region, p, &s, report, error, drop)) return false;
     StaticExtras geometry;   // K4: what clients build from these blocks; its hash travels with them
     if (!build_canopy_geometry(s, p, heights, &geometry, nullptr, error)) return false;
     s.mesh_hash = static_extras_hash(geometry);
@@ -723,6 +741,41 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
         return false;
     }
     for (ProgramBlock& b : blocks) prog.structures.push_back(std::move(b));
+    return true;
+}
+
+
+bool canopy_fallback(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
+    std::span<const std::int32_t> unreached_nodes, std::vector<std::int32_t>* dropped, bool* rebuilt, std::string* error) {
+    *rebuilt = false;
+    CanopyParams p;
+    CanopyStructures s;
+    bool has = false;
+    if (!recipe_canopy(*recipe, &p, &s, &has, error)) return false;
+    if (!has) return true;
+    std::vector<std::uint8_t> built;
+    if (region.empty()) {
+        if (!build_region_map(*recipe, &built, error)) return false;
+        region = built;
+    }
+    CanopyField field;   // piece ids do not depend on the drops (scan order)
+    if (!build_canopy_field(*recipe, heights, region, p, {}, &field, error)) return false;
+    std::vector<std::int32_t> fresh;
+    for (const std::int32_t k : unreached_nodes) {
+        if (k < 0 || static_cast<std::size_t>(k) >= s.nodes.size() || s.nodes[static_cast<std::size_t>(k)].layer != 2) continue;
+        const std::int32_t pc = field.piece[field.cell(s.nodes[static_cast<std::size_t>(k)].x_mm, s.nodes[static_cast<std::size_t>(k)].z_mm)];
+        if (pc < 0 || std::find(dropped->begin(), dropped->end(), pc) != dropped->end() ||
+            std::find(fresh.begin(), fresh.end(), pc) != fresh.end())
+            continue;
+        fresh.push_back(pc);
+    }
+    if (fresh.empty()) return true;
+    dropped->insert(dropped->end(), fresh.begin(), fresh.end());
+    std::sort(dropped->begin(), dropped->end());
+    auto& st = recipe->program.structures;
+    st.erase(std::remove_if(st.begin(), st.end(), [](const ProgramBlock& b) { return b.id == kModuleCanopy; }), st.end());
+    if (!add_canopy_structures(recipe, heights, region, error, nullptr, *dropped)) return false;
+    *rebuilt = true;
     return true;
 }
 

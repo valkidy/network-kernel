@@ -13,7 +13,6 @@ constexpr std::int64_t kTwoPiQ32 = 26986075409;         // round(2 pi 2^32)
 constexpr std::int64_t kOpenMin = kTurn * 30 / 100;     // spiral mouth under the upper ring: at least 0.3 turn ...
 constexpr std::int64_t kHeadroomMm = 3000;              // ... and wide enough that what is under a ring keeps 3 m
 constexpr std::int64_t kBlendFadeMm = 20000;            // a road's height fades into its platform's over 20 m
-constexpr std::int64_t kPadMarginMm = 600;              // pad radius = half the road width + 0.6 m
 constexpr std::int64_t kTrunkBelowMm = 3000, kFlareTopMm = 6000, kTrunkAboveMm = 30000;
 constexpr int kDiscSegments = 40, kPadSegments = 20, kRingSegments = 40, kCylinderCandidates = 72, kSpiralPerTurn = 48;
 
@@ -201,12 +200,7 @@ void Builder::ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, s
 }
 
 std::int64_t Builder::platform_radius(std::int32_t k) const {
-    const CanopyNode& n = s_.nodes[static_cast<std::size_t>(k)];
-    switch (n.kind) {
-    case CanopyNodeKind::kAnchor: return static_cast<std::int64_t>(p_.trunk_radius_mm) + p_.ring_band_mm;
-    case CanopyNodeKind::kDisc: return n.disc_radius_mm;
-    default: return p_.road_width_mm / 2 + kPadMarginMm;
-    }
+    return canopy_platform_radius_mm(s_.nodes[static_cast<std::size_t>(k)], p_);
 }
 
 void Builder::road(const CanopyRoad& r) {
@@ -214,37 +208,83 @@ void Builder::road(const CanopyRoad& r) {
     const std::int64_t chord = isqrt((static_cast<std::int64_t>(c[3][0]) - c[0][0]) * (static_cast<std::int64_t>(c[3][0]) - c[0][0]) +
         (static_cast<std::int64_t>(c[3][1]) - c[0][1]) * (static_cast<std::int64_t>(c[3][1]) - c[0][1]));
     const std::int64_t n = std::max<std::int64_t>(8, chord / 2500), n3 = n * n * n;
-    // The two ends' fades never overlap: a short road (a dead end) fades over
-    // at most half of what lies between its platforms, so each end is exactly
-    // its platform's height.
-    std::int64_t fade = kBlendFadeMm;
-    if (r.to >= 0) {
-        const CanopyNode& na = s_.nodes[static_cast<std::size_t>(r.from)];
-        const CanopyNode& nb = s_.nodes[static_cast<std::size_t>(r.to)];
-        const std::int64_t dx = static_cast<std::int64_t>(nb.x_mm) - na.x_mm, dz = static_cast<std::int64_t>(nb.z_mm) - na.z_mm;
-        const std::int64_t between = isqrt(dx * dx + dz * dz) - std::max<std::int64_t>(0, platform_radius(r.from)) -
-            std::max<std::int64_t>(0, platform_radius(r.to));
-        fade = std::clamp<std::int64_t>(between / 2, 1, kBlendFadeMm);
-    }
     std::vector<P> pts;
     for (std::int64_t i = 0; i <= n; ++i) {
         const std::int64_t u = n - i, w0 = u * u * u, w1 = 3 * u * u * i, w2 = 3 * u * i * i, w3 = i * i * i;
         const std::int64_t x = rdiv(w0 * c[0][0] + w1 * c[1][0] + w2 * c[2][0] + w3 * c[3][0], n3);
         const std::int64_t z = rdiv(w0 * c[0][1] + w1 * c[1][1] + w2 * c[2][1] + w3 * c[3][1], n3);
         const std::int64_t q = i * (kCanopyRoadSamples - 1), k = std::min<std::int64_t>(q / n, kCanopyRoadSamples - 2), f = q - k * n;
-        std::int64_t y = r.y_mm[k] + rdiv(static_cast<std::int64_t>(r.y_mm[k + 1] - r.y_mm[k]) * f, n);
-        // Blend into the platforms at both ends (a ground ramp's foot has none).
-        std::int64_t dy = 0;
-        for (const std::int32_t node : {r.from, r.to}) {
-            if (node < 0) continue;
-            const std::int64_t rp = platform_radius(node);
-            if (rp < 0) continue;
-            const CanopyNode& nd = s_.nodes[static_cast<std::size_t>(node)];
-            const std::int64_t d = isqrt((x - nd.x_mm) * (x - nd.x_mm) + (z - nd.z_mm) * (z - nd.z_mm));
-            const std::int64_t w = d <= rp ? 65536 : std::max<std::int64_t>(0, 65536 - (d - rp) * 65536 / fade);
-            dy += rdiv(w * (nd.y_mm - y), 65536);
+        pts.push_back({x, r.y_mm[k] + rdiv(static_cast<std::int64_t>(r.y_mm[k + 1] - r.y_mm[k]) * f, n), z});
+    }
+    auto inside = [&](std::int32_t node, const P& pt) {
+        const CanopyNode& nd = s_.nodes[static_cast<std::size_t>(node)];
+        const std::int64_t dx = pt.x - nd.x_mm, dz = pt.z - nd.z_mm, rp = platform_radius(node);
+        return rp >= 0 && isqrt(dx * dx + dz * dz) <= rp;
+    };
+    // Between two platforms: level on each, and between their edges the curve's
+    // own heights plus a correction growing linearly along the curve from the
+    // first platform's to the second's. The rise the curve made under the
+    // platforms is spread over the whole span between them -- the least steep
+    // a road can be that joins both with no step (K6: two 5 m fades on a
+    // short road from a wide disc made a 30-degree ramp Recast cut).
+    std::int64_t ia = -1, ib = -1;
+    if (r.to >= 0) {
+        ia = 0;
+        while (ia <= n && inside(r.from, pts[static_cast<std::size_t>(ia)])) ++ia;
+        ib = n;
+        while (ib >= 0 && inside(r.to, pts[static_cast<std::size_t>(ib)])) --ib;
+    }
+    if (r.to >= 0 && ia <= ib) {
+        std::vector<std::int64_t> len(pts.size(), 0);
+        for (std::size_t i = 1; i < pts.size(); ++i) {
+            const std::int64_t dx = pts[i].x - pts[i - 1].x, dz = pts[i].z - pts[i - 1].z;
+            len[i] = len[i - 1] + isqrt(dx * dx + dz * dz);
         }
-        pts.push_back({x, y + dy, z});
+        const std::int64_t ya = s_.nodes[static_cast<std::size_t>(r.from)].y_mm, yb = s_.nodes[static_cast<std::size_t>(r.to)].y_mm;
+        const std::int64_t ca = ya - pts[static_cast<std::size_t>(ia)].y, cb = yb - pts[static_cast<std::size_t>(ib)].y;
+        const std::int64_t span = std::max<std::int64_t>(1, len[static_cast<std::size_t>(ib)] - len[static_cast<std::size_t>(ia)]);
+        for (std::int64_t i = 0; i <= n; ++i) {
+            P& pt = pts[static_cast<std::size_t>(i)];
+            if (i < ia) pt.y = ya;
+            else if (i > ib) pt.y = yb;
+            else pt.y += ca + rdiv((cb - ca) * (len[static_cast<std::size_t>(i)] - len[static_cast<std::size_t>(ia)]), span);
+        }
+    } else {
+        // A ground ramp (its foot has no platform), or platforms that overlap
+        // along the curve: level within each, fading back to the curve's own
+        // heights over 20 m (at most half of what lies between them).
+        std::int64_t fade = kBlendFadeMm;
+        if (r.to >= 0) {
+            const CanopyNode& na = s_.nodes[static_cast<std::size_t>(r.from)];
+            const CanopyNode& nb = s_.nodes[static_cast<std::size_t>(r.to)];
+            const std::int64_t dx = static_cast<std::int64_t>(nb.x_mm) - na.x_mm, dz = static_cast<std::int64_t>(nb.z_mm) - na.z_mm;
+            const std::int64_t between = isqrt(dx * dx + dz * dz) - std::max<std::int64_t>(0, platform_radius(r.from)) -
+                std::max<std::int64_t>(0, platform_radius(r.to));
+            fade = std::clamp<std::int64_t>(between / 2, 1, kBlendFadeMm);
+        }
+        for (P& pt : pts) {
+            std::int64_t dy = 0;
+            for (const std::int32_t node : {r.from, r.to}) {
+                if (node < 0) continue;
+                const std::int64_t rp = platform_radius(node);
+                if (rp < 0) continue;
+                const CanopyNode& nd = s_.nodes[static_cast<std::size_t>(node)];
+                const std::int64_t d = isqrt((pt.x - nd.x_mm) * (pt.x - nd.x_mm) + (pt.z - nd.z_mm) * (pt.z - nd.z_mm));
+                const std::int64_t w = d <= rp ? 65536 : std::max<std::int64_t>(0, 65536 - (d - rp) * 65536 / fade);
+                dy += rdiv(w * (nd.y_mm - pt.y), 65536);
+            }
+            pt.y += dy;
+        }
+    }
+    // The steepest stretch a walker meets along the road.
+    for (std::size_t i = 1; i < pts.size(); ++i) {
+        const std::int64_t dx = pts[i].x - pts[i - 1].x, dz = pts[i].z - pts[i - 1].z, h = isqrt(dx * dx + dz * dz);
+        if (h <= 0) continue;
+        const std::int64_t g = std::abs(pts[i].y - pts[i - 1].y) * 65536 / h;
+        if (g > st_.max_road_grade_q16) {
+            st_.max_road_grade_q16 = static_cast<std::int32_t>(std::min<std::int64_t>(g, INT32_MAX));
+            st_.max_road_grade_road = static_cast<std::int32_t>(&r - s_.roads.data());
+        }
     }
     const std::int64_t hw = p_.road_width_mm / 2;
     std::vector<Section> secs;
@@ -347,7 +387,7 @@ bool Builder::run(std::string* error) {
     for (std::size_t k = 0; k < s_.nodes.size(); ++k) {
         const CanopyNode& n = s_.nodes[k];
         if (n.kind == CanopyNodeKind::kDisc) disc(n.x_mm, n.z_mm, n.y_mm, n.disc_radius_mm, kDiscSegments);
-        else if (n.kind != CanopyNodeKind::kAnchor) disc(n.x_mm, n.z_mm, n.y_mm, p_.road_width_mm / 2 + kPadMarginMm, kPadSegments);
+        else if (n.kind != CanopyNodeKind::kAnchor) disc(n.x_mm, n.z_mm, n.y_mm, p_.road_width_mm / 2 + kCanopyPadMarginMm, kPadSegments);
     }
     for (std::size_t a = 0; a < s_.anchors.size(); ++a) spiral(a);
     std::int64_t top = std::numeric_limits<std::int32_t>::min();

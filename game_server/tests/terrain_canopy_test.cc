@@ -14,6 +14,7 @@
 #include <DetourNavMesh.h>
 #include <DetourNavMeshQuery.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -43,7 +44,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0x9f096cb16352cb31ull;
+constexpr std::uint64_t kGeometryGolden = 0x60e8395dd6345086ull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -346,11 +347,14 @@ void geometry() {
     require(terrain::build_canopy_geometry(s, p, m.heights, &again, nullptr, &error));
     const std::uint64_t hash = terrain::static_extras_hash(g);
     require(hash == terrain::static_extras_hash(again));
-    std::printf("geometry: %lld vertices, %lld triangles, %d cylinders, largest junction step %d mm (%s), hash %016llx\n",
+    std::printf("geometry: %lld vertices, %lld triangles, %d cylinders, largest junction step %d mm (%s), steepest road %.1f deg, hash %016llx\n",
         static_cast<long long>(st.vertices), static_cast<long long>(st.triangles), st.cylinders, st.max_junction_step_mm, st.max_junction_at,
-        static_cast<unsigned long long>(hash));
+        std::atan(st.max_road_grade_q16 / 65536.0) * 57.2957795, static_cast<unsigned long long>(hash));
     if (std::getenv("CANOPY_GOLDEN_PRINT") == nullptr) require(hash == kGeometryGolden);
     require(st.max_junction_step_mm <= 900);
+    // Every road walkable as built: within 25 degrees (the grade cap is 20%,
+    // 11 degrees; a road's last stretch into a tip pad is the steepest).
+    require(st.max_road_grade_q16 <= 30560);
 
     int checked = 0;
     for (const terrain::CanopyRoad& r : s.roads) {
@@ -376,9 +380,12 @@ void geometry() {
     // Trunk interiors are blocked samples.
     {
         std::vector<std::uint8_t> blocked(m.heights.cm.size(), 0);
-        terrain::mark_canopy_blocked(s.trunks, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
+        terrain::mark_canopy_blocked(s.trunks, p.flare_q16, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
         double want = 0;
-        for (const terrain::CanopyTrunk& t : s.trunks) want += 3.14159265 * t.radius_mm * t.radius_mm / (300.0 * 300.0);
+        for (const terrain::CanopyTrunk& t : s.trunks) {
+            const double r = t.kind == terrain::CanopyTrunkKind::kEntrance ? t.radius_mm : t.radius_mm * (p.flare_q16 / 65536.0);
+            want += 3.14159265 * r * r / (300.0 * 300.0);
+        }
         std::size_t got = 0;
         for (const std::uint8_t b : blocked) got += b;
         require(std::abs(static_cast<double>(got) - want) < want * 0.02);
@@ -501,7 +508,7 @@ void navmesh() {
         terrain::StaticExtras extras;
         require(terrain::canopy_extras_for_recipe(m.recipe, m.heights, &extras, &has, &error) && has);
         std::vector<std::uint8_t> blocked(m.heights.cm.size(), 0);
-        terrain::mark_canopy_blocked(s.trunks, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
+        terrain::mark_canopy_blocked(s.trunks, p.flare_q16, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
         const NavResult ground = bake_and_walk(m, s, p, blocked, nullptr, 0.6f);
         require(ground.found[1] == 0 && ground.found[2] == 0);   // without the canopy, nothing up there
         const NavResult with = bake_and_walk(m, s, p, blocked, &extras, 0.6f);
@@ -515,6 +522,220 @@ void navmesh() {
     }
 }
 
+struct Forest {
+    Map m;
+    terrain::CanopyParams p;
+    terrain::CanopyStructures s;
+    terrain::StaticExtras extras;
+};
+
+Forest make_forest(std::int32_t relief, std::int32_t seed) {
+    Forest f;
+    f.m = make_map(relief, seed);
+    f.m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(f.p)});
+    std::string error;
+    require(terrain::add_canopy_structures(&f.m.recipe, f.m.heights, f.m.region, &error));
+    bool has = false;
+    terrain::CanopyParams pp;
+    require(terrain::recipe_canopy(f.m.recipe, &pp, &f.s, &has, &error) && has);
+    require(terrain::canopy_extras_for_recipe(f.m.recipe, f.m.heights, &f.extras, &has, &error) && has);
+    return f;
+}
+
+// Bake with these extras and run the accept check against this recipe.
+terrain::NavCheck bake_and_check(const Map& m, const terrain::CanopyStructures& s, const terrain::StaticExtras& extras) {
+    std::vector<std::uint8_t> blocked(m.heights.cm.size(), 0);
+    terrain::mark_canopy_blocked(s.trunks, terrain::CanopyParams{}.flare_q16, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
+    terrain::NavBakeParams np;
+    np.blocked = &blocked;
+    np.extras = &extras;
+    terrain::NavBakeStats st;
+    std::string error;
+    dtNavMesh* nav = terrain::bake_terrain_navmesh(m.heights, np, &st, &error);
+    require(nav != nullptr);
+    terrain::NavCheck c;
+    require(terrain::check_terrain_navmesh(*nav, m.heights, m.recipe, terrain::TerrainLibrary{}, &c, &error));
+    dtFreeNavMesh(nav);
+    return c;
+}
+
+// The recipe's canopy blocks replaced by these structures.
+void put_structures(Map* m, const terrain::CanopyStructures& s) {
+    auto& st = m->recipe.program.structures;
+    st.erase(std::remove_if(st.begin(), st.end(), [](const terrain::ProgramBlock& b) { return b.id == terrain::kModuleCanopy; }), st.end());
+    for (terrain::ProgramBlock& b : terrain::encode_canopy(s)) st.push_back(std::move(b));
+}
+
+bool has(const std::vector<std::int32_t>& v, std::int32_t k) { return std::find(v.begin(), v.end(), k) != v.end(); }
+
+// K6: the accept check probes every canopy node on its layer; each of the four
+// ways the navspike found a canopy breaking (spec §20.3) is caught.
+void accept_check() {
+    Forest f = make_forest(20, 3);
+    const terrain::NavCheck clean = bake_and_check(f.m, f.s, f.extras);
+    require(clean.tree_nodes == f.s.nodes.size() && clean.tree_nodes_reached == clean.tree_nodes && clean.tree_unreached.empty());
+    std::printf("accept: clean canopy %u/%u nodes reached (ground reach %.4f, islands %u)\n", clean.tree_nodes_reached, clean.tree_nodes,
+        clean.reach_fraction(), clean.islands);
+
+    std::int32_t tip = -1;
+    for (std::size_t k = 0; k < f.s.nodes.size() && tip < 0; ++k)
+        if (f.s.nodes[k].kind == terrain::CanopyNodeKind::kTip) tip = static_cast<std::int32_t>(k);
+    require(tip >= 0);
+    const terrain::CanopyNode& t = f.s.nodes[static_cast<std::size_t>(tip)];
+    const std::int64_t pad = f.p.road_width_mm / 2 + 600 + 10;
+
+    // 1. Inverted winding: every face points down.
+    {
+        terrain::StaticExtras e = f.extras;
+        for (std::size_t k = 0; k + 2 < e.mesh.indices.size(); k += 3) std::swap(e.mesh.indices[k + 1], e.mesh.indices[k + 2]);
+        const terrain::NavCheck c = bake_and_check(f.m, f.s, e);
+        require(c.tree_nodes_reached == 0);
+        std::printf("accept: 1 inverted winding -> %u/%u reached\n", c.tree_nodes_reached, c.tree_nodes);
+    }
+    // 2. A flat platform at another height than the road end: the tip's pad 1.5 m up.
+    {
+        terrain::StaticExtras e = f.extras;
+        for (std::size_t k = 0; k + 2 < e.mesh.vertices_mm.size(); k += 3) {
+            const std::int64_t dx = e.mesh.vertices_mm[k] - t.x_mm, dz = e.mesh.vertices_mm[k + 2] - t.z_mm, y = e.mesh.vertices_mm[k + 1];
+            if (dx * dx + dz * dz <= pad * pad && y >= t.y_mm - 3000 && y <= t.y_mm + 1000) e.mesh.vertices_mm[k + 1] += 1500;
+        }
+        Map m = f.m;
+        terrain::CanopyStructures s = f.s;
+        s.nodes[static_cast<std::size_t>(tip)].y_mm += 1500;
+        put_structures(&m, s);
+        const terrain::NavCheck c = bake_and_check(m, s, e);
+        require(has(c.tree_unreached, tip) && c.tree_reach_fraction() < 1.0);
+        std::printf("accept: 2 platform step -> %u/%u reached, the tip among them: no\n", c.tree_nodes_reached, c.tree_nodes);
+    }
+    // 3. Feet off the ground: everything within 1 m of the ground lifted 2.5 m.
+    {
+        terrain::StaticExtras e = f.extras;
+        for (std::size_t k = 0; k + 2 < e.mesh.vertices_mm.size(); k += 3) {
+            const std::int64_t x = e.mesh.vertices_mm[k], z = e.mesh.vertices_mm[k + 2];
+            const std::int32_t i = static_cast<std::int32_t>(std::clamp<std::int64_t>((x + 324000) / 300, 0, kN - 1));
+            const std::int32_t j = static_cast<std::int32_t>(std::clamp<std::int64_t>((z + 324000) / 300, 0, kN - 1));
+            if (e.mesh.vertices_mm[k + 1] < f.m.heights.at(i, j) * 10 + 1000) e.mesh.vertices_mm[k + 1] += 2500;
+        }
+        const terrain::NavCheck c = bake_and_check(f.m, f.s, e);
+        require(c.tree_nodes_reached == 0);
+        std::printf("accept: 3 floating feet -> %u/%u reached\n", c.tree_nodes_reached, c.tree_nodes);
+    }
+    // 4. No headroom: a slab 1.5 m over the tip's pad.
+    {
+        terrain::StaticExtras e = f.extras;
+        const std::uint32_t base = static_cast<std::uint32_t>(e.mesh.vertices_mm.size() / 3);
+        const std::int32_t h = 7000, y = t.y_mm + 1500;
+        for (const auto& [dx, dz] : {std::pair{-h, -h}, std::pair{h, -h}, std::pair{h, h}, std::pair{-h, h}})
+            e.mesh.vertices_mm.insert(e.mesh.vertices_mm.end(), {t.x_mm + dx, y, t.z_mm + dz});
+        e.mesh.indices.insert(e.mesh.indices.end(), {base, base + 3, base + 2, base, base + 2, base + 1});
+        const terrain::NavCheck c = bake_and_check(f.m, f.s, e);
+        require(has(c.tree_unreached, tip));
+        std::printf("accept: 4 low headroom -> %u/%u reached, the tip among them: no\n", c.tree_nodes_reached, c.tree_nodes);
+    }
+}
+
+// K6: the fallback takes the piece of an unreachable layer 2 node out and
+// generates again; nothing of that piece remains and the rest is reached.
+void fallback() {
+    Forest f = make_forest(20, 4);
+    std::string error;
+    terrain::CanopyField field;
+    require(terrain::build_canopy_field(f.m.recipe, f.m.heights, f.m.region, f.p, {}, &field, &error));
+    std::int32_t l2 = -1, l1 = -1;
+    for (std::size_t k = 0; k < f.s.nodes.size(); ++k) {
+        if (f.s.nodes[k].layer == 2 && f.s.nodes[k].kind == terrain::CanopyNodeKind::kNode && l2 < 0) l2 = static_cast<std::int32_t>(k);
+        if (f.s.nodes[k].layer == 1 && l1 < 0) l1 = static_cast<std::int32_t>(k);
+    }
+    require(l2 >= 0 && l1 >= 0);
+    const std::int32_t piece = field.piece[field.cell(f.s.nodes[static_cast<std::size_t>(l2)].x_mm, f.s.nodes[static_cast<std::size_t>(l2)].z_mm)];
+    std::vector<std::int32_t> dropped;
+    bool rebuilt = false;
+    const std::int32_t only_l1[] = {l1};
+    require(terrain::canopy_fallback(&f.m.recipe, f.m.heights, f.m.region, only_l1, &dropped, &rebuilt, &error) && !rebuilt && dropped.empty());
+    const std::int32_t node[] = {l2};
+    require(terrain::canopy_fallback(&f.m.recipe, f.m.heights, f.m.region, node, &dropped, &rebuilt, &error) && rebuilt);
+    require(dropped.size() == 1 && dropped[0] == piece);
+    terrain::CanopyStructures s;
+    terrain::CanopyParams pp;
+    bool has_it = false;
+    require(terrain::recipe_canopy(f.m.recipe, &pp, &s, &has_it, &error) && has_it);
+    int l2_after = 0;
+    for (const terrain::CanopyNode& n : s.nodes) {
+        if (n.layer != 2) continue;
+        ++l2_after;
+        require(field.piece[field.cell(n.x_mm, n.z_mm)] != piece);
+    }
+    terrain::StaticExtras e;
+    require(terrain::canopy_extras_for_recipe(f.m.recipe, f.m.heights, &e, &has_it, &error) && has_it);
+    const terrain::NavCheck c = bake_and_check(f.m, s, e);
+    for (const std::int32_t k : c.tree_unreached)
+        std::printf("  after the fallback, unreached: node %d layer %d kind %d at (%.1f, %.1f, %.1f)\n", k, s.nodes[static_cast<std::size_t>(k)].layer,
+            static_cast<int>(s.nodes[static_cast<std::size_t>(k)].kind), s.nodes[static_cast<std::size_t>(k)].x_mm / 1e3,
+            s.nodes[static_cast<std::size_t>(k)].y_mm / 1e3, s.nodes[static_cast<std::size_t>(k)].z_mm / 1e3);
+    require(c.tree_unreached.empty());
+    std::printf("fallback: piece %d (%.1f ha) dropped; layer 2 nodes %zu -> %d; all %u nodes reached after the rebuild\n", piece,
+        field.piece_m2[static_cast<std::size_t>(piece)] / 1e4,
+        static_cast<std::size_t>(std::count_if(f.s.nodes.begin(), f.s.nodes.end(), [](const terrain::CanopyNode& n) { return n.layer == 2; })),
+        l2_after, c.tree_nodes);
+    // Asking again for the same piece changes nothing.
+    require(terrain::canopy_fallback(&f.m.recipe, f.m.heights, f.m.region, node, &dropped, &rebuilt, &error) && !rebuilt);
+}
+
+// K6 / D2 (CANOPY_D2_MEASURE=1): layer 2 area kept after the accept check's
+// fallback, across relief and seeds -- the numbers the layer-1-only threshold
+// is set from.
+void d2_measure() {
+    if (std::getenv("CANOPY_D2_MEASURE") == nullptr) return;
+    for (const std::int32_t relief : {10, 20, 30, 40})
+        for (const std::int32_t seed : {3, 4, 5, 6}) {
+            Forest f = make_forest(relief, seed);
+            terrain::CanopyReport rep;
+            {
+                // The generation's own measure of layer 2 (before the navmesh).
+                Map m = make_map(relief, seed);
+                m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(f.p)});
+                std::string error;
+                require(terrain::add_canopy_structures(&m.recipe, m.heights, m.region, &error, &rep));
+            }
+            std::vector<std::int32_t> dropped;
+            int passes = 0;
+            terrain::NavCheck c;
+            for (;; ++passes) {
+                terrain::CanopyStructures s;
+                terrain::CanopyParams pp;
+                terrain::StaticExtras e;
+                bool has = false;
+                std::string error;
+                require(terrain::recipe_canopy(f.m.recipe, &pp, &s, &has, &error) && has);
+                require(terrain::canopy_extras_for_recipe(f.m.recipe, f.m.heights, &e, &has, &error) && has);
+                c = bake_and_check(f.m, s, e);
+                if (c.tree_unreached.empty() || passes >= 3) break;
+                bool rebuilt = false;
+                require(terrain::canopy_fallback(&f.m.recipe, f.m.heights, f.m.region, c.tree_unreached, &dropped, &rebuilt, &error));
+                if (!rebuilt) break;
+            }
+            terrain::CanopyField field;
+            std::string error;
+            require(terrain::build_canopy_field(f.m.recipe, f.m.heights, f.m.region, f.p, {}, &field, &error));
+            double lost = 0;
+            for (const std::int32_t pc : dropped) lost += field.piece_m2[static_cast<std::size_t>(pc)];
+            std::printf("d2: relief +-%d m seed %d: L2 %.1f ha, generation kept %.1f, navmesh dropped %zu pieces (%.1f ha) in %d passes; "
+                "nodes %u/%u reached\n",
+                relief, seed, rep.layer2_all_m2 / 1e4, rep.layer2_kept_m2 / 1e4, dropped.size(), lost / 1e4, passes, c.tree_nodes_reached, c.tree_nodes);
+            if (!c.tree_unreached.empty()) {
+                terrain::CanopyStructures s;
+                terrain::CanopyParams pp;
+                bool has = false;
+                require(terrain::recipe_canopy(f.m.recipe, &pp, &s, &has, &error) && has);
+                for (const std::int32_t k : c.tree_unreached) {
+                    const terrain::CanopyNode& n = s.nodes[static_cast<std::size_t>(k)];
+                    std::printf("    unreached node %d: layer %d kind %d at (%.1f, %.1f, %.1f)\n", k, n.layer, static_cast<int>(n.kind), n.x_mm / 1e3,
+                        n.y_mm / 1e3, n.z_mm / 1e3);
+                }
+            }
+        }
+}
+
 }  // namespace
 
 int main() {
@@ -525,6 +746,9 @@ int main() {
     generation();
     geometry();
     navmesh();
+    accept_check();
+    fallback();
+    d2_measure();
     std::printf("terrain_canopy_test passed\n");
     return 0;
 }

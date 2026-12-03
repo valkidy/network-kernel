@@ -43,13 +43,14 @@ struct Reader {
 
 class CanopyInst final : public ModuleInstance {
 public:
-    explicit CanopyInst(std::vector<CanopyTrunk> trunks) : trunks_(std::move(trunks)) {}
+    CanopyInst(std::vector<CanopyTrunk> trunks, std::int32_t flare_q16) : trunks_(std::move(trunks)), flare_q16_(flare_q16) {}
     void apply(const ModuleContext&, const SampleBox& core, const BiomeFields&, BiomeFields* out) const override {
-        mark_canopy_blocked(trunks_, out->nx, out->nz, core, &out->blocked);
+        mark_canopy_blocked(trunks_, flare_q16_, out->nx, out->nz, core, &out->blocked);
     }
 
 private:
     std::vector<CanopyTrunk> trunks_;
+    std::int32_t flare_q16_;
 };
 
 class CanopyModule final : public Module {
@@ -68,7 +69,7 @@ public:
         }
         CanopyStructures s;
         if (!structures.empty() && !decode_canopy(structures, &s, error)) return nullptr;
-        return std::make_unique<CanopyInst>(std::move(s.trunks));
+        return std::make_unique<CanopyInst>(std::move(s.trunks), p.flare_q16);
     }
 };
 
@@ -259,11 +260,12 @@ bool recipe_canopy(const TerrainRecipe& recipe, CanopyParams* params, CanopyStru
     return true;
 }
 
-void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t nx, std::int32_t nz, const SampleBox& box,
-    std::vector<std::uint8_t>* blocked) {
+void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t flare_q16, std::int32_t nx, std::int32_t nz,
+    const SampleBox& box, std::vector<std::uint8_t>* blocked) {
     const std::int64_t hx = static_cast<std::int64_t>(nx - 1) * kCellMm / 2, hz = static_cast<std::int64_t>(nz - 1) * kCellMm / 2;
     for (const CanopyTrunk& t : trunks) {
-        const std::int64_t r = t.radius_mm;
+        const std::int64_t r = t.kind == CanopyTrunkKind::kEntrance ? t.radius_mm
+                                                                     : static_cast<std::int64_t>(t.radius_mm) * std::max(flare_q16, 65536) / 65536;
         const std::int32_t i0 = std::max<std::int64_t>(box.i0, (t.x_mm - r + hx + kCellMm - 1) / kCellMm);
         const std::int32_t i1 = std::min<std::int64_t>(box.i1 - 1, (t.x_mm + r + hx) / kCellMm);
         const std::int32_t j0 = std::max<std::int64_t>(box.j0, (t.z_mm - r + hz + kCellMm - 1) / kCellMm);
@@ -273,6 +275,14 @@ void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t nx, s
                 const std::int64_t dx = static_cast<std::int64_t>(i) * kCellMm - hx - t.x_mm, dz = static_cast<std::int64_t>(j) * kCellMm - hz - t.z_mm;
                 if (dx * dx + dz * dz <= r * r) (*blocked)[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] = 1;
             }
+    }
+}
+
+std::int64_t canopy_platform_radius_mm(const CanopyNode& n, const CanopyParams& p) {
+    switch (n.kind) {
+    case CanopyNodeKind::kAnchor: return static_cast<std::int64_t>(p.trunk_radius_mm) + p.ring_band_mm;
+    case CanopyNodeKind::kDisc: return n.disc_radius_mm;
+    default: return p.road_width_mm / 2 + kCanopyPadMarginMm;
     }
 }
 
