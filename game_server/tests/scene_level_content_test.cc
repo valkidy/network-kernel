@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/public/game_server_types.h"
 #include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/patrol_navigation.h"
 #include "game_server/src/terrain/terrain_biome_modules.h"
@@ -186,7 +187,7 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
         require(client.terrain_features == server.terrain_features);
         std::size_t rock = 0, outcrop = 0;
         for (const std::uint8_t v : server.terrain_features) {
-            rock += (v & 0x7Fu) == gs::terrain::kFeatureRock;
+            rock += (v & 0x7Fu) == GAME_SERVER_TERRAIN_FEATURE_ROCK;
             outcrop += (v & gs::kSampleOutcrop) != 0u;
         }
         require((outcrop > 0u) == (rock > 0u));
@@ -220,7 +221,7 @@ void check_biome_level(const std::shared_ptr<const std::vector<std::uint8_t>>& b
                 // In the forest: the stamp's centre sample is forest floor.
                 const std::int32_t ci = p.x_cells + static_cast<std::int32_t>(e / 600), cj = p.z_cells + static_cast<std::int32_t>(e / 600);
                 if ((server.terrain_features[static_cast<std::size_t>(cj) * static_cast<std::size_t>(sx) + static_cast<std::size_t>(ci)] & 0x7Fu) ==
-                    gs::terrain::kFeaturePlain)
+                    GAME_SERVER_TERRAIN_FEATURE_PLAIN)
                     ++stamps_in_forest;
                 for (const gs::terrain::CanopyTrunk& t : cs.trunks) {
                     const bool spiral = t.kind == gs::terrain::CanopyTrunkKind::kEntrance || t.kind == gs::terrain::CanopyTrunkKind::kLayerSpiral;

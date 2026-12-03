@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/public/game_server_types.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_biome_modules.h"
@@ -680,6 +681,15 @@ void biome_scene_keys() {
         // The shipped templates hold the ranges the roll has built in, field
         // for field: rolls from the catalog are the golden ones (D7b).
         require(t.biome_pick[0].biome_template == *gs::terrain::builtin_biome_template(l.biome));
+        // Feature ids are catalog data (biome T2); the shipped ones are the
+        // public header's, which the Unity client draws by.
+        const gs::terrain::BiomeTemplate& bt = t.biome_pick[0].biome_template;
+        const std::pair<const char*, int> kPublic[] = {{"plain", GAME_SERVER_TERRAIN_FEATURE_PLAIN}, {"dunes", GAME_SERVER_TERRAIN_FEATURE_DUNES},
+            {"rock", GAME_SERVER_TERRAIN_FEATURE_ROCK}, {"ridge", GAME_SERVER_TERRAIN_FEATURE_RIDGE}};
+        for (const auto& [name, id] : kPublic) {
+            const int got = gs::terrain::biome_feature_id(bt, name);
+            require(got < 0 || got == id);
+        }
     }
     const std::string original = shipped.at("8_scene_level_desert_648.yaml");
     const std::string highland = shipped.at("10_scene_level_highland_648.yaml");
@@ -747,7 +757,15 @@ void biome_scene_keys() {
         "[plain, swamp], weight: 3}\n      - {features: [plain, rock]"), "swamp");
     // Desert without its dunes block: nothing to roll its dune sets from.
     refused_template("1_biome_desert.yaml", desert.substr(0, desert.find("# Cusp dunes")) + desert.substr(desert.find("# Outcrops")),
-        "dune sets need dune ranges");
+        "binds module dunes but has no dunes block");
+    // Features and modules (biome T2): a block nothing binds, one name with
+    // two ids across the catalog, a zone-bound module on two features, an
+    // unknown module.
+    refused_template("1_biome_desert.yaml", replaced(desert, "modules: [sand]\n", "modules: []\n"), "has a sand block");
+    refused_template("1_biome_desert.yaml", replaced(desert, "{id: 1, name: dunes", "{id: 3, name: dunes"), "clashes with");
+    refused_template("1_biome_desert.yaml", replaced(desert, "name: rock, modules: [rock]", "name: rock, modules: [rock, dunes]"),
+        "bound to two features");
+    refused_template("1_biome_desert.yaml", replaced(desert, "modules: [sand]\n", "modules: [sand, lava]\n"), "module lava");
     // An edited range loads and reaches the scene.
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -805,9 +823,9 @@ void stamp_biome_tags() {
     tagged("biomes: {desert: [plain, dunes], highland: [plain, ridge]}\n");
     gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(file.string(), "level_desert_648");
     require(config.terrain.stamp_contents.front().has_biomes);
-    require(config.terrain.stamp_contents.front().allows("desert", gs::terrain::kFeatureDunes));
-    require(!config.terrain.stamp_contents.front().allows("desert", gs::terrain::kFeatureRidge));
-    require(!config.terrain.stamp_contents.front().allows("highland", gs::terrain::kFeatureRock));
+    require(config.terrain.stamp_contents.front().allows("desert", GAME_SERVER_TERRAIN_FEATURE_DUNES));
+    require(!config.terrain.stamp_contents.front().allows("desert", GAME_SERVER_TERRAIN_FEATURE_RIDGE));
+    require(!config.terrain.stamp_contents.front().allows("highland", GAME_SERVER_TERRAIN_FEATURE_ROCK));
     // Placements on the 6 seeds' maps: (all, on a rock zone, maps with rock).
     struct Count { int placed = 0, on_rock = 0, rock_maps = 0; };
     const auto run = [&](gs::GameServerGameplayConfig cfg) {
@@ -822,12 +840,12 @@ void stamp_biome_tags() {
         gs::terrain::BiomeFields f;
         require(gs::terrain::build_biome_fields(r, gs::terrain::builtin_modules(), &f, &error));
         bool has_rock = false;
-        for (int z = 0; z < r.program.feature_count; ++z) has_rock |= r.program.feature_ids[z] == gs::terrain::kFeatureRock;
+        for (int z = 0; z < r.program.feature_count; ++z) has_rock |= r.program.feature_ids[z] == GAME_SERVER_TERRAIN_FEATURE_ROCK;
         n.rock_maps += has_rock ? 1 : 0;
         for (const gs::terrain::TerrainPlacement& pl : r.placements) {
             const std::int32_t half = cfg.terrain.library.stamps[pl.stamp].cells_x / 2;
             const std::uint8_t zone = f.zone[f.at(pl.x_cells + half, pl.z_cells + half)];
-            n.on_rock += r.program.feature_ids[zone] == gs::terrain::kFeatureRock ? 1 : 0;
+            n.on_rock += r.program.feature_ids[zone] == GAME_SERVER_TERRAIN_FEATURE_ROCK ? 1 : 0;
             ++n.placed;
         }
     }

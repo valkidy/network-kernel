@@ -28,11 +28,11 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | 術語 | 定義 | 程式碼和 catalog 的名稱 |
 |---|---|---|
 | **生態（biome）** | 一張地圖整體的地形類型。決定可以出現哪些地形、組合的權重、每個模組的參數範圍。目前有沙漠（1）和高地（2）兩種。 | `BiomeTemplate`（`terrain_biome_roll.h`）、`biome_templates/<id>_biome_<name>.yaml`、`kBiomeDesert` / `kBiomeHighland`、C API `GAME_SERVER_TERRAIN_BIOME_*` |
-| **地形（feature）** | 生態裡的子地貌，也是分區的標籤：一個格點落在哪一區，就屬於那一區的地形。只有 4 種：plain 0、dunes 1、rock 2、ridge 3。 | `enum BiomeFeature`（`terrain_biome_modules.h:27`）、yaml 的 `feature_sets[].sets[].features`、C API `GAME_SERVER_TERRAIN_FEATURE_*` |
+| **地形（feature）** | 生態裡的子地貌，也是分區的標籤：一個格點落在哪一區，就屬於那一區的地形。biome T2 起是 catalog 資料：範本的 `features` 給 id（0–126，全 catalog 一個名字一個 id）、名字和綁的模組。出貨的是 plain 0、dunes 1、rock 2、ridge 3。 | `BiomeTemplate::features`（`terrain_biome_roll.h`）、yaml 的 `features` 和 `feature_sets[].sets[].features`、C API `GAME_SERVER_TERRAIN_FEATURE_*`（出貨的 id） |
 | **模組（module）** | 生成流程裡的一個「寫高度」的步驟。讀 recipe 裡自己的參數區塊，寫入共用的輸出欄位。共 7 個（id 1–7）。 | `Module` / `ModuleInstance` / `ModuleRegistry`（`terrain_biome.h`）、`kModuleSand` … `kModuleRamp`（`terrain_biome_modules.h`）、`builtin_modules()` |
 | **結構（structure）** | 有明確位置和形狀的單一物件：一座岩丘、一條峽谷、一條上高台的道路。位置由 server 擲骰時搜尋，寫進 recipe，client 不做搜尋。 | recipe 的結構區塊（`u8 type, u8 version, u16 length, payload`）；模組 5（峽谷）、6（岩丘）、7（道路）的 `ModuleStage::kStructures` |
 | **分區（zoning）** | 決定每個格點屬於哪一區。預設用 1–2 條彎曲的分界線，第二條接在第一條上形成 T 字。Voronoi 保留成選項，目前沒有生態使用。 | `terrain_zoning.h`：`zone_lines`、`build_region_map`、`zone_distance`；recipe 的 `zoning_kind`（0 是分界線，1 是 Voronoi） |
-| **區（zone）** | 分區的結果。**區的編號不是地形 id**：區 k 是哪一種地形，查 `feature_ids[k]`。區 0 是第一條線的負側，放出生用的地形（有 plain 就是 plain）。 | `BiomeFields::zone`、`GroundProgram::feature_ids[3]`、`spawn_feature` |
+| **區（zone）** | 分區的結果。**區的編號不是地形 id**：區 k 是哪一種地形，查 `feature_ids[k]`；區 k 綁了哪些模組，查 `zone_modules[k]`（T2）。區 0 是第一條線的負側，放出生用的地形（範本 `features` 排最前面的那個）。 | `BiomeFields::zone`、`GroundProgram::feature_ids[3]`、`zone_modules[3]`、`spawn_feature` |
 | **輸出欄位（fields）** | 所有模組共用的逐點資料，模組之間只透過它們溝通（見 §1.3）。 | `struct BiomeFields`（`terrain_biome.h`） |
 | **ground program** | recipe 裡「怎麼生成這張地面」的區塊：生態、`ground_seed`、分區的線、各模組的參數、結構清單、`program_hash`。 | `GroundProgram`（`terrain_program.h`）；`program.active()` 表示 `biome != 0` |
 | **`ground_seed`** | 地面專用的種子，跟 stamp layout 的 `seed` 分開。兩層重試「換地面」時換的就是它。 | `GroundProgram::ground_seed`；每個模組的亂數是 `program_rng_seed(ground_seed, module id, salt)` |
@@ -71,12 +71,13 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 - 3 個模組不對應任何地形：1 是全圖都有的一層；5 和 7 是結構，不是一個區。
 - 反過來看，一個格點的高度是好幾個模組疊出來的。例如 plain 上的一點：基準 level → 台地（3）→ 附近有峽谷的話被峽谷（5）覆寫 → 沙地起伏（1）。
 
-**這張多對多的對應表目前寫死在擲骰的程式碼裡**（`roll_ground_program`），不在資料裡。生態範本只能調整「固定欄位」的參數：`sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`、`roads`。
+**biome T2 起，這張對應表是資料**：範本的 `features[].modules` 把依區作用的模組（2、3、4、6）和樹冠（8）綁到特徵上，範本的 `modules` 列出全圖作用的模組（1 沙地、5 峽谷），`roll_ground_program` 是通用的迴圈（`BIOME_FRAMEWORK_SPEC.md` §7.1）。模組在 compose 時用 program 的 `zone_modules` 找自己的區，不看特徵 id。
 
 | 生態 | 可能出現的地形 | 實際用到的模組 |
 |---|---|---|
 | 沙漠（1） | plain、dunes、rock | 1、3、4、6 |
 | 高地（2） | plain、ridge、rock | 1、2、3、5、6、7 |
+| 森林（3） | plain（森林地面）、rock | 3、6、8（T2 起沒有沙地 1） |
 
 ### 1.3 輸出欄位
 
@@ -122,11 +123,12 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | 鍵 | 用途 |
 |---|---|
 | `id`、`name`、`base_level` | 生態的編號、名稱，以及 level 欄位的起始值 |
-| `feature_sets[]`：`from_edge` + `sets[]{features, weight}` | 依地圖邊長選規則（由大到小，取第一個符合的），再依權重抽一組地形 |
+| `modules`、`features[]{id, name, modules}` | biome T2：全圖作用的模組（`sand`、`canyon`），以及每個地形的 id、名字和綁在它的區上的模組（`plain_steps`、`dunes`、`rock`、`ridge`、`canopy`）。見 `BIOME_FRAMEWORK_SPEC.md` §7.1 |
+| `feature_sets[]`：`from_edge` + `sets[]{features, weight}` | 依地圖邊長選規則（由大到小，取第一個符合的），再依權重抽一組地形（用名字引用 `features`） |
 | `shares{jitter_percent, floor_percent}` | 比例規則 |
 | `blend{region_percent, width, region_cap_percent}` | 交界的混合寬度 |
 | `zoning{bend_percent, meander_percent, wavelength_percent, min_zone_percent}` | 分界線的彎曲、蜿蜒，以及每區最小的面積比例 |
-| `sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`、`roads` | 各模組參數的 `[min, max]` 範圍。範本只寫它用得到的模組：沙漠沒有 `ridge`、`canyon`、`roads`；高地沒有 `dunes`。高地 v2 新增的鍵見 §2.6.4 |
+| `sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`、`roads` | 各模組參數的 `[min, max]` 範圍。T2 起區塊跟綁法一致：有綁才寫，沒綁不能寫。沙漠沒有 `ridge`、`canyon`、`roads`；高地沒有 `dunes`；森林沒有 `sand`。高地 v2 新增的鍵見 §2.6.4 |
 
 **scene template 的 `terrain`**（例如 `8_scene_level_desert_648.yaml`）
 
@@ -303,7 +305,7 @@ out[s]  = feature | (fields.blocked[s] ? 0x80 : 0);       // 岩丘本體
 
 | 值 | 意思 |
 |---|---|
-| 低 7 bit = 0 / 1 / 2 / 3 | `PLAIN` / `DUNES` / `ROCK` / `RIDGE` |
+| 低 7 bit = 0–126 | catalog 的地形 id（T2）。出貨的 0 / 1 / 2 / 3 是 `PLAIN` / `DUNES` / `ROCK` / `RIDGE` |
 | 低 7 bit = `0x7F` | `NONE`：沒有 ground program 的地圖（手繪地面）每一格都是這個值 |
 | bit 7 = `0x80` | `SAMPLE_OUTCROP`：岩丘本體，不論它站在哪一區 |
 
@@ -378,7 +380,7 @@ macOS 的 export 寫在 `engine/src/kernel/BUILD.bazel`，Windows 的寫在 `net
 - mesh 改帶 index（例如 uv 或頂點顏色的單一通道，交界處帶上兩個 index 和一個權重），shader 用 Texture2DArray 依 index 取貼圖層。
 - 「(biome, feature) → 貼圖層、tint、tile 大小」做成一張材質表（ScriptableObject 或 catalog 資料）。
 - 這樣新增地形或生態時，只要加一筆表格和一層貼圖，不必改 shader。
-- 這個方向要跟「地形改成 catalog 資料、id 由 catalog 分配」一起做。否則 native 的 4 種 enum 仍然是上限。
+- native 這一半（地形改成 catalog 資料、id 由 catalog 分配）在 biome T2 做完了（`claude/biome-t2-feature-catalog`）。Unity 端要做的事寫在 `BIOME_FRAMEWORK_SPEC.md` §7.2。
 
 ---
 

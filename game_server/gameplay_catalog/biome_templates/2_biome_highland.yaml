@@ -8,6 +8,12 @@ name: highland
 # curved roads. Ground at level 8 so canyons still cut 6-8 levels; scenes
 # using this biome need a 44-level terrace.
 base_level: 8
+# Modules and features: see 1_biome_desert.yaml.
+modules: [sand, canyon]
+features:
+  - {id: 0, name: plain, modules: [plain_steps]}
+  - {id: 3, name: ridge, modules: [ridge]}
+  - {id: 2, name: rock, modules: [rock]}
 feature_sets:
   - from_edge: 1440
     sets:

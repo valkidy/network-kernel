@@ -9,6 +9,13 @@ base_level: 3
 # stamps, user 2026-12-03); the library's untagged stamps stay off. Until one
 # is tagged the map has no stamps (scene 12 allows min 0).
 stamps: tagged_only
+# Modules and features: see 1_biome_desert.yaml. No sand (user, 2026-12-03):
+# the forest floor is the plain's gentle steps under the canopy. The floor
+# binds canopy, so it is listed first (zone 0, inside the curve).
+modules: []
+features:
+  - {id: 0, name: plain, modules: [plain_steps, canopy]}
+  - {id: 2, name: rock, modules: [rock]}
 # Zone 0 is the forest floor (plain, required in every set); the other
 # features fill the outside (two of them: split by one line).
 feature_sets:
@@ -18,8 +25,6 @@ feature_sets:
 shares: {jitter_percent: 10, floor_percent: 20}
 blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
 zoning: {bend_percent: 40, meander_percent: [3, 8], wavelength_percent: [25, 50], min_zone_percent: 5}
-# Low, broad relief under the canopy: a third of 1-3 m.
-sand: {amplitude: [1.0, 3.0], amplitude_divisor: 3, wavelength: [60, 200]}
 plain_steps: {steps: [1, 2], steps_max: 1, wavelength: [80, 200], wavelength_scale: 2, cliff_percent: [0, 10]}
 # Mesas outside, as the highland's (passages a giant can take).
 rock:

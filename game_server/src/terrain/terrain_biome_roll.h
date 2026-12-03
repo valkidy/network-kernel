@@ -43,8 +43,26 @@ struct BiomeTemplate {
     std::uint16_t id = 0;
     std::string name;
     std::uint8_t base_level = 0;
+    // The biome's features (catalog `features:`, biome T2): each a catalog
+    // id (0-126, the low 7 bits of the exported terrain feature byte; one
+    // name, one id across the catalog), a name, and the modules bound to its
+    // zone -- zone-bound ones (plain_steps, dunes, rock, ridge: each on one
+    // feature at most) and canopy (the forest floor: enclosed zoning, zone
+    // 0). Listed in spawn preference: a set's zone 0 is its feature listed
+    // first here.
+    struct Feature {
+        std::uint8_t id = 0;
+        std::string name;
+        std::vector<std::uint8_t> modules;    // module ids (terrain_biome_modules.h), in id order
+        bool operator==(const Feature&) const = default;
+    };
+    std::vector<Feature> features;
+    // Map-wide modules (catalog `modules:`): sand (undulation everywhere but
+    // on outcrops) and canyon (slot canyons cut across zones). Optional: a
+    // biome without sand has none (the forest).
+    std::vector<std::uint8_t> modules;        // module ids, in id order
     struct FeatureSet {
-        std::vector<std::uint8_t> features;   // BiomeFeature, in zone order before the spawn feature is put first
+        std::vector<std::uint8_t> features;   // feature ids, in zone order before the spawn feature is put first
         std::int32_t weight = 1;
         bool operator==(const FeatureSet&) const = default;
     };
@@ -61,7 +79,7 @@ struct BiomeTemplate {
     // Zoning lines.
     std::int64_t line_bend_q16 = 0, min_zone_q16 = 0;
     IntRange meander_pct, line_wavelength_pct;
-    // Sand (module 1), every biome.
+    // Sand (module 1), when `modules` has it.
     IntRange sand_amp_mm, sand_wavelength_m;
     std::int64_t sand_amp_divisor = 1;
     // Plain steps (module 3).
@@ -95,21 +113,20 @@ struct BiomeTemplate {
     IntRange rock_spacing_m;
     std::int64_t rock_radius_max_mm = 0, rock_radius_max_pct = 0, rock_radius_min_mm = 0, rock_height_max_mm = 0,
         rock_height_max_pct = 0, rock_height_min_mm = 0, rock_skip_one_in = 0;
-    // Canyons (module 5); none when has_canyon is false.
-    bool has_canyon = false;
+    // Canyons (module 5), when `modules` has canyon.
     std::int64_t canyon_min_edge_mm = 0, canyon_large_edge_mm = 0, canyon_length_cap_mm = 0, canyon_bend_q16 = 0;
     std::int32_t canyon_count = 0, canyon_count_large = 0;
     IntRange canyon_length_pct, canyon_width_mm, canyon_depth;
     // Zigzag walls (canyon version 2): amplitude and period drawn per map;
     // amplitude {0, 0}: straight walls, no parameter block.
     IntRange canyon_zig_amp_mm, canyon_zig_period_mm;
-    // Giantwood forest (giantwood canopy impl plan K7, D1): enclosed zoning --
-    // zone 0, the spawn feature (plain, the forest floor), inside a closed
-    // meandering curve holding forest_share_pct of the map; the outside is the
-    // set's other features, split by one line when there are two. The canopy
-    // module (8) carries `canopy`; the server generates the canopy on the
-    // composed map. No forest under forest_min_edge_mm (refused).
-    bool has_forest = false;
+    // Giantwood forest (giantwood canopy impl plan K7, D1), when a feature
+    // binds the canopy module (8): enclosed zoning -- zone 0, that feature
+    // (the forest floor, in every set), inside a closed meandering curve
+    // holding forest_share_pct of the map; the outside is the set's other
+    // features, split by one line when there are two. The canopy module
+    // carries `canopy`; the server generates the canopy on the composed map.
+    // No forest under forest_min_edge_mm (refused).
     IntRange forest_share_pct;
     std::int64_t forest_aspect_max_q16 = 117965;   // 1.8
     std::int64_t forest_min_edge_mm = 432000;
@@ -127,6 +144,13 @@ struct BiomeTemplate {
 // The ranges the roll had built in (desert 1, highland 2, forest 3): the shipped
 // biome_templates/ hold these same numbers. nullptr for any other id.
 const BiomeTemplate* builtin_biome_template(std::uint16_t biome);
+
+// The feature with catalog id `id`, or nullptr; the id of the feature named
+// `name`, or -1.
+const BiomeTemplate::Feature* biome_feature(const BiomeTemplate& t, std::uint8_t id);
+int biome_feature_id(const BiomeTemplate& t, const std::string& name);
+// Whether the template uses module `id` anywhere (map-wide or on a feature).
+bool biome_uses_module(const BiomeTemplate& t, std::uint8_t id);
 
 // Whether a template's ranges make sense (non-empty ranges, its sets name
 // features whose module blocks it fills, the canyon's needs); *error names

@@ -288,6 +288,12 @@ E1–E3 從 main 開出，E4 在 D 的堆疊上。**兩邊已合併**於 `claude
 - 648 m 的沙漠：表頭和分區約 80 B，三個模組約 120 B，十幾個結構約 300 B，總共約 0.5 KB。
 - 1440 m：約 1.5 KB，加上 v1 的 placements 約 1.5 KB。
 
+> **NKTR v3（biome T2，`claude/biome-t2-feature-catalog`）：** 特徵改成 catalog 資料後，模組不能再用固定的特徵 id 找自己的區，所以 ground program 多了 `zone_modules[3]`（每區一個 u32，bit `1 << 模組 id`），標出每一區綁了哪些「依區作用」的模組（台地 3、沙丘 4、岩丘 6、山脊 2）。
+> - **只有在綁法跟 v2 的固定表不同時才寫 v3**：v3 = v2 的版本號改成 3，並在 `blend_mm` 後面插入 `u32 zone_modules[3]`（多 12 B）。
+> - v2 的固定表（`v2_zone_modules`）：plain 0 → 台地、dunes 1 → 沙丘、rock 2 → 岩丘、ridge 3 → 山脊，其他 id 不綁。讀 v2 時照這張表補上 `zone_modules`。
+> - 出貨的沙漠、高地、森林都照固定表綁，所以 recipe 仍然是 v2，位元組不變（沙漠和高地的 golden program / heights hash 都沒動）。新生態用了新的特徵 id 並綁上模組時才會出現 v3，這時 client 必須是同一版 native。
+> - 驗證：同一個模組不能綁在兩區、`feature_count` 之外的區不能綁模組、特徵 id 不能超過 126。
+
 ### 6.3 驗證
 
 | 檢查 | 時機 | 失敗時 |
@@ -346,6 +352,42 @@ terrain:
 
 **範圍的縮放：** 依地圖邊長裁切的參數，在 catalog 裡寫成 `{range: [a, b], cap_edge: 0.03}` 的形式。
 
+### 7.1 特徵和模組是 catalog 資料（biome T2，⚠️ catalog 格式變動）
+
+> 分支 `claude/biome-t2-feature-catalog`（2026-12-03，使用者決定不加 `has_sand` 旗標，改做 T2）。取代原本寫死的 `enum BiomeFeature`、`has_canyon`、`has_forest`，以及擲骰裡寫死的「特徵 → 模組」對應和無條件的沙地。
+
+範本新增兩個鍵：
+
+```yaml
+modules: [sand, canyon]          # 全圖作用的模組：sand、canyon；可以是空的（森林沒有沙地）
+features:                        # 依出生偏好排序：一組特徵的區 0 是這裡排最前面的那個
+  - {id: 0, name: plain, modules: [plain_steps]}
+  - {id: 3, name: ridge, modules: [ridge]}
+  - {id: 2, name: rock,  modules: [rock]}
+```
+
+- **特徵 id 由 catalog 分配**：0–126（127 = `NONE`），整個 catalog 裡「一個名字一個 id」，不同生態的同名特徵必須同 id，載入時檢查。這個 id 就是 client 讀到的 feature byte 的低 7 bit。出貨的 id 不變：plain 0、dunes 1、rock 2、ridge 3（`GAME_SERVER_TERRAIN_FEATURE_*`，測試會對照）。
+- `feature_sets` 的 `features` 用名字引用 `features` 裡的特徵。
+- **特徵的 `modules`**：綁在這個特徵的區上的模組。可以綁的是依區作用的 `plain_steps`、`dunes`、`rock`、`ridge`（每個模組最多綁一個特徵），以及 `canopy`（森林地面）。特徵也可以不綁任何模組（只有基準 level）。沙丘一律避開岩丘模組所在的區。
+- **範本的 `modules`**：全圖作用的 `sand`（除了岩丘本體以外都有起伏）和 `canyon`。`roads` 屬於山脊，有綁山脊時才能寫。
+- **參數區塊跟綁法一致**：`sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`、`forest` 區塊，在有綁對應模組時必須有，沒綁時不能有。
+- **取代旗標**：
+  - `has_canyon` → 範本的 `modules` 有 `canyon`；
+  - `has_forest` → 有特徵綁 `canopy`。這個特徵必須排在 `features` 第一個（區 0，曲線內），而且出現在每一組特徵裡；森林不能有峽谷。
+- **擲骰**（`roll_ground_program`）改成一個通用迴圈：依模組 id 的順序（1 沙地、2 山脊、3 台地、4 沙丘、6 岩丘、8 樹冠）抽被綁到的模組的參數。這就是原本寫死的抽法順序，所以同樣的綁法抽出同樣的 program。結構依序是峽谷 → 道路 → 岩丘。
+- **出生特徵**：一組特徵裡，在範本 `features` 排最前面的那個（原本是「有 plain 就是 plain，否則第一個」；出貨的清單 plain 排第一，結果相同）。
+- **森林去掉沙地**（使用者 2026-12-03）：`3_biome_forest.yaml` 的 `modules: []`，`sand` 區塊刪除。森林的 program 少了模組 1，高度跟著變（森林沒有 golden hash；樹冠「跟著地形」和森林的驗收 / navmesh 測試重新跑過）。
+- **新增生態只要資料**：用現有的模組組合新的特徵（例如綁 `plain_steps` 的 `meadow`，id 由 catalog 給）不必改程式碼。新的特徵 id 如果不在 v2 固定表裡又綁了依區作用的模組，recipe 會寫成 NKTR v3（§6.2）。
+
+### 7.2 Unity 端：feature index + 材質表（給使用者，這個分支沒有實作）
+
+feature byte 的意思不變：`低 7 bit = catalog 的特徵 id（0–126），0x7F = NONE，0x80 = 岩丘本體`。id 由 catalog 分配之後，Unity 不能再假設只有 4 種、也不能把 id 寫死成 RGBA 通道。建議：
+
+1. **mesh**：每個頂點帶特徵 id 本身（例如 `uv2.x = id`，或交界處帶兩個 id 加一個權重），不再寫 one-hot 頂點顏色。`uv1.x` 的岩丘 bit 照舊。
+2. **材質表**：以特徵 id 為索引，一筆是「Texture2DArray 的層、tint、tile 大小」（ScriptableObject）。因為 catalog 保證一個名字一個 id，一張全域的表就夠；要讓同名特徵在不同生態長得不一樣時，再加 `(biome, feature id)` 的覆寫。
+3. **shader**：依 id 查表、從 Texture2DArray 取層；id 不在表裡或是 `NONE` 時用預設層（現在是當成 plain）。
+4. **id 的來源**：出貨的 id 在 `GAME_SERVER_TERRAIN_FEATURE_*`（C#：`GameServerConstants.TerrainFeature*`）；新增特徵時，材質表照 `biome_templates/*.yaml` 的 `features` 加一筆。之後如果要讓 Unity 直接讀 id 和名字，需要新增一個 C API（例如列出某個 slot 的生態特徵），這要另外規劃。
+
 ---
 
 ## 8. 重試和 stamp 數量
@@ -386,6 +428,7 @@ terrain:
 >   - 沒有 `biomes` 的 stamp 哪裡都能放（目前出貨的 stamp 都沒有標註）；
 >   - 手繪地面的地圖不看標註，手放（`placements`）的 stamp 也不過濾。
 > - 標註的生態沒有對應的範本，或特徵名稱不對時，載入會失敗。
+> - biome T2 起，特徵名稱依該生態範本的 `features` 換成 catalog 的 id；名稱必須是那個生態有列出的特徵（例如 `desert: [ridge]` 會被拒絕）。
 > - 換地面重新擲骰時，區和特徵的對應會跟著每張地面更新。
 > - 實測：所有 stamp 都標成不能放在岩丘時，6 張生態地圖放了 56 個 stamp，沒有一個在岩丘區；不標註時 56 個裡有 22 個在岩丘區。
 >

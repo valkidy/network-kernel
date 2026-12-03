@@ -30,6 +30,13 @@
 //                   as an unknown zoning kind.
 //   u8 module count, u8[3] 0, per module:    u8 id, u8 version, u16 length, payload
 //   u16 structure count, u16 0, per structure: u8 id, u8 version, u16 length, payload
+//
+// NKTR v3 (biome T2, catalog features): v2 with version 3 and, right after
+// blend_mm, u32 zone_modules[3] -- each zone's zone-bound modules, bit
+// (1 << module id). Written only when the program's binding is not v2's
+// fixed one (GroundProgram::zone_modules, v2_zone_modules); every program
+// the shipped biomes roll is still v2, byte for byte. A v2 recipe reads
+// back with the fixed binding.
 #pragma once
 
 #include <cstdint>

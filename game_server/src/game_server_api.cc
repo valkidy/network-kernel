@@ -838,11 +838,10 @@ bool scene_terrain_heights(
     return true;
 }
 
-// The public feature ids are the generator's (terrain_biome_modules.h).
-static_assert(GAME_SERVER_TERRAIN_FEATURE_PLAIN == network_example::game_server::terrain::kFeaturePlain);
-static_assert(GAME_SERVER_TERRAIN_FEATURE_DUNES == network_example::game_server::terrain::kFeatureDunes);
-static_assert(GAME_SERVER_TERRAIN_FEATURE_ROCK == network_example::game_server::terrain::kFeatureRock);
-static_assert(GAME_SERVER_TERRAIN_FEATURE_RIDGE == network_example::game_server::terrain::kFeatureRidge);
+// The public outcrop bit and biome ids are the generator's.
+// GAME_SERVER_TERRAIN_FEATURE_PLAIN..RIDGE are the shipped catalog's feature
+// ids (biome_templates/*.yaml `features:`); catalog-assigned since biome T2,
+// so scene_template_catalog_test checks them against the loaded templates.
 static_assert(GAME_SERVER_TERRAIN_SAMPLE_OUTCROP == network_example::game_server::kSampleOutcrop);
 static_assert(GAME_SERVER_TERRAIN_BIOME_DESERT == network_example::game_server::terrain::kBiomeDesert);
 static_assert(GAME_SERVER_TERRAIN_BIOME_HIGHLAND == network_example::game_server::terrain::kBiomeHighland);

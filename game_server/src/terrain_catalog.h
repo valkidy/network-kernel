@@ -38,7 +38,7 @@ struct PreparedTerrain {
     std::vector<std::uint8_t> collision_artifact;   // for KernelStaticCollisionSceneConfig
     bool generated = false;                         // no cooked recipe: generated here
     // Per height sample, for a client to draw (GameServer_CopySceneTerrain-
-    // Features): the ground program's feature id there (terrain::kFeature*,
+    // Features): the ground program's catalog feature id there (biome template `features:`,
     // from the sample's zone), with kSampleOutcrop set on an outcrop's body.
     // Empty for a map without a ground program.
     std::vector<std::uint8_t> features;
