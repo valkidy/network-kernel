@@ -668,7 +668,7 @@ void biome_scene_keys() {
         {"9_scene_level_desert_1440.yaml", "level_desert_1440", 1, 4800, 4, 48},
         {"10_scene_level_highland_648.yaml", "level_highland_648", 2, 2160, 2, 24},
         {"11_scene_level_highland_1440.yaml", "level_highland_1440", 2, 4800, 4, 48},
-        {"12_scene_level_forest_648.yaml", "level_forest_648", 3, 2160, 2, 24}};
+        {"12_scene_level_forest_648.yaml", "level_forest_648", 3, 2160, 0, 24}};
     const std::string catalog_file = write_catalog(yaml, shipped);
     for (const Level& l : kLevels) {
         require(shipped.count(l.file) == 1u);
@@ -739,6 +739,7 @@ void biome_scene_keys() {
         require(!why.empty() && why.find(expected) != std::string::npos);
     };
     refused_template("1_biome_desert.yaml", desert + "mood: calm\n", "mood");
+    refused_template("1_biome_desert.yaml", desert + "stamps: forest_only\n", "any or tagged_only");
     refused_template("1_biome_sand.yaml", desert, "must be named 1_biome_desert.yaml");
     refused_template("1_biome_desert.yaml", replaced(desert, "wind: [0, 15]", "wind: [0, 20]"), "wind 0-15");
     refused_template("1_biome_desert.yaml", replaced(desert, "spacing: [50, 200]", "spacing: [50.5, 200]"), "whole numbers");
@@ -764,7 +765,7 @@ void biome_scene_keys() {
     require(spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.lo == 40 &&
         spaced.terrain.biome_pick[0].biome_template.rock_spacing_m.hi == 60);
     fs::remove_all(dir);
-    std::printf("biome templates: the shipped ones equal the built-in ranges; an edited range loads; six bad templates refused\n");
+    std::printf("biome templates: the shipped ones equal the built-in ranges; an edited range loads; seven bad templates refused\n");
 }
 
 // Stamp tags (docs/BIOME_FRAMEWORK_SPEC.md §9, D7c): every shipped stamp
@@ -840,6 +841,60 @@ void stamp_biome_tags() {
     require(with_tags.rock_maps > 0 && with_tags.on_rock == 0 && without.on_rock > 0);
     std::printf("stamp tags: tagged off rock, %d stamps on 6 biome maps (%d with a rock zone), none on rock; untagged, %d of %d on rock\n",
         with_tags.placed, with_tags.rock_maps, without.on_rock, without.placed);
+
+    // `stamps: tagged_only` (the forest, user 2026-12-03): the shipped
+    // stamps, all untagged, never stand on a forest map, while the desert
+    // keeps them (`without` above). Placements per stamp index, 3 seeds.
+    const auto placed_by_stamp = [&](gs::GameServerGameplayConfig cfg, const char* level) {
+        std::vector<int> n(cfg.terrain.library.stamps.size(), 0);
+        for (std::int32_t seed = 1; seed <= 3; ++seed) {
+            cfg.terrain.seed = seed;
+            gs::PreparedTerrain prepared;
+            std::string error;
+            if (!gs::generate_catalog_terrain(cfg.terrain, &prepared, nullptr, &error)) {
+                std::fprintf(stderr, "%s seed %d: %s\n", level, seed, error.c_str());
+                for (const std::string& line : prepared.report) std::fprintf(stderr, "  %s\n", line.c_str());
+            }
+            require(error.empty());
+            for (const gs::terrain::TerrainPlacement& pl : prepared.recipe.recipe.placements) ++n[pl.stamp];
+        }
+        return n;
+    };
+    const auto total = [](const std::vector<int>& n) { int t = 0; for (int v : n) t += v; return t; };
+    const gs::GameServerGameplayConfig forest = gs::load_scene_template_config_from_catalog_file(file.string(), "level_forest_648");
+    require(forest.terrain.biome_pick[0].biome_template.stamps_tagged_only);
+    require(without.placed > 0 && total(placed_by_stamp(forest, "level_forest_648")) == 0);
+    // A scene that asks for stamps on such a biome is refused, not emptied.
+    {
+        gs::GameServerGameplayConfig strict = forest;
+        strict.terrain.stamp_count_min = 2;
+        gs::PreparedTerrain prepared;
+        std::string error;
+        require(!gs::generate_catalog_terrain(strict.terrain, &prepared, nullptr, &error));
+        std::printf("refused tagged-only biome with min 2: %s\n", error.c_str());
+        require(error.find("only stamps tagged for it") != std::string::npos);
+    }
+    // One stamp tagged for the forest: it, and only it, stands there; the
+    // desert still takes the untagged rest and not the forest one.
+    fs::remove_all(stamps);
+    fs::create_directories(stamps);
+    std::string first_yaml;
+    for (const fs::directory_entry& e : fs::directory_iterator(real)) {
+        fs::copy_file(e.path(), stamps / e.path().filename());
+        if (e.path().extension() == ".yaml" && (first_yaml.empty() || e.path().filename().string() < first_yaml))
+            first_yaml = e.path().filename().string();
+    }
+    std::ofstream(stamps / first_yaml, std::ios::app) << "biomes: {forest: [plain, rock]}\n";
+    const gs::GameServerGameplayConfig forest_one = gs::load_scene_template_config_from_catalog_file(file.string(), "level_forest_648");
+    require(forest_one.terrain.stamp_contents[0].has_biomes);
+    const std::vector<int> in_forest = placed_by_stamp(forest_one, "level_forest_648");
+    const std::vector<int> in_desert = placed_by_stamp(gs::load_scene_template_config_from_catalog_file(file.string(), "level_desert_648"), "level_desert_648");
+    require(in_forest[0] > 0 && total(in_forest) == in_forest[0]);
+    require(in_desert[0] == 0 && total(in_desert) > 0);
+    fs::remove_all(stamps);
+    fs::create_directory_symlink(real, stamps);
+    std::printf("tagged-only forest: untagged stamps 0 on 3 forest maps; one forest-tagged stamp %d of %d there; desert %d untagged, 0 forest\n",
+        in_forest[0], total(in_forest), total(in_desert));
 }
 
 // level_gate.arrival_choice (level_arrival.h): the root catalog's block reaches

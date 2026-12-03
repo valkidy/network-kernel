@@ -172,6 +172,7 @@ const BiomeTemplate kForest = [] {
     t.rock_top_q16 = pq(75, 95);
     t.has_forest = true;
     t.forest_share_pct = {30, 45};
+    t.stamps_tagged_only = true;   // forest-only stamps (user 2026-12-03)
     return t;
 }();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }

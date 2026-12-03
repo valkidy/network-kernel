@@ -5,6 +5,10 @@
 id: 3
 name: forest
 base_level: 3
+# Only stamps tagged `biomes: {forest: [...]}` stand here (forest-only nest
+# stamps, user 2026-12-03); the library's untagged stamps stay off. Until one
+# is tagged the map has no stamps (scene 12 allows min 0).
+stamps: tagged_only
 # Zone 0 is the forest floor (plain, required in every set); the other
 # features fill the outside (two of them: split by one line).
 feature_sets:

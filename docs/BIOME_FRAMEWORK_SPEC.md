@@ -388,6 +388,13 @@ terrain:
 > - 標註的生態沒有對應的範本，或特徵名稱不對時，載入會失敗。
 > - 換地面重新擲骰時，區和特徵的對應會跟著每張地面更新。
 > - 實測：所有 stamp 都標成不能放在岩丘時，6 張生態地圖放了 56 個 stamp，沒有一個在岩丘區；不標註時 56 個裡有 22 個在岩丘區。
+>
+> **只用專用 stamp 的生態**（`claude/forest-tagged-stamps`，使用者 2026-12-03 決定）：
+> - 生態範本可以寫 `stamps: tagged_only`（預設 `any`，也就是原本的規則）。這樣該生態的地圖只放 `biomes` 有寫到它的 stamp，沒標註的 stamp 不放。
+> - layout 只從這些 stamp 裡抽，不會抽到不能放的 stamp 而留下空位。
+> - 還沒有任何 stamp 標註這個生態時，地圖上就沒有 stamp，所以也沒有 stamp 帶來的 nest。場景要寫 `stamps: {min: 0}` 才允許這種情況；min 大於 0 時，載入會失敗並說明原因。
+> - 森林（`3_biome_forest.yaml`）已經設成 `tagged_only`；場景 12 `level_forest_648` 的 min 改成 0。森林專用的 nest stamp 由使用者製作，做好後再把 min 調回來。
+> - 實測：森林 3 張地圖都是 0 個 stamp。只把 fortress_0001 標成 `forest: [plain, rock]` 時，森林放了 32 個，全部是它；沙漠放了 25 個沒標註的 stamp，沒有用到它。
 
 ---
 
