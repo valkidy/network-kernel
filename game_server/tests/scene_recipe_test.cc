@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "engine/src/kernel/public/kernel_api.h"
@@ -397,6 +398,68 @@ void assembler() {
     std::printf("assembler: %zu B in %zu chunks, shuffled, repeated, replaced\n", bytes.size(), chunks.size());
 }
 
+// A slot's biome by name (GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES): its
+// template's name and features in `features:` order, and the ones its ground
+// program's zones are.
+struct BiomeNames {
+    std::uint16_t biome = 0;
+    std::string name;
+    std::vector<std::pair<std::uint8_t, std::string>> features;
+    std::vector<std::uint8_t> in_program;   // feature ids
+    bool operator==(const BiomeNames&) const = default;
+};
+
+BiomeNames biome_names(KernelHandle* kernel, std::uint32_t slot) {
+    GameServerTerrainBiomeInfo info{};
+    info.struct_size = sizeof(info);
+    require(GameServer_GetSceneTerrainBiome(kernel, slot, &info));
+    require(info.struct_size == sizeof(info) && info.name[sizeof(info.name) - 1u] == '\0');
+    GameServerTerrainFeatureInfo ids{};
+    ids.struct_size = sizeof(ids);
+    require(GameServer_GetSceneTerrainFeatureInfo(kernel, slot, &ids) && ids.biome == info.biome);
+    BiomeNames out;
+    out.biome = info.biome;
+    out.name = info.name;
+    for (std::uint32_t k = 0; k < info.feature_count; ++k) {
+        GameServerTerrainBiomeFeature f{};
+        f.struct_size = sizeof(f);
+        require(GameServer_GetSceneTerrainBiomeFeature(kernel, slot, k, &f));
+        require(f.struct_size == sizeof(f) && f.feature_id <= 126u && f.in_program <= 1u && f.name[0] != '\0');
+        out.features.emplace_back(f.feature_id, f.name);
+        if (f.in_program != 0u) out.in_program.push_back(f.feature_id);
+    }
+    // Past the end, a short struct: refused.
+    GameServerTerrainBiomeFeature past{};
+    past.struct_size = sizeof(past);
+    require(!GameServer_GetSceneTerrainBiomeFeature(kernel, slot, info.feature_count, &past));
+    GameServerTerrainBiomeInfo short_info{};
+    short_info.struct_size = sizeof(short_info) - 1u;
+    require(!GameServer_GetSceneTerrainBiome(kernel, slot, &short_info));
+    if (info.feature_count > 0u) {
+        GameServerTerrainBiomeFeature short_feature{};
+        short_feature.struct_size = sizeof(short_feature) - 1u;
+        require(!GameServer_GetSceneTerrainBiomeFeature(kernel, slot, 0u, &short_feature));
+    }
+    return out;
+}
+
+// Every feature a map's samples carry is one its program's zones are: the
+// names cover what CopySceneTerrainFeatures gives.
+void require_names_cover_samples(KernelHandle* kernel, std::uint32_t slot, const BiomeNames& names) {
+    GameServerTerrainInfo map{};
+    map.struct_size = sizeof(map);
+    require(GameServer_GetSceneTerrainInfo(kernel, slot, &map));
+    std::vector<std::uint8_t> samples(static_cast<std::size_t>(map.samples_x) * map.samples_z);
+    require(GameServer_CopySceneTerrainFeatures(kernel, slot, 0u, 0u, map.samples_x, map.samples_z, samples.data(),
+        static_cast<std::uint32_t>(samples.size())));
+    std::array<bool, 128> seen{};
+    for (const std::uint8_t v : samples) seen[v & GAME_SERVER_TERRAIN_FEATURE_MASK] = true;
+    for (std::size_t id = 0; id < seen.size(); ++id) {
+        if (!seen[id]) continue;
+        require(std::find(names.in_program.begin(), names.in_program.end(), static_cast<std::uint8_t>(id)) != names.in_program.end());
+    }
+}
+
 std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_t>& bundle) {
     std::printf("=== %s\n", listen ? "listen host" : "dedicated");
     World world;
@@ -423,6 +486,9 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
         std::vector<std::uint8_t> ids(16u * 16u, 0u);
         require(GameServer_CopySceneTerrainFeatures(a->kernel, 1u, 0u, 0u, 16u, 16u, ids.data(), 256u));
         require(std::all_of(ids.begin(), ids.end(), [](std::uint8_t v) { return v == GAME_SERVER_TERRAIN_FEATURE_NONE; }));
+        // ... and no biome by name either.
+        const BiomeNames names = biome_names(a->kernel, 1u);
+        require(names.biome == GAME_SERVER_TERRAIN_BIOME_NONE && names.name.empty() && names.features.empty());
     }
     abort_level(owner);
     require(world.until([&] { return a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP && a->loads.empty(); }, 10.0));
@@ -469,6 +535,25 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
         require(GameServer_GetSceneTerrainCanopyInfo(a->kernel, 1u, &canopy));
         require(canopy.has_canopy == 0u && canopy.vertex_count == 0u && canopy.trunk_count == 0u);
         require(GameServer_CopySceneTerrainCanopyTrunks(a->kernel, 1u, nullptr, 0u) == 0u);
+        // By name: the desert template's features, in its order, from the
+        // bundle the server synced; the zones cover every sample.
+        const BiomeNames names = biome_names(a->kernel, 1u);
+        require(names.biome == GAME_SERVER_TERRAIN_BIOME_DESERT && names.name == "desert");
+        const std::vector<std::pair<std::uint8_t, std::string>> desert{
+            {GAME_SERVER_TERRAIN_FEATURE_PLAIN, "plain"}, {GAME_SERVER_TERRAIN_FEATURE_DUNES, "dunes"}, {GAME_SERVER_TERRAIN_FEATURE_ROCK, "rock"}};
+        require(names.features == desert);
+        require(!names.in_program.empty() && names.in_program.size() <= 3u);
+        require_names_cover_samples(a->kernel, 1u, names);
+        // A slot with nothing loaded, or past the table: refused.
+        GameServerTerrainBiomeInfo none{};
+        none.struct_size = sizeof(none);
+        require(!GameServer_GetSceneTerrainBiome(a->kernel, 2u, &none));
+        require(!GameServer_GetSceneTerrainBiome(a->kernel, 255u, &none));
+        require(!GameServer_GetSceneTerrainBiome(nullptr, 1u, &none));
+        require(!GameServer_GetSceneTerrainBiome(a->kernel, 1u, nullptr));
+        if (listen) require(biome_names(server.kernel, 1u) == names);
+        std::printf("random level by name: %s, %zu features, %zu in its zones\n", names.name.c_str(), names.features.size(),
+            names.in_program.size());
     }
 
     // Standing on the generated ground, on both sides.
@@ -535,6 +620,9 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
                 static_cast<std::uint32_t>(out.size())));
         }
         require(on_client == on_host);
+        const BiomeNames client_names = biome_names(a->kernel, 1u);
+        require(client_names == biome_names(server.kernel, 1u) && client_names.name == "desert");
+        require_names_cover_samples(a->kernel, 1u, client_names);
         std::array<std::size_t, 4> count{};
         std::size_t outcrop = 0;
         for (const std::uint8_t v : on_client) {
@@ -573,6 +661,11 @@ std::uint64_t run(bool listen, std::uint16_t port, const std::vector<std::uint8_
             features.struct_size = sizeof(features);
             require(GameServer_GetSceneTerrainFeatureInfo(kernel, 1u, &features));
             require(features.biome == GAME_SERVER_TERRAIN_BIOME_FOREST);
+            const BiomeNames names = biome_names(kernel, 1u);
+            const std::vector<std::pair<std::uint8_t, std::string>> forest{
+                {GAME_SERVER_TERRAIN_FEATURE_PLAIN, "plain"}, {GAME_SERVER_TERRAIN_FEATURE_ROCK, "rock"}};
+            require(names.name == "forest" && names.features == forest);
+            require_names_cover_samples(kernel, 1u, names);
             canopy[side].struct_size = sizeof(canopy[side]);
             require(GameServer_GetSceneTerrainCanopyInfo(kernel, 1u, &canopy[side]));
             require(canopy[side].has_canopy == 1u && canopy[side].triangle_count > 0u && canopy[side].trunk_count > 0u);

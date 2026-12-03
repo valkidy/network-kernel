@@ -210,6 +210,24 @@ bool GameServer_CopySceneTerrainFeatures(
     uint8_t* out_features,
     uint32_t out_count);
 /*
+ * Terrain feature names (GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES), per
+ * slot like the feature queries above: the level's biome template name and
+ * feature_count, then each feature's id and name by index (0 up to
+ * feature_count). From the catalog the slot was composed with -- on a client,
+ * the bundle the server synced -- so nothing extra crosses the network.
+ * GetSceneTerrainBiome is false for a slot without terrain (none loaded, a
+ * mesh level) and true with biome 0 for one without a ground program;
+ * GetSceneTerrainBiomeFeature is false past feature_count. Both are false for
+ * a NULL argument or a short struct_size.
+ */
+bool GameServer_GetSceneTerrainBiome(
+    KernelHandle* kernel, uint32_t slot, GameServerTerrainBiomeInfo* out_info);
+bool GameServer_GetSceneTerrainBiomeFeature(
+    KernelHandle* kernel,
+    uint32_t slot,
+    uint32_t index,
+    GameServerTerrainBiomeFeature* out_feature);
+/*
  * The giantwood canopy (GAME_SERVER_CAPABILITY_TERRAIN_CANOPY), per slot:
  * rebuilt on the client from the recipe it composed the map from (the same
  * geometry it collides with); nothing extra crosses the network. The mesh

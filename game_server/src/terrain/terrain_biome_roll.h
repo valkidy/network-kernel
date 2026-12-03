@@ -12,6 +12,7 @@
 // The ranges are built in here until the catalog carries them (D7).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,6 +25,10 @@
 namespace network_example::game_server::terrain {
 
 enum BiomeId : std::uint16_t { kBiomeDesert = 1, kBiomeHighland = 2, kBiomeForest = 3 };
+
+// The longest biome or feature name a template may have, in bytes: the
+// client reads them in fixed char[33] fields (GameServerTerrainBiomeInfo).
+inline constexpr std::size_t kMaxBiomeNameBytes = 32;
 
 // A biome's ranges (docs/BIOME_FRAMEWORK_SPEC.md §7; D7b): everything the
 // roll draws or caps, as the catalog's biome_templates/<id>_biome_<name>.yaml

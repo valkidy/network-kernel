@@ -10631,6 +10631,12 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     if (id < 1 || id > 65535) fail("id must be 1-65535");
     t.id = static_cast<std::uint16_t>(id);
     t.name = y["name"].as<std::string>();
+    // Names reach the client in char[33] (GameServer_GetSceneTerrainBiome).
+    const auto name_fits = [&](const std::string& name, const std::string& what) {
+        if (name.empty() || name.size() > terrain::kMaxBiomeNameBytes)
+            fail(what + " name must be 1-" + std::to_string(terrain::kMaxBiomeNameBytes) + " bytes: '" + name + "'");
+    };
+    name_fits(t.name, "biome");
     const std::int64_t base = one(y, "base_level");
     if (base < 0 || base > 255) fail("base_level must be 0-255");
     t.base_level = static_cast<std::uint8_t>(base);
@@ -10638,6 +10644,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     t.modules = module_list(y["modules"], "biome");
     const YAML::Node fl = y["features"];
     if (!fl || !fl.IsSequence() || fl.size() == 0u) fail("needs features");
+    if (fl.size() > 127u) fail("has more than 127 features");
     for (const YAML::Node& n : fl) {
         keys(n, {"id", "name", "modules"});
         if (!n["id"] || !n["name"]) fail("a feature needs id and name");
@@ -10646,6 +10653,7 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
         terrain::BiomeTemplate::Feature f;
         f.id = static_cast<std::uint8_t>(fid);
         f.name = n["name"].as<std::string>();
+        name_fits(f.name, "feature");
         f.modules = module_list(n["modules"], "feature " + f.name);
         t.features.push_back(std::move(f));
     }
