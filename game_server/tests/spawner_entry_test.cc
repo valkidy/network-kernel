@@ -109,6 +109,38 @@ int main() {
     const std::uint32_t nest_template = template_id_of(config, "gingerbread_nest");
     require(nest_template != 0u);
 
+    {
+        // A generated level turns a nest so its door opens onto walkable
+        // ground. Facing a rise, every unit timed out inside it and stood
+        // guard there (2026-12-03).
+        namespace gs = network_example::game_server;
+        const gs::SpawnerCarrierConfig* nest = nullptr;
+        for (const gs::SpawnerCarrierConfig& carrier : config.spawner_carriers) {
+            if (carrier.entity_template_id == nest_template) nest = &carrier;
+        }
+        require(nest != nullptr && nest->spawner.entry.authored);
+        const KernelVec3 at{100.0f, 5.0f, -40.0f};
+        int asked = 0;
+        // Open all round: left as placed, after one look.
+        const KernelQuat open = gs::choose_carrier_door_rotation(
+            nest->spawner, at, 8u, [&](const KernelVec3&, const KernelVec3&) { ++asked; return true; });
+        require(open.x == 0.0f && open.y == 0.0f && open.z == 0.0f && open.w == 1.0f);
+        require(asked == static_cast<int>(nest->spawner.max_live_agents));
+        // A wall on the +x side, where the authored door faces: turned until
+        // every exit is west of the nest, door pointing -x.
+        const auto west_only = [&](const KernelVec3& start, const KernelVec3& exit) {
+            return exit.x < at.x - 1.0f && start.x <= at.x + 0.01f;
+        };
+        const KernelQuat turned = gs::choose_carrier_door_rotation(nest->spawner, at, 8u, west_only);
+        // Half a turn about +y.
+        require(std::fabs(std::fabs(turned.y) - 1.0f) < 1e-4f && std::fabs(turned.w) < 1e-4f);
+        // Nowhere open: nothing to choose between, so as placed.
+        const KernelQuat shut = gs::choose_carrier_door_rotation(
+            nest->spawner, at, 8u, [](const KernelVec3&, const KernelVec3&) { return false; });
+        require(shut.y == 0.0f && shut.w == 1.0f);
+        std::printf("[door] open %d looks; walled +x turns half round\n", asked);
+    }
+
     // What the authoring says, read back off the loaded catalog: this nest has a
     // door, and that is what the rest of the test is about.
     const auto carrier = std::find_if(
