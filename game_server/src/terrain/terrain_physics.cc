@@ -4,7 +4,9 @@
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/StreamWrapper.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -13,6 +15,7 @@
 #include <bit>
 #include <cstring>
 #include <sstream>
+#include <string>
 
 namespace network_example::game_server::terrain {
 namespace {
@@ -66,7 +69,51 @@ private:
     bool owned_ = false;
 };
 
+// Jolt's default convex radius, capped for thin cylinders.
+constexpr float kCylinderConvexRadius = 0.05f;
+
 }  // namespace
+
+std::uint64_t static_extras_hash(const StaticExtras& extras) {
+    Fnv64 h;
+    h.bytes("NKSX", 4);
+    h.u32(1);
+    h.u32(static_cast<std::uint32_t>(extras.mesh.vertices_mm.size()));
+    for (const std::int32_t v : extras.mesh.vertices_mm) h.u32(static_cast<std::uint32_t>(v));
+    h.u32(static_cast<std::uint32_t>(extras.mesh.indices.size()));
+    for (const std::uint32_t i : extras.mesh.indices) h.u32(i);
+    h.u32(static_cast<std::uint32_t>(extras.cylinders.size()));
+    for (const StaticCylinder& c : extras.cylinders) {
+        h.u32(static_cast<std::uint32_t>(c.x_mm));
+        h.u32(static_cast<std::uint32_t>(c.z_mm));
+        h.u32(static_cast<std::uint32_t>(c.bottom_mm));
+        h.u32(static_cast<std::uint32_t>(c.top_mm));
+        h.u32(static_cast<std::uint32_t>(c.radius_mm));
+    }
+    return h.value();
+}
+
+bool check_static_extras(const StaticExtras& extras, std::string* error) {
+    const std::size_t vertices = extras.mesh.vertices_mm.size() / 3;
+    if (extras.mesh.vertices_mm.size() % 3 != 0 || extras.mesh.indices.size() % 3 != 0) {
+        *error = "static mesh: vertex or index count is not a multiple of 3";
+        return false;
+    }
+    for (const std::uint32_t i : extras.mesh.indices) {
+        if (i >= vertices) {
+            *error = "static mesh: index " + std::to_string(i) + " past " + std::to_string(vertices) + " vertices";
+            return false;
+        }
+    }
+    for (const StaticCylinder& c : extras.cylinders) {
+        // Jolt wants the half height and the radius above the convex radius.
+        if (c.radius_mm <= 100 || c.top_mm - c.bottom_mm <= 200) {
+            *error = "static cylinder: radius must exceed 0.1 m and height 0.2 m";
+            return false;
+        }
+    }
+    return true;
+}
 
 float terrain_world_origin_x(const HeightGrid& grid) {
     return -static_cast<float>(grid.samples_x - 1) * static_cast<float>(kCellMm) / 2000.0f;
@@ -125,6 +172,61 @@ bool build_static_scene_artifact(const HeightGrid& grid, const TerrainArtifactOp
             ++tiles;
         }
     }
+    std::uint32_t extra_vertices = 0, extra_triangles = 0;
+    std::uint64_t source_hash = height_grid_hash(grid);
+    if (options.extras != nullptr && !options.extras->empty()) {
+        const StaticExtras& extras = *options.extras;
+        if (!check_static_extras(extras, error)) return false;
+        if (!extras.mesh.indices.empty()) {
+            JPH::VertexList vertices;
+            vertices.reserve(extras.mesh.vertices_mm.size() / 3);
+            for (std::size_t k = 0; k < extras.mesh.vertices_mm.size(); k += 3) {
+                const float y = static_cast<float>(extras.mesh.vertices_mm[k + 1]) / 1000.0f;
+                vertices.push_back(JPH::Float3(static_cast<float>(extras.mesh.vertices_mm[k]) / 1000.0f, y,
+                    static_cast<float>(extras.mesh.vertices_mm[k + 2]) / 1000.0f));
+                lo = std::min(lo, y);
+                hi = std::max(hi, y);
+            }
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(extras.mesh.indices.size() / 3);
+            for (std::size_t k = 0; k < extras.mesh.indices.size(); k += 3) {
+                triangles.push_back(JPH::IndexedTriangle(extras.mesh.indices[k], extras.mesh.indices[k + 1], extras.mesh.indices[k + 2]));
+            }
+            JPH::MeshShapeSettings mesh(std::move(vertices), std::move(triangles));
+            JPH::ShapeSettings::ShapeResult m = mesh.Create();
+            if (m.HasError()) {
+                *error = "Jolt MeshShape creation failed: " + std::string(m.GetError().c_str());
+                return false;
+            }
+            compound.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), m.Get());
+            extra_vertices = static_cast<std::uint32_t>(extras.mesh.vertices_mm.size() / 3);
+            extra_triangles = static_cast<std::uint32_t>(extras.mesh.indices.size() / 3);
+        }
+        for (const StaticCylinder& c : extras.cylinders) {
+            const float half = static_cast<float>(c.top_mm - c.bottom_mm) / 2000.0f;
+            const float radius = static_cast<float>(c.radius_mm) / 1000.0f;
+            JPH::CylinderShapeSettings cylinder(half, radius, std::min({kCylinderConvexRadius, half, radius}));
+            JPH::ShapeSettings::ShapeResult r = cylinder.Create();
+            if (r.HasError()) {
+                *error = "Jolt CylinderShape creation failed: " + std::string(r.GetError().c_str());
+                return false;
+            }
+            const float mid = static_cast<float>(c.bottom_mm + c.top_mm) / 2000.0f;
+            compound.AddShape(JPH::Vec3(static_cast<float>(c.x_mm) / 1000.0f, mid, static_cast<float>(c.z_mm) / 1000.0f),
+                JPH::Quat::sIdentity(), r.Get());
+            lo = std::min(lo, static_cast<float>(c.bottom_mm) / 1000.0f);
+            hi = std::max(hi, static_cast<float>(c.top_mm) / 1000.0f);
+        }
+        // The heights and the extras: either changing changes the artifact's name.
+        Fnv64 h;
+        h.bytes("NKSS", 4);
+        h.u32(static_cast<std::uint32_t>(source_hash));
+        h.u32(static_cast<std::uint32_t>(source_hash >> 32));
+        const std::uint64_t x = static_extras_hash(extras);
+        h.u32(static_cast<std::uint32_t>(x));
+        h.u32(static_cast<std::uint32_t>(x >> 32));
+        source_hash = h.value();
+    }
     JPH::ShapeSettings::ShapeResult shape = compound.Create();
     if (shape.HasError()) {
         *error = "Jolt StaticCompoundShape creation failed: " + std::string(shape.GetError().c_str());
@@ -148,10 +250,11 @@ bool build_static_scene_artifact(const HeightGrid& grid, const TerrainArtifactOp
     put32(artifact, kArtifactHeaderSize);
     put64(artifact, jolt_version_id());
     put32(artifact, native_endianness());
-    put32(artifact, static_cast<std::uint32_t>((cx + 1) * (cz + 1)));   // vertex_count: collision samples
-    put32(artifact, static_cast<std::uint32_t>(2u * static_cast<std::uint32_t>(cx) * static_cast<std::uint32_t>(cz)));
+    // vertex_count: collision samples (+ extra mesh vertices); triangle_count likewise.
+    put32(artifact, static_cast<std::uint32_t>((cx + 1) * (cz + 1)) + extra_vertices);
+    put32(artifact, static_cast<std::uint32_t>(2u * static_cast<std::uint32_t>(cx) * static_cast<std::uint32_t>(cz)) + extra_triangles);
     put32(artifact, 0);
-    put64(artifact, height_grid_hash(grid));                             // source_hash
+    put64(artifact, source_hash);                                        // heights, or heights + extras
     put64(artifact, (static_cast<std::uint64_t>(options.tile_cells) << 16) | (options.block_size << 8) | options.bits_per_sample);
     put64(artifact, payload.size());
     putf(artifact, ox); putf(artifact, lo); putf(artifact, oz);

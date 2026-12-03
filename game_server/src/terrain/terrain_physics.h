@@ -27,6 +27,41 @@
 
 namespace network_example::game_server::terrain {
 
+// Static shapes beside the heightfield, in the same compound: the giantwood
+// canopy's roads, platforms and spirals as one triangle mesh, its trunks as
+// vertical cylinders (docs/GIANTWOOD_CANOPY_IMPL_PLAN.md K1). World
+// millimetres, map centre at the origin -- the heightfield's frame. Integers,
+// so a client and the server hash the same thing whatever their float
+// arithmetic does (plan D5); Jolt gets them as metres.
+struct StaticMesh {
+    std::vector<std::int32_t> vertices_mm;   // x, y, z per vertex
+    // Three per triangle. A walkable face is counter-clockwise seen from above
+    // (its normal points up): Recast reads the winding (canopy plan §20.3).
+    std::vector<std::uint32_t> indices;
+};
+
+struct StaticCylinder {                      // upright
+    std::int32_t x_mm = 0;
+    std::int32_t z_mm = 0;
+    std::int32_t bottom_mm = 0;
+    std::int32_t top_mm = 0;
+    std::int32_t radius_mm = 0;
+};
+
+struct StaticExtras {
+    StaticMesh mesh;
+    std::vector<StaticCylinder> cylinders;
+
+    bool empty() const { return mesh.indices.empty() && cylinders.empty(); }
+};
+
+// FNV-1a over "NKSX", version, then every vertex, index and cylinder, in order.
+// The value a recipe records and a client compares (K4).
+std::uint64_t static_extras_hash(const StaticExtras& extras);
+
+// Counts, index range, cylinder sizes. Empty is valid.
+bool check_static_extras(const StaticExtras& extras, std::string* error);
+
 struct TerrainArtifactOptions {
     std::int32_t tile_cells = 160;          // 48 m
     std::uint32_t block_size = 8;           // Jolt HeightFieldShapeSettings::mBlockSize, 2-8; 8 is smallest (1.64 B/sample at 1 km)
@@ -36,6 +71,9 @@ struct TerrainArtifactOptions {
     // smaller artifact, at the price of the surface cutting corners off the
     // composed heights. tile_cells and the map edge must divide by it.
     std::int32_t sample_stride = 1;
+    // Added to the compound after the heightfield tiles. Null or empty: the
+    // artifact is byte for byte the heightfield-only one.
+    const StaticExtras* extras = nullptr;
 };
 
 struct TerrainArtifactStats {
