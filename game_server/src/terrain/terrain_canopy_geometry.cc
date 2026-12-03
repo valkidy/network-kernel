@@ -108,7 +108,9 @@ private:
     void slab(const std::vector<Section>& secs);
     void foot(std::vector<Section>* secs, bool at_start);
     void disc(std::int64_t cx, std::int64_t cz, std::int64_t y, std::int64_t r, int segments);
-    void ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t cut_at, std::int64_t open);
+    // cut: leave out the mouth, [mouth_from, mouth_from + open]; the spiral
+    // arrives at its far end winding anticlockwise (dir 1), its near end clockwise.
+    void ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t mouth_from, std::int64_t open, int dir);
     void road(const CanopyRoad& r);
     void spiral(std::size_t anchor);
     void step(std::int64_t a, std::int64_t b, const char* at) {
@@ -180,14 +182,29 @@ void Builder::disc(std::int64_t cx, std::int64_t cz, std::int64_t y, std::int64_
     }
 }
 
-void Builder::ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t cut_at, std::int64_t open) {
+void Builder::ring(std::int64_t cx, std::int64_t cz, std::int64_t y, bool cut, std::int64_t mouth_from, std::int64_t open, int dir) {
     const std::int64_t r0 = p_.trunk_radius_mm, r1 = r0 + p_.ring_band_mm;
+    // Open at the end the spiral arrives on: a segment starting right there stays.
+    auto in_mouth = [&](std::int64_t a) {
+        const std::int64_t d = ((a - mouth_from) % kTurn + kTurn) % kTurn;
+        return dir > 0 ? d < open : d > 0 && d <= open;
+    };
+    // The spiral ends at `at`, level with the ring: the ring starts exactly
+    // there (a part segment), so the two meet edge to edge. Cutting the whole
+    // segment that straddled it left a 0-9 degree gap (up to 2 m at the ring's
+    // middle) that the agent radius widened past touching (2026-12-04).
+    const std::int64_t at = ((dir > 0 ? mouth_from + open : mouth_from) % kTurn + kTurn) % kTurn;
     for (int k = 0; k < kRingSegments; ++k) {
-        const std::int64_t a0 = k * kTurn / kRingSegments, a1 = (k + 1) * kTurn / kRingSegments, am = (a0 + a1) / 2;
-        // Cut every segment that reaches into the mouth, not just those centred in it.
-        if (cut && (((cut_at - a0) % kTurn + kTurn) % kTurn <= open || ((cut_at - a1) % kTurn + kTurn) % kTurn <= open ||
-                       ((cut_at - am) % kTurn + kTurn) % kTurn <= open))
+        std::int64_t a0 = k * kTurn / kRingSegments, a1 = (k + 1) * kTurn / kRingSegments;
+        const std::int64_t am = (a0 + a1) / 2;
+        if (cut && a0 < at && at < a1) {
+            if (dir > 0) a0 = at;   // the segment the spiral ends in: only its part outside the mouth
+            else a1 = at;
+        } else if (cut && (in_mouth(a0) || in_mouth(a1) || in_mouth(am))) {
+            // Cut every other segment that reaches into the mouth, not just
+            // those centred in it (the spiral passes under that side).
             continue;
+        }
         std::int64_t c0, s0, c1, s1;
         cos_sin_q30(a0, &c0, &s0);
         cos_sin_q30(a1, &c1, &s1);
@@ -347,24 +364,36 @@ void Builder::spiral(std::size_t a) {
         }
         return best;
     };
+    // The start angle keeps the upper ring's roads out of the mouth and (a
+    // layer spiral) the lower ring's roads off its low first stretch. With the
+    // length fixed by the rise, one angle sets both ends, and with 3-4 roads
+    // there was often no angle clear of both: a road met the ring inside the
+    // mouth, or under the first stretch, and hung free -- the node beyond it
+    // unreachable (2026-12-04, noise maps). The spiral may also wind clockwise,
+    // which puts the mouth and the first stretch on the other side of its ends;
+    // anticlockwise is kept where it is no worse.
     std::int64_t th0 = 0, best = std::numeric_limits<std::int64_t>::max();
-    for (int k = 0; k < kCylinderCandidates; ++k) {
-        const std::int64_t t0 = k * kTurn / kCylinderCandidates, t1 = t0 + span;
-        std::int64_t score = closeness(att[an.high], t1 - open, t1);                 // the mouth in the upper ring
-        if (an.low > 0) score = std::max(score, closeness(att[an.low], t0, t0 + open));   // low headroom over the lower ring
-        if (score < best) { best = score; th0 = t0; }
+    int dir = 1;
+    for (const int d : {1, -1}) {
+        for (int k = 0; k < kCylinderCandidates; ++k) {
+            const std::int64_t t0 = k * kTurn / kCylinderCandidates, t1 = t0 + d * span;
+            std::int64_t score = d > 0 ? closeness(att[an.high], t1 - open, t1) : closeness(att[an.high], t1, t1 + open);   // the mouth
+            if (an.low > 0)   // low headroom over the lower ring
+                score = std::max(score, d > 0 ? closeness(att[an.low], t0, t0 + open) : closeness(att[an.low], t0 - open, t0));
+            if (score < best) { best = score; th0 = t0; dir = d; }
+        }
     }
-    const std::int64_t th1 = th0 + span;
+    const std::int64_t th1 = th0 + dir * span;
     std::int64_t c0, s0;
     cos_sin_q30(th0, &c0, &s0);
     const std::int64_t ylo = an.low > 0 ? ylo0 : ground_mm(g_, polar(cx, rm, c0), polar(cz, rm, s0));
-    if (an.low > 0) ring(cx, cz, ylo, false, 0, 0);
-    ring(cx, cz, yhi, true, th1, open);
+    if (an.low > 0) ring(cx, cz, ylo, false, 0, 0, 1);
+    ring(cx, cz, yhi, true, dir > 0 ? th1 - open : th1, open, dir);
     const std::int64_t n = std::max<std::int64_t>(kSpiralPerTurn, span * kSpiralPerTurn / kTurn);
     std::vector<Section> secs;
     for (std::int64_t i = 0; i <= n; ++i) {
         std::int64_t c, s;
-        cos_sin_q30(th0 + (th1 - th0) * i / n, &c, &s);
+        cos_sin_q30(th0 + (th1 - th0) * i / n, &c, &s);   // either way round (dir)
         const std::int64_t y = ylo + rdiv((yhi - ylo) * i, n);
         secs.push_back({{polar(cx, r0, c), y, polar(cz, r0, s)}, {polar(cx, r1, c), y, polar(cz, r1, s)}});
     }
