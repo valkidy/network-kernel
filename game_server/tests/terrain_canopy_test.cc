@@ -44,7 +44,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0x5e199309fe9e3d95ull;
+constexpr std::uint64_t kGeometryGolden = 0xedb122882dca5b20ull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -497,9 +497,10 @@ void navmesh() {
     const terrain::CanopyParams p;
     // relief, seed. +-20 m seeds 6 and 10 failed full reach before
     // 2026-12-04 (a spiral's top cut off from its ring; watershed regions
-    // losing ramp): 12 of 30 noise maps failed then, 1 now (4 L2 roads leave
-    // no room for a mouth: a layout question).
-    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 4}, {20, 5}, {20, 6}, {20, 10}};
+    // losing ramp): 12 of 30 noise maps failed then. Seed 20 failed after
+    // that fix (four layer-2 roads left no room on a ring for its mouth); the
+    // layout now keeps that room, and all 30 reach.
+    const std::int32_t cases[][2] = {{0, 3}, {20, 3}, {20, 4}, {20, 5}, {20, 6}, {20, 10}, {20, 20}};
     for (const auto& [relief, seed] : cases) {
         Map m = make_map(relief, seed);
         m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
