@@ -2769,6 +2769,7 @@ cc_binary(
         ":terrain_generate",
         ":terrain_physics",
         ":terrain_test_data",
+        "//engine/src/kernel:kernel",
         "//engine/src/kernel:kernel_api",
         "//engine/src/physics:physics",
         "@recastnavigation//:detour",
