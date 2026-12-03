@@ -43,7 +43,7 @@ terrain::TerrainRecipe base(const terrain::TerrainLibrary& lib, std::int32_t edg
     terrain::TerrainRecipe r = terrain_test::parity_recipe(lib);
     r.placements.clear();
     r.cells_x = r.cells_z = edge_m * 1000 / terrain::kCellMm;
-    r.terrace.levels = 32;
+    r.terrace.levels = 44;   // the highland scenes' (plateau lift on top of the ridge)
     return r;
 }
 
@@ -59,6 +59,9 @@ void size_rules_shares_and_structures() {
     int maps = 0, canyon_maps = 0, three = 0;
     std::int64_t worst_share = 0;
     int centre_off_spawn = 0;   // maps whose centre lies outside zone 0 (allowed since E4)
+    int maps_mixed_amp = 0;     // maps whose canyons zigzag by different amounts
+    int maps_mixed_width = 0;   // maps whose canyons differ in width
+    int off_percent = 0;        // canyon lengths that are no whole percent of the edge
     for (std::uint16_t biome : {terrain::kBiomeDesert, terrain::kBiomeHighland})
         for (std::int32_t edge : {216, 324, 648}) {
             const terrain::TerrainRecipe b = base(lib, edge);
@@ -81,7 +84,7 @@ void size_rules_shares_and_structures() {
                             p.feature_ids[k] == terrain::kFeaturePlain || p.feature_ids[k] == terrain::kFeatureRock);
                 // No canyon at 216 m (C5), and only in highland.
                 if (biome == terrain::kBiomeDesert || edge < 280) require(rep.canyons_asked == 0);
-                else require(rep.canyons_asked == 1);
+                else require(rep.canyons_asked == terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_count);
                 canyon_maps += rep.canyons > 0 ? 1 : 0;
                 // Same seed, same program bytes.
                 terrain::TerrainRecipe again = b;
@@ -105,21 +108,51 @@ void size_rules_shares_and_structures() {
                 int rock_zone = -1;
                 for (int k = 0; k < p.feature_count; ++k)
                     if (p.feature_ids[k] == terrain::kFeatureRock) rock_zone = k;
+                std::int32_t first_amp = -1;
+                bool mixed_amp = false;
+                std::int32_t first_width = -1;
+                bool mixed_width = false;
                 for (const terrain::ProgramBlock& s : p.structures) {
                     if (s.id == terrain::kModuleRock) {
                         terrain::Outcrop o;
                         require(terrain::decode(s.payload, &o));
                         require(rock_zone >= 0 && f.zone[f.at(o.cx_mm / terrain::kCellMm, o.cz_mm / terrain::kCellMm)] == rock_zone);
                         require(o.height_levels * 1200 >= 14000 - 1200 && o.minor_mm > 0 && o.major_mm >= o.minor_mm);
+                    } else if (s.id == terrain::kModuleRamp) {
+                        // A road: climbs, inside the map, as wide as the template asks.
+                        terrain::Ramp rp;
+                        require(terrain::decode(s.payload, &rp));
+                        const terrain::BiomeTemplate* hl = terrain::builtin_biome_template(terrain::kBiomeHighland);
+                        require(biome == terrain::kBiomeHighland && rp.lo < rp.hi);
+                        require(rp.width_mm >= hl->road_width_mm.lo && rp.width_mm <= hl->road_width_mm.hi);
+                        const std::int64_t edge_mm = static_cast<std::int64_t>(edge) * 1000;
+                        for (std::int32_t v : {rp.x0_mm, rp.z0_mm, rp.x2_mm, rp.z2_mm}) require(v > 0 && v < edge_mm);
                     } else {
                         require(s.id == terrain::kModuleCanyon);
                         terrain::Canyon c;
                         require(terrain::decode(s.payload, &c));
-                        require(c.width_mm >= 3500 && c.width_mm <= 5000);
+                        const terrain::IntRange cw = terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_width_mm;
+                        require(c.width_mm >= cw.lo && c.width_mm <= cw.hi);
                         require(c.top_levels[0] > p.base_level - c.depth_levels && c.top_levels[1] > p.base_level - c.depth_levels);
+                        // Each canyon draws its own zigzag inside the template's ranges.
+                        const terrain::BiomeTemplate* ht = terrain::builtin_biome_template(terrain::kBiomeHighland);
+                        require(c.zig_amp_mm >= ht->canyon_zig_amp_mm.lo && c.zig_amp_mm <= ht->canyon_zig_amp_mm.hi);
+                        require(c.zig_period_mm >= ht->canyon_zig_period_mm.lo && c.zig_period_mm <= ht->canyon_zig_period_mm.hi);
+                        if (first_amp < 0) first_amp = c.zig_amp_mm;
+                        else if (c.zig_amp_mm != first_amp) mixed_amp = true;
+                        // ... and its own size.
+                        // Length: continuous inside the edge's percentages, the cap on the range's top.
+                        const std::int64_t em = static_cast<std::int64_t>(edge) * 1000;
+                        const std::int64_t len_hi = std::min<std::int64_t>(ht->canyon_length_cap_mm, em * ht->canyon_length_pct.hi / 100);
+                        require(c.length_mm >= std::min<std::int64_t>(len_hi, em * ht->canyon_length_pct.lo / 100) && c.length_mm <= len_hi);
+                        off_percent += (c.length_mm * 100) % em != 0 ? 1 : 0;
+                        if (first_width < 0) first_width = c.width_mm;
+                        else if (c.width_mm != first_width) mixed_width = true;
                     }
                 }
                 if (rock_zone >= 0) require(rep.outcrops > 0);
+                maps_mixed_amp += mixed_amp ? 1 : 0;
+                maps_mixed_width += mixed_width ? 1 : 0;
                 ++maps;
             }
         }
@@ -130,11 +163,12 @@ void size_rules_shares_and_structures() {
         terrain::RollReport rep;
         std::string error;
         require(terrain::roll_ground_program(terrain::kBiomeHighland, seed, &r, &rep, &error));
-        require(r.program.feature_count >= 2 && rep.canyons_asked == 2);
+        require(r.program.feature_count >= 2 && rep.canyons_asked == terrain::builtin_biome_template(terrain::kBiomeHighland)->canyon_count_large);
         three += r.program.feature_count == 3 ? 1 : 0;
     }
     require(three > 0);
     require(canyon_maps > 0);
+    require(maps_mixed_amp > 0 && maps_mixed_width > 0 && off_percent > 0);
     require(worst_share <= Q * 3 / 100);
     std::printf("rolls: %d maps (216/324/648 m, both biomes) follow the size rules, roll the same bytes twice, hold every share "
                 "within %.1f%% (%d maps with the centre outside zone 0), structures in their zones; %d highland maps placed a canyon; "
@@ -364,15 +398,15 @@ struct Golden {
     std::uint64_t heights;   // height_grid_hash of the composed ground
 };
 // macOS arm64, -c opt, 2026-11-30 (E4: no spawn margin, no centre pad): desert 216 one feature, 648 plain +
-// dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland 216 ridge only, 648 one canyon,
-// 1440 two. Linux / Windows: the user's to check.
+// dunes, 1440 all three (504 dense outcrops, 2026-11-30); highland (strong relief, 2026-12-03) 216 ridge
+// only, 648 two canyons, 1440 three of four. Linux / Windows: the user's to check.
 const Golden kGolden[] = {
-    {terrain::kBiomeDesert, 216, 101, 0xf8da84e44c7a8cb7ull, 0xf16d72a7004cbd7full},
-    {terrain::kBiomeDesert, 648, 102, 0xefc31fd1764d1c2eull, 0x7c032824a6489f4bull},
-    {terrain::kBiomeDesert, 1440, 103, 0xded654ee973d28d1ull, 0xdaa8ab099623e234ull},
-    {terrain::kBiomeHighland, 216, 201, 0x86af2bec22f71ae2ull, 0x9f940be421f5d6f6ull},
-    {terrain::kBiomeHighland, 648, 202, 0x64054e79b094a741ull, 0x36eb944e88ba9db9ull},
-    {terrain::kBiomeHighland, 1440, 203, 0xf3c64a3bbff576b2ull, 0xb2bdfd2fc697f479ull},
+    {terrain::kBiomeDesert, 216, 101, 0x7cc411a1078fe319ull, 0xf16d72a7004cbd7full},
+    {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
+    {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
+    {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
+    {terrain::kBiomeHighland, 648, 202, 0xd453930df80a26c8ull, 0x37eb1d7cca8ee6a6ull},
+    {terrain::kBiomeHighland, 1440, 203, 0xabec04479567b6b3ull, 0x1c9a8f06a5bfc717ull},
 };
 
 void golden_hashes() {

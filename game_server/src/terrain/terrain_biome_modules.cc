@@ -264,7 +264,12 @@ struct RidgeInst : ModuleInstance {
                 std::int64_t level = base;
                 if (wt != 0) {
                     const std::int64_t v = ridge_raw_q16(p, x, z, seed);
-                    level = base + (p.levels * v / Q * v / Q * wt + Q / 2) / Q;
+                    if (p.curve_q16 >= Q - 1) {
+                        level = base + (p.levels * v / Q * v / Q * wt + Q / 2) / Q;
+                    } else {
+                        const std::int64_t shape = ((Q - p.curve_q16) * v + p.curve_q16 * (v * v / Q)) / Q;
+                        level = base + (p.levels * shape * wt / Q + Q / 2) / Q;
+                    }
                     cl[k] = static_cast<std::uint16_t>(p.cliff_q16 * wt / Q);
                     touched[k] = 1;
                 }
@@ -280,26 +285,48 @@ struct RidgeInst : ModuleInstance {
             for (std::int32_t i = 0; i < w; ++i) { relax(i, j, -1, 0, 3); relax(i, j, 0, -1, 3); relax(i, j, -1, -1, 4); relax(i, j, 1, -1, 4); }
         for (std::int32_t j = h - 1; j >= 0; --j)
             for (std::int32_t i = w - 1; i >= 0; --i) { relax(i, j, 1, 0, 3); relax(i, j, 0, 1, 3); relax(i, j, 1, 1, 4); relax(i, j, -1, 1, 4); }
+        // The plateau and its escarpment, after the limiter.
+        const std::int64_t slope_levels = std::max(0, static_cast<int>(p.lift) - static_cast<int>(p.esc_cliff));
+        const std::int64_t cliff_at = slope_levels * p.esc_run_mm;
+        ZoneDistance dz;
+        if (p.lift > 0) dz = zone_distance(c.region, c.nx, c.nz, b, static_cast<std::uint8_t>(zr), true, static_cast<std::int32_t>(cliff_at + 3000));
         for (std::int32_t j = b.j0; j < b.j1; ++j)
             for (std::int32_t i = b.i0; i < b.i1; ++i) {
                 const std::size_t k = static_cast<std::size_t>(j - win.j0) * static_cast<std::size_t>(w) + static_cast<std::size_t>(i - win.i0);
                 const std::size_t s = at(c, i, j);
-                out->level[s] = static_cast<std::uint8_t>(lv[k] / S);
+                std::int64_t level = lv[k] / S;
                 if (touched[k]) out->cliff_q16[s] = cl[k];
+                if (p.lift > 0 && c.region[s] == zr) {
+                    const std::int64_t d = dz.at(i, j);
+                    // The slope band climbs as the larger of the ridge and the
+                    // ramp, never their sum: each is at most a level a run, a
+                    // sum is two and walks nowhere. Past the cliff: the full lift.
+                    if (d < cliff_at) level = std::max<std::int64_t>(level, base + ridge_lift_levels(p, d));
+                    else level += p.lift;
+                    if (p.esc_cliff > 0 && std::abs(d - cliff_at) <= 1500) {
+                        out->cliff_q16[s] = static_cast<std::uint16_t>(Q - 1);
+                        out->riser_free[s] = 0;
+                    } else if (d < cliff_at - 1500) {
+                        out->cliff_q16[s] = 0;
+                        out->riser_free[s] = 1;
+                    }
+                }
+                out->level[s] = static_cast<std::uint8_t>(std::min<std::int64_t>(level, 255));
             }
     }
 };
 struct RidgeModule : Module {
     std::uint8_t id() const override { return kModuleRidge; }
-    std::uint8_t version() const override { return 1; }
+    std::uint8_t version() const override { return 2; }
     ModuleStage stage() const override { return ModuleStage::kLevels; }
-    std::uint32_t writes() const override { return kFieldLevel | kFieldCliff; }
+    std::uint32_t writes() const override { return kFieldLevel | kFieldCliff | kFieldRiserFree; }
     std::int32_t halo_cells() const override { return 0; }   // reads no field: it rebuilds its window itself
     std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock* params, std::span<const ProgramBlock* const>,
         std::string* error) const override {
         auto inst = std::make_unique<RidgeInst>();
         if (params == nullptr || !terrain::decode(params->payload, &inst->p) || inst->p.wavelength_mm <= 0 || inst->p.run_mm < kCellMm ||
-            c.program.base_level + inst->p.levels >= c.recipe.terrace.levels) {
+            inst->p.esc_run_mm < kCellMm || inst->p.esc_cliff > inst->p.lift ||
+            c.program.base_level + inst->p.lift + inst->p.levels >= c.recipe.terrace.levels) {
             *error = "ridge module: bad parameters";
             return nullptr;
         }
@@ -329,7 +356,16 @@ struct CanyonInst : ModuleInstance {
                     const std::int64_t past = std::abs(u) - hl;
                     if (past > cn.ramp_mm[e] + 6000) continue;
                     const std::int64_t v = (-dx * cn.sin_q16 + dz * cn.cos_q16) / Q - cn.bend_q16 * (u * u / std::max<std::int64_t>(1, hl)) / Q;
-                    const std::int64_t hw = hw0 * (Q + 10 * gradient_noise_q16(u, 0, std::max<std::int64_t>(30000, hl / 2), seeds[k]) / 100) / Q;
+                    std::int64_t hw = hw0 * (Q + 10 * gradient_noise_q16(u, 0, std::max<std::int64_t>(30000, hl / 2), seeds[k]) / 100) / Q;
+                    if (cn.zig_amp_mm > 0 && cn.zig_period_mm > 0) {
+                        // Each wall steps in and out: a triangle wave along the
+                        // slot, the sides half a period apart, its phase wandering.
+                        const std::int64_t per = cn.zig_period_mm, side = v >= 0 ? 1 : 0;
+                        const std::int64_t wander = gradient_noise_q16(u, side * 7919, 4 * per, seeds[k] ^ 0x5a5a) * per / Q;
+                        const std::int64_t t = floor_mod((u + side * per / 2 + wander) * Q / per, Q);
+                        const std::int64_t tri = std::abs(2 * t - Q);
+                        hw = std::max<std::int64_t>(1200, hw + cn.zig_amp_mm * tri / Q - cn.zig_amp_mm / 2);
+                    }
                     const std::int64_t av = std::abs(v);
                     if (past > cn.ramp_mm[e]) {
                         if (av < hw + 3000) { out->cliff_q16[s] = 0; out->riser_free[s] = 1; }
@@ -348,21 +384,87 @@ struct CanyonInst : ModuleInstance {
 };
 struct CanyonModule : Module {
     std::uint8_t id() const override { return kModuleCanyon; }
-    std::uint8_t version() const override { return 1; }
+    std::uint8_t version() const override { return 2; }
     ModuleStage stage() const override { return ModuleStage::kStructures; }
     std::uint32_t writes() const override { return kFieldLevel | kFieldCliff | kFieldRiserFree; }
     std::int32_t halo_cells() const override { return 0; }
-    std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock*, std::span<const ProgramBlock* const> st,
+    std::unique_ptr<ModuleInstance> decode(const ModuleContext& c, const ProgramBlock* params, std::span<const ProgramBlock* const> st,
         std::string* error) const override {
         auto inst = std::make_unique<CanyonInst>();
+        if (params != nullptr) {   // each canyon carries its own zigzag
+            *error = "canyon module: takes no parameter block";
+            return nullptr;
+        }
         for (std::size_t k = 0; k < st.size(); ++k) {
             Canyon cn;
-            if (!terrain::decode(st[k]->payload, &cn) || cn.length_mm <= 0 || cn.width_mm <= 0 || cn.ramp_mm[0] < 0 || cn.ramp_mm[1] < 0) {
+            if (!terrain::decode(st[k]->payload, &cn) || cn.length_mm <= 0 || cn.width_mm <= 0 || cn.ramp_mm[0] < 0 || cn.ramp_mm[1] < 0 ||
+                cn.zig_amp_mm < 0 || cn.zig_period_mm < 0 || (cn.zig_amp_mm > 0 && cn.zig_period_mm < kCellMm)) {
                 *error = "canyon module: bad canyon " + std::to_string(k);
                 return nullptr;
             }
             inst->canyons.push_back(cn);
             inst->seeds.push_back(module_noise_seed(c, kModuleCanyon, static_cast<std::uint32_t>(k)));
+        }
+        return inst;
+    }
+};
+
+// ---- 7 ramp: a curved road up a plateau's escarpment -- across its width
+// the levels climb lo -> hi along it, cliff-free and riser-free (cut into
+// the plateau, filled over the low ground).
+struct RampInst : ModuleInstance {
+    std::vector<Ramp> ramps;
+    struct Line { std::int64_t xs[kRampSegments + 1], zs[kRampSegments + 1]; std::int64_t x0, z0, x1, z1; };
+    std::vector<Line> lines;
+    void apply(const ModuleContext& c, const SampleBox& b, const BiomeFields&, BiomeFields* out) const override {
+        for (std::size_t k = 0; k < ramps.size(); ++k) {
+            const Ramp& r = ramps[k];
+            const Line& l = lines[k];
+            const std::int32_t i0 = std::max<std::int32_t>(b.i0, static_cast<std::int32_t>(l.x0 / kCellMm));
+            const std::int32_t i1 = std::min<std::int32_t>(b.i1, static_cast<std::int32_t>(l.x1 / kCellMm) + 2);
+            const std::int32_t j0 = std::max<std::int32_t>(b.j0, static_cast<std::int32_t>(l.z0 / kCellMm));
+            const std::int32_t j1 = std::min<std::int32_t>(b.j1, static_cast<std::int32_t>(l.z1 / kCellMm) + 2);
+            const std::int64_t hw = r.width_mm / 2;
+            for (std::int32_t j = j0; j < j1; ++j)
+                for (std::int32_t i = i0; i < i1; ++i) {
+                    std::int64_t d2 = 0, t = 0;
+                    ramp_nearest(l.xs, l.zs, static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm, &d2, &t);
+                    if (d2 > hw * hw) continue;
+                    const std::size_t s = at(c, i, j);
+                    out->level[s] = static_cast<std::uint8_t>(std::clamp(ramp_level(r, t), 0, 255));
+                    out->cliff_q16[s] = 0;
+                    out->riser_free[s] = 1;
+                }
+        }
+    }
+};
+struct RampModule : Module {
+    std::uint8_t id() const override { return kModuleRamp; }
+    std::uint8_t version() const override { return 1; }
+    ModuleStage stage() const override { return ModuleStage::kStructures; }
+    std::uint32_t writes() const override { return kFieldLevel | kFieldCliff | kFieldRiserFree; }
+    std::int32_t halo_cells() const override { return 0; }
+    std::unique_ptr<ModuleInstance> decode(const ModuleContext&, const ProgramBlock*, std::span<const ProgramBlock* const> st,
+        std::string* error) const override {
+        auto inst = std::make_unique<RampInst>();
+        for (std::size_t k = 0; k < st.size(); ++k) {
+            Ramp r;
+            if (!terrain::decode(st[k]->payload, &r) || r.width_mm <= 0) {
+                *error = "ramp module: bad ramp " + std::to_string(k);
+                return nullptr;
+            }
+            RampInst::Line l;
+            ramp_polyline(r, l.xs, l.zs);
+            const std::int64_t hw = r.width_mm / 2 + kCellMm;
+            l.x0 = l.z0 = INT64_MAX;
+            l.x1 = l.z1 = INT64_MIN;
+            for (int q = 0; q <= kRampSegments; ++q) {
+                l.x0 = std::min(l.x0, l.xs[q] - hw); l.x1 = std::max(l.x1, l.xs[q] + hw);
+                l.z0 = std::min(l.z0, l.zs[q] - hw); l.z1 = std::max(l.z1, l.zs[q] + hw);
+            }
+            l.x0 = std::max<std::int64_t>(0, l.x0); l.z0 = std::max<std::int64_t>(0, l.z0);
+            inst->ramps.push_back(r);
+            inst->lines.push_back(l);
         }
         return inst;
     }
@@ -385,6 +487,17 @@ std::vector<std::uint8_t> encode(const RidgeParams& p) {
     o.u8(0);
     o.u16(p.cliff_q16);
     o.i32(p.run_mm);
+    o.u16(p.curve_q16);
+    o.u8(p.lift);
+    o.u8(p.esc_cliff);
+    o.i32(p.esc_run_mm);
+    return o.b;
+}
+std::vector<std::uint8_t> encode(const Ramp& r) {
+    Out o;
+    o.i32(r.x0_mm); o.i32(r.z0_mm); o.i32(r.x1_mm); o.i32(r.z1_mm); o.i32(r.x2_mm); o.i32(r.z2_mm);
+    o.i32(r.width_mm);
+    o.u8(r.lo); o.u8(r.hi); o.u16(0);
     return o.b;
 }
 std::vector<std::uint8_t> encode(const Canyon& x) {
@@ -392,6 +505,8 @@ std::vector<std::uint8_t> encode(const Canyon& x) {
     o.i32(x.cx_mm); o.i32(x.cz_mm); o.i32(x.cos_q16); o.i32(x.sin_q16); o.i32(x.length_mm); o.i32(x.width_mm); o.i32(x.bend_q16);
     o.u8(x.depth_levels); o.u8(x.top_levels[0]); o.u8(x.top_levels[1]); o.u8(0);
     o.i32(x.ramp_mm[0]); o.i32(x.ramp_mm[1]);
+    if (x.zig_amp_mm == 0 && x.zig_period_mm == 0) return o.b;   // straight walls: the 40 B version 1 bytes
+    o.i32(x.zig_amp_mm); o.i32(x.zig_period_mm);
     return o.b;
 }
 bool decode(std::span<const std::uint8_t> b, RidgeParams* p) {
@@ -401,7 +516,58 @@ bool decode(std::span<const std::uint8_t> b, RidgeParams* p) {
     in.u8();
     p->cliff_q16 = in.u16();
     p->run_mm = in.i32();
-    return in.ok(12);
+    if (b.size() == 12) {   // version 1: v^2, no plateau
+        p->curve_q16 = static_cast<std::uint16_t>(Q - 1);
+        p->lift = 0;
+        p->esc_cliff = 0;
+        p->esc_run_mm = 3000;
+        return in.ok(12);
+    }
+    p->curve_q16 = in.u16();
+    p->lift = in.u8();
+    p->esc_cliff = in.u8();
+    p->esc_run_mm = in.i32();
+    return in.ok(20);
+}
+bool decode(std::span<const std::uint8_t> b, Ramp* r) {
+    In in(b);
+    r->x0_mm = in.i32(); r->z0_mm = in.i32(); r->x1_mm = in.i32(); r->z1_mm = in.i32(); r->x2_mm = in.i32(); r->z2_mm = in.i32();
+    r->width_mm = in.i32();
+    r->lo = in.u8(); r->hi = in.u8(); in.u16();
+    return in.ok(32);
+}
+
+void ramp_polyline(const Ramp& r, std::int64_t* xs, std::int64_t* zs) {
+    for (int k = 0; k <= kRampSegments; ++k) {
+        const std::int64_t t = static_cast<std::int64_t>(k) * Q / kRampSegments, u = Q - t;
+        // ((1-t)^2 p0 + 2 (1-t) t p1 + t^2 p2), each weight in Q16 first.
+        const std::int64_t w0 = u * u / Q, w1 = 2 * u * t / Q, w2 = t * t / Q;
+        xs[k] = (w0 * r.x0_mm + w1 * r.x1_mm + w2 * r.x2_mm) / Q;
+        zs[k] = (w0 * r.z0_mm + w1 * r.z1_mm + w2 * r.z2_mm) / Q;
+    }
+}
+void ramp_nearest(const std::int64_t* xs, const std::int64_t* zs, std::int64_t x, std::int64_t z, std::int64_t* d2, std::int64_t* t_q16) {
+    std::int64_t best = INT64_MAX, bt = 0;
+    for (int k = 0; k < kRampSegments; ++k) {
+        const std::int64_t ax = xs[k], az = zs[k], dx = xs[k + 1] - ax, dz = zs[k + 1] - az;
+        const std::int64_t len2 = dx * dx + dz * dz;
+        std::int64_t f = 0;   // Q16 along the segment
+        if (len2 > 0) f = std::clamp<std::int64_t>(((x - ax) * dx + (z - az) * dz) / std::max<std::int64_t>(1, len2 / Q), 0, Q);
+        const std::int64_t px = ax + dx * f / Q, pz = az + dz * f / Q;
+        const std::int64_t e = (x - px) * (x - px) + (z - pz) * (z - pz);
+        if (e < best) { best = e; bt = (static_cast<std::int64_t>(k) * Q + f) / kRampSegments; }
+    }
+    *d2 = best;
+    *t_q16 = bt;
+}
+int ramp_level(const Ramp& r, std::int64_t t_q16) {
+    return static_cast<int>(r.lo + ((static_cast<std::int64_t>(r.hi) - r.lo) * t_q16 + Q / 2) / Q);
+}
+int ridge_lift_levels(const RidgeParams& p, std::int64_t d_mm) {
+    if (p.lift == 0) return 0;
+    const std::int64_t slope_levels = std::max(0, static_cast<int>(p.lift) - static_cast<int>(p.esc_cliff));
+    if (d_mm >= slope_levels * p.esc_run_mm) return p.lift;
+    return static_cast<int>(d_mm / p.esc_run_mm);
 }
 bool decode(std::span<const std::uint8_t> b, Canyon* x) {
     In in(b);
@@ -409,7 +575,9 @@ bool decode(std::span<const std::uint8_t> b, Canyon* x) {
     x->bend_q16 = in.i32();
     x->depth_levels = in.u8(); x->top_levels[0] = in.u8(); x->top_levels[1] = in.u8(); in.u8();
     x->ramp_mm[0] = in.i32(); x->ramp_mm[1] = in.i32();
-    return in.ok(40);
+    if (b.size() == 40) { x->zig_amp_mm = x->zig_period_mm = 0; return in.ok(40); }
+    x->zig_amp_mm = in.i32(); x->zig_period_mm = in.i32();
+    return in.ok(48);
 }
 
 OutcropSample outcrop_sample(const Outcrop& o, const RockParams& p, std::int64_t dx, std::int64_t dz, std::int32_t seed) {
@@ -571,6 +739,7 @@ void register_biome_modules(ModuleRegistry* r) {
     r->add(std::make_unique<PlainModule>());
     r->add(std::make_unique<DunesModule>());
     r->add(std::make_unique<RockModule>());
+    r->add(std::make_unique<RampModule>());
 }
 
 }  // namespace network_example::game_server::terrain

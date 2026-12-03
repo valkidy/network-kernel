@@ -98,32 +98,55 @@ const BiomeTemplate kHighland = [] {
     BiomeTemplate t = common_template();
     t.id = kBiomeHighland;
     t.name = "highland";
-    t.base_level = 12;
+    // Strong relief (user, 2026-12-03): the ridge zone is a plateau 8-12
+    // levels above the plain behind an escarpment (a slope, then a cliff),
+    // reached by curved roads; ridges on it with a fuller curve. Ground at
+    // level 8 so canyons still cut 6-8 levels; scenes need a 44-level terrace.
+    t.base_level = 8;
     t.sizes = size_rules(kFeatureRidge);
     t.sand_amp_mm = {1000, 3000};
     t.sand_amp_divisor = 3;
-    t.plain_steps_max = 1;          // a flat, broad plain against the ridges
+    t.plain_steps_max = 1;          // a flat, broad plain below the plateau
     t.plain_wavelength_scale = 2;
-    t.ridge_wavelength_pct = {20, 35};
-    t.ridge_levels = {10, 16};
+    // Tall, tight ridges: a level every 3 m at most (2.5 m or 50% cliffs
+    // left closed-off pockets that failed the reach check).
+    t.ridge_wavelength_pct = {12, 22};
+    t.ridge_levels = {16, 22};
     t.ridge_cliff_q16 = fq(35);
     t.ridge_run_mm = 3000;
+    t.ridge_curve_q16 = fq(35);
+    t.ridge_lift = {8, 12};
+    t.ridge_esc_cliff = {3, 5};
+    t.ridge_esc_run_mm = 3000;
+    t.road_spacing_mm = 200000;
+    t.road_min = 2;
+    t.road_max = 8;
+    t.road_width_mm = {8000, 12000};
+    t.road_run_mm = 7000;
+    t.road_bend_pct = {25, 50};
     t.has_canyon = true;
     t.canyon_min_edge_mm = 280000;  // none on the smallest maps (C5)
     t.canyon_large_edge_mm = 1440000;
-    t.canyon_count = 1;
-    t.canyon_count_large = 2;
-    t.canyon_length_pct = {30, 50};
-    t.canyon_length_cap_mm = 600000;
-    t.canyon_width_mm = {3500, 5000};
-    t.canyon_depth = {5, 8};
+    // Shorter, more of them (2026-12-03): 3 at 648 m, 10 from 1440 m, about
+    // the same total length as 4 long ones there.
+    t.canyon_count = 3;
+    t.canyon_count_large = 10;
+    // Half to two thirds of that length again (user, 2026-12-03).
+    t.canyon_length_pct = {6, 13};
+    t.canyon_length_cap_mm = 133000;
+    t.canyon_width_mm = {4000, 8000};
+    t.canyon_depth = {6, 8};
     t.canyon_bend_q16 = fq(20);
-    // Dense outcrops, as the desert's (user, 2026-11-30): with the common
-    // rule's few large ones, stamps carved most of them away.
-    t.rock_spacing_m = {20, 30};
-    t.rock_radius_min_mm = 7000;
-    t.rock_radius_max_mm = 18000;
-    t.rock_passage_m = {6, 12};
+    t.canyon_zig_amp_mm = {250, 1500};
+    t.canyon_zig_period_mm = {6000, 12000};
+    // Mesas, unlike the desert's dense small outcrops: fewer, broader,
+    // flat-topped, with passages a giant can take.
+    t.rock_spacing_m = {40, 60};
+    t.rock_radius_min_mm = 12000;
+    t.rock_radius_max_mm = 30000;
+    t.rock_passage_m = {10, 20};
+    t.rock_strata = {1, 3};
+    t.rock_top_q16 = pq(75, 95);
     return t;
 }();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }
@@ -167,6 +190,12 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
         return bad("plain sets need plain_steps ranges");
     if (ridge && (!ok(t.ridge_wavelength_pct) || t.ridge_wavelength_pct.lo < 1 || !ok(t.ridge_levels) || t.ridge_levels.lo < 1 || t.ridge_run_mm < 1))
         return bad("ridge sets need ridge ranges");
+    if (ridge && (t.ridge_curve_q16 < 0 || t.ridge_curve_q16 > Q || !ok(t.ridge_lift) || t.ridge_lift.lo < 0 || t.ridge_lift.hi > 64 ||
+                     !ok(t.ridge_esc_cliff) || t.ridge_esc_cliff.lo < 0 || t.ridge_esc_cliff.hi > t.ridge_lift.lo || t.ridge_esc_run_mm < 1000))
+        return bad("ridge plateau ranges: curve 0-100%, lift 0-64, escarpment cliff within the lift, run from 1 m");
+    if (t.road_spacing_mm > 0 && (!ridge || t.road_min < 0 || t.road_max < t.road_min || !ok(t.road_width_mm) || t.road_width_mm.lo < 3000 ||
+                                     t.road_run_mm < 2000 || !ok(t.road_bend_pct) || t.road_bend_pct.lo < 0 || t.road_bend_pct.hi > 100))
+        return bad("roads need ridge sets, min <= max, width from 3 m, run from 2 m, bend 0-100%");
     if (dunes && (!ok(t.dune_spacing_m) || t.dune_spacing_m.lo < 1 || !ok(t.dune_height_mm) || t.dune_height_mm.lo < 1 ||
                      !ok(t.dune_stoss_deg) || t.dune_stoss_deg.lo < 1 || t.dune_stoss_deg.hi > 80 || !ok(t.dune_lee_deg) ||
                      t.dune_lee_deg.lo < 1 || t.dune_lee_deg.hi > 80 || !ok(t.dune_wind) || t.dune_wind.lo < 0 || t.dune_wind.hi > 15 ||
@@ -183,6 +212,9 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
                             !ok(t.canyon_depth) || t.canyon_depth.lo < 1 || t.canyon_depth.hi > t.base_level || t.canyon_count < 0 ||
                             t.canyon_count_large < 0 || t.canyon_length_cap_mm < 1))
         return bad("canyon ranges are empty, or deeper than the base level");
+    if (t.has_canyon && (!ok(t.canyon_zig_amp_mm) || t.canyon_zig_amp_mm.lo < 0 || t.canyon_zig_amp_mm.hi > t.canyon_width_mm.lo ||
+                            !ok(t.canyon_zig_period_mm) || (t.canyon_zig_amp_mm.hi > 0 && t.canyon_zig_period_mm.lo < 2000)))
+        return bad("canyon zigzag: amplitude up to the narrowest width, period from 2 m");
     return true;
 }
 
@@ -310,14 +342,22 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
     SandParams sand{static_cast<std::int32_t>(draw(rng, bt.sand_amp_mm) / bt.sand_amp_divisor),
         static_cast<std::int32_t>(draw(rng, bt.sand_wavelength_m) * 1000)};
     p.modules.push_back({kModuleSand, 1, encode(sand)});
+    RidgeParams ridge_params{};
     if (has(kFeatureRidge)) {
         RidgeParams rp{static_cast<std::int32_t>(E * draw(rng, bt.ridge_wavelength_pct) / 100), static_cast<std::uint8_t>(draw(rng, bt.ridge_levels)), 0,
             static_cast<std::uint16_t>(bt.ridge_cliff_q16), static_cast<std::int32_t>(bt.ridge_run_mm)};
-        if (p.base_level + rp.levels >= recipe->terrace.levels) {
+        rp.curve_q16 = static_cast<std::uint16_t>(std::min<std::int64_t>(bt.ridge_curve_q16, Q - 1));
+        if (bt.ridge_lift.hi > 0) {
+            rp.lift = static_cast<std::uint8_t>(draw(rng, bt.ridge_lift));
+            rp.esc_cliff = static_cast<std::uint8_t>(std::min<std::int64_t>(draw(rng, bt.ridge_esc_cliff), rp.lift));
+        }
+        rp.esc_run_mm = static_cast<std::int32_t>(bt.ridge_esc_run_mm);
+        ridge_params = rp;
+        if (p.base_level + rp.lift + rp.levels >= recipe->terrace.levels) {
             *error = "the terrace has too few levels for the highland's ridges (" + std::to_string(recipe->terrace.levels) + ")";
             return false;
         }
-        p.modules.push_back({kModuleRidge, 1, encode(rp)});
+        p.modules.push_back({kModuleRidge, 2, encode(rp)});
     }
     if (has(kFeaturePlain)) {
         PlainStepParams ps{static_cast<std::uint8_t>(draw(rng, bt.plain_steps)), static_cast<std::int32_t>(draw(rng, bt.plain_wavelength_m) * 1000),
@@ -374,20 +414,32 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
     if (bt.has_canyon && E >= bt.canyon_min_edge_mm) {   // canyons; built in: none on the smallest maps (C5)
         const int count = E >= bt.canyon_large_edge_mm ? bt.canyon_count_large : bt.canyon_count;
         report->canyons_asked = count;
-        const std::int64_t len = std::min<std::int64_t>(bt.canyon_length_cap_mm, E * draw(rng, bt.canyon_length_pct) / 100);
-        const std::int64_t width = draw(rng, bt.canyon_width_mm);
-        const int depth = static_cast<int>(draw(rng, bt.canyon_depth));
-        const std::int64_t bend = rng.range(-bt.canyon_bend_q16, bt.canyon_bend_q16);
-        const std::int64_t hl = len / 2, step = 3700, hw0 = width / 2;
-        const int floor_level = std::max(0, p.base_level - depth);
-        const std::int64_t reach_v = hw0 * 110 / 100 + 3000 + std::abs(bend) * hl / Q;
+        const std::int64_t step = 3700;
         std::vector<Canyon> placed;
+        // Along the long axis, slot + ramps + apron: the room each canyon keeps.
+        const auto reach_of = [](const Canyon& c) { return c.length_mm / 2 + std::max(c.ramp_mm[0], c.ramp_mm[1]) + 6000LL; };
         for (int ci = 0; ci < count; ++ci) {
+            // Each canyon draws its own size (user, 2026-12-03).
+            // Continuous in mm (user, 2026-12-03): uniform over the edge's
+            // percentages with the cap on the range's top, not the draw, so
+            // capped maps do not pile their canyons onto the cap.
+            const std::int64_t len_hi = std::min<std::int64_t>(bt.canyon_length_cap_mm, E * bt.canyon_length_pct.hi / 100);
+            const std::int64_t len = rng.range(std::min<std::int64_t>(len_hi, E * bt.canyon_length_pct.lo / 100), len_hi);
+            const std::int64_t width = draw(rng, bt.canyon_width_mm);
+            const int depth = static_cast<int>(draw(rng, bt.canyon_depth));
+            const std::int64_t bend = rng.range(-bt.canyon_bend_q16, bt.canyon_bend_q16);
+            const std::int64_t hl = len / 2, hw0 = width / 2;
+            const int floor_level = std::max(0, p.base_level - depth);
+            const std::int64_t reach_v = hw0 * 110 / 100 + 3000 + std::abs(bend) * hl / Q;
             Canyon c;
             c.length_mm = static_cast<std::int32_t>(len);
             c.width_mm = static_cast<std::int32_t>(width);
             c.bend_q16 = static_cast<std::int32_t>(bend);
             c.depth_levels = static_cast<std::uint8_t>(depth);
+            if (bt.canyon_zig_amp_mm.hi > 0) {   // each canyon its own zigzag
+                c.zig_amp_mm = static_cast<std::int32_t>(draw(rng, bt.canyon_zig_amp_mm));
+                c.zig_period_mm = static_cast<std::int32_t>(draw(rng, bt.canyon_zig_period_mm));
+            }
             auto to_map = [&](std::int64_t u, std::int64_t v, std::int64_t* x, std::int64_t* z) {
                 *x = c.cx_mm + (u * c.cos_q16 - v * c.sin_q16) / Q;
                 *z = c.cz_mm + (u * c.sin_q16 + v * c.cos_q16) / Q;
@@ -420,18 +472,18 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
                     to_map(u, v, &x, &z);
                     ok = x > 20000 && z > 20000 && x < E - 20000 && z < E - 20000;
                 }
-                const std::int64_t reach_u = hl + std::max(c.ramp_mm[0], c.ramp_mm[1]) + 6000;
+                const std::int64_t reach_u = reach_of(c);
                 const std::int64_t dx = E / 2 - c.cx_mm, dz = E / 2 - c.cz_mm;
                 const std::int64_t u0 = (dx * c.cos_q16 + dz * c.sin_q16) / Q, v0 = (-dx * c.sin_q16 + dz * c.cos_q16) / Q;
                 // 50 m off the map centre, where a level's arrival is looked for first.
                 ok = ok && (std::abs(u0) > reach_u + 50000 || std::abs(v0) > reach_v + 50000);
                 for (const Canyon& o : placed)
                     ok = ok && isqrt((static_cast<std::int64_t>(o.cx_mm) - c.cx_mm) * (static_cast<std::int64_t>(o.cx_mm) - c.cx_mm) +
-                                         (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm) * (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm)) > 2 * reach_u;
+                                         (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm) * (static_cast<std::int64_t>(o.cz_mm) - c.cz_mm)) > reach_u + reach_of(o);
             }
             if (!ok) continue;
             placed.push_back(c);
-            recipe->program.structures.push_back({kModuleCanyon, 1, encode(c)});
+            recipe->program.structures.push_back({kModuleCanyon, 2, encode(c)});
             // Where outcrops must not go: the slot, its ramps and aprons, grown.
             for (std::int32_t j = 0; j < nz; ++j)
                 for (std::int32_t i = 0; i < nx; ++i) {
@@ -443,6 +495,101 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
                 }
         }
         report->canyons = static_cast<std::int32_t>(placed.size());
+    }
+    if (has(kFeatureRidge) && zones > 1 && bt.road_spacing_mm > 0 && ridge_params.lift > 0) {
+        // Roads up the escarpment: border samples of the ridge zone (every
+        // 3 m, 40 m inside the map, off the canyons) in a rolled order, kept
+        // spacing / 2 apart; each a Bezier from the low ground across the
+        // border onto the plateau, long enough for a level every road_run,
+        // bent sideways so it is never straight.
+        int zg = 0;
+        for (int z = 0; z < zones; ++z)
+            if (recipe->program.feature_ids[z] == kFeatureRidge) zg = z;
+        const auto zone_at = [&](std::int32_t i, std::int32_t j) { return f.zone[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)]; };
+        const auto level_at = [&](std::int64_t x, std::int64_t z) {
+            return static_cast<int>(f.level[static_cast<std::size_t>(z / kCellMm) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(x / kCellMm)]);
+        };
+        struct Cand { std::int64_t x, z, nxq, nzq; };
+        std::vector<Cand> cands;
+        const std::int32_t st = 10, margin = static_cast<std::int32_t>(40000 / kCellMm);
+        for (std::int32_t j = margin; j < nz - margin; j += st)
+            for (std::int32_t i = margin; i < nx - margin; i += st) {
+                if (zone_at(i, j) != zg || canyon_mask[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)]) continue;
+                if (zone_at(i - st, j) == zg && zone_at(i + st, j) == zg && zone_at(i, j - st) == zg && zone_at(i, j + st) == zg) continue;
+                std::int64_t sx = 0, sz = 0;
+                for (std::int32_t dj = -50; dj <= 50; dj += 10)
+                    for (std::int32_t di = -50; di <= 50; di += 10)
+                        if (zone_at(i + di, j + dj) != zg) { sx += di; sz += dj; }
+                const std::int64_t len = isqrt(sx * sx + sz * sz);
+                if (len == 0) continue;
+                cands.push_back({static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm, sx * Q / len, sz * Q / len});
+            }
+        for (std::size_t k = cands.size(); k > 1; --k) std::swap(cands[k - 1], cands[static_cast<std::size_t>(rng.range(0, static_cast<std::int64_t>(k) - 1))]);
+        const std::int64_t border_mm = static_cast<std::int64_t>(cands.size()) * st * kCellMm;
+        const int want = static_cast<int>(std::clamp<std::int64_t>(border_mm / bt.road_spacing_mm, bt.road_min, bt.road_max));
+        const std::int64_t esc_w = (ridge_params.lift - ridge_params.esc_cliff) * static_cast<std::int64_t>(ridge_params.esc_run_mm) + 3000;
+        std::vector<Cand> used;
+        const auto inside = [&](std::int64_t x, std::int64_t z) { return x > 15000 && z > 15000 && x < E - 15000 && z < E - 15000; };
+        for (const Cand& c : cands) {
+            if (static_cast<int>(used.size()) >= want) break;
+            bool far = true;
+            for (const Cand& u : used)
+                far = far && isqrt((u.x - c.x) * (u.x - c.x) + (u.z - c.z) * (u.z - c.z)) >= bt.road_spacing_mm / 2;
+            if (!far) continue;
+            const std::int64_t width = draw(rng, bt.road_width_mm);
+            const std::int64_t bend = draw(rng, bt.road_bend_pct) * (rng.range(0, 1) ? 1 : -1);
+            std::int64_t lo_len = 12000, hi_len = esc_w + 12000;
+            Ramp r;
+            bool ok = false;
+            for (int it = 0; it < 10; ++it) {
+                const std::int64_t x0 = c.x + c.nxq * lo_len / Q, z0 = c.z + c.nzq * lo_len / Q;
+                const std::int64_t x2 = c.x - c.nxq * hi_len / Q, z2 = c.z - c.nzq * hi_len / Q;
+                if (!inside(x0, z0) || !inside(x2, z2)) break;
+                if (zone_at(static_cast<std::int32_t>(x0 / kCellMm), static_cast<std::int32_t>(z0 / kCellMm)) == zg ||
+                    zone_at(static_cast<std::int32_t>(x2 / kCellMm), static_cast<std::int32_t>(z2 / kCellMm)) != zg) break;
+                const int lo = level_at(x0, z0), hi = level_at(x2, z2);
+                if (hi <= lo) break;
+                const std::int64_t chord = isqrt((x2 - x0) * (x2 - x0) + (z2 - z0) * (z2 - z0));
+                const std::int64_t need = (hi - lo) * bt.road_run_mm;
+                if (chord >= need) {
+                    const std::int64_t off = chord * bend / 100;
+                    r.x0_mm = static_cast<std::int32_t>(x0); r.z0_mm = static_cast<std::int32_t>(z0);
+                    r.x2_mm = static_cast<std::int32_t>(x2); r.z2_mm = static_cast<std::int32_t>(z2);
+                    r.x1_mm = static_cast<std::int32_t>((x0 + x2) / 2 - c.nzq * off / Q);
+                    r.z1_mm = static_cast<std::int32_t>((z0 + z2) / 2 + c.nxq * off / Q);
+                    r.width_mm = static_cast<std::int32_t>(width);
+                    r.lo = static_cast<std::uint8_t>(lo);
+                    r.hi = static_cast<std::uint8_t>(hi);
+                    ok = true;
+                    break;
+                }
+                const std::int64_t grow = (need - chord) / 2 + 5000;
+                lo_len += grow;
+                hi_len += grow;
+            }
+            if (!ok) continue;
+            std::int64_t xs[kRampSegments + 1], zs[kRampSegments + 1];
+            ramp_polyline(r, xs, zs);
+            for (int q = 0; q <= kRampSegments && ok; ++q) {
+                ok = inside(xs[q], zs[q]) &&
+                    !canyon_mask[static_cast<std::size_t>(zs[q] / kCellMm) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(xs[q] / kCellMm)];
+            }
+            if (!ok) continue;
+            used.push_back(c);
+            recipe->program.structures.push_back({kModuleRamp, 1, encode(r)});
+            // Outcrops keep off the road and 6 m round it.
+            const std::int64_t reach = width / 2 + 6000;
+            for (int q = 0; q <= kRampSegments; ++q) {
+                const std::int32_t ci = static_cast<std::int32_t>(xs[q] / kCellMm), cj = static_cast<std::int32_t>(zs[q] / kCellMm);
+                const std::int32_t rc = static_cast<std::int32_t>(reach / kCellMm);
+                for (std::int32_t j = std::max(0, cj - rc); j <= std::min(nz - 1, cj + rc); ++j)
+                    for (std::int32_t i = std::max(0, ci - rc); i <= std::min(nx - 1, ci + rc); ++i) {
+                        const std::int64_t dx = static_cast<std::int64_t>(i - ci) * kCellMm, dz = static_cast<std::int64_t>(j - cj) * kCellMm;
+                        if (dx * dx + dz * dz <= reach * reach) canyon_mask[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] = 1;
+                    }
+            }
+        }
+        report->roads = static_cast<std::int32_t>(used.size());
     }
     if (has(kFeatureRock)) {
         // Outcrops: a jittered grid, each sized to keep passage / 2 off its
@@ -503,8 +650,8 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
     std::string fs;
     for (int z = 0; z < zones; ++z)
         fs += std::string(feature_name(recipe->program.feature_ids[z])) + " " + std::to_string(recipe->program.share_q16[z] * 100 / Q) + "% ";
-    std::snprintf(line, sizeof(line), "%s %.0f m: %sblend %d m, %d canyon(s) of %d, %d outcrop(s)", bt.name.c_str(), E / 1000.0,
-        fs.c_str(), p.blend_mm / 1000, report->canyons, report->canyons_asked, report->outcrops);
+    std::snprintf(line, sizeof(line), "%s %.0f m: %sblend %d m, %d canyon(s) of %d, %d outcrop(s), %d road(s)", bt.name.c_str(), E / 1000.0,
+        fs.c_str(), p.blend_mm / 1000, report->canyons, report->canyons_asked, report->outcrops, report->roads);
     report->summary = line;
     return true;
 }
