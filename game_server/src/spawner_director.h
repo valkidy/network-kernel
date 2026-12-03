@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <utility>
+#include <functional>
 #include <vector>
 
 #include "game_server/src/agent_budget.h"
@@ -184,6 +185,21 @@ struct SpawnerCarrierConfig {
 };
 
 std::string validate_spawner_config(const SpawnerConfig& spawner);
+
+// How a carrier placed at `at` should be turned about +y so its doors open onto
+// ground a unit can walk out over. Generated levels drop nests on whatever the
+// map has there, and a door facing a rise kept every unit inside until the
+// walk timed out (2026-12-03): released in the nest, they took their posts in
+// it. Of `turns` equal turns starting from none, the first with the most exit
+// slots -- as many as the spawner keeps alive -- for which `walkable(start,
+// exit)` holds, in world space. No turn is better than none when nothing
+// differs, so a carrier with no doors, or ground that is open all round, stays
+// unturned.
+KernelQuat choose_carrier_door_rotation(
+    const SpawnerConfig& spawner,
+    const KernelVec3& at,
+    std::uint32_t turns,
+    const std::function<bool(const KernelVec3& start, const KernelVec3& exit)>& walkable);
 
 // Runs one rule instance per live carrier.
 class SpawnerDirector {
