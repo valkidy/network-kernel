@@ -1,6 +1,7 @@
 # 二輪隨機地圖：術語、規則與著色
 
 > 依據：network-kernel main `5339bf02`、unity-network-example main `ca71013`（2026-12-02）。
+> 高地 v2（高台、道路模組 7、峽谷每條各抽）依 main `0cc56d7b` 補上（2026-12-03），細節集中在 §2.6。
 > 規則以程式碼為準。`docs/BIOME_FRAMEWORK_SPEC.md` 跟程式碼不一致的地方，集中列在 §4。
 
 「二輪」指的是兩輪隨機：
@@ -28,8 +29,8 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 |---|---|---|
 | **生態（biome）** | 一張地圖整體的地形類型。決定可以出現哪些地形、組合的權重、每個模組的參數範圍。目前有沙漠（1）和高地（2）兩種。 | `BiomeTemplate`（`terrain_biome_roll.h`）、`biome_templates/<id>_biome_<name>.yaml`、`kBiomeDesert` / `kBiomeHighland`、C API `GAME_SERVER_TERRAIN_BIOME_*` |
 | **地形（feature）** | 生態裡的子地貌，也是分區的標籤：一個格點落在哪一區，就屬於那一區的地形。只有 4 種：plain 0、dunes 1、rock 2、ridge 3。 | `enum BiomeFeature`（`terrain_biome_modules.h:27`）、yaml 的 `feature_sets[].sets[].features`、C API `GAME_SERVER_TERRAIN_FEATURE_*` |
-| **模組（module）** | 生成流程裡的一個「寫高度」的步驟。讀 recipe 裡自己的參數區塊，寫入共用的輸出欄位。共 6 個（id 1–6）。 | `Module` / `ModuleInstance` / `ModuleRegistry`（`terrain_biome.h`）、`kModuleSand` … `kModuleRock`（`terrain_biome_modules.h:30`）、`builtin_modules()` |
-| **結構（structure）** | 有明確位置和形狀的單一物件：一座岩丘、一條峽谷。位置由 server 擲骰時搜尋，寫進 recipe，client 不做搜尋。 | recipe 的結構區塊（`u8 type, u8 version, u16 length, payload`）；模組 5（峽谷）、6（岩丘）的 `ModuleStage::kStructures` |
+| **模組（module）** | 生成流程裡的一個「寫高度」的步驟。讀 recipe 裡自己的參數區塊，寫入共用的輸出欄位。共 7 個（id 1–7）。 | `Module` / `ModuleInstance` / `ModuleRegistry`（`terrain_biome.h`）、`kModuleSand` … `kModuleRamp`（`terrain_biome_modules.h`）、`builtin_modules()` |
+| **結構（structure）** | 有明確位置和形狀的單一物件：一座岩丘、一條峽谷、一條上高台的道路。位置由 server 擲骰時搜尋，寫進 recipe，client 不做搜尋。 | recipe 的結構區塊（`u8 type, u8 version, u16 length, payload`）；模組 5（峽谷）、6（岩丘）、7（道路）的 `ModuleStage::kStructures` |
 | **分區（zoning）** | 決定每個格點屬於哪一區。預設用 1–2 條彎曲的分界線，第二條接在第一條上形成 T 字。Voronoi 保留成選項，目前沒有生態使用。 | `terrain_zoning.h`：`zone_lines`、`build_region_map`、`zone_distance`；recipe 的 `zoning_kind`（0 是分界線，1 是 Voronoi） |
 | **區（zone）** | 分區的結果。**區的編號不是地形 id**：區 k 是哪一種地形，查 `feature_ids[k]`。區 0 是第一條線的負側，放出生用的地形（有 plain 就是 plain）。 | `BiomeFields::zone`、`GroundProgram::feature_ids[3]`、`spawn_feature` |
 | **輸出欄位（fields）** | 所有模組共用的逐點資料，模組之間只透過它們溝通（見 §1.3）。 | `struct BiomeFields`（`terrain_biome.h`） |
@@ -49,7 +50,7 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | **layout** | 只在 server 跑：決定每個 stamp 放在哪裡、底座高度、ring 寬度，結果寫進 recipe 的 placements。 | `terrain_layout.h`；`LayoutReport` 有被拒絕的原因計數 |
 | **accept** | 地圖生成後的驗收：reach、走不到的面積、seam。 | `AcceptRules`（`terrain_generate.h:38`） |
 
-### 1.2 地形（4 種）和模組（6 個）為什麼不是一對一
+### 1.2 地形（4 種）和模組（7 個）為什麼不是一對一
 
 兩者回答的是不同的問題：
 - **地形回答「這一格屬於哪一區」**：它是分區的標籤，每個格點恰好一個。
@@ -58,34 +59,35 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | 模組（id） | 階段 | 對應的地形 | 說明 |
 |---|---|---|---|
 | 1 沙地基底 | 疊加層（S3d） | **不屬於任何一區**，鋪滿整張地圖 | 原型的沙地起伏在 dunes 區和 rock 區底下也有，所以 D5a 把它獨立成模組。高地也有，只是幅度小三倍（`amplitude_divisor: 3`） |
-| 2 山脊 | level（S3b） | ridge | 一對一。坡度限制器保證每 `run`（3 m）最多升一層 |
+| 2 山脊 | level（S3b） | ridge | 一對一。坡度限制器保證每 `run`（3 m）最多升一層。v2 再把整個 ridge 區抬成高台：邊緣先是緩坡、再一道斷崖（§2.6.1） |
 | 3 沙原台地 | level（S3b） | plain | 一對一。1–3 層台地，部分邊緣是單向的 cliff |
 | 4 沙丘 | 疊加層（S3d） | dunes | 一對一。也會寫 `no_stamp`（沙丘上不放 stamp） |
-| 5 峽谷 | 結構（S3c） | **不屬於任何一區** | 一條窄溝，寬 3.5–5 m。可以跨過分區邊界；只有高地有，而且離地圖中心至少 50 m |
+| 5 峽谷 | 結構（S3c） | **不屬於任何一區** | 一條窄溝，寬 4–8 m，兩側牆面 zigzag。長度、寬度、深度、彎曲、zigzag 每條各抽（§2.6.3）。可以跨過分區邊界；只有高地有，而且離地圖中心至少 50 m |
 | 6 岩丘 | 結構（S3c） | rock | rock 區只是「允許岩丘出現的範圍」，每座岩丘是一個獨立的結構。岩丘本體寫 `blocked` 和 `no_stamp`，cliff 是 100% |
+| 7 道路（ramp） | 結構（S3c） | **不屬於任何一區**，但一定跨過 ridge 區的邊界 | 從低地彎上高台的路（二次貝茲曲線）。沿路的 level 線性內插，cliff 0、`riser_free` 1。只有山脊開了高台（`lift > 0`）時才擲（§2.6.2） |
 
 所以：
 - 4 個模組各自對應一種地形：2→ridge、3→plain、4→dunes、6→rock。
-- 2 個模組不對應任何地形：1 是全圖都有的一層；5 是結構，不是一個區。
+- 3 個模組不對應任何地形：1 是全圖都有的一層；5 和 7 是結構，不是一個區。
 - 反過來看，一個格點的高度是好幾個模組疊出來的。例如 plain 上的一點：基準 level → 台地（3）→ 附近有峽谷的話被峽谷（5）覆寫 → 沙地起伏（1）。
 
-**這張多對多的對應表目前寫死在擲骰的程式碼裡**（`roll_ground_program`），不在資料裡。生態範本只能調整「固定欄位」的參數：`sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`。
+**這張多對多的對應表目前寫死在擲骰的程式碼裡**（`roll_ground_program`），不在資料裡。生態範本只能調整「固定欄位」的參數：`sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`、`roads`。
 
 | 生態 | 可能出現的地形 | 實際用到的模組 |
 |---|---|---|
 | 沙漠（1） | plain、dunes、rock | 1、3、4、6 |
-| 高地（2） | plain、ridge、rock | 1、2、3、5、6 |
+| 高地（2） | plain、ridge、rock | 1、2、3、5、6、7 |
 
 ### 1.3 輸出欄位
 
 | 欄位 | 型別 | 內容 | 誰會讀 | client 需要算嗎 |
 |---|---|---|---|---|
-| `level` | u8 | terrace 的層數，起始值是範本的 `base_level`（沙漠 3、高地 12） | compose terrace | ✅ |
+| `level` | u8 | terrace 的層數，起始值是範本的 `base_level`（沙漠 3、高地 8） | compose terrace | ✅ |
 | `overlay_mm` | i32 | 加在 terrace 結果上的連續高度（沙地、沙丘） | compose terrace 的最後一步 | ✅ |
 | `cliff_q16` | u16 | 這一點的 riser 有多少比例變成 cliff | compose terrace | ✅ |
 | `blocked` | u8 | 1 = 不產生 navmesh（岩丘本體） | navmesh bake、著色的 outcrop bit | ✅（著色會用到，見 §4 #2） |
 | `no_stamp` | u8 | 1 = layout 不放 stamp | layout | ❌ |
-| `riser_free` | u8 | 1 = 這裡的 riser 不會因為「相鄰台階太近」被強制變成 cliff（峽谷兩端的緩坡） | compose terrace | ✅ |
+| `riser_free` | u8 | 1 = 這裡的 riser 不會因為「相鄰台階太近」被強制變成 cliff（峽谷兩端的緩坡、高台邊緣的緩坡、道路） | compose terrace | ✅ |
 | `zone` | u8 | 區的編號 | layout 的 stamp 過濾、著色 | ✅ |
 
 ---
@@ -99,7 +101,7 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | **S0 擲骰** | 只有 server | 不需要。結果寫進 recipe；擲骰時可以用浮點數（例如峽谷角度、沙丘的 tan），轉成 Q16 存起來 | 抽生態 → 依地圖邊長選地形組合 → 比例 → 分界線 → 模組參數 → 結構的位置 |
 | **S1 分區** | server + client | ✅ | 依 recipe 的分界線算出區域圖。client 不做搜尋 |
 | **S2 交界權重** | server + client | ✅ | 每一區用 chamfer distance 算出到邊界的距離，再轉成平滑權重。距離上限是混合寬度的一半，以 tile + halo 計算，不存整張地圖 |
-| **S3 模組** | server + client | ✅（純整數） | 依階段、再依 id 的固定順序執行：S3a 基準 level → S3b level 類（2 山脊、3 台地）→ S3c 結構（5 峽谷、6 岩丘）→ S3d 疊加層（1 沙地、4 沙丘）。用 128 m 的 tile 平行計算；有 halo 的模組讀快照，切法和執行緒數不影響結果 |
+| **S3 模組** | server + client | ✅（純整數） | 依階段、再依 id 的固定順序執行：S3a 基準 level → S3b level 類（2 山脊、3 台地）→ S3c 結構（5 峽谷、6 岩丘、7 道路）→ S3d 疊加層（1 沙地、4 沙丘）。用 128 m 的 tile 平行計算；有 halo 的模組讀快照，切法和執行緒數不影響結果 |
 | **S4 compose** | server + client | ✅，用 `heights_hash` 驗證 | terrace（逐點 cliff）→ 加上疊加層 → detail noise 和 stamp 的錐形 → 寫入 stamp。輸出 0.3 m 格上的 int16 公分高度 |
 | **S5 驗收** | 只有 server | — | layout → 挖岩丘 → navmesh bake（排除 `blocked`）→ accept + content check → 兩層重試 → 抵達點 |
 
@@ -124,7 +126,7 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | `shares{jitter_percent, floor_percent}` | 比例規則 |
 | `blend{region_percent, width, region_cap_percent}` | 交界的混合寬度 |
 | `zoning{bend_percent, meander_percent, wavelength_percent, min_zone_percent}` | 分界線的彎曲、蜿蜒，以及每區最小的面積比例 |
-| `sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon` | 各模組參數的 `[min, max]` 範圍。範本只寫它用得到的模組：沙漠沒有 `ridge`、`canyon`；高地沒有 `dunes` |
+| `sand`、`plain_steps`、`dunes`、`ridge`、`rock`、`canyon`、`roads` | 各模組參數的 `[min, max]` 範圍。範本只寫它用得到的模組：沙漠沒有 `ridge`、`canyon`、`roads`；高地沒有 `dunes`。高地 v2 新增的鍵見 §2.6.4 |
 
 **scene template 的 `terrain`**（例如 `8_scene_level_desert_648.yaml`）
 
@@ -134,7 +136,7 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | `biome.pick: [{type, weight}]` | 從哪些生態抽一個。`type` 是範本的 `name` |
 | `stamps{density, min, max, min_share}` | 依可用面積決定 stamp 數量。和 `count` / `min_count` 只能擇一 |
 | `grounds{max, stamp_retries}` | 兩層重試。只能跟 `biome` 一起用 |
-| `terrace`（生態關卡至少 32 層）、`detail` | compose 參數 |
+| `terrace`（沙漠關卡至少 32 層；高地關卡 44 層，因為 `base_level` + 山脊層數 + 高台抬升最多到 42）、`detail` | compose 參數 |
 | `layout{base_step, ring_slope_degrees, min_ring, max_ring, center_clear}` | layout 參數。`center_clear` 是地圖中心不放 stamp 的正方形半邊長 |
 | `accept{min_reach, max_unreachable_area, max_seam_breaks}`、`max_retries` | 驗收門檻和重試次數 |
 
@@ -161,8 +163,9 @@ S5 驗收（server）    layout → 挖岩丘 → navmesh → accept → 兩層�
 | 地形數量依地圖邊長 | ≥ 1440 m：最多 3 種；280–1440 m：2 種；< 280 m：1 種 | 範本的 `feature_sets.from_edge`（資料，不是程式碼）。目前兩個生態的值都一樣 |
 | 比例 | 平均值 ±`jitter_percent`（10%），下限 `floor_percent`（20%），然後正規化 | `terrain_biome_roll.cc:232` |
 | 分區面積 | 每條線用二分搜尋調整位置，讓各區面積接近擲出的比例；每區至少 `min_zone_percent`（5%）。**區 0 不必包含地圖中心** | `terrain_biome_roll.cc:298`；E4 |
-| 峽谷 | 地圖 < 280 m 不放，≥ 1440 m 放 2 條，其他 1 條；寬 3.5–5 m，比巨人的 6 m 膠囊窄 | 高地範本的 `canyon` |
-| 岩丘 | 高 14–30 m，半徑 7–18 m，網格間距 20–30 m，passage 6–12 m（6 m 時巨人大多過不去），每 5 個位置空一個 | 範本的 `rock` |
+| 峽谷 | 地圖 < 280 m 不放，≥ 1440 m 放 10 條，其他 3 條；每條各抽：長度為邊長的 6–13%（連續值，上限 133 m）、寬 4–8 m、深 6–8 層、zigzag 0.25–1.5 m | 高地範本的 `canyon`；§2.6.3 |
+| 岩丘 | 沙漠：高 14–30 m，半徑 7–18 m，網格間距 20–30 m，passage 6–12 m（6 m 時巨人大多過不去）。高地（平頂岩丘）：半徑 12–30 m，間距 40–60 m，passage 10–20 m。兩者都是每 5 個位置空一個 | 範本的 `rock` |
+| 高台和道路 | ridge 區整體抬升 8–12 層；邊緣緩坡每 3 m 升一層，接 3–5 層的斷崖。道路每 200 m 的 ridge 邊界一條，每張 2–8 條，寬 8–12 m，每 7 m 升一層 | 高地範本的 `ridge`、`roads`；§2.6.1、§2.6.2 |
 | stamp 數量 | 可用面積 ÷ `density`（35,000 m²），夾在 `[min, max]`（目前是 [2, 24]）之間；放不下時退讓到 × `min_share`（0.83） | `GenerateRequest::stamp_density_m2` 等；§8.2 |
 | 可用面積 | 地圖面積 − `no_stamp` − layout 判定的 cliff 格子 − `center_clear` | `usable_stamp_area_m2` |
 | stamp 過濾 | 依 `biomes` 標註和 footprint 中心所在的區 | `LayoutParams::stamp_allowed` |
@@ -207,6 +210,74 @@ recipe 的 ground program 用一個 byte 記錄分區方式（`GroundProgram::zo
 **C3 決議（規格 §3.3、§12 C3；`DESERT_BIOME_PLAN.md` §10.3）：** Voronoi 保留成選項，目前沒有生態使用。原因是它在小地圖上放不下 stamp：216 m 沙漠放 12 個 stamp，Voronoi 分區 17/20 失敗（全部是 stamp 放不下；計畫書記錄「用兩層重試是 11/20」），分界線 0/20 失敗（8 張要重試）。分界線讓中心的沙原是一整塊連續區域，stamp 有地方放。
 
 如果之後真的要讓某個生態用 Voronoi，需要：範本加選方式的鍵和 Voronoi 參數、`roll_ground_program` 加一條擲 Voronoi 的分支，並且重新量測該地圖大小的 stamp 失敗率。recipe 格式不用改。
+
+
+### 2.6 高地 v2：高台、道路、峽谷（2026-12-03）
+
+高地原本除了地表顏色外，和其他地形看不太出差別。v2 依使用者的側面剖面和俯視草圖修改：**低地 → 緩坡 → 斷崖 → 高台頂**，用幾條彎曲的道路連上去；峽谷改短、改多，牆面 zigzag。
+
+648 m 實測：低地約 20–24 m，ridge 約 28–50 m（v1 之前 ridge 只比低地高一點）。
+
+#### 2.6.1 山脊 v2（模組 2，版本 2）
+
+**高度：**
+- 原本 `level = base + levels · v² · w`。v2 加上 `curve`：`shape = (1 − a)·v + a·v²`（a = `curve_percent`，100 就是原本的 v²）。a 越小，ridge 區有越多地方站在高處。高地用 35%。
+- 坡度限制器照舊（每 `run` 最多一層）。
+- **高台抬升：** 限制器之後，ridge 區每一格依「到 ridge 區邊界的距離」`d` 加高：
+  - `d` < `cliff_at`（緩坡帶，`cliff_at = (lift − escarpment_cliff) · escarpment_run`）：`level = max(ridge, base + d / escarpment_run)`，cliff 0、`riser_free` 1。
+  - `d` 在 `cliff_at` ± 1.5 m：cliff 100%、`riser_free` 0，也就是那道斷崖。
+  - 更裡面：`level = ridge + lift`。
+
+**緩坡帶是取大，不是相加。** ridge 自己的坡和緩坡各自最多每 run 一層；相加會變成每 run 兩層，navmesh 走不上去。v2 開發時 seed 5 因此留下 31 塊走不到的區域，改成取大之後才通過。
+
+**參數區塊** 20 B：原本的 12 B（`i32 wavelength_mm, u8 levels, u8 0, u16 cliff_q16, i32 run_mm`）+ `u16 curve_q16`（≥ 65535 表示 v²）、`u8 lift`、`u8 esc_cliff`、`i32 esc_run_mm`。12 B 的區塊照 v1 解讀（沒有高台）。decode 會檢查 `esc_run ≥ 格距`、`esc_cliff ≤ lift`，以及 `base + lift + levels < terrace.levels`。
+
+#### 2.6.2 道路（模組 7，結構）
+
+**擲骰（只有 server，在峽谷之後、岩丘之前）：**
+1. 找 ridge 區的邊界：每 3 m 一個候選點，離地圖邊緣至少 40 m，不在峽谷範圍裡。外法線用 ±15 m 內非 ridge 格點的方向加總。
+2. 數量 = clamp(邊界長度 ÷ `spacing`, `min`, `max`)，候選點打亂後挑，彼此至少相隔 `spacing` 的一半。
+3. 每條路：起點在 ridge 區外 12 m，終點在緩坡帶寬度 + 12 m 的 ridge 區內；兩端的 level 讀地面。如果弦長 < (高 − 低) × `run`，就把兩端往外拉，直到坡度夠緩。
+4. 控制點 = 弦的中點，往側邊偏移弦長的 ±`bend_percent`。所以路一定是彎的。
+5. 整條路必須在地圖內、不碰峽谷。路的範圍再加 6 m 會標進峽谷遮罩，岩丘不會長在路上。
+
+**套用（server + client）：** 每條路先算好 25 點的折線（`kRampSegments = 24`）和外框。路寬一半內的格點：`level` = 沿路依位置在低端和高端之間線性內插，cliff 0、`riser_free` 1。
+
+**結構區塊** 32 B：`i32 x0, z0, x1, z1, x2, z2`（起點、控制點、終點，mm，從地圖角落算）、`i32 width_mm`、`u8 lo, hi`（兩端的絕對 level）、`u16 0`。
+
+#### 2.6.3 峽谷 v2（模組 5，版本 2）
+
+**每條各抽：** 長度、寬度、深度、彎曲、zigzag 振幅和週期，全部在每條峽谷的迴圈裡抽，同一張圖上的峽谷大小各不相同。
+- 長度是連續值（mm），在 `[邊長 × lo%, min(上限, 邊長 × hi%)]` 之間均勻抽。上限壓的是範圍的頂端，不是抽完再截斷，所以不會有一堆峽谷剛好等於上限。
+- 峽谷之間的間距用兩條各自的範圍（長度一半 + 較長的坡道 + 6 m）相加。
+
+**zigzag：** 每側牆面沿峽谷方向是一個三角波，振幅 `zig_amp`、週期 `zig_period`；兩側錯開半個週期；相位再用週期 4 倍的 noise 漂移，避免看起來太規則。半寬最小 1.2 m。
+
+**結構區塊** 48 B：原本的 40 B（中心、方向、長寬、彎曲、深度、兩端坡道的高度和長度）+ `i32 zig_amp_mm, zig_period_mm`。**沒有 zigzag 的峽谷仍然寫出 40 B**，和 v1 的位元組完全相同。峽谷模組不接受參數區塊。
+
+#### 2.6.4 高地範本的新鍵
+
+| 區塊 | 鍵 | 高地的值 | 說明 |
+|---|---|---|---|
+| `ridge` | `curve_percent` | 35 | 見 §2.6.1 |
+| `ridge` | `lift` | [8, 12] 層 | 高台抬升 |
+| `ridge` | `escarpment_cliff` | [3, 5] 層 | 斷崖的層數；必須 ≤ `lift` 的下限 |
+| `ridge` | `escarpment_run` | 3.0 m | 緩坡帶每升一層的距離 |
+| `roads` | `spacing`、`min`、`max` | 200 m、2、8 | 每多少公尺的 ridge 邊界一條路 |
+| `roads` | `width` | [8.0, 12.0] m | 至少 3 m |
+| `roads` | `run` | 7.0 m | 沿路每升一層的距離，至少 2 m |
+| `roads` | `bend_percent` | [25, 50] | 控制點的側向偏移 |
+| `canyon` | `zigzag_amplitude` | [0.25, 1.5] m | 上限不能超過最窄的峽谷寬度 |
+| `canyon` | `zigzag_period` | [6.0, 12.0] m | 有 zigzag 時至少 2 m |
+
+其他改動的值：`base_level` 12 → 8（峽谷仍要切 6–8 層）；`ridge.levels` [16, 22]；`canyon.count` / `count_large` 3 / 10、`length_percent` [6, 13]、`length_cap` 133、`width` [4.0, 8.0]；高地的兩個 scene（10、11）`terrace.levels` 32 → 44。
+
+#### 2.6.5 相容性和驗證
+
+- **沒有 kernel ABI 或 snapshot schema 變動。** 但模組版本改了（山脊 2、峽谷 2），又多了模組 7，`program_hash` 跟著變，client 和 server 必須用同一版 `game_server` native。沙漠的高度不變，只有 `program_hash` 變。
+- catalog 有新鍵，`bundle.bytes` 要重 build（使用者的事）。
+- 實測（每個 seed 最多 4 張地面）：648 m 40 張、1440 m 16 張，0 失敗；648 m 峽谷長 39–84 m（中位數 62），1440 m 87–133 m（中位數 106）。
+- 量測工具 `biome_ground_measure` 新增：`CANYON_PRINT=1` 列出每條峽谷；失敗的 seed 在 `HEIGHTS_DIR` 寫出 `*_fail_{cm,zone,probe}`（只有地面、不放 stamp 時的高度、區和 reach 探針），方便找走不到的地方；也會印出第一次擲骰的時間。
 
 ---
 
@@ -326,12 +397,13 @@ macOS 的 export 寫在 `engine/src/kernel/BUILD.bazel`，Windows 的寫在 `net
 | 9 | §6 的 NKTR v2 表：「（或）Voronoi：24 B」 | 程式碼寫 12 B：`i32 region_mm, i32 warp_mm, u16 sites, u16 0`（`terrain_recipe.cc:101–105`，`terrain_recipe.h` 的註解也是 12 B）。同一張表的分界線寫「u8 數量 + 每條 24 B」，漏了數量後面 3 個 byte 的 padding |
 | 10 | `DESERT_BIOME_PLAN.md` §10.3：「Voronoi 留作選項，由 catalog 選擇」 | catalog 選不了：範本的 `zoning` 區塊只接受分界線的鍵，`roll_ground_program` 只擲分界線。Voronoi 只能從手寫或測試的 recipe 進來（見 §2.5）。規格 §3.3 只說「保留」，沒說怎麼選，不算矛盾 |
 | 11 | §6 的 Voronoi 欄位說明「站點數」 | `sites` 寫進 recipe 但 compose 不讀，站點數由地圖大小和 `region_mm` 算出 |
+| 12 | 規格只有 6 個模組，山脊和峽谷都是版本 1 | 高地 v2 新增模組 7（道路），山脊和峽谷升到版本 2（§2.6）。規格還沒更新 |
 
 ---
 
 ## 附錄：這份整理讀過的東西
 
-- **network-kernel（main `5339bf02`）：**
+- **network-kernel（main `5339bf02`；§2.6 依 main `0cc56d7b`，內容來自實作這些改動的 session）：**
   - `docs/BIOME_FRAMEWORK_SPEC.md`
   - `game_server/src/terrain/terrain_generate.h`、`terrain_navmesh.h`（開頭的註解）、`terrain_biome.h`（`BiomeFields`）、`terrain_biome_modules.h/.cc`（id 和階段）、`terrain_biome_roll.cc`（片段）、`terrain_layout.h`
   - `game_server/src/terrain_catalog.cc:190–210`、`scene_table.cc`（片段）、`gameplay_config.cc`（stamp 和範本的解析，片段）、`gameplay_config.h:670–715`
