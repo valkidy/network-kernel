@@ -435,6 +435,10 @@ struct AgentRuntimeState {
     // idle, which then sets it to where it stands.
     bool has_guard_anchor = false;
     KernelVec3 guard_anchor{0.0f, 0.0f, 0.0f};
+    // Guard only: where it stood when the current walk home last got
+    // anywhere, and how many ticks it has walked since without doing so.
+    KernelVec3 guard_home_progress_position{0.0f, 0.0f, 0.0f};
+    std::uint32_t guard_home_stalled_ticks = 0;
     // The peer the kernel says it belongs to: its summoner's, for a summon
     // (docs/SUMMON_FOLLOW_PLAN.md E1); zero for the server's own agents.
     std::uint32_t owner_peer = 0;
