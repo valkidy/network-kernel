@@ -91,13 +91,21 @@ void write_program(Writer& w, const GroundProgram& p) {
     for (std::uint16_t v : p.share_q16) w.u16(v);
     w.u16(0);
     w.i32(p.blend_mm);
-    if (p.zoning == ZoningKind::kLines) {
+    auto write_lines = [&]() {
         w.u8(static_cast<std::uint8_t>(p.lines.size()));
         w.u8(0); w.u8(0); w.u8(0);
         for (const ZoningLine& l : p.lines) {
             w.i32(l.cos_q16); w.i32(l.sin_q16); w.i32(l.off_mm);
             w.i32(l.bend_q16); w.i32(l.meander_mm); w.i32(l.meander_wl_mm);
         }
+    };
+    if (p.zoning == ZoningKind::kLines) {
+        write_lines();
+    } else if (p.zoning == ZoningKind::kEnclosed) {
+        const EnclosedZoning& e = p.enclosed;
+        w.i32(e.centre_x_mm); w.i32(e.centre_z_mm); w.i32(e.cos_q16); w.i32(e.sin_q16);
+        w.i32(e.semi_u_mm); w.i32(e.semi_v_mm); w.i32(e.meander_q16); w.i32(e.meander_wl_mm);
+        write_lines();
     } else {
         w.i32(p.voronoi.region_mm);
         w.i32(p.voronoi.warp_mm);
@@ -139,18 +147,27 @@ bool read_program(Reader& rd, GroundProgram* p, std::string* error) {
     p->blend_mm = rd.i32();
     if (!rd.ok()) return fail("truncated");
     if (p->biome == 0) return fail("a v2 recipe with biome 0");
-    if (zoning > static_cast<std::uint8_t>(ZoningKind::kVoronoi)) return fail("unknown zoning kind");
+    if (zoning > static_cast<std::uint8_t>(ZoningKind::kEnclosed)) return fail("unknown zoning kind");
     p->zoning = static_cast<ZoningKind>(zoning);
-    if (p->zoning == ZoningKind::kLines) {
+    auto read_lines = [&]() {
         const std::uint8_t n = rd.u8();
         rd.u8(); rd.u8(); rd.u8();
-        if (!rd.ok() || n > kMaxZoningLines) return fail("truncated, or more than 2 zoning lines");
+        if (!rd.ok() || n > kMaxZoningLines) return false;
         for (std::uint8_t k = 0; k < n; ++k) {
             ZoningLine l;
             l.cos_q16 = rd.i32(); l.sin_q16 = rd.i32(); l.off_mm = rd.i32();
             l.bend_q16 = rd.i32(); l.meander_mm = rd.i32(); l.meander_wl_mm = rd.i32();
             p->lines.push_back(l);
         }
+        return true;
+    };
+    if (p->zoning == ZoningKind::kLines) {
+        if (!read_lines()) return fail("truncated, or more than 2 zoning lines");
+    } else if (p->zoning == ZoningKind::kEnclosed) {
+        EnclosedZoning& e = p->enclosed;
+        e.centre_x_mm = rd.i32(); e.centre_z_mm = rd.i32(); e.cos_q16 = rd.i32(); e.sin_q16 = rd.i32();
+        e.semi_u_mm = rd.i32(); e.semi_v_mm = rd.i32(); e.meander_q16 = rd.i32(); e.meander_wl_mm = rd.i32();
+        if (!read_lines()) return fail("truncated, or more than 2 zoning lines");
     } else {
         p->voronoi.region_mm = rd.i32();
         p->voronoi.warp_mm = rd.i32();

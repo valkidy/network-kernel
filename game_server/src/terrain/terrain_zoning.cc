@@ -53,6 +53,36 @@ std::int32_t salted(std::int32_t ground_seed, std::uint32_t salt) {
     return static_cast<std::int32_t>(program_rng_seed(ground_seed, 0, salt) & 0x7fffffffu);
 }
 
+// Q16 unit vectors, the first half of the prototype's kDir16: an ellipse
+// pointing one way is the same as pointing the other.
+constexpr std::int64_t kDir8[8][2] = {{65536, 0}, {60547, 25080}, {46341, 46341}, {25080, 60547}, {0, 65536},
+    {-25080, 60547}, {-46341, 46341}, {-60547, 25080}};
+
+std::int64_t isqrt(std::int64_t v) {
+    if (v <= 0) return 0;
+    std::int64_t r = static_cast<std::int64_t>(__builtin_sqrt(static_cast<double>(v)));
+    while (r * r > v) --r;
+    while ((r + 1) * (r + 1) <= v) ++r;
+    return r;
+}
+
+void zone_enclosed(const GroundProgram& p, std::int32_t nx, std::int32_t nz, std::uint8_t* region, std::int32_t threads) {
+    const std::int64_t hx = static_cast<std::int64_t>(nx - 1) * kCellMm / 2, hz = static_cast<std::int64_t>(nz - 1) * kCellMm / 2;
+    const std::int64_t half = std::max<std::int64_t>(1, std::max(hx, hz));
+    const std::int32_t seed = zoning_enclosed_seed(p.ground_seed);
+    const bool split = p.feature_count == 3 && !p.lines.empty();
+    const std::int32_t line_seed = zoning_line_seed(p.ground_seed, 0);
+    parallel_rows(nz, threads, [&](std::int32_t j) {
+        for (std::int32_t i = 0; i < nx; ++i) {
+            const std::int64_t dx = static_cast<std::int64_t>(i) * kCellMm - hx, dz = static_cast<std::int64_t>(j) * kCellMm - hz;
+            std::uint8_t z = 0;
+            if (enclosed_value_q16(p.enclosed, seed, dx, dz) >= 0)
+                z = split && line_side(p.lines[0], line_seed, dx, dz, half) >= 0 ? 2 : 1;
+            region[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] = z;
+        }
+    });
+}
+
 bool zone_voronoi(const GroundProgram& p, std::int32_t nx, std::int32_t nz, std::uint8_t* region, std::string* error,
     std::int32_t threads) {
     const std::int64_t ex = static_cast<std::int64_t>(nx - 1) * kCellMm, ez = static_cast<std::int64_t>(nz - 1) * kCellMm;
@@ -131,6 +161,69 @@ std::int32_t zoning_line_seed(std::int32_t ground_seed, std::size_t k) {
     return salted(ground_seed, 301u + static_cast<std::uint32_t>(k));
 }
 
+std::int32_t zoning_enclosed_seed(std::int32_t ground_seed) { return salted(ground_seed, 401u); }
+
+std::int64_t enclosed_value_q16(const EnclosedZoning& e, std::int32_t seed, std::int64_t dx, std::int64_t dz) {
+    const std::int64_t rx = dx - e.centre_x_mm, rz = dz - e.centre_z_mm;
+    const std::int64_t u = (rx * e.cos_q16 + rz * e.sin_q16) / Q, v = (-rx * e.sin_q16 + rz * e.cos_q16) / Q;
+    const std::int64_t a = std::max<std::int32_t>(1, e.semi_u_mm), b = std::max<std::int32_t>(1, e.semi_v_mm);
+    // u, v under 2^31 mm; (u * Q / a) stays well inside 64 bits, squared too
+    // for any u / a under 2^15.
+    const std::int64_t uq = std::clamp<std::int64_t>(u * Q / a, -(Q << 12), Q << 12);
+    const std::int64_t vq = std::clamp<std::int64_t>(v * Q / b, -(Q << 12), Q << 12);
+    std::int64_t f = uq * uq / Q + vq * vq / Q - Q;
+    if (e.meander_q16 != 0 && e.meander_wl_mm > 0) {
+        f += static_cast<std::int64_t>(e.meander_q16) * gradient_noise_q16(dx, dz, e.meander_wl_mm, seed) / Q;
+        f += static_cast<std::int64_t>(e.meander_q16) * 3 / 5 *
+            gradient_noise_q16(dx, dz, std::max<std::int64_t>(1, static_cast<std::int64_t>(e.meander_wl_mm) * 3 / 7), seed + 1) / Q;
+    }
+    return f;
+}
+
+bool roll_enclosed_zoning(ProgramRng& rng, std::int32_t ground_seed, std::int32_t nx, std::int32_t nz,
+    const EnclosedRoll& roll, EnclosedZoning* out, std::int64_t* share_q16, std::string* error) {
+    if (nx < 2 || nz < 2 || roll.share_q16 <= 0 || roll.share_q16 >= Q || roll.aspect_max_q16 < Q ||
+        roll.meander_scale_lo_q16 > roll.meander_scale_hi_q16) {
+        *error = "terrain enclosed zoning roll parameters out of range";
+        return false;
+    }
+    const std::int64_t ex = static_cast<std::int64_t>(nx - 1) * kCellMm, ez = static_cast<std::int64_t>(nz - 1) * kCellMm;
+    const std::int64_t edge = std::max(ex, ez);
+    EnclosedZoning e;
+    const std::int64_t jitter = edge * roll.centre_jitter_q16 / Q;
+    e.centre_x_mm = static_cast<std::int32_t>(rng.range(-jitter, jitter));
+    e.centre_z_mm = static_cast<std::int32_t>(rng.range(-jitter, jitter));
+    const auto& d = kDir8[rng.range(0, 7)];
+    e.cos_q16 = static_cast<std::int32_t>(d[0]);
+    e.sin_q16 = static_cast<std::int32_t>(d[1]);
+    const std::int64_t aspect = rng.range(Q, roll.aspect_max_q16);
+    const std::int64_t root = isqrt(aspect * Q);    // sqrt(aspect) in Q16
+    e.meander_q16 = static_cast<std::int32_t>(roll.meander_q16 * rng.range(roll.meander_scale_lo_q16, roll.meander_scale_hi_q16) / Q);
+    e.meander_wl_mm = roll.meander_wl_mm;
+    const std::int32_t seed = zoning_enclosed_seed(ground_seed);
+    auto set_size = [&](std::int64_t s) {
+        e.semi_u_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1, s * root / Q));
+        e.semi_v_mm = static_cast<std::int32_t>(std::max<std::int64_t>(1, s * Q / root));
+    };
+    auto frac = [&]() {
+        std::int64_t c = 0;
+        for (int j = 0; j < 64; ++j)
+            for (int i = 0; i < 64; ++i)
+                c += enclosed_value_q16(e, seed, (2 * i + 1) * ex / 128 - ex / 2, (2 * j + 1) * ez / 128 - ez / 2) < 0 ? 1 : 0;
+        return c * Q / (64 * 64);
+    };
+    std::int64_t lo = edge / 64, hi = edge;
+    for (int it = 0; it < 24 && lo < hi; ++it) {
+        const std::int64_t mid = (lo + hi) / 2;
+        set_size(mid);
+        if (frac() < roll.share_q16) lo = mid + 1; else hi = mid;
+    }
+    set_size(lo);
+    if (share_q16 != nullptr) *share_q16 = frac();
+    *out = e;
+    return true;
+}
+
 void zone_lines(std::int32_t nx, std::int32_t nz, std::span<const ZoningLine> lines, std::span<const std::int32_t> seeds,
     std::int32_t zones, std::uint8_t* region, std::int32_t threads) {
     const std::int64_t hx = static_cast<std::int64_t>(nx - 1) * kCellMm / 2, hz = static_cast<std::int64_t>(nz - 1) * kCellMm / 2;
@@ -156,6 +249,14 @@ bool build_region_map(const TerrainRecipe& recipe, std::vector<std::uint8_t>* re
     region->assign(static_cast<std::size_t>(nx) * static_cast<std::size_t>(nz), 0);
     if (p.feature_count == 1) return true;
     if (p.zoning == ZoningKind::kVoronoi) return zone_voronoi(p, nx, nz, region->data(), error, threads);
+    if (p.zoning == ZoningKind::kEnclosed) {
+        if (p.feature_count == 3 && p.lines.empty()) {
+            *error = "terrain ground program has an enclosed zone and 3 zones but no line to split the outside";
+            return false;
+        }
+        zone_enclosed(p, nx, nz, region->data(), threads);
+        return true;
+    }
     if (p.lines.size() + 1 < p.feature_count) {
         *error = "terrain ground program has " + std::to_string(p.feature_count) + " zones but " +
             std::to_string(p.lines.size()) + " zoning lines";
@@ -177,6 +278,16 @@ bool build_biome_fields(const TerrainRecipe& recipe, const ModuleRegistry& regis
 }
 
 std::int32_t zone_distance_halo(std::int32_t cap_mm) { return cap_mm / kCellMm + 2; }
+
+std::vector<std::int32_t> zone_depth(std::span<const std::uint8_t> region, std::int32_t nx, std::int32_t nz,
+    std::uint8_t zone, std::int32_t cap_mm) {
+    const SampleBox all{0, 0, nx, nz};
+    ZoneDistance d = source_distance(nx, nz, all, cap_mm, [&](std::int32_t i, std::int32_t j) {
+        return i == 0 || j == 0 || i == nx - 1 || j == nz - 1 ||
+            region[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] != zone;
+    });
+    return std::move(d.mm);
+}
 
 ZoneDistance source_distance(std::int32_t nx, std::int32_t nz, const SampleBox& core, std::int32_t cap_mm,
     const std::function<bool(std::int32_t i, std::int32_t j)>& source) {

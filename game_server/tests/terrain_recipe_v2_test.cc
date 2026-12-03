@@ -119,7 +119,29 @@ void v2_round_trip() {
     terrain::StoredRecipe vback;
     require(terrain::parse_recipe(terrain::write_recipe(vs), &vback, &error));
     require(same_program(vback.recipe.program, vs.recipe.program));
-    std::printf("v2: %zu bytes (program %zu), round trip identical, Voronoi too\n", bytes.size(),
+    // Enclosed zoning (kind 2): its block, then the one line splitting the outside.
+    terrain::StoredRecipe es = base_recipe();
+    es.recipe.program = desert_program();
+    es.recipe.program.zoning = terrain::ZoningKind::kEnclosed;
+    es.recipe.program.lines.resize(1);
+    es.recipe.program.enclosed = {-21000, 13500, 46341, 46341, 168000, 121000, 7864, 57000};
+    const std::vector<std::uint8_t> ebytes = terrain::write_recipe(es);
+    terrain::StoredRecipe eback;
+    require(terrain::parse_recipe(ebytes, &eback, &error));
+    require(same_program(eback.recipe.program, es.recipe.program));
+    require(std::memcmp(&eback.recipe.program.enclosed, &es.recipe.program.enclosed, sizeof(terrain::EnclosedZoning)) == 0);
+    require(terrain::write_recipe(eback) == ebytes);
+    // The zoning byte sits at 109 (header 8, hashes 16, fixed 68, then biome,
+    // framework, program hash, ground seed, base level); kind 3 is refused.
+    require(ebytes[109] == 2);
+    std::vector<std::uint8_t> unknown = ebytes;
+    unknown[109] = 3;
+    require(!terrain::parse_recipe(unknown, &eback, &error) && error.find("zoning kind") != std::string::npos);
+    // Two lines with an enclosed zone are refused.
+    terrain::StoredRecipe two_lines = es;
+    two_lines.recipe.program.lines.resize(2);
+    require(!terrain::parse_recipe(terrain::write_recipe(two_lines), &eback, &error));
+    std::printf("v2: %zu bytes (program %zu), round trip identical, Voronoi and enclosed too\n", bytes.size(),
         bytes.size() - terrain::write_recipe(base_recipe()).size());
 }
 

@@ -19,7 +19,10 @@ namespace network_example::game_server::terrain {
 
 inline constexpr std::uint16_t kFrameworkVersion = 1;
 
-enum class ZoningKind : std::uint8_t { kLines = 0, kVoronoi = 1 };
+// kEnclosed (giantwood canopy plan §19.1, impl plan K2): a closed meandering
+// curve; zone 0 inside it, the outside zone 1, or split by one line into
+// zones 1 and 2.
+enum class ZoningKind : std::uint8_t { kLines = 0, kVoronoi = 1, kEnclosed = 2 };
 
 // One dividing line (spec §3.2), in the map's centred frame: direction as a
 // Q16 unit vector, offset across it, bend (Q16 of u^2 / half edge), meander.
@@ -29,6 +32,22 @@ struct ZoningLine {
     std::int32_t off_mm = 0;
     std::int32_t bend_q16 = 0;
     std::int32_t meander_mm = 0;
+    std::int32_t meander_wl_mm = 0;
+};
+
+// A meandering ellipse in the map's centred frame: inside where
+// (u / semi_u)^2 + (v / semi_v)^2 - 1 + meander < 0, u along (cos, sin) from
+// the centre. Meander: gradient noise of amplitude meander_q16 (in units of
+// the ellipse equation) at meander_wl_mm, plus 3/5 of it at 3/7 the
+// wavelength -- the prototype's two sine terms (0.10 and 0.06).
+struct EnclosedZoning {
+    std::int32_t centre_x_mm = 0;
+    std::int32_t centre_z_mm = 0;
+    std::int32_t cos_q16 = 65536;
+    std::int32_t sin_q16 = 0;
+    std::int32_t semi_u_mm = 0;
+    std::int32_t semi_v_mm = 0;
+    std::int32_t meander_q16 = 0;
     std::int32_t meander_wl_mm = 0;
 };
 
@@ -63,8 +82,9 @@ struct GroundProgram {
     std::uint8_t spawn_feature = 0;
     std::uint16_t share_q16[3] = {0, 0, 0};          // for the record and measurement
     std::int32_t blend_mm = 0;
-    std::vector<ZoningLine> lines;                   // zoning kLines: 0-2
+    std::vector<ZoningLine> lines;                   // zoning kLines: 0-2; kEnclosed: 0-1 (splits the outside)
     VoronoiZoning voronoi;                           // zoning kVoronoi
+    EnclosedZoning enclosed;                         // zoning kEnclosed
     std::vector<ProgramBlock> modules;
     std::vector<ProgramBlock> structures;
 

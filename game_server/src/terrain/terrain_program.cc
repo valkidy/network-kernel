@@ -23,8 +23,14 @@ bool validate_program(const GroundProgram& p, std::string* error) {
     auto fail = [&](const std::string& m) { *error = "terrain ground program: " + m; return false; };
     if (!p.active()) return true;
     if (p.feature_count < 1 || p.feature_count > 3) return fail("feature count is not 1-3");
-    if (p.zoning != ZoningKind::kLines && p.zoning != ZoningKind::kVoronoi) return fail("unknown zoning kind");
+    if (p.zoning != ZoningKind::kLines && p.zoning != ZoningKind::kVoronoi && p.zoning != ZoningKind::kEnclosed)
+        return fail("unknown zoning kind");
     if (p.zoning == ZoningKind::kLines && p.lines.size() > kMaxZoningLines) return fail("more than 2 zoning lines");
+    if (p.zoning == ZoningKind::kEnclosed) {
+        if (p.lines.size() > 1) return fail("more than 1 zoning line with an enclosed zone");
+        if (p.enclosed.semi_u_mm <= 0 || p.enclosed.semi_v_mm <= 0) return fail("an enclosed zone without size");
+        if (p.enclosed.meander_q16 != 0 && p.enclosed.meander_wl_mm <= 0) return fail("an enclosed zone's meander without wavelength");
+    }
     if (p.modules.size() > kMaxProgramModules) return fail("too many module blocks");
     if (p.structures.size() > kMaxProgramStructures) return fail("too many structures");
     for (const auto* list : {&p.modules, &p.structures})
