@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_canopy.h"
+#include "game_server/src/terrain/terrain_canopy_layout.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 
 namespace {
@@ -154,12 +155,72 @@ void drops_and_layer1_only() {
     std::printf("drops: biggest piece (%.1f ha) dropped; total under the threshold -> layer 1 only\n", f.piece_m2[static_cast<std::size_t>(biggest)] / 1e4);
 }
 
+bool same(const terrain::CanopyLayout& a, const terrain::CanopyLayout& b) {
+    if (a.anchors.size() != b.anchors.size() || a.nodes.size() != b.nodes.size() || a.roads.size() != b.roads.size()) return false;
+    for (std::size_t k = 0; k < a.anchors.size(); ++k) {
+        const auto &x = a.anchors[k], &y = b.anchors[k];
+        if (x.x_mm != y.x_mm || x.z_mm != y.z_mm || x.low != y.low || x.high != y.high) return false;
+    }
+    for (std::size_t k = 0; k < a.nodes.size(); ++k) {
+        const auto &x = a.nodes[k], &y = b.nodes[k];
+        if (x.x_mm != y.x_mm || x.z_mm != y.z_mm || x.layer != y.layer || x.kind != y.kind || x.anchor != y.anchor ||
+            x.disc_radius_mm != y.disc_radius_mm)
+            return false;
+    }
+    for (std::size_t k = 0; k < a.roads.size(); ++k) {
+        const auto &x = a.roads[k], &y = b.roads[k];
+        if (x.kind != y.kind || x.layer != y.layer || x.from != y.from || x.to != y.to ||
+            std::memcmp(x.ctrl_mm, y.ctrl_mm, sizeof(x.ctrl_mm)) != 0 || std::memcmp(x.y_mm, y.y_mm, sizeof(x.y_mm)) != 0)
+            return false;
+    }
+    return a.edge_max_mm == b.edge_max_mm;
+}
+
+// K3b: anchors, networks, dead ends, discs, links and ramps on the four reliefs.
+void layout() {
+    const terrain::CanopyParams p;
+    for (const std::int32_t relief : {0, 6, 20, 30}) {
+        const Map m = make_map(relief, 3);
+        terrain::CanopyField f;
+        std::string error;
+        require(terrain::build_canopy_field(m.recipe, m.heights, m.region, p, {}, &f, &error));
+        terrain::CanopyAsk ask;
+        terrain::CanopyLayout l, again;
+        require(terrain::lay_out_canopy(f, p, 3, ask, &l, &error));
+        require(terrain::lay_out_canopy(f, p, 3, ask, &again, &error));
+        require(same(l, again));
+        int kinds[4] = {}, roads[3] = {};
+        for (const terrain::CanopyNode& n : l.nodes) ++kinds[static_cast<int>(n.kind)];
+        for (const terrain::CanopyRoad& r : l.roads) ++roads[static_cast<int>(r.kind)];
+        require(l.entrances >= 2);
+        require(l.unreachable_layer1 == 0);
+        require(l.ground_ramps >= 1);
+        for (const terrain::CanopyRoad& r : l.roads) {
+            require(r.from >= 0 && static_cast<std::size_t>(r.from) < l.nodes.size());
+            if (r.kind == terrain::CanopyRoadKind::kGroundRamp) {
+                require(r.to == -1);
+                double x, z;
+                terrain::canopy_road_point(r, 1.0, &x, &z);
+                require(std::abs(r.y_mm[terrain::kCanopyRoadSamples - 1] - f.ground(std::llround(x), std::llround(z))) <= 1);
+                require(r.y_mm[0] - r.y_mm[terrain::kCanopyRoadSamples - 1] >= 5000);
+            } else {
+                require(r.to >= 0 && l.nodes[static_cast<std::size_t>(r.to)].layer == (r.kind == terrain::CanopyRoadKind::kLink ? 1 : r.layer));
+            }
+        }
+        std::printf("layout relief +-%d: spirals %d, entrances %d, nodes %zu (anchor %d node %d disc %d tip %d), roads %d links %d/%d ramps %d/%d; "
+                    "edge to a way up median %.0f m max %.0f m; unreachable L2 %d (pieces %zu)\n",
+            relief, l.layer_spirals, l.entrances, l.nodes.size(), kinds[0], kinds[1], kinds[2], kinds[3], roads[0], l.links, l.links_wanted,
+            l.ground_ramps, l.ramps_wanted, l.edge_median_mm / 1e3, l.edge_max_mm / 1e3, l.unreachable_layer2, l.unreachable_pieces.size());
+    }
+}
+
 }  // namespace
 
 int main() {
     params_and_module();
     field();
     drops_and_layer1_only();
+    layout();
     std::printf("terrain_canopy_test passed\n");
     return 0;
 }

@@ -2560,6 +2560,7 @@ cc_library(
     srcs = [
         "src/terrain/terrain_biome_roll.cc",
         "src/terrain/terrain_canopy.cc",
+        "src/terrain/terrain_canopy_layout.cc",
         "src/terrain/terrain_generate.cc",
         "src/terrain/terrain_layout.cc",
         "src/terrain/terrain_navmesh.cc",
@@ -2567,6 +2568,7 @@ cc_library(
     hdrs = [
         "src/terrain/terrain_biome_roll.h",
         "src/terrain/terrain_canopy.h",
+        "src/terrain/terrain_canopy_layout.h",
         "src/terrain/terrain_generate.h",
         "src/terrain/terrain_layout.h",
         "src/terrain/terrain_navmesh.h",
