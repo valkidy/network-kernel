@@ -20,6 +20,7 @@ constexpr double kSkipEndsM = 14.0;       // a road's ends may meet others (at i
 constexpr double kEntranceTurnsMax = 3.0;
 constexpr double kEntranceTurnsSlackM = 0.2;    // under the limit: the geometry rounds its rise per turn
 constexpr std::int64_t kLowerSlopeShareQ16 = 39322;   // 60% of the road grade cap
+constexpr double kRingRoomMarginTurns = 0.01;   // beyond a road's half width, each side of a spiral's sector
 
 // Salts (module 8): 11/12 undulation (terrain_canopy.cc); here one per step.
 enum Salt : std::uint32_t { kSpirals = 21, kEntrances = 22, kNodes = 23, kEdges = 24, kTips = 25, kDiscs = 26, kCurves = 27, kLinks = 28, kRamps = 29, kTrees = 30 };
@@ -99,6 +100,10 @@ private:
         const auto& ok) const;
     void anchors(const CanopyAsk& ask);
     void networks();
+    // Whether a road leaving node k in direction ang (radians) still leaves
+    // its ring room for the sector a spiral needs there (ring_need_turns).
+    bool ring_room(std::int32_t k, double ang) const;
+    double ring_need_turns(std::int32_t k) const;
     void dead_ends();
     void discs();
     void road_curves();
@@ -131,6 +136,7 @@ private:
     struct Lowering { double x, z, follow_mm; };
     std::vector<Lowering> lowered_;
     std::vector<std::pair<std::int32_t, std::int32_t>> edges_;   // same-layer node pairs
+    std::vector<std::vector<double>> ring_dirs_;                 // per node: directions of its roads (anchors' rings)
     std::vector<std::int32_t> deg_;
     std::vector<std::int32_t> anchor_node_[2];                   // per anchor: its node on layer 1 / 2 (-1: none)
     std::vector<V2> ramp_feet_;
@@ -246,6 +252,37 @@ std::int32_t Builder::surface_y(int layer, std::int64_t x_mm, std::int64_t z_mm)
     return f_.layer_y_over(layer, x_mm, z_mm, std::min<std::int64_t>(follow, std::llround(cone)), p_);
 }
 
+// A spiral's rings keep one sector free of roads: the mouth cut out of its
+// upper ring, and on a layer spiral's lower ring the stretch it climbs too low
+// over to join (geometry: Builder::spiral). The sector is (deck + 3 m) of rise
+// long; a road meeting the ring covers about half its width either side, plus
+// a margin. Four layer-2 roads on one upper ring left its widest gap at 0.339
+// turn against a 0.377 turn mouth: a road met the ring inside the mouth and
+// the node beyond it was cut off (2026-12-04).
+double Builder::ring_need_turns(std::int32_t k) const {
+    const CanopyNode& n = L_.nodes[static_cast<std::size_t>(k)];
+    if (n.kind != CanopyNodeKind::kAnchor) return 0.0;
+    const CanopyAnchor& an = L_.anchors[static_cast<std::size_t>(n.anchor)];
+    if (n.layer != an.high && (n.layer != an.low || an.low == 0)) return 0.0;
+    const double rm = m(p_.trunk_radius_mm) + m(p_.ring_band_mm) / 2.0;
+    const double rise_per_turn = p_.spiral_grade_q16 / 65536.0 * 2.0 * kPi * rm;
+    const double sector = std::clamp(m(p_.deck_mm + 3000) / rise_per_turn, 0.3, 0.75);
+    const double half_road = std::asin(std::min(1.0, m(p_.road_width_mm) / 2.0 / (ring() - 0.5))) / (2.0 * kPi);
+    return sector + 2.0 * (half_road + kRingRoomMarginTurns);
+}
+
+bool Builder::ring_room(std::int32_t k, double ang) const {
+    const double need = ring_need_turns(k);
+    if (need <= 0.0) return true;
+    std::vector<double> t;
+    for (const double a : ring_dirs_[static_cast<std::size_t>(k)]) t.push_back(a / (2.0 * kPi) - std::floor(a / (2.0 * kPi)));
+    t.push_back(ang / (2.0 * kPi) - std::floor(ang / (2.0 * kPi)));
+    std::sort(t.begin(), t.end());
+    double widest = t.front() + 1.0 - t.back();
+    for (std::size_t i = 1; i < t.size(); ++i) widest = std::max(widest, t[i] - t[i - 1]);
+    return widest >= need;
+}
+
 // Step 6: anchors + Poisson nodes per layer, a Gabriel graph whose edges do not
 // pass an anchor trunk they do not end at, its minimum spanning tree plus a
 // share of the rest.
@@ -266,6 +303,7 @@ void Builder::networks() {
         for (const V2& q : darts(rn, 1 << 30, 30000, spacing, pts, [&](V2 c) { return room(layer, c.x, c.z); }))
             L_.nodes.push_back({mm(q.x), mm(q.z), static_cast<std::uint8_t>(layer), CanopyNodeKind::kNode, -1, 0});
     }
+    ring_dirs_.assign(L_.nodes.size(), {});
     ProgramRng rx = rng(kEdges);
     const double max_edge = m(p_.max_edge_mm), keep_off = ring() + m(p_.crossing_gap_mm);
     for (int layer = 1; layer <= 2; ++layer) {
@@ -300,13 +338,31 @@ void Builder::networks() {
             while (par[k] != k) k = par[k] = par[par[k]];
             return k;
         };
+        const auto add = [&](const Cand& c, double ab) {
+            edges_.push_back({c.a, c.b});
+            ring_dirs_[static_cast<std::size_t>(c.a)].push_back(ab);
+            ring_dirs_[static_cast<std::size_t>(c.b)].push_back(ab + kPi);
+        };
+        // A road that would crowd a spiral's mouth waits; it goes in after all
+        // the others only if nothing else joins its two ends.
+        std::vector<std::pair<Cand, double>> crowding;
         for (const Cand& c : cand) {
+            const double ab = std::atan2(at(c.b).z - at(c.a).z, at(c.b).x - at(c.a).x);
+            if (!ring_room(c.a, ab) || !ring_room(c.b, ab + kPi)) {
+                crowding.push_back({c, ab});
+                continue;
+            }
             if (find(c.a) != find(c.b)) {
                 par[find(c.a)] = find(c.b);
-                edges_.push_back({c.a, c.b});
-            } else if (chance(rx, p_.extra_edge_q16)) {
-                edges_.push_back({c.a, c.b});
+            } else if (!chance(rx, p_.extra_edge_q16)) {
+                continue;
             }
+            add(c, ab);
+        }
+        for (const auto& [c, ab] : crowding) {
+            if (find(c.a) == find(c.b)) continue;
+            par[find(c.a)] = find(c.b);
+            add(c, ab);
         }
     }
     deg_.assign(L_.nodes.size(), 0);
