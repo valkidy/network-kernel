@@ -13,6 +13,7 @@
 
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
@@ -208,8 +209,18 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         }
     }
 
+    // The canopy's collision, rebuilt from the recipe on both sides; a client
+    // whose build makes other geometry than the server's is refused here.
+    bool has_canopy = false;
+    if (!terrain::canopy_extras_for_recipe(out->recipe.recipe, out->heights, &out->canopy, &has_canopy, error)) {
+        *error = t.recipe_entry_path + ": " + *error;
+        dtFreeNavMesh(nav);
+        return false;
+    }
+    terrain::TerrainArtifactOptions artifact_options;
+    if (has_canopy) artifact_options.extras = &out->canopy;
     terrain::TerrainArtifactStats stats;
-    if (!terrain::build_static_scene_artifact(out->heights, terrain::TerrainArtifactOptions{}, &out->collision_artifact, &stats, error)) {
+    if (!terrain::build_static_scene_artifact(out->heights, artifact_options, &out->collision_artifact, &stats, error)) {
         dtFreeNavMesh(nav);
         return false;
     }

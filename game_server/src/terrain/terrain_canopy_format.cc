@@ -43,7 +43,13 @@ struct Reader {
 
 class CanopyInst final : public ModuleInstance {
 public:
-    void apply(const ModuleContext&, const SampleBox&, const BiomeFields&, BiomeFields*) const override {}
+    explicit CanopyInst(std::vector<CanopyTrunk> trunks) : trunks_(std::move(trunks)) {}
+    void apply(const ModuleContext&, const SampleBox& core, const BiomeFields&, BiomeFields* out) const override {
+        mark_canopy_blocked(trunks_, out->nx, out->nz, core, &out->blocked);
+    }
+
+private:
+    std::vector<CanopyTrunk> trunks_;
 };
 
 class CanopyModule final : public Module {
@@ -51,7 +57,7 @@ public:
     std::uint8_t id() const override { return kModuleCanopy; }
     std::uint8_t version() const override { return kCanopyVersion; }
     ModuleStage stage() const override { return ModuleStage::kStructures; }
-    std::uint32_t writes() const override { return 0; }
+    std::uint32_t writes() const override { return kFieldBlocked; }
     std::int32_t halo_cells() const override { return 0; }
     std::unique_ptr<ModuleInstance> decode(const ModuleContext&, const ProgramBlock* params,
         std::span<const ProgramBlock* const> structures, std::string* error) const override {
@@ -62,7 +68,7 @@ public:
         }
         CanopyStructures s;
         if (!structures.empty() && !decode_canopy(structures, &s, error)) return nullptr;
-        return std::make_unique<CanopyInst>();
+        return std::make_unique<CanopyInst>(std::move(s.trunks));
     }
 };
 
@@ -99,6 +105,8 @@ std::vector<ProgramBlock> encode_canopy(const CanopyStructures& s) {
         w.i32(s.sigma_mm);
         w.i32(s.margin_mm);
         w.u8(s.layer1_only ? 1 : 0);
+        w.i32(static_cast<std::int32_t>(s.mesh_hash & 0xffffffffu));
+        w.i32(static_cast<std::int32_t>(s.mesh_hash >> 32));
         put(w);
     }
     for (const CanopyAnchor& a : s.anchors) {
@@ -119,6 +127,7 @@ std::vector<ProgramBlock> encode_canopy(const CanopyStructures& s) {
         w.u8(static_cast<std::uint8_t>(n.kind));
         w.i32(n.anchor);
         w.i32(n.disc_radius_mm);
+        w.i32(n.y_mm);
         put(w);
     }
     for (const CanopyRoad& r : s.roads) {
@@ -165,6 +174,8 @@ bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures
             s.sigma_mm = r.i32();
             s.margin_mm = r.i32();
             s.layer1_only = r.u8() != 0;
+            s.mesh_hash = static_cast<std::uint32_t>(r.i32());
+            s.mesh_hash |= static_cast<std::uint64_t>(static_cast<std::uint32_t>(r.i32())) << 32;
             break;
         case kAnchor: {
             CanopyAnchor a;
@@ -184,6 +195,7 @@ bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures
             const std::uint8_t k = r.u8();
             n.anchor = r.i32();
             n.disc_radius_mm = r.i32();
+            n.y_mm = r.i32();
             if (n.layer < 1 || n.layer > 2 || k > static_cast<std::uint8_t>(CanopyNodeKind::kTip)) return fail("node layer or kind");
             n.kind = static_cast<CanopyNodeKind>(k);
             const bool anchored = n.kind == CanopyNodeKind::kAnchor;
@@ -226,6 +238,42 @@ bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures
     }
     if (last < 0) return fail("no header");
     return true;
+}
+
+bool recipe_canopy(const TerrainRecipe& recipe, CanopyParams* params, CanopyStructures* out, bool* has, std::string* error) {
+    *has = false;
+    std::vector<const ProgramBlock*> blocks;
+    for (const ProgramBlock& b : recipe.program.structures)
+        if (b.id == kModuleCanopy) blocks.push_back(&b);
+    if (!recipe.program.active() || blocks.empty()) return true;
+    const ProgramBlock* pb = nullptr;
+    for (const ProgramBlock& b : recipe.program.modules)
+        if (b.id == kModuleCanopy) pb = &b;
+    *params = CanopyParams{};
+    if (pb != nullptr && !decode(pb->payload, params)) {
+        *error = "canopy: bad parameter block";
+        return false;
+    }
+    if (!decode_canopy(blocks, out, error)) return false;
+    *has = true;
+    return true;
+}
+
+void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t nx, std::int32_t nz, const SampleBox& box,
+    std::vector<std::uint8_t>* blocked) {
+    const std::int64_t hx = static_cast<std::int64_t>(nx - 1) * kCellMm / 2, hz = static_cast<std::int64_t>(nz - 1) * kCellMm / 2;
+    for (const CanopyTrunk& t : trunks) {
+        const std::int64_t r = t.radius_mm;
+        const std::int32_t i0 = std::max<std::int64_t>(box.i0, (t.x_mm - r + hx + kCellMm - 1) / kCellMm);
+        const std::int32_t i1 = std::min<std::int64_t>(box.i1 - 1, (t.x_mm + r + hx) / kCellMm);
+        const std::int32_t j0 = std::max<std::int64_t>(box.j0, (t.z_mm - r + hz + kCellMm - 1) / kCellMm);
+        const std::int32_t j1 = std::min<std::int64_t>(box.j1 - 1, (t.z_mm + r + hz) / kCellMm);
+        for (std::int32_t j = j0; j <= j1; ++j)
+            for (std::int32_t i = i0; i <= i1; ++i) {
+                const std::int64_t dx = static_cast<std::int64_t>(i) * kCellMm - hx - t.x_mm, dz = static_cast<std::int64_t>(j) * kCellMm - hz - t.z_mm;
+                if (dx * dx + dz * dz <= r * r) (*blocked)[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)] = 1;
+            }
+    }
 }
 
 void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm) {

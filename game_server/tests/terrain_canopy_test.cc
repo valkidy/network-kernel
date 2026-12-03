@@ -2,6 +2,8 @@
 // synthetic 648 m map: the prototype's 4-octave noise ground at +-0 / 6 / 20 /
 // 30 m and an enclosed forest of share 0.35.
 //
+// K3 (layout, generation, blocks) and K4 (geometry) follow below.
+//
 // K3a: the parameter block round-trips and module 8 is built in; the smoothed
 // surface the layers follow never dips under the forest ground, sigma grows
 // with relief until the layer surfaces are within the 20% cap, layer 1 keeps
@@ -18,6 +20,7 @@
 #include <vector>
 
 #include "game_server/src/terrain/terrain_canopy.h"
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "game_server/src/terrain/terrain_canopy_layout.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 
@@ -35,6 +38,8 @@ void require_impl(bool condition, int line, const char* text) {
 #define require(condition) require_impl((condition), __LINE__, #condition)
 
 constexpr std::int32_t kN = 2161;   // 648 m
+// static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
+constexpr std::uint64_t kGeometryGolden = 0xbbd293203e5ee207ull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -299,6 +304,103 @@ void generation() {
     }
 }
 
+// The topmost triangle over (x, z) within +-3 m of y: its normal must point up.
+bool top_faces_up(const terrain::StaticMesh& m, double x, double z, double y, double* found_y) {
+    double best = -1e18;
+    std::int64_t best_ny = 0;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const std::int32_t* a = &m.vertices_mm[3 * m.indices[t]];
+        const std::int32_t* b = &m.vertices_mm[3 * m.indices[t + 1]];
+        const std::int32_t* c = &m.vertices_mm[3 * m.indices[t + 2]];
+        const double d = (double)(b[2] - a[2]) * (c[0] - a[0]) - (double)(b[0] - a[0]) * (c[2] - a[2]);   // 2 x area, signed
+        if (d == 0) continue;
+        const double w1 = ((x - a[0]) * (c[2] - a[2]) - (z - a[2]) * (c[0] - a[0])) / -d;
+        const double w2 = ((z - a[2]) * (b[0] - a[0]) - (x - a[0]) * (b[2] - a[2])) / -d;
+        const double w0 = 1 - w1 - w2;
+        if (w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9) continue;
+        const double ty = w0 * a[1] + w1 * b[1] + w2 * c[1];
+        if (std::abs(ty - y) > 3000 || ty <= best) continue;
+        best = ty;
+        best_ny = static_cast<std::int64_t>(d);
+    }
+    *found_y = best;
+    return best > -1e17 && best_ny > 0;
+}
+
+// K4: geometry from the structure blocks -- integer and hashed, junctions
+// without steps, walkable faces up, trunk interiors blocked, and the client
+// path refusing geometry that differs from the server's.
+void geometry() {
+    const terrain::CanopyParams p;
+    const Map m = make_map(20, 3);
+    terrain::CanopyStructures s;
+    std::string error;
+    require(terrain::generate_canopy(m.recipe, m.heights, m.region, p, &s, nullptr, &error));
+    terrain::StaticExtras g, again;
+    terrain::CanopyGeometryStats st;
+    require(terrain::build_canopy_geometry(s, p, m.heights, &g, &st, &error));
+    require(terrain::build_canopy_geometry(s, p, m.heights, &again, nullptr, &error));
+    const std::uint64_t hash = terrain::static_extras_hash(g);
+    require(hash == terrain::static_extras_hash(again));
+    std::printf("geometry: %lld vertices, %lld triangles, %d cylinders, largest junction step %d mm (%s), hash %016llx\n",
+        static_cast<long long>(st.vertices), static_cast<long long>(st.triangles), st.cylinders, st.max_junction_step_mm, st.max_junction_at,
+        static_cast<unsigned long long>(hash));
+    if (std::getenv("CANOPY_GOLDEN_PRINT") == nullptr) require(hash == kGeometryGolden);
+    require(st.max_junction_step_mm <= 900);
+
+    int checked = 0;
+    for (const terrain::CanopyRoad& r : s.roads) {
+        double x, z, y;
+        terrain::canopy_road_point(r, 0.5, &x, &z);
+        require(top_faces_up(g.mesh, x, z, terrain::canopy_road_y(r, 0.5), &y));
+        ++checked;
+    }
+    for (const terrain::CanopyNode& n : s.nodes) {
+        if (n.kind == terrain::CanopyNodeKind::kAnchor) {   // on the ring, between the trunk and the rim
+            double y;
+            const double x = n.x_mm, z = n.z_mm + p.trunk_radius_mm + p.ring_band_mm / 2.0;
+            if (top_faces_up(g.mesh, x, z, n.y_mm, &y)) ++checked;
+            continue;
+        }
+        double y;
+        require(top_faces_up(g.mesh, n.x_mm + 1.0, n.z_mm + 1.0, n.y_mm, &y));
+        require(std::abs(y - n.y_mm) <= 1);
+        ++checked;
+    }
+    std::printf("normals: %d walking surfaces checked, all face up\n", checked);
+
+    // Trunk interiors are blocked samples.
+    {
+        std::vector<std::uint8_t> blocked(m.heights.cm.size(), 0);
+        terrain::mark_canopy_blocked(s.trunks, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
+        double want = 0;
+        for (const terrain::CanopyTrunk& t : s.trunks) want += 3.14159265 * t.radius_mm * t.radius_mm / (300.0 * 300.0);
+        std::size_t got = 0;
+        for (const std::uint8_t b : blocked) got += b;
+        require(std::abs(static_cast<double>(got) - want) < want * 0.02);
+        std::printf("blocked: %zu samples inside %zu trunks (%.0f by area)\n", got, s.trunks.size(), want);
+    }
+
+    // Server records the hash; the client path rebuilds and compares.
+    {
+        Map r = make_map(20, 3);
+        r.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
+        require(terrain::add_canopy_structures(&r.recipe, r.heights, r.region, &error));
+        terrain::StaticExtras client;
+        bool has = false;
+        require(terrain::canopy_extras_for_recipe(r.recipe, r.heights, &client, &has, &error) && has);
+        require(terrain::static_extras_hash(client) == hash);
+        for (terrain::ProgramBlock& b : r.recipe.program.structures)
+            if (b.id == terrain::kModuleCanopy && b.payload[0] == 2) { b.payload[b.payload.size() - 1] ^= 1; break; }   // a node's height
+        error.clear();
+        require(!terrain::canopy_extras_for_recipe(r.recipe, r.heights, &client, &has, &error));
+        std::printf("client check: same geometry accepted; a changed node height refused (%s)\n", error.c_str());
+        terrain::TerrainRecipe none = r.recipe;
+        none.program.structures.clear();
+        require(terrain::canopy_extras_for_recipe(none, r.heights, &client, &has, &error) && !has && client.empty());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -307,6 +409,7 @@ int main() {
     drops_and_layer1_only();
     layout();
     generation();
+    geometry();
     std::printf("terrain_canopy_test passed\n");
     return 0;
 }

@@ -7,11 +7,13 @@
 // (and refused the same way if it does not match). Vertices are in kernel world
 // metres, map centre at the origin; stride takes every Nth 0.3 m sample
 // (default 2 = 0.6 m). Triangles follow the collision's split (Jolt's
-// HeightFieldShape diagonal), facing up.
+// HeightFieldShape diagonal), facing up. A map with a giantwood canopy also
+// gets its collision mesh and trunk cylinders (objects Canopy, Trunks).
 //
 // In Unity: Unity's OBJ importer flips x, so put the instance under a parent
 // with scale.x = -1 (the same rule as every collision OBJ in this project).
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -69,9 +71,39 @@ int main(int argc, char** argv) {
                 std::fprintf(f, "f %d %d %d\n", v(i, j), v(i, j + 1), v(i + 1, j + 1));
                 std::fprintf(f, "f %d %d %d\n", v(i, j), v(i + 1, j + 1), v(i + 1, j));
             }
+        // The giantwood canopy (when the map has one): its collision mesh, and
+        // each trunk cylinder as a 16-sided prism.
+        const gs::terrain::StaticExtras& c = prepared.canopy;
+        int base = nx * nz, extra_v = 0, extra_t = 0;
+        if (!c.empty()) {
+            std::fprintf(f, "o Canopy\n");
+            for (std::size_t k = 0; k + 2 < c.mesh.vertices_mm.size(); k += 3)
+                std::fprintf(f, "v %.3f %.3f %.3f\n", c.mesh.vertices_mm[k] / 1000.0, c.mesh.vertices_mm[k + 1] / 1000.0, c.mesh.vertices_mm[k + 2] / 1000.0);
+            for (std::size_t k = 0; k + 2 < c.mesh.indices.size(); k += 3)
+                std::fprintf(f, "f %d %d %d\n", base + 1 + static_cast<int>(c.mesh.indices[k]), base + 1 + static_cast<int>(c.mesh.indices[k + 1]),
+                    base + 1 + static_cast<int>(c.mesh.indices[k + 2]));
+            extra_v += static_cast<int>(c.mesh.vertices_mm.size() / 3);
+            extra_t += static_cast<int>(c.mesh.indices.size() / 3);
+            base += static_cast<int>(c.mesh.vertices_mm.size() / 3);
+            std::fprintf(f, "o Trunks\n");
+            for (const gs::terrain::StaticCylinder& t : c.cylinders) {
+                for (int s = 0; s < 16; ++s)
+                    for (const int y : {t.bottom_mm, t.top_mm})
+                        std::fprintf(f, "v %.3f %.3f %.3f\n", (t.x_mm + t.radius_mm * std::cos(s * 0.39269908)) / 1000.0, y / 1000.0,
+                            (t.z_mm + t.radius_mm * std::sin(s * 0.39269908)) / 1000.0);
+                for (int s = 0; s < 16; ++s) {
+                    const int a = base + 1 + 2 * s, b = base + 1 + 2 * ((s + 1) % 16);
+                    std::fprintf(f, "f %d %d %d\nf %d %d %d\n", a, b, b + 1, a, b + 1, a + 1);
+                }
+                base += 32;
+                extra_v += 32;
+                extra_t += 32;
+            }
+        }
         std::fclose(f);
-        std::printf("%s: %d vertices, %d triangles (heights %016llx)\n", argv[3], nx * nz, 2 * (nx - 1) * (nz - 1),
-            static_cast<unsigned long long>(prepared.recipe.heights_hash));
+        std::printf("%s: %d vertices, %d triangles (heights %016llx; canopy %d vertices, %d triangles, %zu trunk cylinders)\n", argv[3],
+            nx * nz + extra_v, 2 * (nx - 1) * (nz - 1) + extra_t, static_cast<unsigned long long>(prepared.recipe.heights_hash), extra_v, extra_t,
+            c.cylinders.size());
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());

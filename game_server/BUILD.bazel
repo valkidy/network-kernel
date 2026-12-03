@@ -102,6 +102,7 @@ cc_library(
     ],
     deps = [
         ":terrain_compose",
+        ":terrain_canopy_geometry",
         ":terrain_generate",
         ":terrain_physics",
         "//engine/components/ai:ai",
@@ -2553,6 +2554,19 @@ cc_library(
     ],
 )
 
+# The giantwood canopy's collision geometry from the recipe (client and
+# server; integer mm, hashed).
+cc_library(
+    name = "terrain_canopy_geometry",
+    srcs = ["src/terrain/terrain_canopy_geometry.cc"],
+    hdrs = ["src/terrain/terrain_canopy_geometry.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":terrain_compose",
+        ":terrain_physics",
+    ],
+)
+
 # Server-only terrain generation: layout, Recast tiled navmesh, checks, retry /
 # fallback (P2). Float is fine here: the result travels as a recipe.
 cc_library(
@@ -2575,6 +2589,7 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        ":terrain_canopy_geometry",
         ":terrain_compose",
         "@recastnavigation//:detour",
         "@recastnavigation//:recast",
@@ -2624,6 +2639,7 @@ cc_test(
     size = "medium",
     srcs = ["tests/terrain_canopy_test.cc"],
     deps = [
+        ":terrain_canopy_geometry",
         ":terrain_compose",
         ":terrain_generate",
     ],

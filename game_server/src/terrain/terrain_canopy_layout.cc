@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numeric>
 
+#include "game_server/src/terrain/terrain_canopy_geometry.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 
 namespace network_example::game_server::terrain {
@@ -617,6 +618,7 @@ bool Builder::run(const CanopyAsk& ask, std::string* error) {
     ground_ramps();
     reach_and_edge();
     trees();
+    for (CanopyNode& n : L_.nodes) n.y_mm = f_.layer_y(n.layer, n.x_mm, n.z_mm, p_);
     return true;
 }
 
@@ -712,6 +714,9 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
     }
     CanopyStructures s;
     if (!generate_canopy(*recipe, heights, region, p, &s, report, error)) return false;
+    StaticExtras geometry;   // K4: what clients build from these blocks; its hash travels with them
+    if (!build_canopy_geometry(s, p, heights, &geometry, nullptr, error)) return false;
+    s.mesh_hash = static_extras_hash(geometry);
     std::vector<ProgramBlock> blocks = encode_canopy(s);
     if (prog.structures.size() + blocks.size() > kMaxProgramStructures) {
         *error = "canopy: too many structure blocks";

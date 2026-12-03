@@ -89,6 +89,7 @@ struct CanopyNode {
     CanopyNodeKind kind = CanopyNodeKind::kNode;
     std::int32_t anchor = -1;            // kAnchor: index into anchors
     std::int32_t disc_radius_mm = 0;     // kDisc
+    std::int32_t y_mm = 0;               // its platform's walking surface (the layer there)
 };
 
 enum class CanopyRoadKind : std::uint8_t { kRoad = 0, kLink = 1, kGroundRamp = 2 };
@@ -115,6 +116,7 @@ struct CanopyTrunk {
 struct CanopyStructures {
     std::int32_t sigma_mm = 0, margin_mm = 0;   // the smoothing the layers used (spec §19.7)
     bool layer1_only = false;
+    std::uint64_t mesh_hash = 0;                // static_extras_hash of the geometry (K4); clients rebuild and compare
     std::vector<CanopyAnchor> anchors;
     std::vector<CanopyNode> nodes;
     std::vector<CanopyRoad> roads;
@@ -128,6 +130,15 @@ std::vector<ProgramBlock> encode_canopy(const CanopyStructures& s);
 // out-of-order block, or an index out of range.
 bool decode_canopy(std::span<const ProgramBlock* const> blocks, CanopyStructures* out, std::string* error);
 
+// A recipe's canopy: its parameter block and decoded structures. *has is
+// false (and true returned) when the program carries no module 8 structures.
+bool recipe_canopy(const TerrainRecipe& recipe, CanopyParams* params, CanopyStructures* out, bool* has, std::string* error);
+
+// Marks blocked (no navmesh, no spawn) the samples inside a trunk, within box
+// of an nx x nz sample grid centred on the origin (spec §19.4).
+void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t nx, std::int32_t nz, const SampleBox& box,
+    std::vector<std::uint8_t>* blocked);
+
 // A point on a road's centre line, t in [0, 1] (what K4 builds from).
 void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm);
 double canopy_road_y(const CanopyRoad& road, double t);   // mm, linear between the samples
@@ -136,7 +147,7 @@ std::vector<std::uint8_t> encode(const CanopyParams& p);
 bool decode(std::span<const std::uint8_t> b, CanopyParams* p);
 
 // The canopy module for a registry: decodes (and so checks) its blocks;
-// writes no fields yet (K4 adds the trunk interiors to `blocked`).
+// writes the trunk interiors into `blocked`.
 std::unique_ptr<Module> make_canopy_module();
 
 }  // namespace network_example::game_server::terrain

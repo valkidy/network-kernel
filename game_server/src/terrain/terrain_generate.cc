@@ -77,9 +77,22 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
     const auto t0 = Clock::now();
     if (!compose(recipe, lib, heights, error, nullptr, fields)) return nullptr;
     a->compose_ms = ms_since(t0);
-    if (canopy_into != nullptr &&
-        !add_canopy_structures(canopy_into, *heights, fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>(), error))
-        return nullptr;
+    BiomeFields with_trunks;   // fields plus the trunk interiors, once a canopy was added
+    if (canopy_into != nullptr) {
+        const std::size_t before = canopy_into->program.structures.size();
+        if (!add_canopy_structures(canopy_into, *heights,
+                fields != nullptr ? std::span<const std::uint8_t>(fields->zone) : std::span<const std::uint8_t>(), error))
+            return nullptr;
+        if (fields != nullptr && canopy_into->program.structures.size() != before) {
+            CanopyParams cp;
+            CanopyStructures cs;
+            bool has = false;
+            if (!recipe_canopy(*canopy_into, &cp, &cs, &has, error)) return nullptr;
+            with_trunks = *fields;
+            mark_canopy_blocked(cs.trunks, with_trunks.nx, with_trunks.nz, SampleBox{0, 0, with_trunks.nx, with_trunks.nz}, &with_trunks.blocked);
+            fields = &with_trunks;
+        }
+    }
     NavBakeParams np = nav;
     if (fields != nullptr) np.blocked = &fields->blocked;
     dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
