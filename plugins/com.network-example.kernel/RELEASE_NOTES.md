@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds terrain biome and feature name queries and improves canopy spiral access and entrance clearance
+
+
+0.7.0 release notes:
+
 - adds giantwood canopy mesh and trunk queries and supports catalog-defined biome feature IDs
 
 
