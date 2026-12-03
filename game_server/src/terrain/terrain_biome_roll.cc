@@ -420,7 +420,11 @@ bool roll_ground_program(const BiomeTemplate& bt, std::int32_t ground_seed, Terr
         const auto reach_of = [](const Canyon& c) { return c.length_mm / 2 + std::max(c.ramp_mm[0], c.ramp_mm[1]) + 6000LL; };
         for (int ci = 0; ci < count; ++ci) {
             // Each canyon draws its own size (user, 2026-12-03).
-            const std::int64_t len = std::min<std::int64_t>(bt.canyon_length_cap_mm, E * draw(rng, bt.canyon_length_pct) / 100);
+            // Continuous in mm (user, 2026-12-03): uniform over the edge's
+            // percentages with the cap on the range's top, not the draw, so
+            // capped maps do not pile their canyons onto the cap.
+            const std::int64_t len_hi = std::min<std::int64_t>(bt.canyon_length_cap_mm, E * bt.canyon_length_pct.hi / 100);
+            const std::int64_t len = rng.range(std::min<std::int64_t>(len_hi, E * bt.canyon_length_pct.lo / 100), len_hi);
             const std::int64_t width = draw(rng, bt.canyon_width_mm);
             const int depth = static_cast<int>(draw(rng, bt.canyon_depth));
             const std::int64_t bend = rng.range(-bt.canyon_bend_q16, bt.canyon_bend_q16);

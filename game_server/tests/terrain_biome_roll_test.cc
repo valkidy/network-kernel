@@ -61,6 +61,7 @@ void size_rules_shares_and_structures() {
     int centre_off_spawn = 0;   // maps whose centre lies outside zone 0 (allowed since E4)
     int maps_mixed_amp = 0;     // maps whose canyons zigzag by different amounts
     int maps_mixed_width = 0;   // maps whose canyons differ in width
+    int off_percent = 0;        // canyon lengths that are no whole percent of the edge
     for (std::uint16_t biome : {terrain::kBiomeDesert, terrain::kBiomeHighland})
         for (std::int32_t edge : {216, 324, 648}) {
             const terrain::TerrainRecipe b = base(lib, edge);
@@ -140,6 +141,11 @@ void size_rules_shares_and_structures() {
                         if (first_amp < 0) first_amp = c.zig_amp_mm;
                         else if (c.zig_amp_mm != first_amp) mixed_amp = true;
                         // ... and its own size.
+                        // Length: continuous inside the edge's percentages, the cap on the range's top.
+                        const std::int64_t em = static_cast<std::int64_t>(edge) * 1000;
+                        const std::int64_t len_hi = std::min<std::int64_t>(ht->canyon_length_cap_mm, em * ht->canyon_length_pct.hi / 100);
+                        require(c.length_mm >= std::min<std::int64_t>(len_hi, em * ht->canyon_length_pct.lo / 100) && c.length_mm <= len_hi);
+                        off_percent += (c.length_mm * 100) % em != 0 ? 1 : 0;
                         if (first_width < 0) first_width = c.width_mm;
                         else if (c.width_mm != first_width) mixed_width = true;
                     }
@@ -162,7 +168,7 @@ void size_rules_shares_and_structures() {
     }
     require(three > 0);
     require(canyon_maps > 0);
-    require(maps_mixed_amp > 0 && maps_mixed_width > 0);
+    require(maps_mixed_amp > 0 && maps_mixed_width > 0 && off_percent > 0);
     require(worst_share <= Q * 3 / 100);
     std::printf("rolls: %d maps (216/324/648 m, both biomes) follow the size rules, roll the same bytes twice, hold every share "
                 "within %.1f%% (%d maps with the centre outside zone 0), structures in their zones; %d highland maps placed a canyon; "
@@ -399,8 +405,8 @@ const Golden kGolden[] = {
     {terrain::kBiomeDesert, 648, 102, 0x4389c65848516458ull, 0x7c032824a6489f4bull},
     {terrain::kBiomeDesert, 1440, 103, 0xdb666779f2216c1bull, 0xdaa8ab099623e234ull},
     {terrain::kBiomeHighland, 216, 201, 0x4b71a57d36c7dce8ull, 0x166e1e7dead79e31ull},
-    {terrain::kBiomeHighland, 648, 202, 0x5c4b217720b52b99ull, 0x12afd762d4006facull},
-    {terrain::kBiomeHighland, 1440, 203, 0xc1812ba214350d85ull, 0x7af02734a8505b0full},
+    {terrain::kBiomeHighland, 648, 202, 0xd453930df80a26c8ull, 0x37eb1d7cca8ee6a6ull},
+    {terrain::kBiomeHighland, 1440, 203, 0xabec04479567b6b3ull, 0x1c9a8f06a5bfc717ull},
 };
 
 void golden_hashes() {
