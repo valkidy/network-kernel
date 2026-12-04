@@ -14,6 +14,13 @@ constexpr std::int64_t kOpenMin = kTurn * 30 / 100;     // spiral mouth under th
 constexpr std::int64_t kHeadroomMm = 3000;              // ... and wide enough that what is under a ring keeps 3 m
 constexpr std::int64_t kBlendFadeMm = 20000;            // a road's height fades into its platform's over 20 m
 constexpr std::int64_t kTrunkBelowMm = 3000, kFlareTopMm = 6000, kTrunkAboveMm = 30000;
+// The flare's side (user 2026-12-04, docs/GIANTWOOD_CANOPY_REVIEW_20261204.md
+// item 3): a frustum from the flare radius at the ground up to the trunk at
+// tan 35 deg, under the navmesh's 45 deg with room for 16 flat facets, so
+// units walk over the roots instead of meeting a ring wall. r 10 m: 2.45 m
+// high; r 4 m: 0.98 m. It goes on at that slope under the ground, where a
+// trunk on a slope shows more of it downhill.
+constexpr std::int64_t kFlareTanQ16 = 45889;   // tan 35 deg
 constexpr int kDiscSegments = 40, kPadSegments = 20, kRingSegments = 40, kCylinderCandidates = 72, kSpiralPerTurn = 48;
 
 std::int64_t fdiv(std::int64_t a, std::int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
@@ -425,9 +432,15 @@ bool Builder::run(std::string* error) {
     for (const CanopyTrunk& t : s_.trunks) {
         const std::int64_t g = ground_mm(g_, t.x_mm, t.z_mm);
         out_.cylinders.push_back({t.x_mm, t.z_mm, static_cast<std::int32_t>(g - kTrunkBelowMm), static_cast<std::int32_t>(std::max(top, g + kFlareTopMm + 1000)), t.radius_mm});
-        if (t.kind != CanopyTrunkKind::kEntrance)
-            out_.cylinders.push_back({t.x_mm, t.z_mm, static_cast<std::int32_t>(g - kTrunkBelowMm), static_cast<std::int32_t>(g + kFlareTopMm),
-                static_cast<std::int32_t>(static_cast<std::int64_t>(t.radius_mm) * p_.flare_q16 / 65536)});
+        if (t.kind != CanopyTrunkKind::kEntrance) {
+            const std::int64_t rim = static_cast<std::int64_t>(t.radius_mm) * p_.flare_q16 / 65536;
+            const std::int64_t rise = std::max<std::int64_t>(300, (rim - t.radius_mm) * kFlareTanQ16 / 65536);
+            const std::int64_t bottom_radius = rim + kTrunkBelowMm * 65536 / kFlareTanQ16;
+            StaticCylinder flare{t.x_mm, t.z_mm, static_cast<std::int32_t>(g - kTrunkBelowMm), static_cast<std::int32_t>(g + rise),
+                static_cast<std::int32_t>(bottom_radius)};
+            flare.top_radius_mm = t.radius_mm;
+            out_.cylinders.push_back(flare);
+        }
     }
     st_.vertices = static_cast<std::int64_t>(m_.vertices_mm.size() / 3);
     st_.triangles = static_cast<std::int64_t>(m_.indices.size() / 3);

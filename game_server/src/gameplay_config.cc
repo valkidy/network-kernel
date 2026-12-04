@@ -12342,7 +12342,8 @@ void apply_catalog_scene_props_config(
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
         if (const YAML::Node choice = gate["arrival_choice"]) {
             reject_unknown_keys(
-                choice, {"ground_gate", "flat_hatch", "sky_hatch", "sky_hatch_height", "flat", "hatch", "stamp_reach_radius"},
+                choice, {"ground_gate", "flat_hatch", "sky_hatch", "sky_hatch_height", "flat_hatch_height", "flat", "hatch",
+                    "stamp_reach_radius"},
                 path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
             LevelArrivalParams& p = config->level_gate.arrival_choice;
             const std::string what = "level_gate.arrival_choice";
@@ -12350,6 +12351,7 @@ void apply_catalog_scene_props_config(
             if (choice["flat_hatch"]) p.flat_hatch = euler_from_yaml(choice["flat_hatch"], what + ".flat_hatch (" + path + ")");
             if (choice["sky_hatch"]) p.sky_hatch = euler_from_yaml(choice["sky_hatch"], what + ".sky_hatch (" + path + ")");
             if (choice["sky_hatch_height"]) p.sky_hatch_height_meters = choice["sky_hatch_height"].as<float>();
+            if (choice["flat_hatch_height"]) p.flat_hatch_height_meters = choice["flat_hatch_height"].as<float>();
             if (choice["stamp_reach_radius"]) p.stamp_reach_radius_meters = choice["stamp_reach_radius"].as<float>();
             const auto area = [&](const char* key, float* radius, float* range) {
                 const YAML::Node n = choice[key];
@@ -12363,8 +12365,9 @@ void apply_catalog_scene_props_config(
             const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f; };
             if (!positive(p.sky_hatch_height_meters) || !positive(p.flat_radius_meters) || !positive(p.hatch_radius_meters) ||
                 !positive(p.stamp_reach_radius_meters) || !std::isfinite(p.flat_range_meters) || p.flat_range_meters < 0.0f ||
-                !std::isfinite(p.hatch_range_meters) || p.hatch_range_meters < 0.0f) {
-                throw std::runtime_error(what + " needs positive radii and sky_hatch_height and ranges of at least 0: " + path);
+                !std::isfinite(p.hatch_range_meters) || p.hatch_range_meters < 0.0f ||
+                !std::isfinite(p.flat_hatch_height_meters) || p.flat_hatch_height_meters < 0.0f) {
+                throw std::runtime_error(what + " needs positive radii and sky_hatch_height, and ranges and flat_hatch_height of at least 0: " + path);
             }
         }
         const auto pose = [&](const char* key, SceneGatePose* out) {
@@ -13730,7 +13733,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, e->pitch);
             hash_float(&hash, e->yaw);
         }
-        for (const float v : {p.sky_hatch_height_meters, p.flat_radius_meters, p.flat_range_meters, p.hatch_radius_meters,
+        for (const float v : {p.sky_hatch_height_meters, p.flat_hatch_height_meters, p.flat_radius_meters, p.flat_range_meters, p.hatch_radius_meters,
                  p.hatch_range_meters, p.stamp_reach_radius_meters}) {
             hash_float(&hash, v);
         }

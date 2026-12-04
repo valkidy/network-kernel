@@ -256,7 +256,7 @@ void tiers_and_density() {
 void density_bounds() {
     const terrain::TerrainLibrary lib = terrain_test::load_library();
     struct Case { std::uint16_t biome; std::int32_t edge, seed, lo, hi, want; };
-    for (const Case c : {Case{terrain::kBiomeDesert, 216, 3, 2, 0, 2}, Case{terrain::kBiomeHighland, 648, 9, 0, 6, 6}}) {
+    for (const Case c : {Case{terrain::kBiomeDesert, 216, 3, 2, 0, 2}, Case{terrain::kBiomeHighland, 648, 2, 0, 6, 6}}) {
         terrain::GenerateRequest req;
         req.base = base(lib, c.edge);
         terrain::RollReport rep;
@@ -403,11 +403,13 @@ struct Golden {
 // only, 648 two canyons, 1440 three of four. Linux / Windows: the user's to check.
 // 2026-12-03 (giantwood K3): program hashes only -- the build's module set
 // gained the canopy (8), which renames program_hash; every heights hash held.
+// 2026-12-04 (issue_20261204_090515): highland 216 rolls only {ridge} now (no
+// {plain} set), so its pick draws differently; still ridge only. 648 and 1440 held.
 const Golden kGolden[] = {
     {terrain::kBiomeDesert, 216, 101, 0xb2ee60a7873b2fdfull, 0xf16d72a7004cbd7full},
     {terrain::kBiomeDesert, 648, 102, 0x1d6f2d88e7e29276ull, 0x7c032824a6489f4bull},
     {terrain::kBiomeDesert, 1440, 103, 0x9ea6591674590539ull, 0xdaa8ab099623e234ull},
-    {terrain::kBiomeHighland, 216, 201, 0x7353473035d24106ull, 0x166e1e7dead79e31ull},
+    {terrain::kBiomeHighland, 216, 201, 0xdfdb89ca8ffc1786ull, 0x2d570f3d29c34a1aull},
     {terrain::kBiomeHighland, 648, 202, 0x806eb6412411a78eull, 0x37eb1d7cca8ee6a6ull},
     {terrain::kBiomeHighland, 1440, 203, 0xe16b780ea3c44729ull, 0x1c9a8f06a5bfc717ull},
 };

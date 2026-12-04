@@ -79,6 +79,10 @@ inline bool is_engaged(AgentSentryState state) {
 // Further than this from its slot a squad member is on its way back rather than
 // settling into place.
 inline constexpr float kSquadAwayFromSlotMeters = 3.0f;
+// Or this far above or below it: a member that fell off a canopy road stands
+// right under its slot, 20 m down, and walking the formation's line keeps it
+// there. Above a stair's or a ramp's rise over the slot radius.
+inline constexpr float kSquadAwayFromSlotHeightMeters = 4.0f;
 
 // What a squad member needs to know about the squad, which is very little: the
 // point it should be standing on and the squad's travel velocity. The route,
@@ -90,6 +94,10 @@ inline constexpr float kSquadAwayFromSlotMeters = 3.0f;
 struct AgentPatrolRuntimeState {
     std::uint32_t group_id = 0;
     KernelVec3 slot{0.0f, 0.0f, 0.0f};
+    // The slot was fitted to the navmesh this tick (fit_squad_slots): it is on
+    // walkable ground, and its y is that ground's height, so a member one
+    // layer below it can be told from one standing in it.
+    bool slot_on_navmesh = false;
     // Zero while holding or finished; otherwise members keep walking even
     // inside the slot radius, and use their full move speed to catch up.
     KernelVec3 travel_velocity{0.0f, 0.0f, 0.0f};

@@ -45,7 +45,13 @@ struct StaticCylinder {                      // upright
     std::int32_t z_mm = 0;
     std::int32_t bottom_mm = 0;
     std::int32_t top_mm = 0;
-    std::int32_t radius_mm = 0;
+    std::int32_t radius_mm = 0;                 // at bottom_mm
+    // 0: a straight cylinder, radius_mm all the way up. Otherwise a frustum,
+    // radius_mm at the bottom to this at the top: a trunk's flare, whose
+    // sides the navmesh may walk where they are gentle enough.
+    std::int32_t top_radius_mm = 0;
+
+    bool tapered() const { return top_radius_mm > 0 && top_radius_mm != radius_mm; }
 };
 
 struct StaticExtras {

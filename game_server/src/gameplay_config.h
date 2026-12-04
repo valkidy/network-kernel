@@ -868,6 +868,9 @@ struct LevelArrivalParams {
     EulerDegrees flat_hatch{0.0f, -90.0f, -90.0f}; // front up, top to -x
     EulerDegrees sky_hatch{0.0f, 90.0f, -90.0f};   // front down, top to -x
     float sky_hatch_height_meters = 4.0f;
+    // (c) the flat hatch lies this far over the ground; above 0 it is not set
+    // on the ground and its arrivals drop out of it, as from the sky hatch.
+    float flat_hatch_height_meters = 2.5f;
     float flat_radius_meters = 12.0f;               // (a) ground gate: within this...
     float flat_range_meters = 1.0f;                 //     ...the ground stays within this
     float hatch_radius_meters = 1.5f;               // (c) flat hatch: within this...

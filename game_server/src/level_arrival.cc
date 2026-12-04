@@ -70,6 +70,14 @@ const char* kind_name(SceneArrivalKind k) {
 
 }  // namespace
 
+namespace {
+// Down, keeping a level heading for the arrival: y = -1 / sqrt(1.25) < -0.7.
+KernelVec3 dropping(const KernelVec3& heading) {
+    const float n = std::sqrt(1.25f);
+    return KernelVec3{heading.x * 0.5f / n, -1.0f / n, heading.z * 0.5f / n};
+}
+}  // namespace
+
 KernelVec3 arrival_forward(const KernelQuat& rotation, bool* drop) {
     const KernelVec3 front = rotate(rotation, KernelVec3{0.0f, 0.0f, 1.0f});
     KernelVec3 heading = front;
@@ -83,10 +91,7 @@ KernelVec3 arrival_forward(const KernelQuat& rotation, bool* drop) {
     }
     heading = KernelVec3{heading.x / length, 0.0f, heading.z / length};
     *drop = front.y < -kSteep;
-    if (!*drop) return heading;
-    // Down, keeping the heading for the arrival: y = -1 / sqrt(1.25) < -0.7.
-    const float n = std::sqrt(1.25f);
-    return KernelVec3{heading.x * 0.5f / n, -1.0f / n, heading.z * 0.5f / n};
+    return *drop ? dropping(heading) : heading;
 }
 
 bool choose_level_arrival(const terrain::HeightGrid& heights, const dtNavMesh* navmesh,
@@ -140,8 +145,17 @@ bool choose_level_arrival(const terrain::HeightGrid& heights, const dtNavMesh* n
     out->arrival.has_rotation = true;
     out->arrival.rotation = euler_rotation(turn);
     out->arrival.forward = arrival_forward(out->arrival.rotation, &drop);
+    float lift = drop ? params.sky_hatch_height_meters : 0.0f;
+    if (out->kind == SceneArrivalKind::kFlatHatch && params.flat_hatch_height_meters > 0.0f) {
+        // Lifted off the ground: arrivals drop out of it, so the exit is not
+        // set on the ground (finish_scene_placement, and the kernel, which
+        // keeps an exit facing this steeply down where it was put).
+        lift = params.flat_hatch_height_meters;
+        out->arrival.forward = dropping(out->arrival.forward);
+        drop = true;
+    }
     out->arrival.grounded = !drop;
-    out->arrival.position = KernelVec3{at.x, ground + (drop ? params.sky_hatch_height_meters : 0.0f), at.z};
+    out->arrival.position = KernelVec3{at.x, ground + lift, at.z};
     out->spawn = KernelVec3{at.x, ground + 1.5f, at.z};
     std::snprintf(line, sizeof(line), "level arrival: %s at (%.1f, %.1f, %.1f), %.1f m from the centre; ground %.2f m over %.0f m, %.2f m over %.1f m%s",
         kind_name(out->kind), out->arrival.position.x, out->arrival.position.y, out->arrival.position.z, std::hypot(at.x, at.z), flat,

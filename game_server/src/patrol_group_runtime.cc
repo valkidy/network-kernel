@@ -57,6 +57,15 @@ std::uint32_t PatrolGroupRuntime::create_group(
     group.definition_id = definition_id;
     group.waypoints = std::move(waypoints);
     group.cursor = origin;
+    {
+        const KernelVec3& first = group.waypoints.front();
+        const float x = first.x - origin.x;
+        const float z = first.z - origin.z;
+        if (std::sqrt(x * x + z * z) > kEpsilon) {
+            group.heading_x = x;
+            group.heading_z = z;
+        }
+    }
     group.member_net_ids = member_net_ids;
     group.member_offsets = member_offsets;
     group.tuning = tuning;
@@ -141,8 +150,7 @@ void PatrolGroupRuntime::tick(
                 }
                 // No slot yet is a squad on its first tick, placing it comes below.
                 if (!member->patrol.has_slot ||
-                    agent_steering::horizontal_distance(member->position, member->patrol.slot) >
-                        kSquadAwayFromSlotMeters) {
+                    agent_steering::squad_away_from_slot(*member)) {
                     continue;
                 }
                 member->patrol.leash_anchor = member->position;
@@ -154,12 +162,16 @@ void PatrolGroupRuntime::tick(
             }
         }
 
-        float heading_x = 1.0f;
-        float heading_z = 0.0f;
+        // Only a heading that points somewhere replaces the one it has.
+        const auto face = [&group](float x, float z) {
+            if (std::sqrt(x * x + z * z) > kEpsilon) {
+                group.heading_x = x;
+                group.heading_z = z;
+            }
+        };
         if (group.next_waypoint < group.waypoints.size()) {
             const KernelVec3& waypoint = group.waypoints[group.next_waypoint];
-            heading_x = waypoint.x - group.cursor.x;
-            heading_z = waypoint.z - group.cursor.z;
+            face(waypoint.x - group.cursor.x, waypoint.z - group.cursor.z);
         }
 
         const KernelVec3 previous_cursor = group.cursor;
@@ -178,12 +190,15 @@ void PatrolGroupRuntime::tick(
                     continue;
                 }
                 const float step = std::min(remaining, distance);
+                face(waypoint.x - group.cursor.x, waypoint.z - group.cursor.z);
+                // Height along the leg, not the far end's: a slot is matched
+                // to the navmesh within a few metres of the cursor's height
+                // (AgentRuntimeManager::fit_squad_slots), and a leg up a
+                // spiral or a slope rises more than that.
                 group.cursor.x += (waypoint.x - group.cursor.x) / distance * step;
+                group.cursor.y += (waypoint.y - group.cursor.y) / distance * step;
                 group.cursor.z += (waypoint.z - group.cursor.z) / distance * step;
-                group.cursor.y = waypoint.y;
                 remaining -= step;
-                heading_x = waypoint.x - group.cursor.x;
-                heading_z = waypoint.z - group.cursor.z;
             }
             if (group.next_waypoint >= group.waypoints.size()) {
                 group.route_complete = true;
@@ -201,7 +216,7 @@ void PatrolGroupRuntime::tick(
                 continue;
             }
             const KernelVec3 offset = rotate_into_heading(
-                group.member_offsets[member], heading_x, heading_z);
+                group.member_offsets[member], group.heading_x, group.heading_z);
             agent->patrol.group_id = group.group_id;
             agent->patrol.slot = KernelVec3{
                 group.cursor.x + offset.x,
@@ -209,6 +224,7 @@ void PatrolGroupRuntime::tick(
                 group.cursor.z + offset.z,
             };
             agent->patrol.squad_point = group.cursor;
+            agent->patrol.slot_on_navmesh = false;
             agent->patrol.has_slot = true;
             agent->patrol.travel_velocity = {};
             if (!group.holding && !group.route_complete) {

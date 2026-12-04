@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -89,6 +90,29 @@ int main() {
     // The central pit is x[-7.5, 7.5] z[-7.5, 7.5]; its middle is 7 m from the
     // nearest walkable ground.
     require(!navigation.snap(KernelVec3{0.0f, 0.0f, 0.0f}, 1.0f, &snapped));
+
+    // walkable_reach: how far a straight walk gets. Into the pit it stops at
+    // the pit's edge, which is what a squad slot hanging over it is pulled
+    // back to; across open ground it gets all the way.
+    {
+        const KernelVec3 from{20.0f, 0.0f, 0.0f};
+        const KernelVec3 into_pit{0.0f, 0.0f, 0.0f};
+        const auto reach = navigation.walkable_reach(from, into_pit, 1.0f);
+        require(reach.has_value());
+        require(navigation.walkable_line(from, into_pit, 1.0f) == std::optional<bool>(false));
+        require(reach->fraction < 1.0f);
+        const float stop_x = from.x + (into_pit.x - from.x) * reach->fraction;
+        require(stop_x >= 7.5f);
+        require(stop_x <= 10.5f);
+        require(std::fabs(reach->surface_y) < 0.5f);
+
+        const auto open_reach = navigation.walkable_reach(
+            KernelVec3{20.0f, 0.0f, 5.0f}, KernelVec3{40.0f, 0.0f, 5.0f}, 1.0f);
+        require(open_reach.has_value());
+        require(open_reach->fraction == 1.0f);
+        // Off the navmesh: unknown, as walkable_line says.
+        require(!navigation.walkable_reach(KernelVec3{0.0f, 0.0f, 0.0f}, from, 1.0f).has_value());
+    }
 
     // A route across open ground, and it is a route rather than a pair of ends:
     // the corners are what the squad walks.

@@ -110,7 +110,13 @@ const BiomeTemplate kHighland = [] {
     t.base_level = 8;
     t.modules = {kModuleSand, kModuleCanyon};
     t.features = {{kPlain, "plain", {kModulePlainSteps}}, {kRidge, "ridge", {kModuleRidge}}, {kRock, "rock", {kModuleRock}}};
-    t.sizes = size_rules(kRidge);
+    // Every set has the ridge (issue_20261204_090515): a highland map without
+    // it has no plateau and no escarpment -- 26 of 100 648 m maps rolled
+    // plain + rock and read as a desert. Same weights otherwise.
+    using S = BiomeTemplate::FeatureSet;
+    t.sizes = {{1440000, {S{{kPlain, kRidge}, 3}, S{{kRidge, kRock}, 2}, S{{kPlain, kRidge, kRock}, 3}}},
+        {280000, {S{{kPlain, kRidge}, 3}, S{{kRidge, kRock}, 2}}},
+        {0, {S{{kRidge}, 1}}}};
     t.sand_amp_mm = {1000, 3000};
     t.sand_amp_divisor = 3;
     t.plain_steps_max = 1;          // a flat, broad plain below the plateau
@@ -180,6 +186,7 @@ const BiomeTemplate kForest = [] {
     t.rock_top_q16 = pq(75, 95);
     t.forest_share_pct = {30, 45};
     t.stamps_tagged_only = true;   // forest-only stamps (user 2026-12-03)
+    t.canopy.spiral_grade_q16 = 13107;  // 20%: 24 m in ~120 m of walk (user 2026-12-04)
     return t;
 }();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }
@@ -288,14 +295,16 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
         return bad("canyon zigzag: amplitude up to the narrowest width, period from 2 m");
     if (forest) {
         // The forest floor: the feature binding canopy, listed first (so
-        // zone 0, inside the curve) and in every set beside one outside.
+        // zone 0, inside the curve) and in every set -- beside one outside,
+        // or alone: the whole map is forest, no curve (user 2026-12-04,
+        // small forest-only maps).
         if (!has_module(t.features.front().modules, kModuleCanopy))
             return bad("forest: the feature binding canopy (the forest floor) must be listed first");
         const std::uint8_t floor = t.features.front().id;
         for (const auto& rule : t.sizes)
             for (const auto& set : rule.sets)
-                if (set.features.size() < 2 || std::find(set.features.begin(), set.features.end(), floor) == set.features.end())
-                    return bad("a forest biome's sets need the forest floor and at least one feature outside");
+                if (std::find(set.features.begin(), set.features.end(), floor) == set.features.end())
+                    return bad("a forest biome's sets need the forest floor, alone or beside features outside");
         if (!ok(t.forest_share_pct) || t.forest_share_pct.lo < 10 || t.forest_share_pct.hi > 60 || t.forest_aspect_max_q16 < Q ||
             t.forest_min_edge_mm < 1)
             return bad("forest: share 10-60%, aspect from 1, a minimum map edge");

@@ -143,6 +143,9 @@ private:
     void retire_extra_summons(const std::vector<std::uint32_t>& discovered);
     // Finds a way back for every squad member away from its slot whose straight
     // line there is cut, and gives up a Return that is going nowhere.
+    // Pulls each squad slot back onto the walkable ground between it and the
+    // squad's cursor, after the squads place them and before anyone walks.
+    void fit_squad_slots();
     void update_squad_returns();
     // Ends a lock_target whose target is gone or that has given up, and paths
     // the rest towards where their targets are now.

@@ -44,7 +44,7 @@ rock:
 # aspect, the smallest map it is rolled on (§19.8: 432 m). canopy: any of
 # the canopy parameters (terrain_canopy_format.h, a field's name without _mm
 # in metres, _q16 as _percent); unset ones keep the prototype's defaults --
-# layers 24 / 38 m, spirals 13%, links and road grade cap 20%, layer 2 only
+# layers 24 / 38 m, spirals 13% (20% set below), links and road grade cap 20%, layer 2 only
 # from 2 ha (D2: layer2_min_total_m2).
 forest:
   share_percent: [30, 45]
@@ -54,3 +54,7 @@ forest:
     layer1: 24
     layer2: 38
     layer2_min_total_m2: 20000
+    # 20%, not the prototype's 13%: a climb's walk is rise / grade whatever the
+    # radius, and 24 m at 13% was 185 m, ~37 s. 120 m, ~24 s, ~1.5 turns
+    # (user 2026-12-04, docs/GIANTWOOD_CANOPY_REVIEW_20261204.md item 4).
+    spiral_grade_percent: 20

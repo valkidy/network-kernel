@@ -148,6 +148,13 @@ float horizontal_distance(const KernelVec3& from, const KernelVec3& to) {
     return std::sqrt(delta_x * delta_x + delta_z * delta_z);
 }
 
+bool squad_away_from_slot(const AgentRuntimeState& agent) {
+    const AgentPatrolRuntimeState& patrol = agent.patrol;
+    return horizontal_distance(agent.position, patrol.slot) > kSquadAwayFromSlotMeters ||
+        (patrol.slot_on_navmesh &&
+         std::fabs(agent.position.y - patrol.slot.y) > kSquadAwayFromSlotHeightMeters);
+}
+
 KernelVec2 horizontal_move_toward(
     const KernelVec3& from,
     const KernelVec3& to,

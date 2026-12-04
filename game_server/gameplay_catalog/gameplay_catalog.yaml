@@ -97,8 +97,9 @@ static_collision_scene:
 # ground nearest the map's centre, and by the ground around it:
 #   ground_gate  the exit upright, when within flat.radius the ground stays
 #                within flat.range;
-#   flat_hatch   lying flat, face up, when within hatch.radius it stays
-#                within hatch.range;
+#   flat_hatch   lying flat, face up, flat_hatch_height over the ground, when
+#                within hatch.radius it stays within hatch.range; above 0
+#                arrivals drop out of it;
 #   sky_hatch    hanging face down sky_hatch_height over it; arrivals drop.
 # All three are the one exit prefab turned by Unity's Euler angles in degrees
 # (roll about z, then pitch about x, then yaw about y; its front is +z).
@@ -110,6 +111,7 @@ level_gate:
     flat_hatch: {roll: 0.0, pitch: -90.0, yaw: -90.0}
     sky_hatch: {roll: 0.0, pitch: 90.0, yaw: -90.0}
     sky_hatch_height: 4.0
+    flat_hatch_height: 2.5
     flat: {radius: 12.0, range: 1.0}
     hatch: {radius: 1.5, range: 0.6}
     stamp_reach_radius: 2.0

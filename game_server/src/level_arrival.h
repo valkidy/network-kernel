@@ -9,8 +9,10 @@
 //      landing point), by the ground around it:
 //      (a) ground gate  the existing upright exit, when flat_radius around
 //                       the landing point stays within flat_range;
-//      (c) flat hatch   the exit lying flat, face up, when hatch_radius
-//                       around it stays within hatch_range;
+//      (c) flat hatch   the exit lying flat, face up, flat_hatch_height over
+//                       the ground, when hatch_radius around it stays within
+//                       hatch_range; lifted, it is not set on the ground and
+//                       arrivals drop out of it;
 //      (b) sky hatch    the exit hanging face down sky_hatch_height over the
 //                       landing point, not set on the ground: arrivals drop.
 //

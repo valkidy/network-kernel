@@ -14,21 +14,20 @@ features:
   - {id: 0, name: plain, modules: [plain_steps]}
   - {id: 3, name: ridge, modules: [ridge]}
   - {id: 2, name: rock, modules: [rock]}
+# Every set has the ridge (issue_20261204_090515): without it a map has no
+# plateau and no escarpment (26 of 100 648 m maps rolled plain + rock).
 feature_sets:
   - from_edge: 1440
     sets:
       - {features: [plain, ridge], weight: 3}
-      - {features: [plain, rock], weight: 2}
       - {features: [ridge, rock], weight: 2}
       - {features: [plain, ridge, rock], weight: 3}
   - from_edge: 280
     sets:
       - {features: [plain, ridge], weight: 3}
-      - {features: [plain, rock], weight: 2}
       - {features: [ridge, rock], weight: 2}
   - from_edge: 0
     sets:
-      - {features: [plain], weight: 1}
       - {features: [ridge], weight: 1}
 shares: {jitter_percent: 10, floor_percent: 20}
 blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
