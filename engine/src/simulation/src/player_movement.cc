@@ -1560,9 +1560,12 @@ float available_lift(
     const glm::vec3& position,
     const glm::quat& rotation,
     float lift) {
-    // Enough that the revived capsule does not start touching the ceiling it
-    // was clamped under, which the controller would read as an overlap.
-    constexpr float kLiftSkinMeters = 0.05f;
+    // Room kept between the revived capsule's top and a ceiling that cuts the
+    // lift. A player that died under a canopy deck came back touching its
+    // underside, and the follow camera, which sits above the head, rendered
+    // from inside the deck (issue_20261204_144322). Less room than this means
+    // no lift: the body comes back where it lay.
+    constexpr float kLiftHeadroomMeters = 3.0f;
     physics::PhysicsWorld* physics_world = world.collision_world();
     if (physics_world == nullptr || lift <= 0.0f) {
         return std::max(0.0f, lift);
@@ -1596,7 +1599,7 @@ float available_lift(
         // Only what faces down blocks a rise: the ground the body lies on is
         // touching the capsule too, with its normal pointing the other way.
         if (hit.normal.y < -0.0001f) {
-            clear = std::min(clear, hit.fraction * lift - kLiftSkinMeters);
+            clear = std::min(clear, hit.fraction * lift - kLiftHeadroomMeters);
         }
     }
     return std::max(0.0f, clear);
