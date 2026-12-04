@@ -73,18 +73,27 @@ void prepare_extras(BakeContext* c, float tile_m, float border_m) {
     c->extra_may_walk.assign(t.size() / 3, 1);
     for (const StaticCylinder& cy : e->cylinders) {
         const int base = static_cast<int>(v.size() / 3);
+        const bool tapered = cy.tapered();
+        const std::int32_t top_radius = tapered ? cy.top_radius_mm : cy.radius_mm;
         for (int s = 0; s < kCylinderSides; ++s) {
             const double a = 2.0 * 3.14159265358979323846 * s / kCylinderSides;
-            const float x = static_cast<float>((cy.x_mm + cy.radius_mm * std::cos(a)) / 1000.0);
-            const float z = static_cast<float>((cy.z_mm + cy.radius_mm * std::sin(a)) / 1000.0);
-            v.insert(v.end(), {x, static_cast<float>(cy.bottom_mm / 1000.0), z, x, static_cast<float>(cy.top_mm / 1000.0), z});
+            const float bx = static_cast<float>((cy.x_mm + cy.radius_mm * std::cos(a)) / 1000.0);
+            const float bz = static_cast<float>((cy.z_mm + cy.radius_mm * std::sin(a)) / 1000.0);
+            const float tx = static_cast<float>((cy.x_mm + top_radius * std::cos(a)) / 1000.0);
+            const float tz = static_cast<float>((cy.z_mm + top_radius * std::sin(a)) / 1000.0);
+            v.insert(v.end(), {bx, static_cast<float>(cy.bottom_mm / 1000.0), bz, tx, static_cast<float>(cy.top_mm / 1000.0), tz});
         }
         for (int s = 0; s < kCylinderSides; ++s) {
             const int a = base + 2 * s, b = base + 2 * ((s + 1) % kCylinderSides);
-            t.insert(t.end(), {a, b, b + 1, a, b + 1, a + 1});
+            // A frustum narrowing upward (a flare) faces out and up, and is
+            // wound so Recast's slope test sees it that way; a straight side
+            // is a wall whichever way round.
+            if (tapered) t.insert(t.end(), {a, b + 1, b, a, a + 1, b + 1});
+            else t.insert(t.end(), {a, b, b + 1, a, b + 1, a + 1});
+            c->extra_may_walk.resize(t.size() / 3, tapered ? 1 : 0);
             if (s >= 1 && s + 1 < kCylinderSides) t.insert(t.end(), {base + 1, a + 1, b + 1});   // the cap, a fan
+            c->extra_may_walk.resize(t.size() / 3, 0);
         }
-        c->extra_may_walk.resize(t.size() / 3, 0);
     }
     for (std::size_t k = 1; k < v.size(); k += 3) {
         c->ymin = std::min(c->ymin, v[k] - 1.0f);
@@ -200,7 +209,7 @@ bool bake_tile(const BakeContext& c, std::int32_t tx, std::int32_t tz, RecastTil
         return false;
     }
     // The extras overlapping this tile: walkable where they face up and are
-    // gentle enough; cylinder triangles never.
+    // gentle enough; straight cylinder sides and every cap never.
     if (!c.tile_tris.empty()) {
         const std::vector<int>& mine = c.tile_tris[static_cast<std::size_t>(tz) * c.tiles_x + tx];
         if (!mine.empty()) {

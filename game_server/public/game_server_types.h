@@ -412,9 +412,11 @@ typedef struct GameServerTerrainCanopyInfo {
 } GameServerTerrainCanopyInfo;
 
 /* One trunk (GameServer_CopySceneTerrainCanopyTrunks), as the kernel collides
- * with it: an upright cylinder, and around its base a wider, shorter one (the
- * flare; flare_radius 0 for an entrance spiral's trunk, which has none).
- * World space, the slot's offset applied. */
+ * with it: an upright cylinder, and around its base the flare, a walkable
+ * cone (flare_radius 0 for an entrance spiral's trunk, which has none). The
+ * flare narrows from flare_radius at ground_y to radius at flare_top_y, and
+ * keeps that slope below the ground down to bottom_y. World space, the slot's
+ * offset applied. */
 typedef struct GameServerTerrainCanopyTrunk {
     uint32_t struct_size;
     float x;
