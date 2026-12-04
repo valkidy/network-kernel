@@ -820,6 +820,7 @@ struct ScenePropConfig {
 // `map_edge_barrier:` (catalog_version 21, plan G2): player barriers along the
 // map's rectangle, laid out by finish_scene_placement from the ground at the
 // edge -- each segment's wall reaches `height` above the highest ground in it.
+// A block present is on; `enabled: false` turns it off and keeps the rest.
 // One end of the way between the camp and a level (docs/PORTAL_PLAN.md 6.7):
 // where it stands and the way a player walks through it, level, unit length.
 struct SceneGatePose {
