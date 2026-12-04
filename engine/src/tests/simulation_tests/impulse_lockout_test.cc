@@ -498,8 +498,9 @@ void a_dead_actor_ignores_its_input() {
     require(fixture.velocity_x() < 0.0f);
 }
 
-// A revive's lift is clamped to the headroom the capsule actually has, and the
-// ground it is standing on does not count as something above it.
+// A revive's lift stops 3 m short of a ceiling, so the follow camera above the
+// head is not inside it, and the ground the body stands on does not count as
+// something above it.
 void revive_lift_stops_under_a_ceiling() {
     MovementFixture fixture({0.0f, 0.0f, 0.0f});
     fixture.tick_pushing_back();
@@ -511,8 +512,9 @@ void revive_lift_stops_under_a_ceiling() {
                 fixture.world, fixture.actor, transform.position,
                 transform.rotation, 5.0f) == 5.0f);
 
-    // A slab whose underside is 3 m up. The capsule's top is at 0.9 + 0.55 +
-    // 0.35 = 1.8 m, so 1.2 m of headroom, less the 0.05 m skin.
+    // A slab whose underside is 10 m up, like a canopy ramp over the corpse.
+    // The capsule's top is at 0.9 + 0.55 + 0.35 = 1.8 m: 8.2 m of room, less
+    // the 3 m kept for the camera.
     CollisionObjectDescriptor ceiling{};
     ceiling.identity = CollisionObjectIdentity{
         0, 101, 0,
@@ -521,12 +523,19 @@ void revive_lift_stops_under_a_ceiling() {
     };
     ceiling.shape.type = CollisionShapeType::kBox;
     ceiling.shape.half_extents = glm::vec3{10.0f, 0.5f, 10.0f};
-    ceiling.position = transform.position + glm::vec3{0.0f, 3.5f, 0.0f};
+    ceiling.position = transform.position + glm::vec3{0.0f, 10.5f, 0.0f};
     std::string error;
     require(fixture.physics.upsert_object(ceiling, &error));
     const float lift = available_lift(
-        fixture.world, fixture.actor, transform.position, transform.rotation, 5.0f);
-    require(std::fabs(lift - 1.15f) < 0.02f);
+        fixture.world, fixture.actor, transform.position, transform.rotation, 50.0f);
+    require(std::fabs(lift - 5.2f) < 0.02f);
+
+    // Underside 3 m up: 1.2 m of room is under the 3 m kept, so no lift at all.
+    ceiling.position = transform.position + glm::vec3{0.0f, 3.5f, 0.0f};
+    require(fixture.physics.upsert_object(ceiling, &error));
+    require(available_lift(
+                fixture.world, fixture.actor, transform.position,
+                transform.rotation, 50.0f) == 0.0f);
 }
 
 // Only the world is a ceiling. An actor standing over the body -- a giant's
