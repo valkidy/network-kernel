@@ -2875,6 +2875,16 @@ cc_test(
 )
 
 cc_test(
+    name = "level_edge_knockback_test",
+    srcs = ["tests/level_edge_knockback_test.cc"],
+    data = ["//game_server/gameplay_catalog_bundle:bundle"],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
     name = "static_scene_slot_grounding_test",
     srcs = ["tests/static_scene_slot_grounding_test.cc"],
     data = ["//game_server/gameplay_catalog_bundle:bundle"],
