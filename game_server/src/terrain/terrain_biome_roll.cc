@@ -110,7 +110,13 @@ const BiomeTemplate kHighland = [] {
     t.base_level = 8;
     t.modules = {kModuleSand, kModuleCanyon};
     t.features = {{kPlain, "plain", {kModulePlainSteps}}, {kRidge, "ridge", {kModuleRidge}}, {kRock, "rock", {kModuleRock}}};
-    t.sizes = size_rules(kRidge);
+    // Every set has the ridge (issue_20261204_090515): a highland map without
+    // it has no plateau and no escarpment -- 26 of 100 648 m maps rolled
+    // plain + rock and read as a desert. Same weights otherwise.
+    using S = BiomeTemplate::FeatureSet;
+    t.sizes = {{1440000, {S{{kPlain, kRidge}, 3}, S{{kRidge, kRock}, 2}, S{{kPlain, kRidge, kRock}, 3}}},
+        {280000, {S{{kPlain, kRidge}, 3}, S{{kRidge, kRock}, 2}}},
+        {0, {S{{kRidge}, 1}}}};
     t.sand_amp_mm = {1000, 3000};
     t.sand_amp_divisor = 3;
     t.plain_steps_max = 1;          // a flat, broad plain below the plateau
