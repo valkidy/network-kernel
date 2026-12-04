@@ -1,0 +1,29 @@
+# Giantwood forest alone (user 2026-12-04): the whole map is the forest floor
+# under the canopy -- no rock outside, no zoning curve -- for small maps (216 m)
+# where the forest of 3_biome_forest.yaml would leave too little room. The
+# canopy keeps the forest's parameters; units as in 1_biome_desert.yaml.
+id: 4
+name: forest_solo
+base_level: 3
+stamps: tagged_only
+modules: []
+features:
+  - {id: 0, name: plain, modules: [plain_steps, canopy]}
+feature_sets:
+  - from_edge: 0
+    sets:
+      - {features: [plain], weight: 1}
+shares: {jitter_percent: 10, floor_percent: 20}
+blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
+zoning: {bend_percent: 40, meander_percent: [3, 8], wavelength_percent: [25, 50], min_zone_percent: 5}
+plain_steps: {steps: [1, 2], steps_max: 1, wavelength: [80, 200], wavelength_scale: 2, cliff_percent: [0, 10]}
+# share and aspect are not read with one zone (no curve is rolled); min_edge
+# lets the 216 m map roll.
+forest:
+  share_percent: [30, 45]
+  aspect_max: 1.8
+  min_edge: 216
+  canopy:
+    layer1: 24
+    layer2: 38
+    layer2_min_total_m2: 2000

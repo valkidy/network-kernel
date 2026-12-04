@@ -15,7 +15,7 @@
 // check with its fallback, collision artifact, both navmeshes) and the
 // client's build from the recipe (compose, canopy geometry, artifact).
 //
-//   bazel run -c opt //game_server:terrain_generate_bench -- --forest   (forest only)
+//   bazel run -c opt //game_server:terrain_generate_bench -- --forest [scene]   (forest only; default level_forest_648)
 
 #include <DetourNavMesh.h>
 
@@ -48,12 +48,12 @@ double ms(std::chrono::steady_clock::time_point a, std::chrono::steady_clock::ti
 // 1.58-1.69 s (layout ~40, compose ~80, canopy 150-200, bake ~200, check
 // ~115 ms per attempt; the rest the artifact and the wide navmesh), client
 // 0.32-0.36 s; recipe 13-14 KB, artifact 8.5 MB, navmesh 0.92 MB, wide 0.74 MB.
-int forest_bench() {
+int forest_bench(const std::string& scene) {
     namespace gs = network_example::game_server;
     const std::string catalog = "game_server/gameplay_catalog/gameplay_catalog.yaml";
-    std::printf("forest: level_forest_648, server prepare (generation + canopy + accept + artifact + both navmeshes) and client build\n");
-    for (const std::int32_t seed : {1, 2, 3}) {
-        gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(catalog, "level_forest_648");
+    std::printf("forest: %s, server prepare (generation + canopy + accept + artifact + both navmeshes) and client build\n", scene.c_str());
+    for (const std::int32_t seed : {1, 2, 3, 4, 5, 6}) {
+        gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(catalog, scene);
         config.terrain.seed = seed;
         gs::PreparedTerrain server;
         std::string e;
@@ -64,7 +64,7 @@ int forest_bench() {
         }
         const auto t1 = std::chrono::steady_clock::now();
         const std::vector<std::uint8_t> bytes = terrain::write_recipe(server.recipe);
-        gs::GameServerGameplayConfig client_config = gs::load_scene_template_config_from_catalog_file(catalog, "level_forest_648");
+        gs::GameServerGameplayConfig client_config = gs::load_scene_template_config_from_catalog_file(catalog, scene);
         gs::PreparedTerrain client;
         const auto t2 = std::chrono::steady_clock::now();
         if (!gs::prepare_catalog_terrain(&client_config, bytes, gs::TerrainRole::kClient, &client, &e)) {
@@ -96,7 +96,7 @@ int forest_bench() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 1 && std::string(argv[1]) == "--forest") return forest_bench();
+    if (argc > 1 && std::string(argv[1]) == "--forest") return forest_bench(argc > 2 ? argv[2] : "level_forest_648");
     terrain::TerrainLibrary lib = terrain_test::load_library();
     const terrain::GroundMapAsset src = lib.ground_maps[0];   // 181 x 181, 216 m
     std::printf("hardware threads: %u, static scene limit %u MB\n", std::thread::hardware_concurrency(),
@@ -172,5 +172,5 @@ int main(int argc, char** argv) {
         std::printf("%9s server: %s\n", name.c_str(), terrain::format_attempt(res.attempts.front(), lib).c_str());
         dtFreeNavMesh(res.navmesh);
     }
-    return forest_bench();
+    return forest_bench("level_forest_648");
 }

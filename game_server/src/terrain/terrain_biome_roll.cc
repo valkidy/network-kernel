@@ -288,14 +288,16 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
         return bad("canyon zigzag: amplitude up to the narrowest width, period from 2 m");
     if (forest) {
         // The forest floor: the feature binding canopy, listed first (so
-        // zone 0, inside the curve) and in every set beside one outside.
+        // zone 0, inside the curve) and in every set -- beside one outside,
+        // or alone: the whole map is forest, no curve (user 2026-12-04,
+        // small forest-only maps).
         if (!has_module(t.features.front().modules, kModuleCanopy))
             return bad("forest: the feature binding canopy (the forest floor) must be listed first");
         const std::uint8_t floor = t.features.front().id;
         for (const auto& rule : t.sizes)
             for (const auto& set : rule.sets)
-                if (set.features.size() < 2 || std::find(set.features.begin(), set.features.end(), floor) == set.features.end())
-                    return bad("a forest biome's sets need the forest floor and at least one feature outside");
+                if (std::find(set.features.begin(), set.features.end(), floor) == set.features.end())
+                    return bad("a forest biome's sets need the forest floor, alone or beside features outside");
         if (!ok(t.forest_share_pct) || t.forest_share_pct.lo < 10 || t.forest_share_pct.hi > 60 || t.forest_aspect_max_q16 < Q ||
             t.forest_min_edge_mm < 1)
             return bad("forest: share 10-60%, aspect from 1, a minimum map edge");
