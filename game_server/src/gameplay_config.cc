@@ -12319,10 +12319,12 @@ void apply_catalog_scene_props_config(
     }
     if (const YAML::Node edge = document["map_edge_barrier"]) {
         reject_unknown_keys(
-            edge, {"height", "thickness", "segment", "inset"}, path, source_kind,
+            edge, {"enabled", "height", "thickness", "segment", "inset"}, path, source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
         MapEdgeBarrierConfig& rule = config->map_edge_barrier;
-        rule.enabled = true;
+        // On unless the block says otherwise: `enabled: false` switches the
+        // walls off and keeps the rest of the block for switching them back.
+        rule.enabled = edge["enabled"] ? edge["enabled"].as<bool>() : true;
         if (edge["height"]) rule.height_meters = edge["height"].as<float>();
         if (edge["thickness"]) rule.thickness_meters = edge["thickness"].as<float>();
         if (edge["segment"]) rule.segment_meters = edge["segment"].as<float>();

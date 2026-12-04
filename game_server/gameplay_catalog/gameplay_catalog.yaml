@@ -159,14 +159,18 @@ agent_commands:
 # waypoints of its own. World space, so they are per map: see the scene templates.
 # Six squads of up to twelve: four players at 1.5 squads each, rounded up
 # (docs/PLAYER_TARGETED_PATROL_PLAN.md §9).
+#
+# x4 (2026-12-04): 72 -> 288 with agent_budget and reinforce_budget, measured
+# in agent_cpu_bench table M. To step back, scale all three together:
+# x2 = 144 / 128 / 512, x1 = 72 / 64 / 256.
 patrol_budget:
-  max_live_agents: 72
+  max_live_agents: 288
 # Every unit an on_alert spawner has put out, server-wide, alive at once. Each
 # caller's own max_live_agents bounds one caller; this bounds all of them, so N
 # callers spotting a player on the same tick cannot put out N waves. It counts
 # the units, not the callers: killing a caller does not hand its share back.
 reinforce_budget:
-  max_live_agents: 64
+  max_live_agents: 256
 # Every agent on the server. Patrols, nests and calls for help only fill room
 # that is left under it, and calls give way first. Mission and world rules, and
 # action-graph spawns, are counted but never refused -- so this must stay above
@@ -178,8 +182,14 @@ reinforce_budget:
 # well inside 33 ms. 200 fighting agents near one party is the most the
 # snapshot path has been measured clean at, so 256 converging on one party is
 # past what has been measured; drop to 200 if that shows.
+#
+# x4 (2026-12-04): 1024. agent_cpu_bench --budget-scale, 2880 m terrain, 16
+# sessions: kernel 1.5 ms idle / 4.2 ms with half the crowd engaged, 14% of
+# the tick at worst -- linear, ~4 us per engaged agent. The hard ceiling is
+# Jolt's 4096 bodies (2 per actor, ~2000 agents); past it colliders silently
+# go missing. Snapshot load of 1024 converging on one party is not measured.
 agent_budget:
-  max_live_agents: 256
+  max_live_agents: 1024
 # Which of the patrol_template_dir definitions run. Every file there is loaded
 # and validated whether it is listed or not, so a broken definition fails the
 # catalog even while it is switched off; only the listed ids ever spawn.

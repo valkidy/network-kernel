@@ -1560,9 +1560,11 @@ float available_lift(
     const glm::vec3& position,
     const glm::quat& rotation,
     float lift) {
-    // Enough that the revived capsule does not start touching the ceiling it
-    // was clamped under, which the controller would read as an overlap.
-    constexpr float kLiftSkinMeters = 0.05f;
+    // Room kept between the revived capsule's top and the ceiling above it, so
+    // the follow camera, which sits above the head, is not inside the ceiling
+    // (issue_20261204_144322: a death under a canopy ramp came back touching
+    // its underside and the view was the inside of the deck).
+    constexpr float kLiftHeadroomMeters = 3.0f;
     physics::PhysicsWorld* physics_world = world.collision_world();
     if (physics_world == nullptr || lift <= 0.0f) {
         return std::max(0.0f, lift);
@@ -1590,16 +1592,52 @@ float available_lift(
     request.filter.collision_mask &=
         physics::collision_layer_bit(physics::CollisionLayer::kTerrain) |
         physics::collision_layer_bit(physics::CollisionLayer::kStaticObstacle);
-    float clear = lift;
-    for (const physics::CollisionHit& hit :
-         physics_world->shape_cast_all(request)) {
-        // Only what faces down blocks a rise: the ground the body lies on is
-        // touching the capsule too, with its normal pointing the other way.
-        if (hit.normal.y < -0.0001f) {
-            clear = std::min(clear, hit.fraction * lift - kLiftSkinMeters);
+
+    // The lift at which the capsule's top meets something facing down. Only
+    // what faces down blocks a rise: the ground the body lies on is touching
+    // the capsule too, with its normal pointing the other way.
+    const auto first_ceiling = [&](float from, float span) {
+        physics::ShapeCastRequest up = request;
+        up.start = position + glm::vec3{0.0f, from, 0.0f};
+        up.displacement = glm::vec3{0.0f, span, 0.0f};
+        float clear = span;
+        for (const physics::CollisionHit& hit : physics_world->shape_cast_all(up)) {
+            if (hit.normal.y < -0.0001f) {
+                clear = std::min(clear, hit.fraction * span);
+            }
+        }
+        return clear;
+    };
+    const float ceiling = first_ceiling(0.0f, lift);
+    if (ceiling >= lift) {
+        return lift;
+    }
+
+    // Something is overhead: come back above all of it. The highest surface
+    // over the spot is found by casting down from far above; the body starts
+    // the whole lift up, or 3 m over that surface when it is higher, and falls
+    // onto the top deck like any revive under open sky. The layer it lands on
+    // may not be the one it died on (accepted by design, 2026-12-04).
+    constexpr float kOverheadSearchMeters = 300.0f;
+    physics::ShapeCastRequest down = request;
+    down.start = position + glm::vec3{0.0f, kOverheadSearchMeters, 0.0f};
+    const float span = kOverheadSearchMeters - ceiling;
+    down.displacement = glm::vec3{0.0f, -span, 0.0f};
+    float highest = -1.0f;
+    for (const physics::CollisionHit& hit : physics_world->shape_cast_all(down)) {
+        // Fraction 0 is the cast starting inside something, not a surface.
+        if (hit.normal.y > 0.0001f && hit.fraction > 0.0f) {
+            highest = std::max(highest, kOverheadSearchMeters - hit.fraction * span);
         }
     }
-    return std::max(0.0f, clear);
+    if (highest > ceiling) {
+        return std::max(lift, highest + kLiftHeadroomMeters);
+    }
+
+    // No top found (nothing up-facing over the ceiling within the search):
+    // stay under the ceiling with the camera's room kept, or no lift at all
+    // when there is less than that.
+    return std::max(0.0f, ceiling - kLiftHeadroomMeters);
 }
 
 namespace {

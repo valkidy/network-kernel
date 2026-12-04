@@ -555,7 +555,7 @@ public:
         }
         system_ = std::make_unique<JPH::PhysicsSystem>();
         system_->Init(
-            4096,
+            PhysicsWorld::kMaxBodies,
             0,
             4096,
             1024,
@@ -844,6 +844,10 @@ PhysicsWorld& PhysicsWorld::operator=(PhysicsWorld&&) noexcept = default;
 
 bool PhysicsWorld::valid() const {
     return impl_ != nullptr && impl_->valid();
+}
+
+std::uint32_t PhysicsWorld::body_count() const {
+    return impl_ == nullptr || impl_->system_ == nullptr ? 0 : impl_->system_->GetNumBodies();
 }
 
 std::uint32_t PhysicsWorld::query_worker_count() const {

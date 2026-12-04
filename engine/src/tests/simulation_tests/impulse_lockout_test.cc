@@ -498,35 +498,56 @@ void a_dead_actor_ignores_its_input() {
     require(fixture.velocity_x() < 0.0f);
 }
 
-// A revive's lift is clamped to the headroom the capsule actually has, and the
-// ground it is standing on does not count as something above it.
-void revive_lift_stops_under_a_ceiling() {
-    MovementFixture fixture({0.0f, 0.0f, 0.0f});
-    fixture.tick_pushing_back();
-    require(fixture.grounded());
-    const Transform& transform =
-        fixture.world.registry().get<Transform>(fixture.entity);
-    // Control: open sky gives the whole lift.
-    require(available_lift(
-                fixture.world, fixture.actor, transform.position,
-                transform.rotation, 5.0f) == 5.0f);
-
-    // A slab whose underside is 3 m up. The capsule's top is at 0.9 + 0.55 +
-    // 0.35 = 1.8 m, so 1.2 m of headroom, less the 0.05 m skin.
-    CollisionObjectDescriptor ceiling{};
-    ceiling.identity = CollisionObjectIdentity{
-        0, 101, 0,
+// A slab of static obstacle spanning `underside`..`top` metres above `base`.
+void add_slab(MovementFixture& fixture, std::uint32_t collider_id,
+              const glm::vec3& base, float underside, float top) {
+    CollisionObjectDescriptor slab{};
+    slab.identity = CollisionObjectIdentity{
+        0, collider_id, 0,
         CollisionObjectKind::kStaticObstacle,
         CollisionLayer::kStaticObstacle,
     };
-    ceiling.shape.type = CollisionShapeType::kBox;
-    ceiling.shape.half_extents = glm::vec3{10.0f, 0.5f, 10.0f};
-    ceiling.position = transform.position + glm::vec3{0.0f, 3.5f, 0.0f};
+    slab.shape.type = CollisionShapeType::kBox;
+    slab.shape.half_extents = glm::vec3{10.0f, 0.5f * (top - underside), 10.0f};
+    slab.position = base + glm::vec3{0.0f, 0.5f * (underside + top), 0.0f};
     std::string error;
-    require(fixture.physics.upsert_object(ceiling, &error));
-    const float lift = available_lift(
-        fixture.world, fixture.actor, transform.position, transform.rotation, 5.0f);
-    require(std::fabs(lift - 1.15f) < 0.02f);
+    require(fixture.physics.upsert_object(slab, &error));
+}
+
+// A revive under a deck comes back above everything over the spot: the whole
+// lift, or 3 m over the highest surface there when that is higher, then falls
+// onto the top deck. With no top found it stays 3 m under the ceiling, or does
+// not rise when there is less room than that. The ground the body stands on
+// never counts as something above it. (issue_20261204_144322)
+void revive_lift_clears_the_highest_deck() {
+    const auto lift_with = [](const std::vector<std::pair<float, float>>& slabs) {
+        MovementFixture fixture({0.0f, 0.0f, 0.0f});
+        fixture.tick_pushing_back();
+        require(fixture.grounded());
+        const Transform& transform =
+            fixture.world.registry().get<Transform>(fixture.entity);
+        std::uint32_t collider_id = 101;
+        for (const auto& [underside, top] : slabs) {
+            add_slab(fixture, collider_id++, transform.position, underside, top);
+        }
+        return available_lift(
+            fixture.world, fixture.actor, transform.position,
+            transform.rotation, 50.0f);
+    };
+    // Control: open sky gives the whole lift.
+    require(lift_with({}) == 50.0f);
+    // A canopy ramp 10..11 m up: the whole lift clears it.
+    require(lift_with({{10.0f, 11.0f}}) == 50.0f);
+    // Two layers, the upper one's top at 40 m: still the whole lift.
+    require(lift_with({{10.0f, 11.0f}, {39.0f, 40.0f}}) == 50.0f);
+    // Its top at 49 m: the lift would end 1 m over it, so 3 m over it instead.
+    require(std::fabs(lift_with({{10.0f, 11.0f}, {48.0f, 49.0f}}) - 52.0f) <
+            0.02f);
+    // The upper one's top at 62 m, past the lift: 3 m over it.
+    require(std::fabs(lift_with({{10.0f, 11.0f}, {61.0f, 62.0f}}) - 65.0f) <
+            0.02f);
+    // One thick deck 3..60 m: over it too, however close the underside.
+    require(std::fabs(lift_with({{3.0f, 60.0f}}) - 63.0f) < 0.02f);
 }
 
 // Only the world is a ceiling. An actor standing over the body -- a giant's
@@ -588,7 +609,7 @@ int main() {
     a_stagger_holds_the_actor_against_its_input();
     a_knockback_outranks_a_stagger_in_movement();
     a_dead_actor_ignores_its_input();
-    revive_lift_stops_under_a_ceiling();
+    revive_lift_clears_the_highest_deck();
     revive_lift_passes_actors_overhead();
     return 0;
 }

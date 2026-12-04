@@ -118,7 +118,8 @@ public:
         catalog_ = cut(
             shipping_catalog_,
             "# Every unit an on_alert spawner",
-            "agent_budget:\n  max_live_agents: 256\n");
+            // The shipping agent_budget (gameplay_catalog.yaml).
+            "agent_budget:\n  max_live_agents: 1024\n");
         // The airforce patrol fields hive_airship, one of the callers taken
         // out, so it goes too -- its file as well as its listing, since every
         // patrol file is validated whether it is listed or not.
@@ -975,15 +976,16 @@ void world_rules_are_counted_not_refused(CatalogCopy* catalog) {
 }
 
 // What ships: courier_grunt calls two chaser_grunts once per engagement,
-// under the 64 and 256 ceilings, and chaser_grunt itself calls nobody.
+// under the 256 and 1024 ceilings, and chaser_grunt itself calls nobody.
 void the_shipping_courier_calls_chaser_grunts(CatalogCopy* catalog) {
     const GameServerGameplayConfig config = catalog->load_whole(
         catalog->shipping_catalog(),
         catalog->grunt(),
         catalog->nest(),
         catalog->shipped_callers());
-    require(config.reinforce_budget.max_live_agents == 64u);
-    require(config.agent_budget.max_live_agents == 256u);
+    // x4 since 2026-12-04 (gameplay_catalog.yaml).
+    require(config.reinforce_budget.max_live_agents == 256u);
+    require(config.agent_budget.max_live_agents == 1024u);
     require(carrier_named(config, "chaser_grunt") == nullptr);
     const SpawnerCarrierConfig* courier = carrier_named(config, "courier_grunt");
     require(courier != nullptr);
