@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "game_server/public/game_server_api.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_placement.h"
+#include "game_server/src/scene_table.h"
 
 namespace {
 
@@ -261,12 +263,43 @@ void camp_edge() {
         open.fell);
 }
 
+// ------------------------------------------------------------ a level's edge
+
+// Every level scene authors map_edge_barrier. None did until 2026-12-04, and
+// forest_patrol_soak watched patrol knockback carry players off the edge of
+// level_forest_216 (|z| 115-123 on a 216 m map) and down.
+void every_level_has_edge_walls(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle) {
+    const char* levels[] = {"level_terrain_seed2", "level_composed_mission", "level_composed_patrol",
+        "level_desert_648", "level_desert_1440", "level_highland_648", "level_highland_1440",
+        "level_forest_648", "level_forest_216"};
+    for (const char* level : levels) {
+        gs::SceneCatalogSource source;
+        source.bundle = bundle;
+        source.entry_path = kEntry;
+        source.seed_override = 1;
+        const gs::PreparedScene prepared = gs::prepare_scene(source, level, 1u);
+        if (!prepared.ok) std::fprintf(stderr, "%s: %s\n", level, prepared.error.c_str());
+        require(prepared.ok);
+        require(prepared.config.map_edge_barrier.enabled);
+        require(prepared.config.resolved_player_barriers.size() >= 4u);
+        std::printf("%s: %zu edge/stamp barriers\n", level, prepared.config.resolved_player_barriers.size());
+    }
+}
+
+void level_edge() {
+    const auto bundle = std::make_shared<const std::vector<std::uint8_t>>(
+        read_file("game_server/gameplay_catalog_bundle/bundle.zip"));
+    every_level_has_edge_walls(bundle);
+    // That the walls stop a knocked-back player is level_edge_knockback_test.
+}
+
 }  // namespace
 
 int main() {
     flat_square_edges();
     terrain_ground();
     camp_edge();
+    level_edge();
     std::printf("scene_placement_test passed\n");
     return 0;
 }
