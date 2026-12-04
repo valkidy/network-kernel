@@ -1560,12 +1560,13 @@ float available_lift(
     const glm::vec3& position,
     const glm::quat& rotation,
     float lift) {
-    // Room kept between the revived capsule's top and a ceiling that cuts the
-    // lift. A player that died under a canopy deck came back touching its
-    // underside, and the follow camera, which sits above the head, rendered
-    // from inside the deck (issue_20261204_144322). Less room than this means
-    // no lift: the body comes back where it lay.
+    // Room kept between the revived capsule's top and the ceiling above it, so
+    // the follow camera, which sits above the head, is not inside the ceiling
+    // (issue_20261204_144322: a death under a canopy ramp came back touching
+    // its underside and the view was the inside of the deck).
     constexpr float kLiftHeadroomMeters = 3.0f;
+    // A body set down on a deck starts this far above it, not touching it.
+    constexpr float kLandingSkinMeters = 0.05f;
     physics::PhysicsWorld* physics_world = world.collision_world();
     if (physics_world == nullptr || lift <= 0.0f) {
         return std::max(0.0f, lift);
@@ -1593,16 +1594,65 @@ float available_lift(
     request.filter.collision_mask &=
         physics::collision_layer_bit(physics::CollisionLayer::kTerrain) |
         physics::collision_layer_bit(physics::CollisionLayer::kStaticObstacle);
-    float clear = lift;
-    for (const physics::CollisionHit& hit :
-         physics_world->shape_cast_all(request)) {
-        // Only what faces down blocks a rise: the ground the body lies on is
-        // touching the capsule too, with its normal pointing the other way.
-        if (hit.normal.y < -0.0001f) {
-            clear = std::min(clear, hit.fraction * lift - kLiftHeadroomMeters);
+
+    // The lift at which the capsule's top meets something facing down. Only
+    // what faces down blocks a rise: the ground the body lies on is touching
+    // the capsule too, with its normal pointing the other way.
+    const auto first_ceiling = [&](float from, float span) {
+        physics::ShapeCastRequest up = request;
+        up.start = position + glm::vec3{0.0f, from, 0.0f};
+        up.displacement = glm::vec3{0.0f, span, 0.0f};
+        float clear = span;
+        for (const physics::CollisionHit& hit : physics_world->shape_cast_all(up)) {
+            if (hit.normal.y < -0.0001f) {
+                clear = std::min(clear, hit.fraction * span);
+            }
+        }
+        return clear;
+    };
+    const float ceiling = first_ceiling(0.0f, lift);
+    if (ceiling >= lift) {
+        return lift;
+    }
+
+    // Something is overhead: come back standing on it instead -- the first
+    // surface above that ceiling, within the lift, where the body fits with the
+    // camera's headroom over it. Searched from the top of the lift down to the
+    // ceiling; the lowest that fits wins, so a death under two canopy layers
+    // lands on the lower one.
+    physics::ShapeCastRequest down = request;
+    down.start = position + glm::vec3{0.0f, lift, 0.0f};
+    const float span = lift - ceiling;
+    down.displacement = glm::vec3{0.0f, -span, 0.0f};
+    std::vector<float> landings;
+    for (const physics::CollisionHit& hit : physics_world->shape_cast_all(down)) {
+        // Fraction 0 is the cast starting inside something, not a surface.
+        if (hit.normal.y > 0.0001f && hit.fraction > 0.0f) {
+            landings.push_back(lift - hit.fraction * span + kLandingSkinMeters);
         }
     }
-    return std::max(0.0f, clear);
+    std::sort(landings.begin(), landings.end());
+    for (const float landing : landings) {
+        if (landing <= ceiling || landing > lift) {
+            continue;
+        }
+        physics::OverlapRequest overlap{};
+        overlap.shape = request.shape;
+        overlap.position = position + glm::vec3{0.0f, landing, 0.0f};
+        overlap.rotation = rotation;
+        overlap.filter = request.filter;
+        if (!physics_world->overlap_all(overlap).empty()) {
+            continue;
+        }
+        if (first_ceiling(landing, kLiftHeadroomMeters) < kLiftHeadroomMeters) {
+            continue;
+        }
+        return landing;
+    }
+
+    // No deck to stand on within reach: stay under the ceiling, with the
+    // camera's room kept, or no lift at all when there is less than that.
+    return std::max(0.0f, ceiling - kLiftHeadroomMeters);
 }
 
 namespace {

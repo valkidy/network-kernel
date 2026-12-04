@@ -526,6 +526,10 @@ std::vector<std::pair<NetId, float>> settle_status_suspensions(
     std::uint32_t current_tick,
     float fixed_delta_seconds);
 
+// How far a revive raises `net_id` from `position`: the whole `lift` under open
+// sky. Under a ceiling (terrain or a static obstacle, never an actor), the
+// lowest deck above it within the lift where the body fits with 3 m of camera
+// headroom; with none, 3 m short of the ceiling, or 0 when it is closer.
 float available_lift(
     World& world,
     NetId net_id,
