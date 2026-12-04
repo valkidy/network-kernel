@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- fixes revival placement above overhead decks and adds a map-edge barrier enable toggle
+
+
+0.7.0 release notes:
+
 - keeps squad formation slots on the navmesh and improves forest traversal with walkable root flares and steeper spirals
 
 
