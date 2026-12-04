@@ -44,7 +44,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0x9d327e55c3910746ull;
+constexpr std::uint64_t kGeometryGolden = 0xdf5d1036fc6ebc15ull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -527,6 +527,79 @@ void navmesh() {
     }
 }
 
+// The root flare is a cone units walk over (user 2026-12-04), not a ring wall
+// around the trunk: halfway up its slope the navmesh is there, at the cone's
+// height, and it connects to the ground past the rim. As a straight cylinder
+// (6 m high) every one of these points was inside a solid.
+void flare_walkable() {
+    const terrain::CanopyParams p;
+    Map m = make_map(0, 3);
+    m.recipe.program.modules.push_back({terrain::kModuleCanopy, terrain::kCanopyVersion, terrain::encode(p)});
+    std::string error;
+    require(terrain::add_canopy_structures(&m.recipe, m.heights, m.region, &error));
+    terrain::CanopyParams pp;
+    terrain::CanopyStructures s;
+    bool has = false;
+    require(terrain::recipe_canopy(m.recipe, &pp, &s, &has, &error) && has);
+    terrain::StaticExtras extras;
+    require(terrain::canopy_extras_for_recipe(m.recipe, m.heights, &extras, &has, &error) && has);
+    std::vector<std::uint8_t> blocked(m.heights.cm.size(), 0);
+    terrain::mark_canopy_blocked(s.trunks, p.flare_q16, kN, kN, terrain::SampleBox{0, 0, kN, kN}, &blocked);
+    terrain::NavBakeParams np;
+    np.agent_radius = 0.6f;
+    np.blocked = &blocked;
+    np.extras = &extras;
+    terrain::NavBakeStats st;
+    dtNavMesh* nav = terrain::bake_terrain_navmesh(m.heights, np, &st, &error);
+    require(nav != nullptr);
+    dtNavMeshQuery q;
+    require(dtStatusSucceed(q.init(nav, 4096)));
+    dtQueryFilter filter;
+    std::vector<dtPolyRef> path(4096);
+    int flares = 0, on = 0, connected = 0;
+    double steepest = 0.0;
+    for (const terrain::StaticCylinder& c : extras.cylinders) {
+        if (!c.tapered()) continue;
+        ++flares;
+        const double bottom_r = c.radius_mm / 1000.0, top_r = c.top_radius_mm / 1000.0;
+        const double y0 = c.bottom_mm / 1000.0, y1 = c.top_mm / 1000.0;
+        steepest = std::max(steepest, std::atan((y1 - y0) / (bottom_r - top_r)) * 57.2957795);
+        const double rim = top_r * p.flare_q16 / 65536.0;
+        const double mid = (top_r + rim) / 2.0;
+        const double cone_y = y0 + (bottom_r - mid) / (bottom_r - top_r) * (y1 - y0);
+        for (int k = 0; k < 4; ++k) {
+            const double a = k * 1.5707963 + 0.3;
+            const float at[3] = {static_cast<float>(c.x_mm / 1000.0 + mid * std::cos(a)), static_cast<float>(cone_y),
+                static_cast<float>(c.z_mm / 1000.0 + mid * std::sin(a))};
+            const float ext[3] = {0.3f, 0.75f, 0.3f};
+            dtPolyRef ref = 0;
+            float hit[3];
+            // Within the navmesh's height detail of a 16-facet cone (measured
+            // up to 0.7 m off the exact cone); the old cylinder had nothing here.
+            if (!dtStatusSucceed(q.findNearestPoly(at, ext, &filter, &ref, hit)) || ref == 0 || std::abs(hit[1] - at[1]) > 0.75f) continue;
+            ++on;
+            const double out = rim + 3.0;
+            const float beyond[3] = {static_cast<float>(c.x_mm / 1000.0 + out * std::cos(a)), static_cast<float>(cone_y),
+                static_cast<float>(c.z_mm / 1000.0 + out * std::sin(a))};
+            const float wide[3] = {1.0f, 6.0f, 1.0f};
+            dtPolyRef end = 0;
+            float ep[3];
+            int count = 0;
+            if (dtStatusSucceed(q.findNearestPoly(beyond, wide, &filter, &end, ep)) && end != 0 &&
+                dtStatusSucceed(q.findPath(ref, end, hit, ep, &filter, path.data(), &count, static_cast<int>(path.size()))) && count > 0 &&
+                path[static_cast<std::size_t>(count - 1)] == end)
+                ++connected;
+        }
+    }
+    dtFreeNavMesh(nav);
+    std::printf("flare: %d flares at %.1f deg, halfway up the slope on the navmesh %d/%d, connected to the ground past the rim %d\n", flares,
+        steepest, on, flares * 4, connected);
+    require(flares > 0);
+    require(steepest < 40.0);
+    require(on == flares * 4);
+    require(connected == on);
+}
+
 struct Forest {
     Map m;
     terrain::CanopyParams p;
@@ -791,6 +864,7 @@ int main() {
     entrance_turns();
     geometry();
     navmesh();
+    flare_walkable();
     accept_check();
     fallback();
     d2_measure();

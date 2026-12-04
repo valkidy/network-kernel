@@ -167,14 +167,14 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, levels 1-3 and 8-12 (desert and highland at 648 and 1440
-    // m, 12 the forest at 648 m; 4-7, the painted random levels, are retired
+    // 0 the camp, levels 1-3 and 8-13 (desert and highland at 648 and 1440
+    // m, 12 the forest at 648 m, 13 forest alone at 216 m; 4-7, the painted random levels, are retired
     // and their ids left unused), 100-103 the test maps; only the levels are
     // levels.
-    require(root.scene_templates.size() == 13u);
+    require(root.scene_templates.size() == 14u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
-        require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 12u)));
+        require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 13u)));
     }
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
@@ -390,7 +390,7 @@ void start_scene_rules() {
     // The root names no spawn, so having one says it is the camp's.
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 12u));
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 13u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);
@@ -663,13 +663,15 @@ void placement_keys() {
 void biome_scene_keys() {
     const std::string yaml = shipping_yaml();
     const LevelFiles shipped = shipping_levels();
-    // The biome levels: desert and highland, 648 and 1440 m; forest 648 m.
+    // The biome levels: desert and highland, 648 and 1440 m; forest 648 m and
+    // forest alone 216 m.
     struct Level { const char* file; const char* name; std::uint16_t biome; std::int32_t cells, lo, hi; };
     const Level kLevels[] = {{"8_scene_level_desert_648.yaml", "level_desert_648", 1, 2160, 2, 24},
         {"9_scene_level_desert_1440.yaml", "level_desert_1440", 1, 4800, 4, 48},
         {"10_scene_level_highland_648.yaml", "level_highland_648", 2, 2160, 2, 24},
         {"11_scene_level_highland_1440.yaml", "level_highland_1440", 2, 4800, 4, 48},
-        {"12_scene_level_forest_648.yaml", "level_forest_648", 3, 2160, 0, 24}};
+        {"12_scene_level_forest_648.yaml", "level_forest_648", 3, 2160, 0, 24},
+        {"13_scene_level_forest_216.yaml", "level_forest_216", 4, 720, 0, 4}};
     const std::string catalog_file = write_catalog(yaml, shipped);
     for (const Level& l : kLevels) {
         require(shipped.count(l.file) == 1u);
@@ -679,8 +681,10 @@ void biome_scene_keys() {
         require(t.stamp_density_m2 == 35000.0 && t.stamp_count_min == l.lo && t.stamp_count_max == l.hi);
         require(t.max_grounds == 4 && t.stamp_retries_per_ground == 3 && t.library.ground_maps.empty());
         // The shipped templates hold the ranges the roll has built in, field
-        // for field: rolls from the catalog are the golden ones (D7b).
-        require(t.biome_pick[0].biome_template == *gs::terrain::builtin_biome_template(l.biome));
+        // for field: rolls from the catalog are the golden ones (D7b). The
+        // forest alone (4) is catalog-only: no built-in copy to match.
+        if (const auto* builtin = gs::terrain::builtin_biome_template(l.biome)) require(t.biome_pick[0].biome_template == *builtin);
+        else require(l.biome == 4u);
         // Feature ids are catalog data (biome T2); the shipped ones are the
         // public header's, which the Unity client draws by.
         const gs::terrain::BiomeTemplate& bt = t.biome_pick[0].biome_template;

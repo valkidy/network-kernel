@@ -1,0 +1,28 @@
+# level_forest_216 (13): a 216 m map that is forest only (user 2026-12-04:
+# canopy roads with height make a map walk larger than its size, so try the
+# small one) -- biome_templates/4_biome_forest_solo.yaml, rolled anew every
+# time it opens. Otherwise as level_forest_648 (12).
+id: 13
+name: level_forest_216
+level:
+  display_name: Forest 216 m (forest only)
+terrain:
+  map_size: {x: 216.0, z: 216.0}
+  seed: -1
+  biome:
+    pick: [{type: forest_solo, weight: 1}]
+  stamps: {density: 35000.0, min: 0, max: 4}
+  grounds: {max: 4, stamp_retries: 3}
+  terrace: {levels: 32, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
+  detail: {amplitude: 0.4, wavelength: 12.0}
+  layout: {base_step: 1.5, ring_slope_degrees: 30.0, min_ring: 4.0, max_ring: 24.0, center_clear: 16.0}
+  accept: {min_reach: 0.995, max_unreachable_area: 400.0, max_seam_breaks: 0}
+  max_retries: 8
+stamp_template_dir: stamp_templates
+preload_directors: []
+objective: {defeat_enemies: 8}
+nests: {entity_template: gingerbread_nest, max_count: 1}
+patrols:
+  - ids: [1, 4]
+scene_props: []
+agent_routes: []

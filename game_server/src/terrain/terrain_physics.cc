@@ -5,6 +5,7 @@
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
@@ -77,7 +78,7 @@ constexpr float kCylinderConvexRadius = 0.05f;
 std::uint64_t static_extras_hash(const StaticExtras& extras) {
     Fnv64 h;
     h.bytes("NKSX", 4);
-    h.u32(1);
+    h.u32(2);   // 2: cylinders carry a top radius
     h.u32(static_cast<std::uint32_t>(extras.mesh.vertices_mm.size()));
     for (const std::int32_t v : extras.mesh.vertices_mm) h.u32(static_cast<std::uint32_t>(v));
     h.u32(static_cast<std::uint32_t>(extras.mesh.indices.size()));
@@ -89,6 +90,7 @@ std::uint64_t static_extras_hash(const StaticExtras& extras) {
         h.u32(static_cast<std::uint32_t>(c.bottom_mm));
         h.u32(static_cast<std::uint32_t>(c.top_mm));
         h.u32(static_cast<std::uint32_t>(c.radius_mm));
+        h.u32(static_cast<std::uint32_t>(c.top_radius_mm));
     }
     return h.value();
 }
@@ -107,8 +109,8 @@ bool check_static_extras(const StaticExtras& extras, std::string* error) {
     }
     for (const StaticCylinder& c : extras.cylinders) {
         // Jolt wants the half height and the radius above the convex radius.
-        if (c.radius_mm <= 100 || c.top_mm - c.bottom_mm <= 200) {
-            *error = "static cylinder: radius must exceed 0.1 m and height 0.2 m";
+        if (c.radius_mm <= 100 || c.top_mm - c.bottom_mm <= 200 || (c.top_radius_mm != 0 && c.top_radius_mm <= 100)) {
+            *error = "static cylinder: radii must exceed 0.1 m and height 0.2 m";
             return false;
         }
     }
@@ -205,10 +207,18 @@ bool build_static_scene_artifact(const HeightGrid& grid, const TerrainArtifactOp
         for (const StaticCylinder& c : extras.cylinders) {
             const float half = static_cast<float>(c.top_mm - c.bottom_mm) / 2000.0f;
             const float radius = static_cast<float>(c.radius_mm) / 1000.0f;
-            JPH::CylinderShapeSettings cylinder(half, radius, std::min({kCylinderConvexRadius, half, radius}));
-            JPH::ShapeSettings::ShapeResult r = cylinder.Create();
+            JPH::ShapeSettings::ShapeResult r;
+            if (c.tapered()) {
+                const float top_radius = static_cast<float>(c.top_radius_mm) / 1000.0f;
+                JPH::TaperedCylinderShapeSettings frustum(
+                    half, top_radius, radius, std::min({kCylinderConvexRadius, half, radius, top_radius}));
+                r = frustum.Create();
+            } else {
+                JPH::CylinderShapeSettings cylinder(half, radius, std::min({kCylinderConvexRadius, half, radius}));
+                r = cylinder.Create();
+            }
             if (r.HasError()) {
-                *error = "Jolt CylinderShape creation failed: " + std::string(r.GetError().c_str());
+                *error = "Jolt cylinder shape creation failed: " + std::string(r.GetError().c_str());
                 return false;
             }
             const float mid = static_cast<float>(c.bottom_mm + c.top_mm) / 2000.0f;

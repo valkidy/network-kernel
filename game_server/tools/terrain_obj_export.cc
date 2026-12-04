@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -87,10 +88,11 @@ int main(int argc, char** argv) {
             base += static_cast<int>(c.mesh.vertices_mm.size() / 3);
             std::fprintf(f, "o Trunks\n");
             for (const gs::terrain::StaticCylinder& t : c.cylinders) {
+                const int top_radius = t.tapered() ? t.top_radius_mm : t.radius_mm;
                 for (int s = 0; s < 16; ++s)
-                    for (const int y : {t.bottom_mm, t.top_mm})
-                        std::fprintf(f, "v %.3f %.3f %.3f\n", (t.x_mm + t.radius_mm * std::cos(s * 0.39269908)) / 1000.0, y / 1000.0,
-                            (t.z_mm + t.radius_mm * std::sin(s * 0.39269908)) / 1000.0);
+                    for (const auto& [y, r] : {std::pair{t.bottom_mm, t.radius_mm}, std::pair{t.top_mm, top_radius}})
+                        std::fprintf(f, "v %.3f %.3f %.3f\n", (t.x_mm + r * std::cos(s * 0.39269908)) / 1000.0, y / 1000.0,
+                            (t.z_mm + r * std::sin(s * 0.39269908)) / 1000.0);
                 for (int s = 0; s < 16; ++s) {
                     const int a = base + 1 + 2 * s, b = base + 1 + 2 * ((s + 1) % 16);
                     std::fprintf(f, "f %d %d %d\nf %d %d %d\n", a, b, b + 1, a, b + 1, a + 1);

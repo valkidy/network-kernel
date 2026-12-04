@@ -1037,7 +1037,13 @@ std::uint32_t scene_terrain_canopy_trunks(
         o.top_y = static_cast<float>(body.top_mm / 1000.0);
         o.ground_y = static_cast<float>(terrain::canopy_ground_mm(view->heights, t.x_mm, t.z_mm) / 1000.0);
         if (flare != nullptr) {
-            o.flare_radius = static_cast<float>(flare->radius_mm / 1000.0);
+            // The frustum's radius where it meets the ground at the trunk's
+            // centre; the same slope goes on up to the trunk and down to
+            // bottom_y.
+            const double ground_mm = terrain::canopy_ground_mm(view->heights, t.x_mm, t.z_mm);
+            const double top_radius = flare->tapered() ? flare->top_radius_mm : flare->radius_mm;
+            const double along = (ground_mm - flare->bottom_mm) / static_cast<double>(flare->top_mm - flare->bottom_mm);
+            o.flare_radius = static_cast<float>((flare->radius_mm + (top_radius - flare->radius_mm) * along) / 1000.0);
             o.flare_top_y = static_cast<float>(flare->top_mm / 1000.0);
         }
         o.kind = static_cast<std::uint8_t>(t.kind);
