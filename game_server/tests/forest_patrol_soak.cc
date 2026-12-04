@@ -31,6 +31,7 @@
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/patrol_director.h"
 #include "game_server/src/patrol_navigation.h"
+#include "game_server/src/scene_placement.h"
 #include "game_server/src/scene_table.h"
 #include "kernel/public/kernel_api.h"
 #include "kernel/public/kernel_types.h"
@@ -49,9 +50,11 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint32_t kSlot = 1u;
-// ring.max_meters: a squad this close is "near you".
+// ring.max_meters: a squad whose point is this close is "near you".
 constexpr float kThreatMeters = 60.0f;
-// The mage's vision: a squad this close is engaging.
+// The mage's vision: a squad MEMBER this close is engaging. The squad's
+// point stops (holds) when its members break off to fight, and archers fight
+// from ~34 m, so the point alone never came this close to the loner.
 constexpr float kContactMeters = 30.0f;
 
 std::filesystem::path runfiles_root() {
@@ -84,6 +87,8 @@ struct Target {
     std::uint32_t contact_ticks = 0;
     std::int64_t first_contact_tick = -1;
     std::uint32_t max_squads_near = 0;
+    // Seconds in which a member lost hp (read just before the heal).
+    std::uint32_t hurt_seconds = 0;
 
     float nearest(const KernelVec3& point) const {
         float best = std::numeric_limits<float>::max();
@@ -127,6 +132,8 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
     scene.collision_layer = config.static_collision_scene.collision_layer;
     scene.offset = config.scene_offset;
     require(Kernel_AddStaticSceneSlot(kernel, &scene));
+    // The map-edge walls and any stamp barriers, as commit_scene registers them.
+    require(gs::register_player_barriers(kernel, kSlot, config));
 
     gs::AgentRuntimeManager manager(kernel, config);
     manager.set_scene_bounds(gs::scene_slot_bounds(kSlot));
@@ -176,8 +183,33 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
         const double this_kernel = micros_since(kernel_start);
         kernel_us += this_kernel;
         kernel_max_us = std::max(kernel_max_us, this_kernel);
+        // Every actor where it is now, for member distances and player hp.
+        static std::vector<KernelServerEntityState> actors(4096);
+        for (KernelServerEntityState& state : actors) state.struct_size = sizeof(state);
+        const std::uint32_t actor_count = Kernel_ServerQueryEntities(
+            kernel, gs::kEntityTypeActor, actors.data(), static_cast<std::uint32_t>(actors.size()));
+        const auto position_of = [&](std::uint32_t net_id) -> const KernelServerEntityState* {
+            for (std::uint32_t i = 0; i < actor_count; ++i) {
+                if (actors[i].net_id == net_id) return &actors[i];
+            }
+            return nullptr;
+        };
         if (tick % 30 == 0) {
-            for (const std::uint32_t player : players) (void)Kernel_ServerSetEntityHealth(kernel, player, 100);
+            std::size_t player_index = 0;
+            for (Target& target : targets) {
+                bool hurt = false;
+                for (std::size_t m = 0; m < target.members.size(); ++m) {
+                    const KernelServerEntityState* state = position_of(players[player_index++]);
+                    hurt = hurt || (state != nullptr && state->hp < state->max_hp);
+                }
+                target.hurt_seconds += hurt ? 1u : 0u;
+            }
+            // Back to full, the template's max_hp (not 100: a heal to 100
+            // left every player below max and "hurt" in every second).
+            for (const std::uint32_t player : players) {
+                const KernelServerEntityState* state = position_of(player);
+                if (state != nullptr) (void)Kernel_ServerSetEntityHealth(kernel, player, state->max_hp);
+            }
         }
 
         const auto& groups = manager.patrol_groups().groups();
@@ -195,9 +227,12 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
             std::uint32_t near = 0;
             bool contact = false;
             for (const gs::PatrolGroup& group : groups) {
-                const float distance = target.nearest(group.cursor);
-                near += distance <= kThreatMeters ? 1u : 0u;
-                contact = contact || distance <= kContactMeters;
+                near += target.nearest(group.cursor) <= kThreatMeters ? 1u : 0u;
+                for (const std::uint32_t member : group.member_net_ids) {
+                    if (contact) break;
+                    const KernelServerEntityState* state = position_of(member);
+                    contact = state != nullptr && target.nearest(state->position) <= kContactMeters;
+                }
             }
             target.max_squads_near = std::max(target.max_squads_near, near);
             target.threatened_ticks += near > 0 ? 1u : 0u;
@@ -210,8 +245,8 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
         for (; spawned_before < spawned; ++spawned_before) spawn_seconds.push_back(tick * kTickSeconds);
     }
 
-    // Every player still standing where it was put: one that fell out of the
-    // world makes its row meaningless.
+    // Every player still on the map: one knocked off its edge and fallen
+    // makes its row meaningless (the map_edge_barrier walls stop that).
     {
         std::vector<KernelServerEntityState> actors(4096);
         for (KernelServerEntityState& state : actors) state.struct_size = sizeof(state);
@@ -223,11 +258,12 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
                 const std::uint32_t net_id = players[player_index++];
                 for (std::uint32_t i = 0; i < count; ++i) {
                     if (actors[i].net_id != net_id) continue;
-                    const float drift = std::hypot(horizontal_distance(start, actors[i].position),
-                        actors[i].position.y - start.y);
-                    if (drift > 3.0f) {
-                        std::printf("  WARNING %s player %u moved %.1f m (y %.1f -> %.1f)\n", target.name, net_id,
-                            drift, start.y, actors[i].position.y);
+                    // Knockback moves players about the map; only a drop
+                    // means one left it.
+                    if (actors[i].position.y < start.y - 3.0f) {
+                        std::printf("  WARNING %s player %u fell (y %.1f -> %.1f, %.1f m from its start)\n",
+                            target.name, net_id, start.y, actors[i].position.y,
+                            horizontal_distance(start, actors[i].position));
                     }
                 }
             }
@@ -248,10 +284,11 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
     std::printf("  tick: ai %.1f us, kernel %.1f us (max %.1f us), %.1f%% of 33 ms\n", ai_us / ticks,
         kernel_us / ticks, kernel_max_us, (ai_us + kernel_us) / ticks / 333.33);
     for (const Target& target : targets) {
-        std::printf("  %-5s threatened %5.1f%%  contact %5.1f%%  first contact %6.1f s  max squads near %u\n",
+        std::printf("  %-5s threatened %5.1f%%  contact %5.1f%%  first contact %6.1f s  hurt %5.1f%% of seconds  "
+            "max squads near %u\n",
             target.name, 100.0 * target.threatened_ticks / ticks, 100.0 * target.contact_ticks / ticks,
             target.first_contact_tick < 0 ? -1.0 : target.first_contact_tick * kTickSeconds,
-            target.max_squads_near);
+            100.0 * target.hurt_seconds / (ticks / 30u), target.max_squads_near);
     }
     std::fflush(stdout);
     Kernel_Destroy(kernel);
