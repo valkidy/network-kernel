@@ -937,6 +937,7 @@ void level_arrival_keys() {
         gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "random_terrain_test");
     const gs::LevelArrivalParams& p = config.level_gate.arrival_choice;
     require(p.sky_hatch_height_meters == 7.5f);                         // the root's
+    require(p.flat_hatch_height_meters == 2.5f);
     require(p.flat_range_meters == 2.5f && p.flat_radius_meters == 12.0f);  // merged per key
     require(p.sky_hatch.pitch == 80.0f && p.sky_hatch.yaw == -90.0f);  // angles merge per key too
     require(p.flat_hatch.pitch == -90.0f && p.hatch_range_meters == 0.6f);
@@ -955,6 +956,7 @@ void level_arrival_keys() {
     };
     refused("stamp_reach_radius: 2.0", "stamp_reach_radius: 2.0\n    spawn_pad: 3", "spawn_pad");
     refused("hatch: {radius: 1.5, range: 0.6}", "hatch: {radius: -1.5, range: 0.6}", "positive radii");
+    refused("flat_hatch_height: 2.5", "flat_hatch_height: -1.0", "flat_hatch_height of at least 0");
     refused("sky_hatch: {roll: 0.0, pitch: 90.0, yaw: -90.0}", "sky_hatch: {roll: 0.0, tilt: 90.0}", "tilt");
     std::printf("level_gate.arrival_choice: root defaults reach a level, a level overrides per key, bad values refused\n");
 }

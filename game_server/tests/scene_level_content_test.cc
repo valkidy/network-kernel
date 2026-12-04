@@ -88,8 +88,9 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         }
 
         // The way back: 3 m along +x, facing +x, on the ground; the way in
-        // comes out over the spawn, heading away from it: on the ground, or
-        // a sky hatch hanging 4 m up, pointing down.
+        // comes out over the spawn, heading away from it: on the ground, a
+        // flat hatch lifted 2.5 m, or a sky hatch hanging 4 m up; both
+        // hatches keep their height and drop their arrivals.
         const gs::SceneGatePose& way_back = config.level_gate.entrance;
         const KernelVec3 gate = way_back.position;
         require(gate.x == spawn.x + 3.0f && gate.z == spawn.z);
@@ -98,10 +99,12 @@ void check_level(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle,
         const gs::SceneGatePose& way_in = config.level_gate.arrival;
         require(way_in.position.x == spawn.x && way_in.position.z == spawn.z);
         const bool sky = config.level_gate.arrival_kind == gs::SceneArrivalKind::kSkyHatch;
-        require(way_in.grounded == !sky && way_in.has_rotation);
-        require(std::fabs(way_in.position.y - (ground(spawn.x, spawn.z) + (sky ? 4.0f : 0.0f))) < 0.05f);
+        const bool flat = config.level_gate.arrival_kind == gs::SceneArrivalKind::kFlatHatch;
+        const bool lifted = sky || flat;
+        require(way_in.grounded == !lifted && way_in.has_rotation);
+        require(std::fabs(way_in.position.y - (ground(spawn.x, spawn.z) + (sky ? 4.0f : flat ? 2.5f : 0.0f))) < 0.05f);
         require(way_in.forward.x < -0.4f && std::fabs(way_in.forward.z) < 0.01f);
-        require(sky ? way_in.forward.y < -0.7f : way_in.forward.x < -0.99f);
+        require(lifted ? way_in.forward.y < -0.7f : way_in.forward.x < -0.99f);
         std::printf("    arrival kind %d\n", static_cast<int>(config.level_gate.arrival_kind));
 
         // Stamp points land where the composed map really has that stamp.

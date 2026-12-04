@@ -2830,8 +2830,11 @@ cc_test(
     name = "level_arrival_test",
     size = "small",
     srcs = ["tests/level_arrival_test.cc"],
+    # The kernel too: game_server's objects it pulls in call it, and without
+    # it this test never linked.
     deps = [
         ":game_server",
+        "//engine/src/kernel:kernel",
         "@recastnavigation//:detour",
     ],
 )
