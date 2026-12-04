@@ -1223,6 +1223,16 @@ void AgentChaserController::tick(
         // already reaches the alert branch in the tick it transitions.
         if (agent.sentry.state == AgentSentryState::kReturn) {
             behavior.on_return(agent, step);
+            // A squad member walks back by its own path (update_squad_returns).
+            // Anyone else heads straight for where it broke off, which off a
+            // canopy road is straight off the edge: round, when the navmesh
+            // has a way. With none it keeps the straight line it always had.
+            if (agent.sentry.state == AgentSentryState::kReturn &&
+                !agent.patrol.has_slot && !config_.hovers && !is_zero_move(step.move) &&
+                update_chase_route(navigation, 0u, agent.patrol.leash_anchor, &agent) ==
+                    AgentChaseReach::kRoute) {
+                (void)chase_route_move(config_.chase.input_magnitude, &agent, &step.move);
+            }
         }
 
         if (agent.sentry.state == AgentSentryState::kIdle) {
@@ -1292,6 +1302,16 @@ void AgentChaserController::tick(
                     config_.chase, &agent, perception.target_position,
                     seen_velocity, sentry_config.move_speed_meters_per_second,
                     spacing[agent_index]);
+                // The alert walks too, for up to alert_ticks: the same check
+                // the pursuit makes, or a squad member on a canopy road walks
+                // off it at whoever it saw below.
+                if (const KernelServerEntityState* seen =
+                        config_.hovers ? nullptr : frame.actor_state(agent.sentry.target);
+                    seen != nullptr &&
+                    update_chase_route(navigation, agent.sentry.target, seen->position, &agent) !=
+                        AgentChaseReach::kStraight) {
+                    (void)chase_route_move(config_.chase.input_magnitude, &agent, &move);
+                }
                 ++agent.sentry.state_ticks;
                 if (agent.sentry.state_ticks >=
                     (agent.sentry.alerted_by_damage ? sentry_config.alert_on_damage_ticks
@@ -1560,6 +1580,14 @@ void AgentChaserController::tick(
                     agent.position,
                     agent.sentry.attention_point,
                     config_.chase.input_magnitude);
+                // Round, as the pursuit goes; with no way on foot, back to
+                // where it was alerted.
+                if (!config_.hovers &&
+                    update_chase_route(
+                        navigation, agent.sentry.target, agent.sentry.attention_point, &agent) !=
+                        AgentChaseReach::kStraight) {
+                    (void)chase_route_move(config_.chase.input_magnitude, &agent, &move);
+                }
                 should_update_rotation =
                     agent_steering::facing_rotation_from_vision_toward(
                         agent.position,

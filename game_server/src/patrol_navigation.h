@@ -13,6 +13,14 @@ class dtNavMeshQuery;
 
 namespace network_example::game_server {
 
+// How far a straight walk gets before the navmesh ends.
+struct PatrolLineReach {
+    // Of the way from `from` to `to`, in [0, 1]; 1 is all the way.
+    float fraction = 1.0f;
+    // The walkable surface's height where the walk stops.
+    float surface_y = 0.0f;
+};
+
 struct PatrolRouteRequest {
     KernelVec3 start{0.0f, 0.0f, 0.0f};
     KernelVec3 end{0.0f, 0.0f, 0.0f};
@@ -83,6 +91,14 @@ public:
         const KernelVec3& to,
         float half_extent_meters) const;
 
+    // walkable_line's question, answered with how far: what a squad slot that
+    // hangs past a road edge is pulled back to (fit_squad_slots). Same match
+    // and same nullopt.
+    std::optional<PatrolLineReach> walkable_reach(
+        const KernelVec3& from,
+        const KernelVec3& to,
+        float half_extent_meters) const;
+
     // The horizontal extent of every tile, which is what a map that authored
     // no playable bounds is taken to be. False without a mesh.
     bool horizontal_bounds(
@@ -110,6 +126,10 @@ private:
         const PatrolRouteRequest& request,
         std::vector<KernelVec3>* waypoints) const;
     std::optional<bool> walkable_line_local(
+        const KernelVec3& from,
+        const KernelVec3& to,
+        float half_extent_meters) const;
+    std::optional<PatrolLineReach> walkable_reach_local(
         const KernelVec3& from,
         const KernelVec3& to,
         float half_extent_meters) const;
