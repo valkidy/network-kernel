@@ -502,6 +502,26 @@ void level_authoring_keys() {
         "map_edge_barrier needs positive");
     refused(yaml, with_camp(replaced(fixture, "map_edge_barrier: {height: 4.0}", "map_edge_barrier: {height: 4.0, colour: red}")),
         "colour");
+
+    // `enabled` (2026-12-04): false switches the walls off and keeps the
+    // block's numbers; true and leaving it out are both on. Off and on hash
+    // apart, since both ends predict against the walls.
+    const std::string edge_off = replaced(fixture, "map_edge_barrier: {height: 4.0}",
+        "map_edge_barrier: {enabled: false, height: 4.0}");
+    const std::string edge_on = replaced(fixture, "map_edge_barrier: {height: 4.0}",
+        "map_edge_barrier: {enabled: true, height: 4.0}");
+    const gs::GameServerGameplayConfig off = load_or_die(yaml, with_camp(edge_off));
+    require(!off.map_edge_barrier.enabled && off.map_edge_barrier.height_meters == 4.0f);
+    const gs::GameServerGameplayConfig on = load_or_die(yaml, with_camp(edge_on));
+    require(on.map_edge_barrier.enabled && on.map_edge_barrier.height_meters == 4.0f);
+    std::uint64_t off_hash = 0, on_hash = 0;
+    require(loads(yaml, with_camp(edge_off), &why, &off_hash));
+    require(loads(yaml, with_camp(edge_on), &why, &on_hash));
+    // The catalog hash covers the text too, so only off against on is asked.
+    require(off_hash != on_hash);
+    refused(yaml, with_camp(replaced(fixture, "map_edge_barrier: {height: 4.0}",
+        "map_edge_barrier: {enabled: maybe, height: 4.0}")), "bad conversion");
+    std::printf("level authoring: map_edge_barrier enabled false is off, true and absent are on\n");
     refused(yaml, with_camp(replaced(fixture, terminal_rotation, "    rotation: {x: 0, y: 0, z: 0, w: 0}\n")),
         "non-zero quaternion");
 }

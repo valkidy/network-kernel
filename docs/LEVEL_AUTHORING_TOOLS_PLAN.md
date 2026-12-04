@@ -84,7 +84,7 @@ player_barriers:                             # 新增：空氣牆
   - center: {x: 100.8, y: 22.6, z: 66.0}
     half_extents: {x: 6.0, y: 2.0, z: 0.25}
     yaw_degrees: 0
-map_edge_barrier: {height: 4.0}                 # 新增，選填：沿地圖矩形自動放四面牆
+map_edge_barrier: {height: 4.0}                 # 新增，選填：沿地圖矩形自動放四面牆；{enabled: false, ...} 關閉但保留其他參數（2026-12-04）
 
 player:
   spawn_position: {x: 106.8, y: 23.0, z: 77.0}

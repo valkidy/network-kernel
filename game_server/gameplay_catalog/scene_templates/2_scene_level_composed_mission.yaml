@@ -29,5 +29,5 @@ agent_routes:
 # G2). Without them a knockback carries a player off the edge of the map and
 # fall_death_height kills it (forest_patrol_soak, 2026-12-04). 50 m over the
 # highest ground at the edge, so a player knocked off a canopy deck or
-# hovering cannot pass over the top.
-map_edge_barrier: {height: 50.0}
+# hovering cannot pass over the top. enabled: false switches them off.
+map_edge_barrier: {enabled: true, height: 50.0}
