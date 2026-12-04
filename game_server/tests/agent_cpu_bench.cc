@@ -1013,6 +1013,11 @@ struct OpenWorldRow {
     // On a heightfield: share of agents ending the sample more than 3 m over
     // the ground under them (on a canopy deck).
     double elevated_share = -1.0;
+    // Table M: agents alive at the end (placed plus whatever the directors
+    // added under the budget), Jolt bodies, and the slowest sampled tick.
+    std::size_t live_agents = 0;
+    std::uint32_t jolt_bodies = 0;
+    double kernel_max_us = 0.0;
 };
 
 // An even grid over the square, inset so no agent starts on the edge it could
@@ -1047,7 +1052,8 @@ OpenWorldRow measure_open_world(
     std::size_t runner_count = 0,
     const std::function<float(float, float)>* surface = nullptr,
     const std::vector<KernelVec3>* agent_spots = nullptr,
-    const std::function<KernelVec3(KernelVec3)>* clear = nullptr) {
+    const std::function<KernelVec3(KernelVec3)>* clear = nullptr,
+    std::uint32_t budget_scale = 0) {
     const auto ground_y = [&](float x, float z) {
         const float half = static_cast<float>(ground->samples_x - 1) * 0.3f * 0.5f;
         const int i = std::clamp(static_cast<int>((x + half) / 0.3f), 0, ground->samples_x - 1);
@@ -1159,6 +1165,13 @@ OpenWorldRow measure_open_world(
         manager_config.navigation_mesh.artifact = *navmesh;
         manager_config.navigation_mesh.entry_path = "bench_terrain.nktn";
     }
+    // Table M: the catalog's three budgets scaled together, as a catalog
+    // edit would ship them.
+    if (budget_scale > 0) {
+        manager_config.agent_budget.max_live_agents *= budget_scale;
+        manager_config.patrol_budget.max_live_agents *= budget_scale;
+        manager_config.reinforce_budget.max_live_agents *= budget_scale;
+    }
     network_example::game_server::AgentRuntimeManager manager(
         kernel, manager_config);
     network_example::KernelEngine& engine = engine_of(kernel);
@@ -1191,6 +1204,7 @@ OpenWorldRow measure_open_world(
         ? static_cast<std::uint32_t>(std::atoi(std::getenv("BENCH_SAMPLE_TICKS"))) : kSampleTicks;
     double ai_us = 0.0;
     double kernel_us = 0.0;
+    double kernel_max_us = 0.0;
     double snapshot_us = 0.0;
     std::size_t relevant_agent_total = 0;
     for (std::uint32_t tick = 0; tick < sample_ticks; ++tick) {
@@ -1200,7 +1214,9 @@ OpenWorldRow measure_open_world(
         ai_us += micros_since(ai_start);
         const auto kernel_start = std::chrono::steady_clock::now();
         Kernel_Update(kernel, kTickSeconds);
-        kernel_us += micros_since(kernel_start);
+        const double this_kernel_us = micros_since(kernel_start);
+        kernel_us += this_kernel_us;
+        kernel_max_us = std::max(kernel_max_us, this_kernel_us);
 
         std::size_t relevant_agents = 0;
         const auto snapshot_start = std::chrono::steady_clock::now();
@@ -1249,6 +1265,7 @@ OpenWorldRow measure_open_world(
     row.lowest_actor_y = 0.0f;
     std::size_t census_agents = 0, elevated = 0;
     for (std::uint32_t index = 0; index < row.world_entities; ++index) {
+        if (census[index].actor_type == network_example::game_server::kActorTypeAgent) ++row.live_agents;
         row.lowest_actor_y = std::min(row.lowest_actor_y, census[index].position.y);
         if (ground == nullptr || census[index].actor_type != network_example::game_server::kActorTypeAgent) continue;
         ++census_agents;
@@ -1261,6 +1278,8 @@ OpenWorldRow measure_open_world(
         static_cast<double>(sample_ticks * sessions.size());
     row.ai_us = ai_us / static_cast<double>(sample_ticks);
     row.kernel_us = kernel_us / static_cast<double>(sample_ticks);
+    row.kernel_max_us = kernel_max_us;
+    row.jolt_bodies = engine.physics_world() != nullptr ? engine.physics_world()->body_count() : 0;
     row.snapshot_round_us = snapshot_us / static_cast<double>(sample_ticks);
     row.moving_share = moving_samples > 0 ? static_cast<double>(moving_total) / static_cast<double>(moving_samples) : 0.0;
     row.stepped_share = static_cast<double>(bench_after.character_move_count - bench_before.character_move_count) /
@@ -1891,8 +1910,76 @@ void print_canopy_table(const Catalog& catalog) {
 
 }  // namespace
 
+// M. Agent budget scale (2026-12-04): agent_budget 256 / 512 / 768 / 1024
+// with patrol_budget and reinforce_budget scaled by the same factor, each row
+// filling its budget with chaser_grunt on the 2880 m terrain + navmesh, 16
+// sessions (table K's world). The bench places the agents itself; the
+// directors still run under the scaled budgets and may add on top. 1300 and
+// past it probe the Jolt body ceiling (PhysicsWorld::kMaxBodies): past it a
+// collider's body creation fails and the collider is silently absent.
+//
+//   bazel run -c opt //game_server:agent_cpu_bench -- --budget-scale
+//
+// BENCH_BUDGET_COUNTS="256,512" overrides the agent counts; each runs at the
+// catalog's budgets scaled by ceil(count / agent_budget).
+//
+// Measured 2026-12-04 on main eed70dd3, two runs within 5%, load ~5, warmup
+// 200: every agent is 2 Jolt bodies (each player too), so the 4096 ceiling is
+// ~2030 agents with players standing and ~1850 with 184 runners. Kernel per
+// tick, idle / 50% engaged: 256 0.44 / 1.3 ms, 512 0.8 / 2.2, 768 1.1 / 3.2,
+// 1024 1.5 / 4.2, 1300 2.1 / 5.3 ms; whole tick 1.7 / 4.4% -> 7.9 / 18% of
+// 33 ms. Linear, ~1.5 us idle / ~4 us engaged per agent. At 2048 and 2200 the
+// bodies stop at 4096, the extra agents exist with no collider, and every
+// tick logs a "Jolt body creation failed" line per missing collider.
+void print_budget_scale_table(const Catalog& catalog) {
+    const BigMap map = build_big_map(2880.0f);
+    std::vector<std::size_t> counts{256, 512, 768, 1024, 1300};
+    if (const char* env = std::getenv("BENCH_BUDGET_COUNTS")) {
+        counts.clear();
+        char* p = const_cast<char*>(env);
+        while (*p != '\0') {
+            counts.push_back(static_cast<std::size_t>(std::strtoul(p, &p, 10)));
+            if (*p == ',') ++p;
+        }
+    }
+    const std::size_t base = catalog.config.agent_budget.max_live_agents;
+    std::printf("M. AGENT BUDGET SCALE, 2880 m terrain + navmesh, %zu sessions, catalog agent %zu patrol %u "
+        "reinforce %u, Jolt body ceiling %u\n", kOpenWorldSessions, base,
+        catalog.config.patrol_budget.max_live_agents, catalog.config.reinforce_budget.max_live_agents,
+        network_example::physics::PhysicsWorld::kMaxBodies);
+    std::printf("%-26s %6s %6s %7s %8s %8s %10s %11s %10s %9s\n", "row", "placed", "live", "bodies",
+        "stepped", "ai us", "kernel us", "kernel max", "snap/tick", "% of 33ms");
+    struct Case { const char* name; float engaged; float run; std::size_t runners; };
+    const Case cases[] = {
+        {"idle, players stand", 0.0f, 0.0f, 0},
+        {"50% engaged, 200 run", 0.5f, 2.2f, 184},
+    };
+    const char* only_case = std::getenv("BENCH_CASE");
+    for (std::size_t ci = 0; ci < std::size(cases); ++ci) {
+        if (only_case != nullptr && static_cast<std::size_t>(std::atoi(only_case)) != ci) continue;
+        const Case& c = cases[ci];
+        for (const std::size_t count : counts) {
+            const std::uint32_t scale = static_cast<std::uint32_t>((count + base - 1) / base);
+            const OpenWorldRow row = measure_open_world(catalog, c.name, map.terrain_scene, 1440.0f, count,
+                spread_players(720.0f), next_port++, &map.terrain_heights, &map.terrain_navmesh, c.engaged, c.run,
+                c.runners, nullptr, nullptr, nullptr, scale);
+            const double snapshot_per_tick_us = row.snapshot_round_us * static_cast<double>(kOpenWorldSnapshotRate) /
+                static_cast<double>(kServerTickRate);
+            const double total_us = row.ai_us + row.kernel_us + snapshot_per_tick_us;
+            std::printf("%-20s x%-4u %6zu %6zu %7u %7.1f%% %8.1f %10.1f %11.1f %10.1f %9.1f\n", c.name, scale, count,
+                row.live_agents, row.jolt_bodies, row.stepped_share * 100.0, row.ai_us, row.kernel_us,
+                row.kernel_max_us, snapshot_per_tick_us, total_us / (1'000'000.0 / kServerTickRate) * 100.0);
+            std::fflush(stdout);
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     const Catalog catalog = load_catalog();
+    if (argc > 1 && std::string(argv[1]) == "--budget-scale") {
+        print_budget_scale_table(catalog);
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--engaged") {
         print_engaged_table(catalog);
         return 0;

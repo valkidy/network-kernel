@@ -63,6 +63,10 @@ public:
 
     bool valid() const;
     std::uint32_t query_worker_count() const;
+    // Bodies in the Jolt world now, and the ceiling Init sized it for. Past
+    // the ceiling CreateAndAddBody fails and the collider is simply absent.
+    std::uint32_t body_count() const;
+    static constexpr std::uint32_t kMaxBodies = 4096;
     CollisionQueryStats query_stats() const;
     void reset_query_stats();
 
