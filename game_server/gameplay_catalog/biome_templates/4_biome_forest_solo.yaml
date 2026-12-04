@@ -27,3 +27,7 @@ forest:
     layer1: 24
     layer2: 38
     layer2_min_total_m2: 2000
+    # 20%, not the prototype's 13%: a climb's walk is rise / grade whatever the
+    # radius, and 24 m at 13% was 185 m, ~37 s. 120 m, ~24 s, ~1.5 turns
+    # (user 2026-12-04, docs/GIANTWOOD_CANOPY_REVIEW_20261204.md item 4).
+    spiral_grade_percent: 20
