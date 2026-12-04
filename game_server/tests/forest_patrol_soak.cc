@@ -4,8 +4,8 @@
 // slot 1 (a seeded forest roll, its collision artifact and navmesh), the
 // kernel's static scene slot, and the real AgentRuntimeManager with the
 // level's own config -- its patrols (scene 13 lists them) and the catalog's
-// budgets. Four players stand still: a trio by the level's spawn point and a
-// loner 60 m off it. Players are healed every second so a death does not end
+// budgets. Four players stand still in opposite corners, ~150 m apart: a trio
+// and a loner, so neither counts the other's squads as near. Players are healed every second so a death does not end
 // the measurement.
 //
 // Reported, not asserted. Run it with
@@ -131,7 +131,8 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
     const gs::PatrolNavigation& navigation = manager.patrol_navigation();
     require(navigation.valid());
 
-    const KernelVec3 origin = config.player.has_spawn_position ? config.player.spawn_position : config.scene_offset;
+    // The map is centred on the slot's offset.
+    const KernelVec3 origin = config.scene_offset;
     const auto ground = [&](float dx, float dz) {
         KernelVec3 point{origin.x + dx, origin.y, origin.z + dz};
         require(navigation.snap(point, 8.0f, &point));
@@ -139,8 +140,8 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
         return point;
     };
     std::vector<Target> targets = {
-        {"trio", {ground(0.0f, 0.0f), ground(4.0f, 0.0f), ground(0.0f, 4.0f)}},
-        {"loner", {ground(42.0f, 42.0f)}},
+        {"trio", {ground(-50.0f, -50.0f), ground(-46.0f, -50.0f), ground(-50.0f, -46.0f)}},
+        {"loner", {ground(55.0f, 55.0f)}},
     };
     std::vector<std::uint32_t> players;
     for (const Target& target : targets) {
