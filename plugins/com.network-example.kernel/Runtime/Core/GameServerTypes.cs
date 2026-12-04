@@ -329,9 +329,11 @@ namespace NetworkExample.Kernel
     }
 
     // One trunk (GameServer_CopySceneTerrainCanopyTrunks), as the kernel
-    // collides with it: an upright cylinder, and around its base a wider,
-    // shorter one (the flare; flare_radius 0 for an entrance spiral's trunk,
-    // which has none). World space, the slot's offset applied. kind is
+    // collides with it: an upright cylinder with a walkable cone at its base
+    // (flare_radius 0 for an entrance spiral's trunk, which has none). The
+    // flare narrows from flare_radius at ground_y to radius at flare_top_y,
+    // continuing that slope below ground to bottom_y. World space, the slot's
+    // offset applied. kind is
     // GameServerConstants.CanopyTrunk*. 40 bytes.
     [StructLayout(LayoutKind.Sequential)]
     public struct GameServerTerrainCanopyTrunk

@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- keeps squad formation slots on the navmesh and improves forest traversal with walkable root flares and steeper spirals
+
+
+0.7.0 release notes:
+
 - adds terrain biome and feature name queries and improves canopy spiral access and entrance clearance
 
 
