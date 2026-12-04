@@ -787,6 +787,19 @@ cc_test(
 )
 
 cc_test(
+    name = "forest_patrol_soak",
+    srcs = ["tests/forest_patrol_soak.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
     name = "patrol_cpu_bench",
     srcs = ["tests/patrol_cpu_bench.cc"],
     data = [
