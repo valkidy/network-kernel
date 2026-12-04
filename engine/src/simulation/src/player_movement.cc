@@ -1565,8 +1565,6 @@ float available_lift(
     // (issue_20261204_144322: a death under a canopy ramp came back touching
     // its underside and the view was the inside of the deck).
     constexpr float kLiftHeadroomMeters = 3.0f;
-    // A body set down on a deck starts this far above it, not touching it.
-    constexpr float kLandingSkinMeters = 0.05f;
     physics::PhysicsWorld* physics_world = world.collision_world();
     if (physics_world == nullptr || lift <= 0.0f) {
         return std::max(0.0f, lift);
@@ -1615,43 +1613,30 @@ float available_lift(
         return lift;
     }
 
-    // Something is overhead: come back standing on it instead -- the first
-    // surface above that ceiling, within the lift, where the body fits with the
-    // camera's headroom over it. Searched from the top of the lift down to the
-    // ceiling; the lowest that fits wins, so a death under two canopy layers
-    // lands on the lower one.
+    // Something is overhead: come back above all of it. The highest surface
+    // over the spot is found by casting down from far above; the body starts
+    // the whole lift up, or 3 m over that surface when it is higher, and falls
+    // onto the top deck like any revive under open sky. The layer it lands on
+    // may not be the one it died on (accepted by design, 2026-12-04).
+    constexpr float kOverheadSearchMeters = 300.0f;
     physics::ShapeCastRequest down = request;
-    down.start = position + glm::vec3{0.0f, lift, 0.0f};
-    const float span = lift - ceiling;
+    down.start = position + glm::vec3{0.0f, kOverheadSearchMeters, 0.0f};
+    const float span = kOverheadSearchMeters - ceiling;
     down.displacement = glm::vec3{0.0f, -span, 0.0f};
-    std::vector<float> landings;
+    float highest = -1.0f;
     for (const physics::CollisionHit& hit : physics_world->shape_cast_all(down)) {
         // Fraction 0 is the cast starting inside something, not a surface.
         if (hit.normal.y > 0.0001f && hit.fraction > 0.0f) {
-            landings.push_back(lift - hit.fraction * span + kLandingSkinMeters);
+            highest = std::max(highest, kOverheadSearchMeters - hit.fraction * span);
         }
     }
-    std::sort(landings.begin(), landings.end());
-    for (const float landing : landings) {
-        if (landing <= ceiling || landing > lift) {
-            continue;
-        }
-        physics::OverlapRequest overlap{};
-        overlap.shape = request.shape;
-        overlap.position = position + glm::vec3{0.0f, landing, 0.0f};
-        overlap.rotation = rotation;
-        overlap.filter = request.filter;
-        if (!physics_world->overlap_all(overlap).empty()) {
-            continue;
-        }
-        if (first_ceiling(landing, kLiftHeadroomMeters) < kLiftHeadroomMeters) {
-            continue;
-        }
-        return landing;
+    if (highest > ceiling) {
+        return std::max(lift, highest + kLiftHeadroomMeters);
     }
 
-    // No deck to stand on within reach: stay under the ceiling, with the
-    // camera's room kept, or no lift at all when there is less than that.
+    // No top found (nothing up-facing over the ceiling within the search):
+    // stay under the ceiling with the camera's room kept, or no lift at all
+    // when there is less than that.
     return std::max(0.0f, ceiling - kLiftHeadroomMeters);
 }
 

@@ -514,12 +514,12 @@ void add_slab(MovementFixture& fixture, std::uint32_t collider_id,
     require(fixture.physics.upsert_object(slab, &error));
 }
 
-// A revive under a deck comes back standing on it: the lowest surface above
-// the ceiling, within the lift, with room for the body (1.8 m) and 3 m of
-// camera headroom. With none in reach it stays 3 m under the ceiling, or does
+// A revive under a deck comes back above everything over the spot: the whole
+// lift, or 3 m over the highest surface there when that is higher, then falls
+// onto the top deck. With no top found it stays 3 m under the ceiling, or does
 // not rise when there is less room than that. The ground the body stands on
 // never counts as something above it. (issue_20261204_144322)
-void revive_lift_lands_on_the_deck_above() {
+void revive_lift_clears_the_highest_deck() {
     const auto lift_with = [](const std::vector<std::pair<float, float>>& slabs) {
         MovementFixture fixture({0.0f, 0.0f, 0.0f});
         fixture.tick_pushing_back();
@@ -536,19 +536,18 @@ void revive_lift_lands_on_the_deck_above() {
     };
     // Control: open sky gives the whole lift.
     require(lift_with({}) == 50.0f);
-    // A canopy ramp 10..11 m up: stand on its top.
-    require(std::fabs(lift_with({{10.0f, 11.0f}}) - 11.05f) < 0.02f);
-    // A second deck 1.5 m over the first leaves no room for the body there:
-    // the upper one.
-    require(std::fabs(lift_with({{10.0f, 11.0f}, {12.5f, 13.5f}}) - 13.55f) <
+    // A canopy ramp 10..11 m up: the whole lift clears it.
+    require(lift_with({{10.0f, 11.0f}}) == 50.0f);
+    // Two layers, the upper one's top at 40 m: still the whole lift.
+    require(lift_with({{10.0f, 11.0f}, {39.0f, 40.0f}}) == 50.0f);
+    // Its top at 49 m: the lift would end 1 m over it, so 3 m over it instead.
+    require(std::fabs(lift_with({{10.0f, 11.0f}, {48.0f, 49.0f}}) - 52.0f) <
             0.02f);
-    // 4 m over it fits the body but not the camera's 3 m: the upper one.
-    require(std::fabs(lift_with({{10.0f, 11.0f}, {15.0f, 16.0f}}) - 16.05f) <
+    // The upper one's top at 62 m, past the lift: 3 m over it.
+    require(std::fabs(lift_with({{10.0f, 11.0f}, {61.0f, 62.0f}}) - 65.0f) <
             0.02f);
-    // A deck whose top is past the lift: 10 - 1.8 - 3 = 5.2 m, under it.
-    require(std::fabs(lift_with({{10.0f, 60.0f}}) - 5.2f) < 0.02f);
-    // The same 3 m up: 1.2 m of room is under the 3 m kept, so no lift.
-    require(lift_with({{3.0f, 60.0f}}) == 0.0f);
+    // One thick deck 3..60 m: over it too, however close the underside.
+    require(std::fabs(lift_with({{3.0f, 60.0f}}) - 63.0f) < 0.02f);
 }
 
 // Only the world is a ceiling. An actor standing over the body -- a giant's
@@ -610,7 +609,7 @@ int main() {
     a_stagger_holds_the_actor_against_its_input();
     a_knockback_outranks_a_stagger_in_movement();
     a_dead_actor_ignores_its_input();
-    revive_lift_lands_on_the_deck_above();
+    revive_lift_clears_the_highest_deck();
     revive_lift_passes_actors_overhead();
     return 0;
 }
