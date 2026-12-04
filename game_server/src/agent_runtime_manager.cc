@@ -839,6 +839,47 @@ void AgentRuntimeManager::update_guard_homes() {
     }
 }
 
+void AgentRuntimeManager::fit_squad_slots() {
+    // Inside the edge by this much rather than on it: the navmesh is already
+    // eroded by a body's radius, and a member steering at a point on the
+    // border overshoots it.
+    constexpr float kEdgeMarginMeters = 0.5f;
+    // The cursor walks a route the navmesh found, so it is on it; this is the
+    // allowance for a cursor between two corners of a sloped leg.
+    constexpr float kCursorMatchMeters = 2.0f;
+    for (AgentRuntimeState& agent : agents_) {
+        AgentPatrolRuntimeState& patrol = agent.patrol;
+        if (!patrol.has_slot || patrol.group_id == 0) {
+            continue;
+        }
+        const PatrolNavigation& navigation = navigation_for_template(agent.actor_template_id);
+        if (!navigation.valid()) {
+            continue;
+        }
+        const std::optional<PatrolLineReach> reach =
+            navigation.walkable_reach(patrol.squad_point, patrol.slot, kCursorMatchMeters);
+        if (!reach.has_value()) {
+            // Unknown: the slot as the squad placed it, as before there was a
+            // check, and nobody is judged by its height.
+            continue;
+        }
+        if (reach->fraction < 1.0f) {
+            // Past a road edge or into a wall: as far out as the ground goes.
+            // A formation wider than the road squeezes into a column.
+            const float dx = patrol.slot.x - patrol.squad_point.x;
+            const float dz = patrol.slot.z - patrol.squad_point.z;
+            const float length = std::sqrt(dx * dx + dz * dz);
+            const float kept = length > 1e-4f
+                ? std::max(0.0f, length * reach->fraction - kEdgeMarginMeters) / length
+                : 0.0f;
+            patrol.slot.x = patrol.squad_point.x + dx * kept;
+            patrol.slot.z = patrol.squad_point.z + dz * kept;
+        }
+        patrol.slot.y = reach->surface_y;
+        patrol.slot_on_navmesh = true;
+    }
+}
+
 void AgentRuntimeManager::update_squad_returns() {
     // A squad on the move drags the slot along; a path is kept while it still
     // ends about there.
@@ -867,8 +908,7 @@ void AgentRuntimeManager::update_squad_returns() {
         const bool in_return = agent.sentry.state == AgentSentryState::kReturn;
         const bool away = in_return ||
             (agent.sentry.state == AgentSentryState::kIdle &&
-             agent_steering::horizontal_distance(agent.position, patrol.slot) >
-                 kSquadAwayFromSlotMeters);
+             agent_steering::squad_away_from_slot(agent));
         if (!away) {
             patrol.returning = false;
             patrol.return_stranded_ticks = 0;
@@ -923,7 +963,11 @@ void AgentRuntimeManager::update_squad_returns() {
         patrol.return_replan_in = kReplanTicks;
         const std::optional<bool> line =
             navigation_for_template(agent.actor_template_id).walkable_line(agent.position, patrol.slot, 2.0f);
-        if (line.has_value() && *line) {
+        // A line across the ground under a canopy road is walkable and gets
+        // it nowhere: that is a layer away, and only a route climbs.
+        const bool other_layer = patrol.slot_on_navmesh &&
+            std::fabs(agent.position.y - patrol.slot.y) > kSquadAwayFromSlotHeightMeters;
+        if (line.has_value() && *line && !other_layer) {
             // The usual case, a chase over open ground: the formation's own
             // steering does better than a path, and costs no route.
             agent.seek_path.clear();
@@ -1538,6 +1582,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     // Ahead of the controllers, so a member reads the slot its squad wants it
     // in this tick rather than the one from last tick.
     patrol_groups_.tick(&agents_, agent_index_, delta_seconds);
+    fit_squad_slots();
     // Before the controllers, so a hunter seeks along this tick's path.
     update_hunters(actors);
     update_lock_targets(actors);

@@ -233,6 +233,53 @@ std::optional<bool> PatrolNavigation::walkable_line_local(
     return hit_fraction >= 1.0f;
 }
 
+std::optional<PatrolLineReach> PatrolNavigation::walkable_reach_local(
+    const KernelVec3& from,
+    const KernelVec3& to,
+    float half_extent_meters) const {
+    if (!valid()) {
+        return std::nullopt;
+    }
+    // walkable_line_local's match, for the same reason.
+    const float center[3] = {from.x, from.y, from.z};
+    const float half_extents[3] = {half_extent_meters, 3.0f, half_extent_meters};
+    const dtQueryFilter filter;
+    dtPolyRef start_ref = 0;
+    float start[3] = {0.0f, 0.0f, 0.0f};
+    if (dtStatusFailed(
+            query_->findNearestPoly(center, half_extents, &filter, &start_ref, start)) ||
+        start_ref == 0) {
+        return std::nullopt;
+    }
+    const float end[3] = {to.x, start[1], to.z};
+    float hit_fraction = 0.0f;
+    float hit_normal[3] = {0.0f, 0.0f, 0.0f};
+    std::array<dtPolyRef, 32> path{};
+    int path_count = 0;
+    if (dtStatusFailed(query_->raycast(
+            start_ref, start, end, &filter, &hit_fraction, hit_normal,
+            path.data(), &path_count, static_cast<int>(path.size())))) {
+        return std::nullopt;
+    }
+    PatrolLineReach reach;
+    reach.fraction = std::min(hit_fraction, 1.0f);
+    const float stop[3] = {
+        start[0] + (end[0] - start[0]) * reach.fraction,
+        start[1],
+        start[2] + (end[2] - start[2]) * reach.fraction,
+    };
+    // The polygon the walk stopped on is the last of the corridor. A corridor
+    // longer than the buffer stops short of it; the start's height is then
+    // the best there is.
+    reach.surface_y = start[1];
+    float height = 0.0f;
+    if (path_count > 0 && path_count < static_cast<int>(path.size()) &&
+        dtStatusSucceed(query_->getPolyHeight(path[path_count - 1], stop, &height))) {
+        reach.surface_y = height;
+    }
+    return reach;
+}
+
 bool PatrolNavigation::horizontal_bounds_local(
     float* min_x, float* min_z, float* max_x, float* max_z) const {
     if (!valid()) {
@@ -368,6 +415,21 @@ std::optional<bool> PatrolNavigation::walkable_line(
         return fallback_->walkable_line(from, to, half_extent_meters);
     }
     return line;
+}
+
+std::optional<PatrolLineReach> PatrolNavigation::walkable_reach(
+    const KernelVec3& from,
+    const KernelVec3& to,
+    float half_extent_meters) const {
+    std::optional<PatrolLineReach> reach =
+        walkable_reach_local(minus(from, origin_), minus(to, origin_), half_extent_meters);
+    if (!reach.has_value()) {
+        return fallback_ != nullptr
+            ? fallback_->walkable_reach(from, to, half_extent_meters)
+            : std::nullopt;
+    }
+    reach->surface_y += origin_.y;
+    return reach;
 }
 
 bool PatrolNavigation::horizontal_bounds(

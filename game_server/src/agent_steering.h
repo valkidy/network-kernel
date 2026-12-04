@@ -50,6 +50,11 @@ bool update_patrol_facing(
 // a slope does not read as being far away.
 float horizontal_distance(const KernelVec3& from, const KernelVec3& to);
 
+// A squad member far enough from its slot to be on its way back rather than
+// settling in: kSquadAwayFromSlotMeters across, or, once the slot is known to
+// be on the navmesh, kSquadAwayFromSlotHeightMeters up or down.
+bool squad_away_from_slot(const AgentRuntimeState& agent);
+
 // Unit XZ move vector pointing at `to`, in the world-space frame
 // `KernelPlayerInput::move` uses. Zero when the two positions coincide.
 KernelVec2 horizontal_move_toward(

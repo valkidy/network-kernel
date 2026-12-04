@@ -319,5 +319,40 @@ int main() {
         require(squad[1].sentry.state == AgentSentryState::kAlert);
         require(squad[2].sentry.state == AgentSentryState::kIdle);
     }
+    // At the end of its route a squad keeps facing the way it walked the last
+    // leg. It used to fall back to +X, and the whole formation swung round at
+    // once (issue_20261204_085516: off an 8 m canopy road). And the cursor's
+    // height follows the leg rather than jumping to the far end's.
+    {
+        PatrolGroupRuntime squad_runtime;
+        std::vector<AgentRuntimeState> squad{agent(51), agent(52), agent(53)};
+        // Walking -Z, up 6 m over 6 m.
+        const std::uint32_t squad_id = squad_runtime.create_group(
+            kDefinitionId,
+            {KernelVec3{0.0f, 6.0f, -6.0f}},
+            KernelVec3{0.0f, 0.0f, 0.0f},
+            {51u, 52u, 53u},
+            wedge_offsets(),
+            tuning);
+        require(squad_id != 0);
+        tick_groups(&squad_runtime, &squad, 1.0f);
+        const PatrolGroup* walking = squad_runtime.find_group(squad_id);
+        require(!walking->route_complete);
+        require(almost_equal(walking->cursor.z, -3.0f));
+        require(almost_equal(walking->cursor.y, 3.0f));
+        const KernelVec3 slot_walking = squad[1].patrol.slot;
+        const KernelVec3 cursor_walking = walking->cursor;
+        for (int tick = 0; tick < 4; ++tick) {
+            tick_groups(&squad_runtime, &squad, 1.0f);
+        }
+        const PatrolGroup* done = squad_runtime.find_group(squad_id);
+        require(done->route_complete);
+        require(almost_equal(done->cursor.y, 6.0f));
+        // The member behind and to the left is still behind (+Z) and to the
+        // left, as it was while walking.
+        require(almost_equal(squad[1].patrol.slot.x - done->cursor.x,
+                             slot_walking.x - cursor_walking.x));
+        require(squad[1].patrol.slot.z > done->cursor.z);
+    }
     return 0;
 }

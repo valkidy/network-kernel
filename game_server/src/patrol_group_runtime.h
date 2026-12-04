@@ -47,6 +47,14 @@ struct PatrolGroup {
     // member dragged away by a fight would otherwise pull the whole formation
     // sideways.
     KernelVec3 cursor{0.0f, 0.0f, 0.0f};
+    // The direction the formation faces, kept from the last leg that had one.
+    // Recomputing it from the next waypoint alone left it undefined twice: on
+    // the tick the cursor lands exactly on a waypoint, and for good once the
+    // route ran out, when it fell back to +X and the whole formation swung
+    // round at once (issue_20261204_085516: a squad on an 8 m canopy road
+    // turned, and ten of twelve walked off the edge).
+    float heading_x = 1.0f;
+    float heading_z = 0.0f;
     bool route_complete = false;
     // Ticks since the route was walked out, which is what a retirement linger
     // counts. Frozen while the squad is fighting, so a squad that finishes its
