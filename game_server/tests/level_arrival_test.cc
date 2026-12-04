@@ -41,13 +41,14 @@ terrain::HeightGrid map(const std::function<float(float, float)>& h) {
     return g;
 }
 
-gs::LevelArrival choose(const terrain::HeightGrid& g, const std::optional<gs::StampEntrance>& stamp = std::nullopt) {
+gs::LevelArrival choose(const terrain::HeightGrid& g, const std::optional<gs::StampEntrance>& stamp = std::nullopt,
+    const gs::LevelArrivalParams& params = gs::LevelArrivalParams{}) {
     std::string error;
     terrain::NavBakeStats stats;
     dtNavMesh* nav = terrain::bake_terrain_navmesh(g, terrain::NavBakeParams{}, &stats, &error);
     require(nav != nullptr);
     gs::LevelArrival out;
-    const bool ok = gs::choose_level_arrival(g, nav, stamp, gs::LevelArrivalParams{}, &out, &error);
+    const bool ok = gs::choose_level_arrival(g, nav, stamp, params, &out, &error);
     dtFreeNavMesh(nav);
     if (!ok) std::fprintf(stderr, "%s\n", error.c_str());
     require(ok);
@@ -81,7 +82,18 @@ void fallback_kinds() {
 
     std::printf("8%% slope:\n");
     a = choose(map([](float x, float) { return 5.0f + 0.08f * x; }));
-    require(a.kind == gs::SceneArrivalKind::kFlatHatch && a.arrival.grounded);
+    // Lifted flat_hatch_height (2.5 m) over the ground, kept there: the
+    // forward drops (the kernel's rule), still heading -x for the arrival.
+    require(a.kind == gs::SceneArrivalKind::kFlatHatch && !a.arrival.grounded);
+    require(near(a.arrival.position.y, a.spawn.y - 1.5f + 2.5f, 0.1f));
+    require(a.arrival.forward.y < -0.7f && a.arrival.forward.x < -0.1f && near(a.arrival.forward.z, 0.0f));
+    {
+        gs::LevelArrivalParams on_ground;
+        on_ground.flat_hatch_height_meters = 0.0f;   // 0: on the ground, as before
+        const gs::LevelArrival b = choose(map([](float x, float) { return 5.0f + 0.08f * x; }), std::nullopt, on_ground);
+        require(b.kind == gs::SceneArrivalKind::kFlatHatch && b.arrival.grounded && near(b.arrival.forward.y, 0.0f));
+        require(near(b.arrival.position.y, b.spawn.y - 1.5f, 0.1f));
+    }
 
     std::printf("ripples:\n");
     a = choose(map([](float x, float z) { return 2.0f + 0.6f * std::sin(x * 1.047f) * std::cos(z * 1.047f); }));
