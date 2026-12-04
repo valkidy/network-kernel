@@ -101,6 +101,9 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
     gs::PreparedScene prepared = gs::prepare_scene(source, "level_forest_216", kSlot);
     if (!prepared.ok) std::fprintf(stderr, "seed %d: %s\n", seed, prepared.error.c_str());
     require(prepared.ok);
+    // FOREST_SOAK_NO_PATROLS: the level with nothing spawned, to tell the
+    // map's own faults from what the patrols do.
+    if (std::getenv("FOREST_SOAK_NO_PATROLS") != nullptr) prepared.config.patrols.clear();
     const gs::GameServerGameplayConfig& config = prepared.config;
     const gs::KernelGameplayCatalogStorage storage = gs::build_kernel_gameplay_catalog(config);
 
@@ -133,11 +136,11 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
 
     // The map is centred on the slot's offset.
     const KernelVec3 origin = config.scene_offset;
+    // On the height map, not the navmesh: a navmesh snap can land on a
+    // canopy deck, and a player put there fell out of the world.
     const auto ground = [&](float dx, float dz) {
-        KernelVec3 point{origin.x + dx, origin.y, origin.z + dz};
-        require(navigation.snap(point, 8.0f, &point));
-        point.y += 1.0f;
-        return point;
+        return KernelVec3{origin.x + dx, origin.y + gs::terrain_ground_height(prepared.terrain_heights, dx, dz) + 1.0f,
+            origin.z + dz};
     };
     std::vector<Target> targets = {
         {"trio", {ground(-50.0f, -50.0f), ground(-46.0f, -50.0f), ground(-50.0f, -46.0f)}},
@@ -207,6 +210,29 @@ void run_seed(const std::shared_ptr<const std::vector<std::uint8_t>>& bundle, st
         for (; spawned_before < spawned; ++spawned_before) spawn_seconds.push_back(tick * kTickSeconds);
     }
 
+    // Every player still standing where it was put: one that fell out of the
+    // world makes its row meaningless.
+    {
+        std::vector<KernelServerEntityState> actors(4096);
+        for (KernelServerEntityState& state : actors) state.struct_size = sizeof(state);
+        const std::uint32_t count = Kernel_ServerQueryEntities(
+            kernel, gs::kEntityTypeActor, actors.data(), static_cast<std::uint32_t>(actors.size()));
+        std::size_t player_index = 0;
+        for (const Target& target : targets) {
+            for (const KernelVec3& start : target.members) {
+                const std::uint32_t net_id = players[player_index++];
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    if (actors[i].net_id != net_id) continue;
+                    const float drift = std::hypot(horizontal_distance(start, actors[i].position),
+                        actors[i].position.y - start.y);
+                    if (drift > 3.0f) {
+                        std::printf("  WARNING %s player %u moved %.1f m (y %.1f -> %.1f)\n", target.name, net_id,
+                            drift, start.y, actors[i].position.y);
+                    }
+                }
+            }
+        }
+    }
     const gs::PatrolDirector& director = manager.patrol_director();
     double gap_sum = 0.0;
     for (std::size_t i = 1; i < spawn_seconds.size(); ++i) gap_sum += spawn_seconds[i] - spawn_seconds[i - 1];
