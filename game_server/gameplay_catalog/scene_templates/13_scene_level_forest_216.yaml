@@ -22,7 +22,9 @@ stamp_template_dir: stamp_templates
 preload_directors: []
 objective: {defeat_enemies: 8}
 nests: {entity_template: gingerbread_nest, max_count: 1}
+# Dense copies of 1 and 4 (2026-12-04): twice the squads, twice the rate.
+# [1, 4] is the step back.
 patrols:
-  - ids: [1, 4]
+  - ids: [6, 7]
 scene_props: []
 agent_routes: []
