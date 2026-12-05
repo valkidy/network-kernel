@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds sprint stamina and slip status support with matching C# ABI 112 layouts
+
+
+0.7.0 release notes:
+
 - fixes revival placement above overhead decks and adds a map-edge barrier enable toggle
 
 

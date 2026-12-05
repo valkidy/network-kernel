@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 110;
+        public const uint AbiVersion = 112;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -39,6 +39,9 @@ namespace NetworkExample.Kernel
         // apply_hover_movement's hover_height_meters, m (ABI 109). Its
         // hover_vertical_speed shares MaxSuspendSpeed.
         public const float MaxHoverHeight = 20.0f;
+        public const float MaxSlipDistance = 20.0f;
+        public const uint MaxSlipTicks = 300U;
+        public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
         public const uint ImpulseStrengthModeSplit = 1U;
         // apply_pull's pull_mode (ABI 95).
@@ -267,8 +270,10 @@ namespace NetworkExample.Kernel
         public const uint VisualFlagHovering = 0x00004000U;
         // A status holds the actor where it is (apply_block_movement, ABI
         // 110): paralysis. It does not move itself, though a push still
-        // carries it. The last bit the snapshot's 16-bit flags carry.
+        // carries it.
         public const uint VisualFlagDowned = 0x00008000U;
+        public const uint VisualFlagSprinting = 0x00010000U;
+        public const uint VisualFlagSlipping = 0x00020000U;
         public const uint MaxVisibleHostiles = 16;
         public const uint MaxVisibleAllies = 16;
         public const uint MaxVisibleNeutrals = 16;
@@ -562,6 +567,8 @@ namespace NetworkExample.Kernel
         // not move itself (no walking, steering, leap or charge); a push still
         // carries it, and VisualFlagDowned is set.
         ApplyBlockMovement = 18,
+        // ABI 112: status on_apply; slides after running, sprinting or charging.
+        ApplySlip = 19,
     }
 
     // How a lock_strike strikes what it locks (ABI 107).
@@ -1340,6 +1347,12 @@ namespace NetworkExample.Kernel
         // in (0, MaxSuspendSpeed].
         public float hover_height_meters;
         public float hover_vertical_speed;
+        // apply_slip only (ABI 112); distances in (0, MaxSlipDistance],
+        // grace and recovery periods at most MaxSlipTicks. Zero otherwise.
+        public float slip_run_distance_meters;
+        public float slip_slide_distance_meters;
+        public ushort slip_grace_ticks;
+        public ushort slip_recover_ticks;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelActionDefinition>();
     }
@@ -2754,6 +2767,11 @@ namespace NetworkExample.Kernel
         public ushort[] ammo;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = KernelConstants.MaxWeaponSlots)]
         public ushort[] reserve_magazines;
+        // ABI 111: zero sprint speed means run only. Otherwise both stamina
+        // periods must be nonzero and their lcm must not exceed MaxStamina.
+        public float sprint_speed_meters_per_second;
+        public ushort stamina_sprint_ticks;
+        public ushort stamina_recover_ticks;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelCombatStateDefinition>();
 
