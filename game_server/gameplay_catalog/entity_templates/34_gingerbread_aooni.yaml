@@ -25,6 +25,13 @@ movement:
   controller: character
   # Slower than the plain gingerbread. The heavy hit is worth walking into.
   move_speed_meters_per_second: 2.2
+  # Sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md P4): 4.0 m/s -- past the
+  # player's 4.0 run, short of its 6.0 sprint, so a player outruns it only
+  # by sprinting. 60 ticks (2 s) from full, 300 (10 s) back from empty.
+  sprint:
+    speed_meters_per_second: 4.0
+    sprint_ticks: 60
+    recover_ticks: 300
   collider_template: gingerbread_movement_capsule
   gravity: {x: 0.0, y: -9.81, z: 0.0}
   max_slope_degrees: 50.0
@@ -57,6 +64,9 @@ ai:
     stop_distance_meters: 1.8
     resume_distance_meters: 2.1
     input_magnitude: 1.0
+    # Pursuing a target further off than this, it sprints the gap down;
+    # the last 6 m it runs. Its eyes reach 12 m.
+    sprint_beyond_meters: 6.0
   # Only read when this one is in a squad; a lone chaser has no slot.
   #
   # input_magnitude is a fraction of this template's own move speed, and the

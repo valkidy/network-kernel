@@ -1,0 +1,17 @@
+# Slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): slippery ground under the
+# target. Short, and refreshed rather than replaced, so the slip area that
+# applies it every few ticks keeps one instance -- its grace runs once and the
+# meter carries -- and it ends a moment after the target steps off. A client
+# draws a slip from KERNEL_VISUAL_FLAG_SLIPPING.
+id: 1009
+name: slip
+kind: status_effect
+channel: slip
+duration_ticks: 15
+interval_ticks: 0
+replace_policy: refresh
+triggers:
+  on_apply:
+    action_graph: action_slip_apply
+    parameters:
+      target: event.subject

@@ -572,6 +572,33 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
             });
             continue;
         }
+        if (action.action_type == KernelEntityTriggerActionType_ApplySlip) {
+            // On the terms of apply_hover_movement below.
+            if (event_type != TriggerEventType::kStatusApplied ||
+                (action.target_source != KernelEntityRefSource_Self &&
+                 action.target_source != KernelEntityRefSource_EventSubject) ||
+                !slip_distance_is_authorable(action.slip_run_distance_meters) ||
+                !slip_distance_is_authorable(action.slip_slide_distance_meters) ||
+                !slip_ticks_are_authorable(action.slip_grace_ticks) ||
+                !slip_ticks_are_authorable(action.slip_recover_ticks)) {
+                return std::nullopt;
+            }
+            const std::string target_name = "target" + suffix;
+            binding.graph.parameters.push_back({target_name, std::monostate{}});
+            binding.graph.actions.push_back(ActionApplySlipDefinition{
+                target_name,
+                action.slip_run_distance_meters,
+                action.slip_slide_distance_meters,
+                action.slip_grace_ticks,
+                action.slip_recover_ticks,
+                *condition});
+            binding.parameters.push_back({
+                target_name,
+                EntityRefExpression{static_cast<EntityRefSource>(
+                    action.target_source)},
+            });
+            continue;
+        }
         if (action.action_type ==
             KernelEntityTriggerActionType_ApplyHoverMovement) {
             // On the same terms as apply_suspend_movement above.
@@ -1143,6 +1170,23 @@ bool validate_action_graph_binding(
             }
             continue;
         }
+        if (const auto* slip = std::get_if<ActionApplySlipDefinition>(&action)) {
+            if (!slip_distance_is_authorable(slip->run_distance_meters) ||
+                !slip_distance_is_authorable(slip->slide_distance_meters) ||
+                !slip_ticks_are_authorable(slip->grace_ticks) ||
+                !slip_ticks_are_authorable(slip->recover_ticks)) {
+                return fail(
+                    error,
+                    "apply_slip distances must be finite, above 0 and at most "
+                    "20 m, and its grace and recovery at most 300 ticks");
+            }
+            if (!validate_action_parameter(
+                    binding, slip->target_parameter, ParameterType::kEntityId,
+                    error)) {
+                return false;
+            }
+            continue;
+        }
         if (const auto* hover =
                 std::get_if<ActionApplyHoverMovementDefinition>(&action)) {
             if (!hover_height_is_authorable(hover->height_meters) ||
@@ -1507,6 +1551,29 @@ bool evaluate_action_graph(
                 provenance.status_instance_id,
                 suspend->rise_speed,
                 suspend_drift_velocity(event.direction, suspend->drift_speed),
+                provenance,
+            });
+            continue;
+        }
+        if (const auto* slip = std::get_if<ActionApplySlipDefinition>(&action)) {
+            const ActionGraphParameterValue* target_value =
+                find_resolved_parameter(parameters, slip->target_parameter);
+            if (target_value == nullptr ||
+                !std::holds_alternative<EntityIdValue>(*target_value)) {
+                return fail(error, "apply_slip action input type mismatch");
+            }
+            const NetId target = std::get<EntityIdValue>(*target_value).value;
+            if (target == 0u) {
+                return fail(error, "apply_slip target must not be null");
+            }
+            commands->push_back(ActionApplySlipCommand{
+                action_source(self, event),
+                target,
+                provenance.status_instance_id,
+                slip->run_distance_meters,
+                slip->slide_distance_meters,
+                slip->grace_ticks,
+                slip->recover_ticks,
                 provenance,
             });
             continue;

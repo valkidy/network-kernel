@@ -1,0 +1,12 @@
+# Slip Flask's throw: one flask a press, thrown 3 ticks in (as Rocket), a
+# second before the next.
+id: 4143
+name: slip_flask_fire
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 3
+commit_interval_ticks: 30
+max_commit_count: 1
+recovery_ticks: 8
+hold_input_timeout_ticks: 0

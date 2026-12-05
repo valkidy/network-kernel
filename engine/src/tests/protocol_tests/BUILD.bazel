@@ -89,3 +89,21 @@ cc_test(
     srcs = ["hover_roundtrip_test.cc"],
     deps = ["//engine/src/protocol:protocol"],
 )
+
+cc_test(
+    name = "stamina_roundtrip_test",
+    srcs = ["stamina_roundtrip_test.cc"],
+    deps = [
+        "//engine/src/protocol:protocol",
+        "//engine/src/world:world",
+    ],
+)
+
+cc_test(
+    name = "slip_roundtrip_test",
+    srcs = ["slip_roundtrip_test.cc"],
+    deps = [
+        "//engine/src/protocol:protocol",
+        "//engine/src/world:world",
+    ],
+)

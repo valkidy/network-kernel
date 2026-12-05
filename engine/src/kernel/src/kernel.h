@@ -1615,6 +1615,49 @@ private:
     std::unordered_set<KernelInventoryContainerId>
         client_inventory_resync_pending_;
     std::unordered_map<NetId, StatusEffectState> client_status_effect_states_;
+    // The local player's status speed modifiers, worked out on the client by
+    // running each status's on_apply graph as the authority does
+    // (prepare_status_lifecycle_trigger), with the tick window the status
+    // stands in. The prediction's speed is the template's speed times these,
+    // as systems.cc's speed recompute has it; without them a frozen or slowed
+    // player walked at full speed until the correction pulled it back.
+    struct PredictedSpeedModifier {
+        std::uint32_t applied_tick = 0u;
+        std::uint32_t expire_tick = 0u;  // 0: no end
+        float multiplier = 1.0f;
+        float additive = 0.0f;
+    };
+    std::vector<PredictedSpeedModifier> client_local_speed_modifiers_;
+    void rebuild_client_local_speed_modifiers(NetId target, const StatusEffectState& state);
+    // The run (or, sprinting, the sprint) speed with the status modifiers
+    // standing at prediction_tick.
+    float local_prediction_move_speed(
+        std::uint32_t prediction_tick, bool sprinting = false) const;
+    // The local player's sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.3): its
+    // template's sprint speed, and its stamina stepped tick for tick as the
+    // authority steps it, taken back from the owner snapshot at every
+    // reconciliation before the pending inputs replay.
+    float local_player_sprint_speed_meters_per_second_ = 0.0f;
+    bool has_predicted_stamina_ = false;
+    Stamina predicted_stamina_{};
+    bool predicted_sprinting_ = false;
+    void adopt_authoritative_stamina(const EntitySnapshot& authoritative);
+    // The local player's slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the
+    // standing slip status's terms, worked out from its on_apply graph with
+    // the speed modifiers, and the meter and slide stepped tick for tick as
+    // player_movement.cc steps them, taken back from the owner snapshot at
+    // every reconciliation.
+    struct PredictedSlipRules {
+        std::uint32_t applied_tick = 0u;
+        std::uint32_t expire_tick = 0u;  // 0: no end
+        std::uint16_t grace_ticks = 0u;
+        movement_solver::SlipRules rules{};
+    };
+    std::vector<PredictedSlipRules> client_local_slip_rules_;
+    const PredictedSlipRules* local_slip_rules_at(std::uint32_t prediction_tick) const;
+    bool has_predicted_slip_ = false;
+    SlipState predicted_slip_{};
+    void adopt_authoritative_slip(const EntitySnapshot& authoritative);
     std::vector<NetId> pending_prop_state_changes_;
     // net_id -> floor_y, first impulse of the tick wins the floor.
     std::vector<std::pair<NetId, float>> pending_actor_impulses_;

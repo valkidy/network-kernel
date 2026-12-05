@@ -23,6 +23,13 @@ knockdown:
 movement:
   controller: character
   move_speed_meters_per_second: 2.0
+  # Sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md P4): 3.6 m/s -- past the
+  # player's 4.0 run, short of its 6.0 sprint, so a player outruns it only
+  # by sprinting. 90 ticks (3 s) from full, 270 (9 s) back from empty.
+  sprint:
+    speed_meters_per_second: 3.6
+    sprint_ticks: 90
+    recover_ticks: 270
   collider_template: sentry_grunt_movement_capsule
   gravity: {x: 0.0, y: -9.81, z: 0.0}
   max_slope_degrees: 50.0
@@ -61,14 +68,16 @@ ai:
     stop_distance_meters: 18.0
     resume_distance_meters: 22.0
     input_magnitude: 1.0
-    # Backs away from a player inside 10 m, still shooting, out to 21 m -- inside
-    # the hold band, short of the 25 m skill range. At 2.0 m/s even a player
-    # standing on it is 21 m off in ~10.5 s, hence 11 s before it gives up.
+    # A player inside 10 m: it turns its back, sprints off for 45 ticks
+    # (1.5 s, about 5 m at its sprint) without firing, then turns back to
+    # fight (docs/SLIP_SPRINT_STAMINA_PLAN.md P4; it used to backpedal while
+    # still firing). Its squad leash still bounds it.
     retreat:
+      style: turn_and_run
       trigger_distance_meters: 10.0
-      target_distance_meters: 21.0
-      max_ticks: 330
+      run_ticks: 45
       cooldown_ticks: 150
+      sprint: true
   # Only read when this archer is in a squad.
   behaviors:
     squad:

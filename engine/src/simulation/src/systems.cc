@@ -16,6 +16,7 @@
 #include "kernel/src/kernel.h"
 #include "simulation/public/action_graph.h"
 #include "simulation/public/collision_filter.h"
+#include "simulation/public/movement_solver.h"
 #include "simulation/src/item_gameplay_system.h"
 
 namespace network_example {
@@ -262,6 +263,8 @@ void recompute_speed(World& world, entt::entity entity) {
             additive += modifier.additive;
         }
     }
+    movement.speed_multiplier = multiplier;
+    movement.speed_additive = additive;
     movement.speed_meters_per_second =
         movement.base_speed_meters_per_second * multiplier + additive;
 }
@@ -437,6 +440,13 @@ bool prepare_status_lifecycle_trigger(
                             hover->target == target
                         ? hover->target
                         : 0u;
+                } else if (const auto* slip =
+                               std::get_if<ActionApplySlipCommand>(&command)) {
+                    side_effect_target =
+                        event_type == TriggerEventType::kStatusApplied &&
+                            slip->target == target
+                        ? slip->target
+                        : 0u;
                 } else if (const auto* untargetable =
                                std::get_if<ActionApplyUntargetableCommand>(&command)) {
                     side_effect_target =
@@ -505,7 +515,14 @@ bool prepare_status_lifecycle_trigger(
             !std::holds_alternative<ActionApplyBlockActionsCommand>(command) &&
             !std::holds_alternative<ActionApplySuspendMovementCommand>(command) &&
             !std::holds_alternative<ActionApplyHoverMovementCommand>(command) &&
+            !std::holds_alternative<ActionApplySlipCommand>(command) &&
             !std::holds_alternative<ActionApplyUntargetableCommand>(command)) {
+            return false;
+        }
+        if (const auto* slip = std::get_if<ActionApplySlipCommand>(&command);
+            slip != nullptr &&
+            (event_type != TriggerEventType::kStatusApplied ||
+             slip->target != target)) {
             return false;
         }
         if (const auto* hover =
@@ -901,6 +918,17 @@ bool execute_action_graph_commands(
             if (untargetable->source == 0u ||
                 untargetable->status_instance_id == 0u ||
                 !world.find_entity(untargetable->target).has_value()) {
+                return false;
+            }
+            continue;
+        }
+        if (const auto* slip = std::get_if<ActionApplySlipCommand>(&command)) {
+            if (slip->source == 0u || slip->status_instance_id == 0u ||
+                !world.find_entity(slip->target).has_value() ||
+                !slip_distance_is_authorable(slip->run_distance_meters) ||
+                !slip_distance_is_authorable(slip->slide_distance_meters) ||
+                !slip_ticks_are_authorable(slip->grace_ticks) ||
+                !slip_ticks_are_authorable(slip->recover_ticks)) {
                 return false;
             }
             continue;
@@ -1488,6 +1516,27 @@ bool execute_action_graph_commands(
             active->hovers = true;
             active->hover_height_meters = hover->height_meters;
             active->hover_vertical_speed = hover->vertical_speed;
+            continue;
+        }
+        if (const auto* slip = std::get_if<ActionApplySlipCommand>(&command)) {
+            const entt::entity target = *world.find_entity(slip->target);
+            if (world.registry().get<EntityKind>(target).type != EntityType::kActor ||
+                !world.registry().all_of<MovementState>(target)) {
+                continue;
+            }
+            ActiveStatusEffect* active =
+                find_status_instance(world, target, slip->status_instance_id);
+            if (active == nullptr) {
+                return false;
+            }
+            // Only recorded here, as a hover is: the movement step fills the
+            // meter and decides each tick whether it slips.
+            active->slips = true;
+            active->slip_run_distance_meters = slip->run_distance_meters;
+            active->slip_slide_distance_meters = slip->slide_distance_meters;
+            active->slip_grace_ticks = slip->grace_ticks;
+            active->slip_recover_ticks = slip->recover_ticks;
+            world.registry().get_or_emplace<SlipState>(target);
             continue;
         }
         if (const auto* block =
@@ -2203,6 +2252,8 @@ bool EntityLifecycleSystem::create_entity(
                 entity_template->combat.move_speed_meters_per_second;
             movement.speed_meters_per_second =
                 entity_template->combat.move_speed_meters_per_second;
+            (void)movement_solver::apply_combat_sprint(
+                registry, *entity, entity_template->combat);
             movement.controller_type = static_cast<MovementState::ControllerType>(
                 entity_template->movement.controller_type);
             movement.movement_collider_template_id =

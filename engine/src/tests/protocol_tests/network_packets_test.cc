@@ -757,12 +757,13 @@ int main() {
     require(network_example::estimate_snapshot_entity_size(owner_without_action) ==
             network_example::estimate_snapshot_entity_size(owner_unarmed) + 4u);
     // Agents ride their own, narrower record; see the agent section in
-    // network_packets.cc.
-    require(network_example::estimate_snapshot_entity_size(enemy) == 23u);
+    // network_packets.cc. 23 B, plus the schema 35 high-flags field (2 B):
+    // this enemy's flags set bits above 15.
+    require(network_example::estimate_snapshot_entity_size(enemy) == 23u + 2u);
     network_example::EntitySnapshot active_enemy = enemy;
     active_enemy.action_template_id = 1002;
     active_enemy.action_phase = KernelActionPhase_Active;
-    require(network_example::estimate_snapshot_entity_size(active_enemy) == 34u);
+    require(network_example::estimate_snapshot_entity_size(active_enemy) == 34u + 2u);
     require(network_example::estimate_snapshot_entity_size(compact_projectile) == 34u);
     require(network_example::estimate_snapshot_entity_size(hybrid_projectile) == 46u);
     network_example::WorldSnapshot decoded_snapshot;

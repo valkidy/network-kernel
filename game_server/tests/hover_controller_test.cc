@@ -82,6 +82,8 @@ std::string hover_template(
     std::string hover = replace_once(
         grunt, "id: 26\nname: chaser_grunt\n",
         "id: " + std::to_string(id) + "\nname: " + name + "\n");
+    // A hover template has no gaits, so the copy must not sprint.
+    hover = replace_once(hover, "    sprint_beyond_meters: 6.0\n", "");
     return replace_once(
         hover,
         "  controller: character\n",

@@ -1,0 +1,30 @@
+# The slip puddle (docs/SLIP_SPRINT_STAMINA_PLAN.md §4.5): it stays where the
+# flask burst for 210 ticks (7 s) and every 5 ticks puts slip on every actor
+# inside, friend and foe, the thrower included (Q6). The slip status lasts 15
+# ticks and is refreshed, not replaced, so standing in the puddle keeps one
+# instance -- its grace runs once and the run meter carries -- and it ends a
+# moment after the actor steps out. No damage.
+#
+# strength 1.0 is the resistance gate: an actor whose force_resistance is 1.0
+# or more does not slip. Every shipped push, pull and bubble is 6 or more, so
+# a 1.0 resistance spares a unit only from slip.
+id: 55
+name: slip_puddle
+type: area_effect
+collider_template: slip_puddle_sphere
+damage: 0
+lifetime_ticks: 210
+damage_behavior:
+  type: area_interval
+  damage_interval_ticks: 5
+  falloff: none
+collision_mask: damageable
+hit_instigator: true
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_status_if_target
+    parameters:
+      target: event.target
+      status: slip
+      direction: event.direction
+      strength: 1.0

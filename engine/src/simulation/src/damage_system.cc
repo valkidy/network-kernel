@@ -165,6 +165,12 @@ KernelLocalActionResultReason action_block_reason(
     if (status_blocks_actions(world, entity)) {
         return KernelLocalActionResultReason_StatusBlocked;
     }
+    // A slip's slide and the recovery after it start nothing, as a status
+    // block does: it is a status's doing.
+    if (const SlipState* slip = world.registry().try_get<SlipState>(entity);
+        slip != nullptr && slip->locked) {
+        return KernelLocalActionResultReason_StatusBlocked;
+    }
     if (is_staggered(world, entity, current_tick)) {
         return KernelLocalActionResultReason_Staggered;
     }

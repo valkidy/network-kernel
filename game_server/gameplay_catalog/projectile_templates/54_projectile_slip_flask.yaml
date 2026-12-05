@@ -1,0 +1,26 @@
+# The slip flask: a parabolic lob like the fire ball (19.8 m/s under
+# 9.81 m/s^2 lands a 45-degree throw at 40 m). No damage; wherever it
+# strikes -- an actor, the ground, a wall -- it spills slip_puddle.
+id: 54
+name: slip_flask
+damage: 0
+sync_mode: local_predicted_deterministic
+collider_template: projectile_aabb
+movement_model: parabolic
+hit_response: destroy
+damage_shape: none
+speed: 19.8
+lifetime_ticks: 180
+collision_mask: damageable | terrain | static_obstacle
+max_hit_count: 1
+gravity:
+  x: 0.0
+  y: -9.81
+  z: 0.0
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: slip_puddle
+      position: event.position
+      direction: event.direction

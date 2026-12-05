@@ -1151,6 +1151,17 @@ void AgentChaserController::tick(
         bool& should_update_rotation = step.should_update_rotation;
         KernelVec2& move = step.move;
         bool submitted_input = false;
+        // Whether it asks to sprint this tick (docs/SLIP_SPRINT_STAMINA_PLAN.md
+        // §5): closing on a far target, or running off in a turn_and_run. The
+        // kernel's stamina decides whether it gets one.
+        bool sprint = false;
+        // The gait it moved at last tick, which the steering below plans its
+        // strides and leads with: the sprint's while it is flagged sprinting.
+        const float gait_speed =
+            (entity_state.visual_flags & KERNEL_VISUAL_FLAG_SPRINTING) != 0u &&
+                    sentry_config.sprint_speed_meters_per_second > 0.0f
+                ? sentry_config.sprint_speed_meters_per_second
+                : sentry_config.move_speed_meters_per_second;
 
         const bool has_visible_target = perception.has_visible_target;
         // The seen target's velocity, for keeping pace while holding.
@@ -1300,7 +1311,7 @@ void AgentChaserController::tick(
                     should_update_rotation;
                 move = chase_move(
                     config_.chase, &agent, perception.target_position,
-                    seen_velocity, sentry_config.move_speed_meters_per_second,
+                    seen_velocity, gait_speed,
                     spacing[agent_index]);
                 // The alert walks too, for up to alert_ticks: the same check
                 // the pursuit makes, or a squad member on a canopy road walks
@@ -1397,7 +1408,7 @@ void AgentChaserController::tick(
                 update_retreat(
                     config_.chase.retreat,
                     behavior.leash_meters(config_),
-                    sentry_config.move_speed_meters_per_second * delta_seconds,
+                    gait_speed * delta_seconds,
                     config_.hovers ? nullptr : navigation,
                     from,
                     spacing[agent_index].push,
@@ -1419,6 +1430,7 @@ void AgentChaserController::tick(
                         end_retreat(config_.chase.retreat, &agent);
                     }
                 } else if (agent.retreating && !is_zero_move(move)) {
+                    sprint = config_.chase.retreat.sprint;
                     should_update_rotation =
                         agent_steering::facing_rotation_from_vision_toward(
                             agent.position,
@@ -1443,12 +1455,12 @@ void AgentChaserController::tick(
                     should_update_rotation;
                 move = chase_move(
                     config_.chase, &agent, perception.target_position,
-                    seen_velocity, sentry_config.move_speed_meters_per_second,
+                    seen_velocity, gait_speed,
                     spacing[agent_index]);
                 update_retreat(
                     config_.chase.retreat,
                     behavior.leash_meters(config_),
-                    sentry_config.move_speed_meters_per_second * delta_seconds,
+                    gait_speed * delta_seconds,
                     config_.hovers ? nullptr : navigation,
                     perception.target_position,
                     spacing[agent_index].push,
@@ -1483,6 +1495,15 @@ void AgentChaserController::tick(
                         target_state->position,
                         config_.hovers ? nullptr : navigation);
                 }
+                // Far off and closing, it sprints: not backing away, not in a
+                // ledge run-up (timed at the run), a charge or a leap.
+                sprint = config_.chase.sprint_beyond_meters > 0.0f && !agent.retreating &&
+                    agent.leap_runup_ticks == 0u && agent.charge_windup_ticks == 0u &&
+                    agent.charge_ticks_left == 0u && agent.leap_ticks_to_landing == 0u &&
+                    !is_zero_move(move) &&
+                    agent_steering::horizontal_distance(
+                        agent.position, perception.target_position) >
+                        config_.chase.sprint_beyond_meters;
                 // Seeing a target is not the same as being able to hit one.
                 // Not attacking leaves submitted_input false, so the tail of
                 // the loop still sends exactly one input carrying `move` --
@@ -1622,9 +1643,9 @@ void AgentChaserController::tick(
         if (!is_zero_move(move)) {
             agent.animation_state = sentry_config.animation_attack;
             agent.velocity = KernelVec3{
-                move.x * sentry_config.move_speed_meters_per_second,
+                move.x * gait_speed,
                 entity_state.velocity.y,
-                move.y * sentry_config.move_speed_meters_per_second,
+                move.y * gait_speed,
             };
         }
         if (agent.charge_windup_ticks > 0u) {
@@ -1646,6 +1667,9 @@ void AgentChaserController::tick(
             KernelPlayerInput input{};
             input.input_seq = agent.next_input_seq;
             input.move = move;
+            if (sprint && !is_zero_move(move)) {
+                input.buttons |= InputButton_Sprint;
+            }
             // Must match what the executor sends, or an in-flight action reads
             // this as a weapon change and cancels itself.
             const ActorIntentExecutorConfig& in_hand =

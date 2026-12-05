@@ -19,6 +19,13 @@ stagger:
 movement:
   controller: character
   move_speed_meters_per_second: 2.5
+  # Sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md P4): 4.5 m/s -- past the
+  # player's 4.0 run, short of its 6.0 sprint, so a player outruns it only
+  # by sprinting. 90 ticks (3 s) from full, 270 (9 s) back from empty.
+  sprint:
+    speed_meters_per_second: 4.5
+    sprint_ticks: 90
+    recover_ticks: 270
   collider_template: sentry_grunt_movement_capsule
   gravity: {x: 0.0, y: -9.81, z: 0.0}
   max_slope_degrees: 50.0
@@ -61,6 +68,9 @@ ai:
     stop_distance_meters: 1.8
     resume_distance_meters: 2.1
     input_magnitude: 1.0
+    # Pursuing a target further off than this, it sprints the gap down;
+    # the last 6 m it runs. Its eyes reach 12 m.
+    sprint_beyond_meters: 6.0
   # Only read when this grunt is in a squad; a lone chaser has no slot and none
   # of this applies to it.
   behaviors:
