@@ -1,6 +1,6 @@
 # Slip 狀態與 Run / Sprint / 體力 實作計劃書
 
-狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0–P3 已實作（見 §11），P4 未開始。**
+狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0–P4 全部實作（見 §11），都還沒 merge。**
 分支：計劃書在 `claude/slip-sprint-plan`，從 `main`（8079abce，ABI 110，snapshot schema 33）開。
 實作時每個階段另開 `claude/*` 分支。
 最後更新：2026-12-05。
@@ -236,6 +236,7 @@ stamina:
 |---|---|---|---|
 | P0 | `claude/slip-p0-prediction-speed` | a2760487 | client 從 status 的 on_apply graph 算出速度修正，套在 prediction 上。 |
 | P1 | `claude/slip-p1-sprint-stamina`（從 P0 開） | 3ad5ccd7 | run/sprint、體力、owner snapshot、`SPRINTING`。ABI 111、schema 34。 |
+| P4 | `claude/slip-p4-ai-sprint`（從 P3 開） | e393d172 | AI sprint：chaser 拉近距離、turn_and_run 逃跑。沒有出貨的單位開啟。 |
 | P3 | `claude/slip-p3-aoe`（從 P2 開） | a5bc8856 | Slip Flask（武器 28）、slip 水窪、抗性。只動 catalog，沒有 ABI / schema 變動。 |
 | P2 | `claude/slip-p2-slip`（從 P1 開） | 26ff5350 | slip status（1009）、`apply_slip` action、`SlipState`、SlipDrop、`SLIPPING`、prediction。ABI 112、schema 35。 |
 
@@ -263,3 +264,14 @@ P3 內容（`slip_flask_test`，用出貨的 catalog，真的丟）：
 - 實測：丟出後 4 tick 目標中 slip，施放者也中；水窪上 sprint 立刻滑倒；滑出水窪後 status 自己結束；站著不動的施放者 status 撐約 226 tick（210 + 15）。
 - mutation：mask 改成 hostile_side、水窪壽命改 90，測試都會失敗。
 - 沒驗證：抗性只檢查了 catalog 數值，沒有真的讓有腳單位踩水窪（判定和水泡共用同一段 `resisted_status`）。Unity 端需要武器 28 的圖示 / 外觀和水窪的表現。
+
+P4 內容（`ai_sprint_test`，平地，template 數值在程式裡設）：
+- AI 和玩家走同一條輸入：chaser controller 送 `InputButton_Sprint`，能不能 sprint 由 kernel 的體力決定（template 的 `movement.sprint`）。
+- `ai.locomotion.sprint_beyond_meters`：追擊中、看得到目標、距離超過這個值就 sprint；後退、ledge run-up、charge、leap 中不 sprint。必須大於 `resume_distance_meters`。
+- `ai.locomotion.retreat.sprint`（只限 turn_and_run）：逃跑時 sprint。
+- 兩者都需要 `movement.sprint`；sentry、有腳、hover 的 template 會被拒絕。
+- controller 的步長和預判在 agent 帶 `SPRINTING` 時改用 sprint 速度（§5 提到的 `move_speed` 用法）。
+- alert 階段不 sprint（alert 是用走的），只有進入追擊才會。
+- 實測：grunt（run 2.5、sprint 5.0）從 11 m 外以 5 m/s 追到 4 m 內才改用 run；20 tick 的體力跑完後走 8 tick（回到五分之一）再 sprint；沒設 `sprint_beyond_meters` 不會 sprint；mage 的 turn_and_run 開 sprint 時以 3.6 m/s 逃跑，不開時 1.8。
+- mutation：不送按鍵、turn_and_run 不設 sprint，測試都會失敗。
+- **出貨的 template 一個都沒開**：哪些單位要 sprint、數值多少是平衡決定，留給使用者。沒有新的 catalog 檔案或欄位出現在出貨內容裡，所以這一階段不需要更新 package。
