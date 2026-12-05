@@ -1,0 +1,226 @@
+# Slip 狀態與 Run / Sprint / 體力 實作計劃書
+
+狀態：**計劃草案，尚未實作。§8 的待決事項尚未定案。**
+分支：計劃書在 `claude/slip-sprint-plan`，從 `main`（8079abce，ABI 110，snapshot schema 33）開。
+實作時每個階段另開 `claude/*` 分支。
+最後更新：2026-12-05。
+
+---
+
+## 1. 目標與範圍
+
+使用者的需求（2026-12-05 發想）：
+
+> 1. 新增 status_effect `slip`：身上有這個 status 時，移動量超過 N 就切換成不可操控（拒絕 input，類似 bubble），往前滑行距離 M；中途遇到掉落，切換成 SlipDrop（類似 BubbleDrop）。
+> 2. 對應的武器 projectile 是 slip AOE，持續 180–240 tick（6–8 秒），經過的單位都套用「移動量超過 N」的判定。
+> 3. 抗性採用跟 bubble 一樣的機制。
+> 4. 做 slip 之前，先把移動分成 run（4 m/s）和 sprint（6 m/s）兩層，導入體力：預設 100，sprint 每秒消耗 12.5（最多 8 秒），從零回滿 12 秒。目標是讓 run 和 sprint 在 slip 上有不同的觸發緩衝：玩家必須「走」過 slip AOE，一衝刺就馬上滑倒。之後評估所有 AI agent 能否導入速度分層。
+
+評估的優先順序：**效能**，以及**和現有移動邏輯保持一致**。
+
+在範圍內：
+- kernel：步態（run/sprint）與體力、slip 的觸發累積量、`SlipLockout` 滑行、SlipDrop、owner snapshot 欄位、visual flag、本機玩家 prediction。
+- game_server：catalog loader 新欄位、slip status、slip AOE 武器、AI controller 的 sprint。
+
+不在範圍內：
+- Unity 端的外觀與動畫（client 讀 visual flag 和 owner snapshot 自己畫）。
+- **C# mirror、Unity package 的 build / stage / bump**：使用者處理。
+- **merge 到 `feat-unity-plugin`**：使用者處理。
+
+---
+
+## 2. 現況（讀程式碼得到，未實測的已標註）
+
+| 項目 | 現況 | 位置 |
+|---|---|---|
+| 玩家速度 | 單一速度 5 m/s，`velocity = 輸入 × 速度`，沒有加速過程（freeze 測試量到 20 tick 3.333 m）。 | `entity_templates/1_player.yaml:34`、`movement_solver.cc:22` |
+| AI 速度 | 每個 template 一個 `move_speed_meters_per_second`（1.5–5.0）；controller 輸出的是 `move_speed` 的比例。 | `agent_chaser_controller.cc` |
+| 移動程式 | 玩家和 AI 走同一套 `player_movement.cc`；優先順序：死亡 → shelter → 擊退恢復 → 擊退/leap → status 定身 → stagger → charge → 輸入。 | `player_movement.cc:795-858` |
+| 速度修正 | server：`speed = base × Π multiplier + Σ additive`。 | `systems.cc:255-266` |
+| Sprint 輸入 | `InputButton_Sprint = 1u << 3` 已在協定裡，**沒有任何程式碼讀它**。 | `kernel_types.h:1642` |
+| 本機 prediction 的速度 | `local_player_move_speed_` 只取 template 值，**沒有套 status 的速度修正**。推論：純 client 中 freeze / slow 時本機玩家會被拉回（未實測）。 | `kernel.cc:11278`、`kernel.cc:11462` |
+| 固定速度貼地移動 | `ChargeLockout`：server 驅動、貼地、固定速度，stagger 和 status 定身會中斷它。 | `player_movement.cc:805-848` |
+| Bubble 破掉後的掉落 | `ImpulseLockout{free_fall}`，水平速度歸零，落地後走擊退恢復。 | `docs/WATER_BUBBLE_PLAN.md` |
+| 範圍持續效果 | `area_interval` 每 K tick 對範圍內單位做一次 overlap（tornado 每 15 tick）。 | `projectile_templates/29_projectile_tornado.yaml` |
+| 抗性 | `apply_status` 的 `strength` 對 target 的 `force_resistance`，抵抗住的 status 不會套上。 | `systems.cc:301` |
+| Visual flag | 最後一個已用位元是 `DOWNED 0x8000`，`0x10000` 未用（實作時再核對一次，見記憶 capability-bits-not-contiguous）。 | `kernel_types.h:740` |
+
+---
+
+## 3. 第一部分：Run / Sprint 與體力
+
+### 3.1 步態
+
+- 每個 actor 有 `run_speed` 和 `sprint_speed`（template 欄位）。玩家：run 4.0、sprint 6.0。
+- 沒有寫 `sprint_speed` 的 template 只有 run，`run_speed` 沿用現在的 `move_speed_meters_per_second`，**既有 AI 行為不變**。
+- `InputButton_Sprint` 按著、有移動輸入、體力夠，就是 sprint；否則是 run。
+- 速度修正乘在步態速度上：`speed = gait_speed × Π multiplier + Σ additive`。中 freeze 時 sprint = 6 × 0.25 = 1.5 m/s。
+- 擊退、leap、charge、定身時不算 sprint，也不扣體力。
+
+### 3.2 體力（整數，server 與 prediction 完全一致）
+
+catalog 用 tick 寫，和其他欄位（`duration_ticks`、`lifetime_ticks`、`interval_ticks`、`damage_interval_ticks`）一致；loader 換成整數體力單位：
+
+```yaml
+stamina:
+  sprint_ticks: 240    # 滿體力 sprint 到零：8 秒 @ 30 Hz
+  recover_ticks: 360   # 從零回滿：12 秒 @ 30 Hz
+```
+
+| 設計值 | 內部值 |
+|---|---|
+| 體力 100（UI 顯示用） | 上限 `lcm(sprint_ticks, recover_ticks)` = `lcm(240, 360)` = **720** |
+| `sprint_ticks: 240` | 每 tick 扣 `720 / 240` = **3** |
+| `recover_ticks: 360` | 每 tick 回 `720 / 360` = **2** |
+
+- 為什麼寫 tick 不寫秒：
+  - 系統裡的測量、測試、status 持續時間都用 tick，寫秒還要再換算一次，也容易出現 30 Hz 除不盡的值。
+  - tick 是整數，lcm 一定算得出來；寫秒時，像 8.35 秒這種不是 1/30 秒整數倍的值，要先決定怎麼取整成 tick。
+- loader 的檢查：兩個值都要 > 0；上限超過 `uint16`（65535）就在載入時報錯。240 / 360 這組只到 720，餘裕很大。
+- server tick rate 若改變，這兩個值要跟著改，和其他 `*_ticks` 欄位一樣。
+- UI 顯示 `stamina / max × 100`。
+- 體力歸零後要回到門檻（建議 20%，見 Q2）才能再 sprint，避免在零附近一直切換。
+- 停止 sprint 後是否要延遲才開始回體：見 Q3。
+
+### 3.3 Prediction 與同步
+
+- **先修現有的缺口**：本機 prediction 的速度改成和 server 同一個函數 `effective_speed(gait, stamina, speed_modifiers)`。修正量來自 owner 的 `StatusEffectStatePacket`（status 清單 + template 的修正值）。這一步同時修好 freeze / slow 在純 client 上的預測。
+- 體力是 owner 才需要的狀態：放進 owner snapshot（`uint16 stamina` + 一個「耗盡，等待門檻」位元）。遠端玩家只需要 visual flag `SPRINTING`（用來播動畫）。
+- 一次 bump：ABI 110 → 111、snapshot schema 33 → 34。依記憶 schema-bump-touch-points，三個寫死版本號的測試要一起改。
+
+### 3.4 影響
+
+- 很多測試假設玩家 5 m/s 或座標寫死，run 4 m/s 會讓它們變紅。實作時先列出受影響的測試，再決定是改測試還是在測試裡指定速度。
+- 新 catalog 欄位：Unity client 需要重 build package（`bundle.bytes`），見記憶 catalog-format-change-needs-package。
+
+---
+
+## 4. 第二部分：Slip
+
+### 4.1 觸發：累積量，不用實際位移
+
+每個身上有 slip 的 actor，每 tick 依**自主移動**（由輸入算出的水平速度，不是實際位移）累積：
+
+| 步態 | 累積 |
+|---|---|
+| sprint | 立刻觸發 |
+| run | 每走 1 m 加 1，到 `N_run` 觸發（例如 3 m） |
+| 搖桿推不到一半（walk） | 不累積 |
+| 擊退、被推、leap、charge 中 | 不累積 |
+
+用自主移動的理由：
+- 被擊退或推過 AOE 不應該滑倒。
+- 不需要額外的物理查詢。
+- client 只靠自己的輸入就能預測。
+
+- 累積量放在 actor 的元件上（`SlipMeter`），**不放在 status instance 上**，否則 AOE 每次刷新 status 都會被重置。
+- status 消失後累積量逐漸歸零（或直接歸零，見 Q5）。
+- status 剛套上的前 `slip_grace_ticks`（建議 6）不觸發：client 晚一個 RTT 才知道自己中了 slip，這段寬限讓 prediction 不會猜錯。
+
+### 4.2 滑行：`SlipLockout`
+
+照 `ChargeLockout` 的模式（server 驅動、貼地、固定速度）：
+- 方向：觸發當下的移動方向（不是面向）。
+- 速度：觸發當下的步態速度（sprint 6、run 4）；距離到 `M` 或撞牆就結束。
+- 期間拒絕輸入（同 bubble），不能發動新動作（同 `apply_block_actions`）。
+- 位置在 `player_movement.cc` 的優先順序：**擊退/leap 之後、status 定身之前**。被擊退會蓋掉滑行；滑行中被定身（paralysis）會停下。
+- 結束後站起來 `slip_recover_ticks`（建議 15）定身，累積量歸零，避免還在 AOE 上馬上又滑倒（Q4）。
+
+### 4.3 SlipDrop
+
+- 滑行中離地（`ground_state` 不再是 grounded）就轉成 `ImpulseLockout{free_fall}`，落地後走現有的擊退恢復。
+- **和 BubbleDrop 的差別**：BubbleDrop 水平速度歸零；SlipDrop **保留水平速度**，滑出邊緣才自然。
+
+### 4.4 Prediction 與同步
+
+- 本機玩家用同一套規則預測觸發和滑行（輸入、步態、status、累積量都在本機）。
+- owner snapshot 加 slip 欄位：累積量、滑行方向與剩餘距離、恢復 tick（約 12 B）。和第一部分同一次 schema bump 就一起放；分開做的話 schema 33 → 34 → 35。
+- 遠端：新 visual flag `SLIPPING`（建議 `0x10000`，實作時核對）+ snapshot 的速度。
+- SlipDrop 沿用現有 `KNOCKED_BACK` / 落地恢復的旗標。
+
+### 4.5 Slip AOE（武器）
+
+- 一個 `area_effect` projectile，`lifetime_ticks` 180–240，`damage_behavior: area_interval`，每 5 tick 對範圍內單位 `apply_status: slip`。
+- slip status 本身很短（約 15 tick），`replace_policy: replace` 刷新時間；單位離開 AOE 後 status 自然結束，不需要「在範圍內」的判定。
+- **待驗證**：速度 0（原地）的 `area_effect` 能不能正常跑 `area_interval`（記憶記過 standard projectile 需要 speed > 0）。P3 一開始先驗證。
+- 範圍內是否包含友軍與施放者：見 Q6。
+
+### 4.6 抗性
+
+- 和 bubble 一樣：`apply_status` 寫 `strength`，對 target 的 `force_resistance`。
+- 建議用抗性排除：
+  - 懸浮單位（drone 36、airship 37）：不接觸地面。
+  - 有腳的大型單位（giant 39/40 等）：身體高度靠腳步決定，滑行要讓腳跟上，成本高。
+
+---
+
+## 5. 第三部分：AI 速度分層
+
+- 可行：controller 原本就輸出 `move_speed` 的比例，加一個 sprint 位元和 template 的 `sprint_speed` 即可，移動走同一套程式。
+- 需要注意：
+  - 一部分 controller 的時間計算直接用 `move_speed`（例如 `agent_chaser_controller.cc:425` 後退距離、`:1400` 每 tick 步長）。sprint 時要改用當下的步態速度。
+  - 有腳的單位，速度和擺腿時長互相牽制（記憶 locomotion-swing-slot-starvation、locomotion-gait-parity-gap），第一版**不開放 sprint**。
+  - 體力每個 agent 只多一個 `uint16`，1300 個 agent 的成本可忽略。
+- 第一版建議只開放兩種行為使用 sprint：chaser 拉近距離、ranged 的 `turn_and_run`。
+- AI 不知道 slip AOE 的存在：sprint 中的 AI 會踩進去滑倒。這是可以接受的玩法（玩家可以用 slip 對付衝刺的敵人），還是要讓 AI 在 slip 上不 sprint：見 Q7。
+
+---
+
+## 6. 效能估計
+
+| 項目 | 成本 |
+|---|---|
+| 步態與體力 | 每個 actor 每 tick O(1)，整數加減。 |
+| slip 累積量 | 只對身上有 slip 的 actor 計算。 |
+| 滑行 | 和 charge 同一個 character step，沒有額外物理查詢。 |
+| AOE | 每 5 tick 一次 overlap，和 tornado 同級。 |
+| 網路 | owner snapshot 約 16 B；遠端只多兩個 visual flag 位元。 |
+
+---
+
+## 7. 階段
+
+| 階段 | 內容 | ABI / schema | package |
+|---|---|---|---|
+| P0 | 本機 prediction 套用速度修正；測試：純 client 中 freeze 時預測不被拉回。 | 無 | 不需要 |
+| P1 | run/sprint + 體力（kernel + catalog），玩家；owner snapshot、`SPRINTING` flag。 | ABI 111、schema 34 | 需要 |
+| P2 | slip status、`SlipMeter`、`SlipLockout`、SlipDrop、`SLIPPING` flag、prediction。 | 併入 P1 的 bump，或 schema 35 | 需要 |
+| P3 | slip AOE 武器、抗性、catalog 內容。先驗證原地 area_effect。 | 無 | 需要（catalog） |
+| P4 | AI sprint：template 欄位、chaser 與 turn_and_run。 | 無 | 需要（catalog） |
+
+每個階段都有測試（照 `freeze_status_test` 的作法：真的打中、量位移、做一次 mutation 確認測試會失敗）。
+
+---
+
+## 8. 待決事項
+
+| # | 問題 | 建議 |
+|---|---|---|
+| Q1 | 「走」是什麼？目前只有 run 和 sprint，鍵盤沒有類比的 walk。run 要不要也會滑倒？ | run 有緩衝 `N_run`，walk（搖桿 < 0.5）不累積。 |
+| Q2 | 體力歸零後要回到多少才能再 sprint？ | 20%。 |
+| Q3 | 停止 sprint 後要不要延遲才開始回體？ | 先不延遲，照「從零 12 秒回滿」。 |
+| Q4 | 滑完站起來後，還在 AOE 上會不會馬上又滑倒？ | 站起來 15 tick 定身，累積量歸零。 |
+| Q5 | 離開 AOE 後累積量直接歸零還是逐漸歸零？ | 直接歸零（簡單，玩家容易理解）。 |
+| Q6 | AOE 會不會影響友軍、施放者自己？ | 只影響敵方（同 tornado 的 `hostile_side`）。 |
+| Q7 | AI 在 slip 上要不要避免 sprint？ | 第一版不處理，讓 slip 成為對付衝刺敵人的手段。 |
+| Q8 | charge（AI 的衝鋒）踩進 slip 算不算 sprint？ | 算，charge 中踩到就滑倒（charge 本來就是高速衝刺）。 |
+| Q9 | `N_run`、`M`、`slip_grace_ticks` 的初始值。 | `N_run` 3 m、`M` 4 m、寬限 6 tick，測過再調。 |
+
+---
+
+## 9. Token / cost 約束
+
+- 每個階段先寫最小的 smoke test，再補完整測試。
+- 只讀直接相關的檔案（`player_movement.cc`、`systems.cc`、`kernel.cc` 的 prediction 段落、catalog loader）。
+- 不跑全部測試；只跑該階段新增和受影響的測試，以及 schema-bump 的三個測試。
+- 範圍擴大（例如有腳單位要支援 slip）時先停下來說明。
+
+---
+
+## 10. 交付給使用者
+
+每個階段完成時回報：
+- 分支名稱和 commit。
+- ABI / snapshot schema 有沒有變（client 和 server 必須用同一版）。
+- package 的 `bundle.bytes` 是否需要更新。
+- C# mirror 需要的新欄位與常數（使用者處理）。
