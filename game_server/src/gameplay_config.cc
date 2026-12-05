@@ -469,6 +469,8 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.chaser.retreat.fire_while_retreating);
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.chaser.retreat.style));
     hash_scalar(hash, actor_template.chaser.retreat.run_ticks);
+    hash_scalar(hash, actor_template.chaser.retreat.sprint);
+    hash_float(hash, actor_template.chaser.sprint_beyond_meters);
     hash_float(hash, actor_template.chaser.leap.min_distance_meters);
     hash_float(hash, actor_template.chaser.leap.max_distance_meters);
     hash_float(hash, actor_template.chaser.leap.landing_distance_meters);
@@ -4666,6 +4668,8 @@ AgentSentryConfig sentry_config_from_yaml(
     AgentSentryConfig sentry = actor_template.sentry;
     sentry.move_speed_meters_per_second =
         actor_template.move_speed_meters_per_second;
+    sentry.sprint_speed_meters_per_second =
+        actor_template.movement_sprint_speed_meters_per_second;
     sentry.weapon_id = active_weapon_id(actor_template);
     sentry.animation_idle = actor_template.animation_idle;
     sentry.animation_attack = actor_template.animation_chasing;
@@ -4809,6 +4813,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "resume_distance_meters",
             "input_magnitude",
             "spacing_meters",
+            "sprint_beyond_meters",
             "retreat",
         },
         path,
@@ -4829,6 +4834,9 @@ AgentChaseTuning chaser_config_from_yaml(
     if (chaser_node["spacing_meters"]) {
         chaser.spacing_meters = chaser_node["spacing_meters"].as<float>();
     }
+    if (chaser_node["sprint_beyond_meters"]) {
+        chaser.sprint_beyond_meters = chaser_node["sprint_beyond_meters"].as<float>();
+    }
     if (const YAML::Node retreat = chaser_node["retreat"]) {
         reject_unknown_keys(
             retreat,
@@ -4841,6 +4849,7 @@ AgentChaseTuning chaser_config_from_yaml(
                 "cooldown_ticks",
                 "fire_while_retreating",
                 "run_ticks",
+                "sprint",
             },
             path,
             source_kind,
@@ -4892,8 +4901,11 @@ AgentChaseTuning chaser_config_from_yaml(
             tuning.fire_while_retreating = false;
             if (!retreat["run_ticks"]) refuse("turn_and_run requires run_ticks");
             tuning.run_ticks = retreat["run_ticks"].as<std::uint32_t>();
+            if (retreat["sprint"]) tuning.sprint = retreat["sprint"].as<bool>();
         } else if (style == "backpedal") {
             if (retreat["run_ticks"]) refuse("run_ticks is turn_and_run's");
+            // A backpedal faces the target: no sprint backwards.
+            if (retreat["sprint"]) refuse("sprint is turn_and_run's");
         } else {
             refuse("style must be backpedal or turn_and_run, not " + style);
         }
@@ -12262,6 +12274,30 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                          "target it sees");
                 }
             }
+        }
+        // AI sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md §5): a chaser closing in,
+        // or a turn_and_run running off. Only on the ground and on two
+        // character legs: a hover has no gaits, and a legged walker's speed is
+        // bound to its swing timing, so neither sprints in this version.
+        const auto refuse_sprint = [&](const std::string& what) {
+            throw std::runtime_error("actor template ai.locomotion " + what + ": " + agent.name);
+        };
+        if (agent.chaser.sprint_beyond_meters != 0.0f || agent.chaser.retreat.sprint) {
+            if (sentry) refuse_sprint("sprints: a sentry does not move");
+            if (agent.movement_sprint_speed_meters_per_second <= 0.0f) {
+                refuse_sprint("sprints without movement.sprint");
+            }
+            if (agent.skeleton.locomotion_type == "procedural_legged") {
+                refuse_sprint("sprints on a legged template: its speed is bound to its swing timing");
+            }
+            if (agent.movement_controller_type == KernelMovementControllerType_Hover) {
+                refuse_sprint("sprints on a hover template: it has no gaits");
+            }
+        }
+        if (agent.chaser.sprint_beyond_meters != 0.0f &&
+            !(agent.chaser.sprint_beyond_meters > agent.chaser.resume_distance_meters)) {
+            refuse_sprint("sprint_beyond_meters must lie past resume_distance_meters, "
+                 "or it sprints into its own stop band");
         }
         // A chaser closes to its stop distance and holds; something has to
         // reach from there, or it parks in front of a target it cannot hit.
