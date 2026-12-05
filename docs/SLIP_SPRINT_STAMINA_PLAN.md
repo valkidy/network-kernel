@@ -1,6 +1,6 @@
 # Slip 狀態與 Run / Sprint / 體力 實作計劃書
 
-狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0、P1、P2 已實作（見 §11），P3、P4 未開始。**
+狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0–P3 已實作（見 §11），P4 未開始。**
 分支：計劃書在 `claude/slip-sprint-plan`，從 `main`（8079abce，ABI 110，snapshot schema 33）開。
 實作時每個階段另開 `claude/*` 分支。
 最後更新：2026-12-05。
@@ -145,7 +145,7 @@ stamina:
 
 - 一個 `area_effect` projectile，`lifetime_ticks` 180–240，`damage_behavior: area_interval`，每 5 tick 對範圍內單位 `apply_status: slip`。
 - slip status 本身很短（約 15 tick），`replace_policy: refresh` 刷新時間（保留同一個 instance，寬限只跑一次；`replace` 每次都換新 instance，寬限會一直重來）；單位離開 AOE 後 status 自然結束，不需要「在範圍內」的判定。
-- **待驗證**：速度 0（原地）的 `area_effect` 能不能正常跑 `area_interval`（記憶記過 standard projectile 需要 speed > 0）。P3 一開始先驗證。
+- 已驗證：原地的 `area_effect` 本來就能跑 `area_interval`（`sky_laser_burn` 就是），damage 0 也會觸發 `on_projectile_impact`（P3 實測）。
 - **無視敵我（Q6）**：`collision_mask: damageable`，和 Ice Spike 一樣施放者自己也算在內。P3 驗證 `damageable` 在 `area_interval` 上確實包含友軍和施放者。
 
 ### 4.6 抗性
@@ -236,6 +236,7 @@ stamina:
 |---|---|---|---|
 | P0 | `claude/slip-p0-prediction-speed` | a2760487 | client 從 status 的 on_apply graph 算出速度修正，套在 prediction 上。 |
 | P1 | `claude/slip-p1-sprint-stamina`（從 P0 開） | 3ad5ccd7 | run/sprint、體力、owner snapshot、`SPRINTING`。ABI 111、schema 34。 |
+| P3 | `claude/slip-p3-aoe`（從 P2 開） | a5bc8856 | Slip Flask（武器 28）、slip 水窪、抗性。只動 catalog，沒有 ABI / schema 變動。 |
 | P2 | `claude/slip-p2-slip`（從 P1 開） | 26ff5350 | slip status（1009）、`apply_slip` action、`SlipState`、SlipDrop、`SLIPPING`、prediction。ABI 112、schema 35。 |
 
 P2 的設計和計劃不同的地方：
@@ -255,3 +256,10 @@ P2 實測（`slip_status_test`，真的用子彈打中，plane 200 m）：
 沒驗證的部分：
 - client prediction 的滑行沒有跑真的 client 物理世界做位置比對，只測了規則抽取、owner snapshot 的接收和 adopt。要在 Unity 裡實際玩過確認不會被拉回。
 - slip 寬限（6 tick）只在規則層測過，沒有端到端量測。
+
+P3 內容（`slip_flask_test`，用出貨的 catalog，真的丟）：
+- 武器 28 Slip Flask（category 3，3 發，item 3042，加進初始營地的武器清單）丟出 `slip_flask`（projectile 54，和 fire ball 一樣的拋物線），落地生成 `slip_puddle`（projectile 55）：原地 area_effect，210 tick，每 5 tick 對 3.5 m 球體內所有單位（collider 72）`apply_status: slip`，strength 1.0，施放者也算（Q6）。
+- 抗性：有腳的單位（21、22、23、39、40、42、43、211）和 drone（36）加 `force_resistance: 1.0`；airship 本來就是 10。出貨的推、拉、水泡強度最小是 6，所以 1.0 只擋 slip。
+- 實測：丟出後 4 tick 目標中 slip，施放者也中；水窪上 sprint 立刻滑倒；滑出水窪後 status 自己結束；站著不動的施放者 status 撐約 226 tick（210 + 15）。
+- mutation：mask 改成 hostile_side、水窪壽命改 90，測試都會失敗。
+- 沒驗證：抗性只檢查了 catalog 數值，沒有真的讓有腳單位踩水窪（判定和水泡共用同一段 `resisted_status`）。Unity 端需要武器 28 的圖示 / 外觀和水窪的表現。
