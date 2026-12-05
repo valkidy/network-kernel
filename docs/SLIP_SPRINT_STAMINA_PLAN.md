@@ -1,6 +1,6 @@
 # Slip 狀態與 Run / Sprint / 體力 實作計劃書
 
-狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0–P4 全部實作（見 §11），都還沒 merge。**
+狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0–P4 和 P4b 全部實作（見 §11），都還沒 merge。**
 分支：計劃書在 `claude/slip-sprint-plan`，從 `main`（8079abce，ABI 110，snapshot schema 33）開。
 實作時每個階段另開 `claude/*` 分支。
 最後更新：2026-12-05。
@@ -236,6 +236,7 @@ stamina:
 |---|---|---|---|
 | P0 | `claude/slip-p0-prediction-speed` | a2760487 | client 從 status 的 on_apply graph 算出速度修正，套在 prediction 上。 |
 | P1 | `claude/slip-p1-sprint-stamina`（從 P0 開） | 3ad5ccd7 | run/sprint、體力、owner snapshot、`SPRINTING`。ABI 111、schema 34。 |
+| P4b | `claude/slip-p4b-shipped-sprint`（從 P4 開） | 78b2a3e4 | 七個出貨單位開 sprint。只動 catalog，沒有 ABI / schema 變動，需要更新 package。 |
 | P4 | `claude/slip-p4-ai-sprint`（從 P3 開） | e393d172 | AI sprint：chaser 拉近距離、turn_and_run 逃跑。沒有出貨的單位開啟。 |
 | P3 | `claude/slip-p3-aoe`（從 P2 開） | a5bc8856 | Slip Flask（武器 28）、slip 水窪、抗性。只動 catalog，沒有 ABI / schema 變動。 |
 | P2 | `claude/slip-p2-slip`（從 P1 開） | 26ff5350 | slip status（1009）、`apply_slip` action、`SlipState`、SlipDrop、`SLIPPING`、prediction。ABI 112、schema 35。 |
@@ -275,3 +276,21 @@ P4 內容（`ai_sprint_test`，平地，template 數值在程式裡設）：
 - 實測：grunt（run 2.5、sprint 5.0）從 11 m 外以 5 m/s 追到 4 m 內才改用 run；20 tick 的體力跑完後走 8 tick（回到五分之一）再 sprint；沒設 `sprint_beyond_meters` 不會 sprint；mage 的 turn_and_run 開 sprint 時以 3.6 m/s 逃跑，不開時 1.8。
 - mutation：不送按鍵、turn_and_run 不設 sprint，測試都會失敗。
 - **出貨的 template 一個都沒開**：哪些單位要 sprint、數值多少是平衡決定，留給使用者。沒有新的 catalog 檔案或欄位出現在出貨內容裡，所以這一階段不需要更新 package。
+
+P4b 內容（出貨的 template，數值是 Claude 提的建議，使用者同意套用）：
+
+| 單位 | run | sprint | sprint / 回滿（tick） | AI |
+|---|---|---|---|---|
+| 26 chaser_grunt | 2.5 | 4.5 | 90 / 270 | 6 m 外 sprint |
+| 35 courier_grunt | 2.5 | 4.5 | 90 / 270 | 6 m 外 sprint |
+| 30 gingerbread_infantry | 3.2 | 5.0 | 90 / 270 | 6 m 外 sprint |
+| 33 gingerbread_akaoni | 2.2 | 4.0 | 60 / 300 | 6 m 外 sprint |
+| 34 gingerbread_aooni | 2.2 | 4.0 | 60 / 300 | 6 m 外 sprint |
+| 41 gingerbread_archer | 2.0 | 3.6 | 90 / 270 | turn_and_run，觸發 10 m |
+| 31 gingerbread_mage | 1.8 | 3.4 | 90 / 270 | turn_and_run，觸發 8 m |
+
+- 每個 sprint 都低於玩家的 6.0，玩家要 sprint 才甩得掉。
+- **行為變動**：archer 和 mage 從 backpedal（邊退邊射）改成 turn_and_run（轉身跑 45 tick、冷卻 150），逃跑時不再開火。
+- 實測（`ai_sprint_test` 加了出貨單位）：出貨 grunt 以 4.5 m/s 追，最後一次 sprint 停在約 5.9 m；出貨 mage 以 3.4 m/s 逃 44 tick。
+- 舊測試的出貨數值更新：`ai_retreat_test` 的 mage / archer pin、`hover_controller_test` 複製 grunt 時拿掉 `sprint_beyond_meters`（hover 沒有步態，會被拒絕）。
+- 出貨內容第一次出現 `movement.sprint`、`sprint_beyond_meters`、`retreat.sprint`：package 的 `bundle.bytes` 要更新，否則 Unity client 讀不了 catalog。
