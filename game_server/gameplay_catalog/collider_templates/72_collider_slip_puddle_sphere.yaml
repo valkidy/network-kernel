@@ -1,0 +1,9 @@
+# The reach of slip_puddle: a 3.5 m sphere about where the flask burst, which
+# on flat ground takes in anyone standing within ~3.5 m of the spot.
+id: 72
+name: slip_puddle_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 3.5
+purpose: damage
+layer: area_effect

@@ -1,0 +1,17 @@
+# Lobs a flask of slippery oil on an arc (docs/SLIP_SPRINT_STAMINA_PLAN.md
+# §4.5). Where it lands it spills a 3.5 m slip puddle for 7 s: everyone in it,
+# friend and foe, the thrower included, is put in slip -- run 3 m through it
+# and you slide, sprint and you slide at once. Deals no damage. Units with
+# force_resistance 1.0 or more (the legged walkers, the drone and the
+# airship) do not slip.
+id: 28
+name: Slip Flask
+# Weapon group / container slot 0-3: beside the Water Bubble, the other
+# crowd-control staff.
+category: 3
+weapon_type: projectile
+magazine_size: 3
+reserve_magazines: 4
+fire_action_template: slip_flask_fire
+reload_action_template: slip_flask_reload
+projectile_template: slip_flask
