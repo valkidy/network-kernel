@@ -1,6 +1,6 @@
 # Slip 狀態與 Run / Sprint / 體力 實作計劃書
 
-狀態：**計劃草案，尚未實作。§8 的待決事項尚未定案。**
+狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8），尚未實作。**
 分支：計劃書在 `claude/slip-sprint-plan`，從 `main`（8079abce，ABI 110，snapshot schema 33）開。
 實作時每個階段另開 `claude/*` 分支。
 最後更新：2026-12-05。
@@ -14,7 +14,7 @@
 > 1. 新增 status_effect `slip`：身上有這個 status 時，移動量超過 N 就切換成不可操控（拒絕 input，類似 bubble），往前滑行距離 M；中途遇到掉落，切換成 SlipDrop（類似 BubbleDrop）。
 > 2. 對應的武器 projectile 是 slip AOE，持續 180–240 tick（6–8 秒），經過的單位都套用「移動量超過 N」的判定。
 > 3. 抗性採用跟 bubble 一樣的機制。
-> 4. 做 slip 之前，先把移動分成 run（4 m/s）和 sprint（6 m/s）兩層，導入體力：預設 100，sprint 每秒消耗 12.5（最多 8 秒），從零回滿 12 秒。目標是讓 run 和 sprint 在 slip 上有不同的觸發緩衝：玩家必須「走」過 slip AOE，一衝刺就馬上滑倒。之後評估所有 AI agent 能否導入速度分層。
+> 4. 做 slip 之前，先把移動分成 run（4 m/s）和 sprint（6 m/s）兩層，導入體力：預設 100，sprint 每秒消耗 12.5（最多 8 秒），從零回滿 12 秒。目標是讓 run 和 sprint 在 slip 上有不同的觸發緩衝：玩家必須「走」過 slip AOE，一衝刺就馬上滑倒（Q1 更正：這裡的「走」就是 run）。之後評估所有 AI agent 能否導入速度分層。
 
 評估的優先順序：**效能**，以及**和現有移動邏輯保持一致**。
 
@@ -51,6 +51,8 @@
 
 ### 3.1 步態
 
+**移動狀態只有 `run` 和 `sprint` 兩種（Q1）。** 之後的文件與溝通都用這兩個英文名詞；沒有 walk。
+
 - 每個 actor 有 `run_speed` 和 `sprint_speed`（template 欄位）。玩家：run 4.0、sprint 6.0。
 - 沒有寫 `sprint_speed` 的 template 只有 run，`run_speed` 沿用現在的 `move_speed_meters_per_second`，**既有 AI 行為不變**。
 - `InputButton_Sprint` 按著、有移動輸入、體力夠，就是 sprint；否則是 run。
@@ -79,8 +81,8 @@ stamina:
 - loader 的檢查：兩個值都要 > 0；上限超過 `uint16`（65535）就在載入時報錯。240 / 360 這組只到 720，餘裕很大。
 - server tick rate 若改變，這兩個值要跟著改，和其他 `*_ticks` 欄位一樣。
 - UI 顯示 `stamina / max × 100`。
-- 體力歸零後要回到門檻（建議 20%，見 Q2）才能再 sprint，避免在零附近一直切換。
-- 停止 sprint 後是否要延遲才開始回體：見 Q3。
+- 體力歸零後要回到 20%（144 / 720，Q2）才能再 sprint，避免在零附近一直切換。
+- 停止 sprint 後立刻開始回體，不延遲（Q3）。
 
 ### 3.3 Prediction 與同步
 
@@ -104,8 +106,7 @@ stamina:
 | 步態 | 累積 |
 |---|---|
 | sprint | 立刻觸發 |
-| run | 每走 1 m 加 1，到 `N_run` 觸發（例如 3 m） |
-| 搖桿推不到一半（walk） | 不累積 |
+| run | 每移動 1 m 加 1，到 `N_run` 觸發（3 m） |
 | 擊退、被推、leap、charge 中 | 不累積 |
 
 用自主移動的理由：
@@ -114,8 +115,8 @@ stamina:
 - client 只靠自己的輸入就能預測。
 
 - 累積量放在 actor 的元件上（`SlipMeter`），**不放在 status instance 上**，否則 AOE 每次刷新 status 都會被重置。
-- status 消失後累積量逐漸歸零（或直接歸零，見 Q5）。
-- status 剛套上的前 `slip_grace_ticks`（建議 6）不觸發：client 晚一個 RTT 才知道自己中了 slip，這段寬限讓 prediction 不會猜錯。
+- status 消失後累積量直接歸零（Q5）。
+- status 剛套上的前 `slip_grace_ticks`（6，Q9）不觸發：client 晚一個 RTT 才知道自己中了 slip，這段寬限讓 prediction 不會猜錯。
 
 ### 4.2 滑行：`SlipLockout`
 
@@ -124,7 +125,7 @@ stamina:
 - 速度：觸發當下的步態速度（sprint 6、run 4）；距離到 `M` 或撞牆就結束。
 - 期間拒絕輸入（同 bubble），不能發動新動作（同 `apply_block_actions`）。
 - 位置在 `player_movement.cc` 的優先順序：**擊退/leap 之後、status 定身之前**。被擊退會蓋掉滑行；滑行中被定身（paralysis）會停下。
-- 結束後站起來 `slip_recover_ticks`（建議 15）定身，累積量歸零，避免還在 AOE 上馬上又滑倒（Q4）。
+- 結束後站起來 `slip_recover_ticks`（15）定身，累積量歸零，避免還在 AOE 上馬上又滑倒（Q4）。
 
 ### 4.3 SlipDrop
 
@@ -143,12 +144,12 @@ stamina:
 - 一個 `area_effect` projectile，`lifetime_ticks` 180–240，`damage_behavior: area_interval`，每 5 tick 對範圍內單位 `apply_status: slip`。
 - slip status 本身很短（約 15 tick），`replace_policy: replace` 刷新時間；單位離開 AOE 後 status 自然結束，不需要「在範圍內」的判定。
 - **待驗證**：速度 0（原地）的 `area_effect` 能不能正常跑 `area_interval`（記憶記過 standard projectile 需要 speed > 0）。P3 一開始先驗證。
-- 範圍內是否包含友軍與施放者：見 Q6。
+- **無視敵我（Q6）**：`collision_mask: damageable`，和 Ice Spike 一樣施放者自己也算在內。P3 驗證 `damageable` 在 `area_interval` 上確實包含友軍和施放者。
 
 ### 4.6 抗性
 
 - 和 bubble 一樣：`apply_status` 寫 `strength`，對 target 的 `force_resistance`。
-- 建議用抗性排除：
+- 用抗性排除：
   - 懸浮單位（drone 36、airship 37）：不接觸地面。
   - 有腳的大型單位（giant 39/40 等）：身體高度靠腳步決定，滑行要讓腳跟上，成本高。
 
@@ -161,8 +162,8 @@ stamina:
   - 一部分 controller 的時間計算直接用 `move_speed`（例如 `agent_chaser_controller.cc:425` 後退距離、`:1400` 每 tick 步長）。sprint 時要改用當下的步態速度。
   - 有腳的單位，速度和擺腿時長互相牽制（記憶 locomotion-swing-slot-starvation、locomotion-gait-parity-gap），第一版**不開放 sprint**。
   - 體力每個 agent 只多一個 `uint16`，1300 個 agent 的成本可忽略。
-- 第一版建議只開放兩種行為使用 sprint：chaser 拉近距離、ranged 的 `turn_and_run`。
-- AI 不知道 slip AOE 的存在：sprint 中的 AI 會踩進去滑倒。這是可以接受的玩法（玩家可以用 slip 對付衝刺的敵人），還是要讓 AI 在 slip 上不 sprint：見 Q7。
+- 第一版只開放兩種行為使用 sprint：chaser 拉近距離、ranged 的 `turn_and_run`。
+- AI 不知道 slip AOE 的存在：sprint 中的 AI 會踩進去滑倒。第一版不處理，slip 是對付 sprint 敵人的手段（Q7）。
 
 ---
 
@@ -192,18 +193,18 @@ stamina:
 
 ---
 
-## 8. 待決事項
+## 8. 決定事項（2026-12-05）
 
-| # | 問題 | 建議 |
+| # | 問題 | 決定 |
 |---|---|---|
-| Q1 | 「走」是什麼？目前只有 run 和 sprint，鍵盤沒有類比的 walk。run 要不要也會滑倒？ | run 有緩衝 `N_run`，walk（搖桿 < 0.5）不累積。 |
-| Q2 | 體力歸零後要回到多少才能再 sprint？ | 20%。 |
-| Q3 | 停止 sprint 後要不要延遲才開始回體？ | 先不延遲，照「從零 12 秒回滿」。 |
+| Q1 | 需求裡的「走」是什麼？ | **就是 run。** 移動狀態只有 `run` 和 `sprint`，之後用這兩個英文名詞溝通。run 有緩衝 `N_run`，sprint 立刻觸發。 |
+| Q2 | 體力歸零後要回到多少才能再 sprint？ | 20%（144 / 720）。 |
+| Q3 | 停止 sprint 後要不要延遲才開始回體？ | 不延遲，照 `recover_ticks: 360` 從零回滿。 |
 | Q4 | 滑完站起來後，還在 AOE 上會不會馬上又滑倒？ | 站起來 15 tick 定身，累積量歸零。 |
-| Q5 | 離開 AOE 後累積量直接歸零還是逐漸歸零？ | 直接歸零（簡單，玩家容易理解）。 |
-| Q6 | AOE 會不會影響友軍、施放者自己？ | 只影響敵方（同 tornado 的 `hostile_side`）。 |
-| Q7 | AI 在 slip 上要不要避免 sprint？ | 第一版不處理，讓 slip 成為對付衝刺敵人的手段。 |
-| Q8 | charge（AI 的衝鋒）踩進 slip 算不算 sprint？ | 算，charge 中踩到就滑倒（charge 本來就是高速衝刺）。 |
+| Q5 | 離開 AOE 後累積量直接歸零還是逐漸歸零？ | 直接歸零。 |
+| Q6 | AOE 會不會影響友軍、施放者自己？ | **無視敵我**：`collision_mask: damageable`，友軍與施放者都會被套上。 |
+| Q7 | AI 在 slip 上要不要避免 sprint？ | 第一版不處理，slip 是對付 sprint 敵人的手段。 |
+| Q8 | charge（AI 的衝鋒）踩進 slip 算不算 sprint？ | 算，charge 中踩到就滑倒。 |
 | Q9 | `N_run`、`M`、`slip_grace_ticks` 的初始值。 | `N_run` 3 m、`M` 4 m、寬限 6 tick，測過再調。 |
 
 ---
