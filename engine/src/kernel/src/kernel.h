@@ -1615,6 +1615,21 @@ private:
     std::unordered_set<KernelInventoryContainerId>
         client_inventory_resync_pending_;
     std::unordered_map<NetId, StatusEffectState> client_status_effect_states_;
+    // The local player's status speed modifiers, worked out on the client by
+    // running each status's on_apply graph as the authority does
+    // (prepare_status_lifecycle_trigger), with the tick window the status
+    // stands in. The prediction's speed is the template's speed times these,
+    // as systems.cc's speed recompute has it; without them a frozen or slowed
+    // player walked at full speed until the correction pulled it back.
+    struct PredictedSpeedModifier {
+        std::uint32_t applied_tick = 0u;
+        std::uint32_t expire_tick = 0u;  // 0: no end
+        float multiplier = 1.0f;
+        float additive = 0.0f;
+    };
+    std::vector<PredictedSpeedModifier> client_local_speed_modifiers_;
+    void rebuild_client_local_speed_modifiers(NetId target, const StatusEffectState& state);
+    float local_prediction_move_speed(std::uint32_t prediction_tick) const;
     std::vector<NetId> pending_prop_state_changes_;
     // net_id -> floor_y, first impulse of the tick wins the floor.
     std::vector<std::pair<NetId, float>> pending_actor_impulses_;

@@ -412,6 +412,12 @@ cc_test(
 )
 
 cc_test(
+    name = "predicted_speed_modifier_test",
+    srcs = ["predicted_speed_modifier_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)
+
+cc_test(
     name = "lock_weapons_end_to_end_test",
     srcs = ["lock_weapons_end_to_end_test.cc"],
     deps = ["//engine/src/kernel:kernel"],

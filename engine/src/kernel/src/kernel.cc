@@ -9216,7 +9216,82 @@ void KernelEngine::handle_client_status_effect_state(
                 active, KernelRemoteActionPresentationEventType_StatusUpdated);
         }
     }
+    rebuild_client_local_speed_modifiers(packet.target_net_id, next);
     client_status_effect_states_[packet.target_net_id] = std::move(next);
+}
+
+void KernelEngine::rebuild_client_local_speed_modifiers(
+    NetId target,
+    const StatusEffectState& state) {
+    client_local_speed_modifiers_.clear();
+    for (const ActiveStatusEffect& active : state.active) {
+        const RuntimeStatusEffectTemplate* status_template =
+            world_.find_status_effect_template(active.status_effect_id);
+        if (status_template == nullptr ||
+            !status_template->on_apply_binding.has_value()) {
+            continue;
+        }
+        // The event prepare_status_lifecycle_trigger builds for on_apply.
+        TriggerEvent event;
+        event.type = TriggerEventType::kStatusApplied;
+        event.subject = target;
+        event.instigator = active.source != 0u ? active.source : target;
+        event.target = target;
+        ActionExecutionProvenance provenance;
+        provenance.action_instance_id = active.instance_id;
+        provenance.status_instance_id = active.instance_id;
+        provenance.server_tick = active.applied_tick;
+        provenance.instigator = event.instigator;
+        std::vector<ActionGraphCommand> commands;
+        std::string error;
+        if (!evaluate_action_graph(
+                *status_template->on_apply_binding,
+                target,
+                event,
+                provenance,
+                &commands,
+                &error)) {
+            continue;
+        }
+        // One modifier per instance, the last write standing, as the
+        // authority keeps them (systems.cc's ApplySpeedModifier).
+        const ActionApplySpeedModifierCommand* last = nullptr;
+        for (const ActionGraphCommand& command : commands) {
+            const auto* modifier =
+                std::get_if<ActionApplySpeedModifierCommand>(&command);
+            if (modifier != nullptr && modifier->target == target) {
+                last = modifier;
+            }
+        }
+        if (last == nullptr) {
+            continue;
+        }
+        PredictedSpeedModifier predicted{
+            active.applied_tick, active.expire_tick, 1.0f, 0.0f};
+        if (last->operation == KernelStatModifierOperation_Additive) {
+            predicted.additive = last->value;
+        } else {
+            predicted.multiplier = last->value;
+        }
+        client_local_speed_modifiers_.push_back(predicted);
+    }
+}
+
+float KernelEngine::local_prediction_move_speed(std::uint32_t prediction_tick) const {
+    float multiplier = 1.0f;
+    float additive = 0.0f;
+    for (const PredictedSpeedModifier& modifier : client_local_speed_modifiers_) {
+        if (static_cast<std::int32_t>(prediction_tick - modifier.applied_tick) < 0) {
+            continue;
+        }
+        if (modifier.expire_tick != 0u &&
+            static_cast<std::int32_t>(prediction_tick - modifier.expire_tick) >= 0) {
+            continue;
+        }
+        multiplier *= modifier.multiplier;
+        additive += modifier.additive;
+    }
+    return local_player_move_speed_meters_per_second_ * multiplier + additive;
 }
 
 void KernelEngine::handle_client_reliable_event(const TransportEvent& transport_event) {
@@ -10369,6 +10444,9 @@ void KernelEngine::handle_client_despawn(const EntityDespawnPacket& packet) {
         }
     }
     client_status_effect_states_.erase(packet.net_id);
+    if (packet.net_id == local_player_net_id_) {
+        client_local_speed_modifiers_.clear();
+    }
     // A held root that goes before its chain could have ended was called off,
     // or left range; either way nothing under it should be drawn. At the
     // natural end the chain has already run out on its own.
@@ -10471,6 +10549,7 @@ void KernelEngine::clear_client_action_sync_state() {
     pending_remote_action_presentation_events_.clear();
     remote_presentation_dedup_.clear();
     client_status_effect_states_.clear();
+    client_local_speed_modifiers_.clear();
     predicted_local_entity_.action_template_id = 0u;
     predicted_local_entity_.action_instance_id = 0u;
     predicted_local_entity_.action_start_tick = 0u;
@@ -11459,7 +11538,7 @@ bool KernelEngine::step_local_character_prediction(
         : predicted_local_downed_
         ? glm::vec3{0.0f}
         : movement_solver::input_move_to_world(input) *
-              local_player_move_speed_meters_per_second_;
+              local_prediction_move_speed(prediction_tick);
     // The suspension's twin of player_movement.cc: held, the step is the
     // authority's own -- step_character_at_velocity at the suspension's
     // velocity, off the ground, whatever the stick says.
