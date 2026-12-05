@@ -5,6 +5,23 @@
 #include <stdint.h>
 
 /*
+ * 112: slip (docs/SLIP_SPRINT_STAMINA_PLAN.md P2).
+ *     KernelEntityTriggerActionType gained _ApplySlip, a status on_apply
+ *     action: while the instance stands, its subject slips once it has run
+ *     slip_run_distance_meters on its own, or the moment it sprints or
+ *     charges -- it slides on at the speed it had for
+ *     slip_slide_distance_meters, takes no input and starts no action, then
+ *     is down for slip_recover_ticks. Nothing counts for the instance's first
+ *     slip_grace_ticks. A slide that leaves the ground falls as a knockback
+ *     does, keeping its horizontal speed. KernelActionDefinition gained
+ *     slip_run_distance_meters, slip_slide_distance_meters, slip_grace_ticks
+ *     and slip_recover_ticks, appended after hover_vertical_speed (limits
+ *     KERNEL_MAX_SLIP_DISTANCE and KERNEL_MAX_SLIP_TICKS).
+ *     KERNEL_VISUAL_FLAG_SLIPPING (0x20000): sliding or down from one.
+ *     Snapshot schema 35 sends the owner its slip state, and lets the compact
+ *     agent record carry flags 16-31 (SPRINTING, SLIPPING) when one is set.
+ *     KernelActionDefinition is embedded in every trigger definition, so
+ *     every managed mirror of those shifts.
  * 111: run / sprint and stamina (docs/SLIP_SPRINT_STAMINA_PLAN.md P1).
  *     KernelCombatStateDefinition gained sprint_speed_meters_per_second,
  *     stamina_sprint_ticks and stamina_recover_ticks, appended after
@@ -426,7 +443,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 111u
+#define KERNEL_ABI_VERSION 112u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -707,8 +724,9 @@ typedef enum KernelFootholdQueryType {
  * Downed                visual_flags & KERNEL_VISUAL_FLAG_DOWNED (a status
  *                       holds it where it lies: paralysis; ABI 110)
  * Sprinting             visual_flags & KERNEL_VISUAL_FLAG_SPRINTING (moving
- *                       at its sprint speed; ABI 111; players only, see the
- *                       flag)
+ *                       at its sprint speed; ABI 111)
+ * Slipping              visual_flags & KERNEL_VISUAL_FLAG_SLIPPING (a slip
+ *                       slide, or down after one; ABI 112)
  * Firing                visual_flags & KERNEL_VISUAL_FLAG_FIRING, or
  *                       action.phase == KernelActionPhase_Active
  * Windup                action.phase == KernelActionPhase_Windup
@@ -750,10 +768,12 @@ typedef enum KernelFootholdQueryType {
  * does not move itself, though a push still carries it. The last bit the
  * snapshot's 16-bit flags carry. */
 #define KERNEL_VISUAL_FLAG_DOWNED UINT32_C(0x00008000)
-/* Moving at its sprint speed this tick (ABI 111). Past the 16 bits the
- * compact agent record carries, so a client sees it on players and on agents
- * that travel in the full actor record, never on a compact agent. */
+/* Moving at its sprint speed this tick (ABI 111). */
 #define KERNEL_VISUAL_FLAG_SPRINTING UINT32_C(0x00010000)
+/* A slip (apply_slip, ABI 112): sliding out of the actor's control, or down
+ * after the slide. Not set for a slide that left the ground: that is a
+ * knockback's fall. */
+#define KERNEL_VISUAL_FLAG_SLIPPING UINT32_C(0x00020000)
 
 #define KERNEL_MAX_VISIBLE_HOSTILES 16u
 #define KERNEL_MAX_VISIBLE_ALLIES 16u
@@ -1191,6 +1211,11 @@ typedef enum KernelEntityTriggerActionType {
      * onto the status's own subject, on the terms of _ApplyBlockActions
      * (ABI 110). */
     KernelEntityTriggerActionType_ApplyBlockMovement = 18,
+    /* While the status instance whose on_apply ran it stands, its target --
+     * an actor -- slips once it has moved itself slip_run_distance_meters, or
+     * at once when it sprints or charges (KERNEL_VISUAL_FLAG_SLIPPING).
+     * Status on_apply graphs only, onto the status's own subject (ABI 112). */
+    KernelEntityTriggerActionType_ApplySlip = 19,
 } KernelEntityTriggerActionType;
 
 /* How a lock_strike strikes what it locks (ABI 107). */
@@ -1285,6 +1310,11 @@ typedef enum KernelActionConditionType {
 /* Ceiling on apply_hover_movement's hover_height_meters, metres. Its
  * hover_vertical_speed shares KERNEL_MAX_SUSPEND_SPEED. */
 #define KERNEL_MAX_HOVER_HEIGHT 20.0f
+
+/* Ceilings on apply_slip: its distances, metres, and its grace and recovery,
+ * ticks. */
+#define KERNEL_MAX_SLIP_DISTANCE 20.0f
+#define KERNEL_MAX_SLIP_TICKS 300u
 
 /* Ceiling on an actor's stagger duration_ticks and immunity_ticks, for the
  * same reason and checked by the same two parties as the lockout above. */
@@ -1464,6 +1494,15 @@ typedef struct KernelActionDefinition {
      * (0, KERNEL_MAX_SUSPEND_SPEED]. */
     float hover_height_meters;
     float hover_vertical_speed;
+    /* apply_slip only (ABI 112); zero on every other action. How far the
+     * subject may run on its own before it slips, and how far it slides:
+     * both finite and in (0, KERNEL_MAX_SLIP_DISTANCE]. The ticks from the
+     * status starting in which nothing counts, and that it stays down after
+     * the slide: both at most KERNEL_MAX_SLIP_TICKS. */
+    float slip_run_distance_meters;
+    float slip_slide_distance_meters;
+    uint16_t slip_grace_ticks;
+    uint16_t slip_recover_ticks;
 } KernelActionDefinition;
 
 typedef struct KernelActionTriggerDefinition {

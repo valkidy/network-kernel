@@ -93,6 +93,20 @@ struct EntitySnapshot {
     bool has_stamina = false;
     std::uint16_t stamina = 0;
     bool stamina_exhausted = false;
+    // The actor's slip (schema 35, docs/SLIP_SPRINT_STAMINA_PLAN.md §4), for
+    // its owner's prediction alone: the run meter, and while locked the slide
+    // velocity (horizontal), the distance left, the slide's tick ceiling, the
+    // tick the down phase ends (0 while sliding) and its length. Sent while
+    // the actor has a SlipState at all -- while a slip status stands or a slip
+    // it started is still playing out.
+    bool has_slip = false;
+    float slip_meter_meters = 0.0f;
+    bool slip_locked = false;
+    glm::vec3 slip_velocity{0.0f};
+    float slip_remaining_meters = 0.0f;
+    std::uint32_t slip_until_tick = 0;
+    std::uint32_t slip_recover_until_tick = 0;
+    std::uint16_t slip_recover_ticks = 0;
     bool has_hover = false;
     float hover_height_meters = 0.0f;
     float hover_vertical_speed = 0.0f;

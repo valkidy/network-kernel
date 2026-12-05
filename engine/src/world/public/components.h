@@ -1094,6 +1094,17 @@ struct ActionApplyHoverMovementDefinition {
     ActionConditionType condition = ActionConditionType::kAlways;
 };
 
+// KernelEntityTriggerActionType_ApplySlip (ABI 112), on the terms of the
+// hover above: literals, recorded on the status instance.
+struct ActionApplySlipDefinition {
+    std::string target_parameter;
+    float run_distance_meters = 0.0f;
+    float slide_distance_meters = 0.0f;
+    std::uint16_t grace_ticks = 0;
+    std::uint16_t recover_ticks = 0;
+    ActionConditionType condition = ActionConditionType::kAlways;
+};
+
 struct ActionSpawnEntityDefinition {
     std::string entity_template_parameter;
     std::string position_parameter;
@@ -1126,7 +1137,8 @@ using ActionGraphAction = std::variant<
     ActionApplySuspendMovementDefinition,
     ActionApplyUntargetableDefinition,
     ActionLockStrikeDefinition,
-    ActionApplyHoverMovementDefinition>;
+    ActionApplyHoverMovementDefinition,
+    ActionApplySlipDefinition>;
 
 struct ActionGraphTemplate {
     std::string id;
@@ -1246,6 +1258,14 @@ struct ActiveStatusEffect {
     bool hovers = false;
     float hover_height_meters = 0.0f;
     float hover_vertical_speed = 0.0f;
+    // Set by this instance's on_apply running apply_slip, on the same terms:
+    // what its subject's slip meter fills to, how far it slides, and the
+    // grace and recovery (docs/SLIP_SPRINT_STAMINA_PLAN.md §4).
+    bool slips = false;
+    float slip_run_distance_meters = 0.0f;
+    float slip_slide_distance_meters = 0.0f;
+    std::uint16_t slip_grace_ticks = 0;
+    std::uint16_t slip_recover_ticks = 0;
 };
 
 struct SpeedModifier {
@@ -1550,6 +1570,25 @@ inline constexpr std::uint32_t kVisualFlagHovering = 0x00004000u;
 inline constexpr std::uint32_t kVisualFlagDowned = 0x00008000u;
 // KERNEL_VISUAL_FLAG_SPRINTING: MovementState::sprinting.
 inline constexpr std::uint32_t kVisualFlagSprinting = 0x00010000u;
+// KERNEL_VISUAL_FLAG_SLIPPING: SlipState::locked.
+inline constexpr std::uint32_t kVisualFlagSlipping = 0x00020000u;
+
+// An actor's slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4), on the authority and,
+// for the local player, in its prediction: the meter its own movement fills
+// while a slip status stands, and the slide and recovery once it fills. Kept
+// on the actor, not the status instance, so a status the AOE refreshes keeps
+// the meter; it empties when no slip status stands.
+struct SlipState {
+    float meter_meters = 0.0f;
+    // Sliding at velocity (horizontal) for remaining_meters more, until
+    // until_tick at the latest; then down until recover_until_tick.
+    bool locked = false;
+    glm::vec3 velocity{0.0f};
+    float remaining_meters = 0.0f;
+    std::uint32_t until_tick = 0;
+    std::uint32_t recover_until_tick = 0;  // 0 while sliding
+    std::uint16_t recover_ticks = 0;
+};
 
 // An actor's sprint stamina (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2), on actors
 // with a sprint speed only. Integer units so the authority and the owner's

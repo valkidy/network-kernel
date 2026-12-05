@@ -133,6 +133,17 @@ inline bool hover_speed_is_authorable(float speed) {
         speed <= KERNEL_MAX_SUSPEND_SPEED;
 }
 
+// apply_slip's numbers, checked by the loader, the trigger compile and the
+// command preflight alike.
+inline bool slip_distance_is_authorable(float meters) {
+    return std::isfinite(meters) && meters > 0.0f &&
+        meters <= KERNEL_MAX_SLIP_DISTANCE;
+}
+
+inline bool slip_ticks_are_authorable(std::uint32_t ticks) {
+    return ticks <= KERNEL_MAX_SLIP_TICKS;
+}
+
 // The drift a suspension moves at: the horizontal of the status's direction,
 // at drift_speed. A direction with no horizontal to it -- straight down, or
 // none at all -- drifts nowhere.
@@ -419,6 +430,19 @@ struct ActionApplyHoverMovementCommand {
     ActionExecutionProvenance provenance;
 };
 
+// The target slips on these terms while status instance status_instance_id
+// stands.
+struct ActionApplySlipCommand {
+    NetId source = 0;
+    NetId target = 0;
+    std::uint32_t status_instance_id = 0;
+    float run_distance_meters = 0.0f;
+    float slide_distance_meters = 0.0f;
+    std::uint16_t grace_ticks = 0;
+    std::uint16_t recover_ticks = 0;
+    ActionExecutionProvenance provenance;
+};
+
 // Nothing can strike the target while status instance status_instance_id
 // stands.
 struct ActionApplyUntargetableCommand {
@@ -456,7 +480,8 @@ using ActionGraphCommand = std::variant<
     ActionApplySuspendMovementCommand,
     ActionApplyUntargetableCommand,
     ActionLockStrikeCommand,
-    ActionApplyHoverMovementCommand>;
+    ActionApplyHoverMovementCommand,
+    ActionApplySlipCommand>;
 
 struct ActionGraphQueuedTrigger {
     CompiledActionGraphBinding binding;

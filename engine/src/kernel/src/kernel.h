@@ -1642,6 +1642,22 @@ private:
     Stamina predicted_stamina_{};
     bool predicted_sprinting_ = false;
     void adopt_authoritative_stamina(const EntitySnapshot& authoritative);
+    // The local player's slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the
+    // standing slip status's terms, worked out from its on_apply graph with
+    // the speed modifiers, and the meter and slide stepped tick for tick as
+    // player_movement.cc steps them, taken back from the owner snapshot at
+    // every reconciliation.
+    struct PredictedSlipRules {
+        std::uint32_t applied_tick = 0u;
+        std::uint32_t expire_tick = 0u;  // 0: no end
+        std::uint16_t grace_ticks = 0u;
+        movement_solver::SlipRules rules{};
+    };
+    std::vector<PredictedSlipRules> client_local_slip_rules_;
+    const PredictedSlipRules* local_slip_rules_at(std::uint32_t prediction_tick) const;
+    bool has_predicted_slip_ = false;
+    SlipState predicted_slip_{};
+    void adopt_authoritative_slip(const EntitySnapshot& authoritative);
     std::vector<NetId> pending_prop_state_changes_;
     // net_id -> floor_y, first impulse of the tick wins the floor.
     std::vector<std::pair<NetId, float>> pending_actor_impulses_;

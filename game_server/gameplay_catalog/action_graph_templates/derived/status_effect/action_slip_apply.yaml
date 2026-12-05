@@ -1,0 +1,17 @@
+# slip's on_apply (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): while the status
+# stands, the target slips once it has run 3 m on its own, or the moment it
+# sprints or charges. It slides on at the speed it had for 4 m, out of its
+# control and starting nothing, then is down for 15 ticks. Nothing counts in
+# the status's first 6 ticks, so a client that learns of the status a round
+# trip late does not guess a slip the authority never had. The numbers are
+# literals on the action.
+id: action_slip_apply
+parameters:
+  target: null
+actions:
+  - type: apply_slip
+    target: params.target
+    run_distance_meters: 3.0
+    slide_distance_meters: 4.0
+    grace_ticks: 6
+    recover_ticks: 15

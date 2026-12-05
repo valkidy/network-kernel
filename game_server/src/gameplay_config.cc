@@ -80,6 +80,17 @@ bool hover_speed_is_authorable(float speed) {
         speed <= KERNEL_MAX_SUSPEND_SPEED;
 }
 
+// Mirror slip_distance_is_authorable and slip_ticks_are_authorable in
+// simulation/public/action_graph.h, for the same reason.
+bool slip_distance_is_authorable(float meters) {
+    return std::isfinite(meters) && meters > 0.0f &&
+        meters <= KERNEL_MAX_SLIP_DISTANCE;
+}
+
+bool slip_ticks_are_authorable(std::uint32_t ticks) {
+    return ticks <= KERNEL_MAX_SLIP_TICKS;
+}
+
 // Mirrors pull_is_authorable in simulation/public/action_graph.h, which the
 // kernel's trigger validators use; the loader says so first, with a path.
 bool pull_is_authorable(
@@ -2324,6 +2335,10 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "collider",
                 "mode",
                 "origin_lift",
+                "run_distance_meters",
+                "slide_distance_meters",
+                "grace_ticks",
+                "recover_ticks",
             },
             path,
             source_kind,
@@ -2371,6 +2386,13 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "height_meters and vertical_speed_meters_per_second are only "
                 "supported on apply_hover_movement: " + path);
+        }
+        if ((action["run_distance_meters"] || action["slide_distance_meters"] ||
+             action["grace_ticks"] || action["recover_ticks"]) &&
+            compiled_action.action_type != "apply_slip") {
+            throw std::runtime_error(
+                "run_distance_meters, slide_distance_meters, grace_ticks and "
+                "recover_ticks are only supported on apply_slip: " + path);
         }
         if (action["ui_id"] && compiled_action.action_type != "open_ui") {
             throw std::runtime_error(
@@ -2916,6 +2938,48 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                     " m, vertical_speed_meters_per_second above 0 and at most " +
                     std::to_string(KERNEL_MAX_SUSPEND_SPEED) + " m/s: " + path);
             }
+            compiled_action.target_parameter =
+                parameter_reference_from_yaml(action["target"], "target");
+            action_parameters = {&compiled_action.target_parameter};
+        } else if (compiled_action.action_type == "apply_slip") {
+            // Whom it makes slip, and on what terms; how long the ground stays
+            // slippery is the status's duration_ticks
+            // (docs/SLIP_SPRINT_STAMINA_PLAN.md §4).
+            for (const auto& field : action) {
+                const std::string key = field.first.as<std::string>();
+                if (key != "type" && key != "target" && key != "when" &&
+                    key != "possibility" && key != "run_distance_meters" &&
+                    key != "slide_distance_meters" && key != "grace_ticks" &&
+                    key != "recover_ticks") {
+                    throw std::runtime_error(
+                        "apply_slip takes only target, run_distance_meters, "
+                        "slide_distance_meters, grace_ticks and recover_ticks: " +
+                        path);
+                }
+            }
+            if (!action["run_distance_meters"] || !action["slide_distance_meters"] ||
+                !action["grace_ticks"] || !action["recover_ticks"]) {
+                throw std::runtime_error(
+                    "apply_slip requires run_distance_meters, slide_distance_meters, "
+                    "grace_ticks and recover_ticks: " + path);
+            }
+            compiled_action.slip_run_distance_meters =
+                action["run_distance_meters"].as<float>();
+            compiled_action.slip_slide_distance_meters =
+                action["slide_distance_meters"].as<float>();
+            const std::uint32_t grace = action["grace_ticks"].as<std::uint32_t>();
+            const std::uint32_t recover = action["recover_ticks"].as<std::uint32_t>();
+            if (!slip_distance_is_authorable(compiled_action.slip_run_distance_meters) ||
+                !slip_distance_is_authorable(compiled_action.slip_slide_distance_meters) ||
+                !slip_ticks_are_authorable(grace) || !slip_ticks_are_authorable(recover)) {
+                throw std::runtime_error(
+                    "apply_slip distances must be above 0 and at most " +
+                    std::to_string(KERNEL_MAX_SLIP_DISTANCE) +
+                    " m, grace_ticks and recover_ticks at most " +
+                    std::to_string(KERNEL_MAX_SLIP_TICKS) + ": " + path);
+            }
+            compiled_action.slip_grace_ticks = static_cast<std::uint16_t>(grace);
+            compiled_action.slip_recover_ticks = static_cast<std::uint16_t>(recover);
             compiled_action.target_parameter =
                 parameter_reference_from_yaml(action["target"], "target");
             action_parameters = {&compiled_action.target_parameter};
@@ -9844,6 +9908,20 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             compiled_action.hover_vertical_speed = action.hover_vertical_speed;
             continue;
         }
+        if (action.action_type == "apply_slip") {
+            if (trigger_name != "on_apply") {
+                throw std::runtime_error("apply_slip is only valid in status on_apply");
+            }
+            compiled_action.action_type = KernelEntityTriggerActionType_ApplySlip;
+            compiled_action.target_source = entity_ref_source(
+                trigger_parameter_value(
+                    binding, graph_parameter(action.target_parameter)));
+            compiled_action.slip_run_distance_meters = action.slip_run_distance_meters;
+            compiled_action.slip_slide_distance_meters = action.slip_slide_distance_meters;
+            compiled_action.slip_grace_ticks = action.slip_grace_ticks;
+            compiled_action.slip_recover_ticks = action.slip_recover_ticks;
+            continue;
+        }
         if (action.action_type == "apply_block_actions" ||
             action.action_type == "apply_block_movement" ||
             action.action_type == "apply_untargetable") {
@@ -15775,6 +15853,7 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
                 action_type == KernelEntityTriggerActionType_ApplyBlockActions ||
                 action_type == KernelEntityTriggerActionType_ApplySuspendMovement ||
                 action_type == KernelEntityTriggerActionType_ApplyHoverMovement ||
+                action_type == KernelEntityTriggerActionType_ApplySlip ||
                 action_type == KernelEntityTriggerActionType_ApplyBlockMovement ||
                 action_type == KernelEntityTriggerActionType_ApplyUntargetable;
             if (!damage_or_health && !speed_modifier && !block_actions) {

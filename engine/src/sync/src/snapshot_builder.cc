@@ -56,6 +56,10 @@ std::uint32_t derived_visual_flags(const World& world, entt::entity entity) {
             flags |= kVisualFlagSprinting;
         }
     }
+    if (const SlipState* slip = world.registry().try_get<SlipState>(entity);
+        slip != nullptr && slip->locked) {
+        flags |= kVisualFlagSlipping;
+    }
     if ((flags & kVisualFlagDead) == 0u) {
         if (const ImpulseLockout* lockout =
                 world.registry().try_get<ImpulseLockout>(entity);
@@ -157,6 +161,17 @@ WorldSnapshot build_world_snapshot(
             entity_snapshot.has_stamina = true;
             entity_snapshot.stamina = stamina->value;
             entity_snapshot.stamina_exhausted = stamina->exhausted;
+        }
+        if (const SlipState* slip = world.registry().try_get<SlipState>(entity)) {
+            entity_snapshot.has_slip = true;
+            entity_snapshot.slip_meter_meters = slip->meter_meters;
+            entity_snapshot.slip_locked = slip->locked;
+            entity_snapshot.slip_velocity =
+                glm::vec3{slip->velocity.x, 0.0f, slip->velocity.z};
+            entity_snapshot.slip_remaining_meters = slip->remaining_meters;
+            entity_snapshot.slip_until_tick = slip->until_tick;
+            entity_snapshot.slip_recover_until_tick = slip->recover_until_tick;
+            entity_snapshot.slip_recover_ticks = slip->recover_ticks;
         }
         if (const Sheltered* sheltered = world.registry().try_get<Sheltered>(entity)) {
             entity_snapshot.shelter_net_id = sheltered->shelter_net_id;

@@ -607,6 +607,11 @@ struct ActionGraphActionConfig {
     // KernelActionDefinition's hover_* fields.
     float hover_height_meters = 0.0f;
     float hover_vertical_speed = 0.0f;
+    // apply_slip only: literals. See KernelActionDefinition's slip_* fields.
+    float slip_run_distance_meters = 0.0f;
+    float slip_slide_distance_meters = 0.0f;
+    std::uint16_t slip_grace_ticks = 0;
+    std::uint16_t slip_recover_ticks = 0;
     // open_ui only: which interface the building offers, as a literal or
     // params.<name>; see KernelActionDefinition::ui_id.
     std::uint32_t ui_id = 0;

@@ -3629,6 +3629,7 @@ bool KernelEngine::load_gameplay_catalog(
                     std::holds_alternative<ActionApplyBlockActionsDefinition>(action) ||
                     std::holds_alternative<ActionApplySuspendMovementDefinition>(action) ||
                     std::holds_alternative<ActionApplyHoverMovementDefinition>(action) ||
+                    std::holds_alternative<ActionApplySlipDefinition>(action) ||
                     std::holds_alternative<ActionApplyUntargetableDefinition>(action);
                 if (!damage_or_health && !(allow_speed_modifier && status_bound)) {
                     return false;
@@ -3661,6 +3662,8 @@ bool KernelEngine::load_gameplay_catalog(
                  trigger.action_type ==
                      KernelEntityTriggerActionType_ApplyBlockMovement ||
                  trigger.action_type ==
+                     KernelEntityTriggerActionType_ApplySlip ||
+                 trigger.action_type ==
                      KernelEntityTriggerActionType_ApplyUntargetable) &&
                 trigger.target_source != KernelEntityRefSource_Self &&
                 trigger.target_source != KernelEntityRefSource_EventSubject) {
@@ -3689,6 +3692,8 @@ bool KernelEngine::load_gameplay_catalog(
                          KernelEntityTriggerActionType_ApplyHoverMovement ||
                      action.action_type ==
                          KernelEntityTriggerActionType_ApplyBlockMovement ||
+                     action.action_type ==
+                         KernelEntityTriggerActionType_ApplySlip ||
                      action.action_type ==
                          KernelEntityTriggerActionType_ApplyUntargetable) &&
                     action.target_source != KernelEntityRefSource_Self &&
@@ -8639,6 +8644,8 @@ void KernelEngine::reset_runtime_state(KernelMode mode) {
     predicted_hover_until_tick_ = 0u;
     has_predicted_stamina_ = false;
     predicted_sprinting_ = false;
+    has_predicted_slip_ = false;
+    predicted_slip_ = SlipState{};
     predicted_local_dead_ = false;
     predicted_local_downed_ = false;
     predicted_hovering_ = false;
@@ -9229,6 +9236,7 @@ void KernelEngine::rebuild_client_local_speed_modifiers(
     NetId target,
     const StatusEffectState& state) {
     client_local_speed_modifiers_.clear();
+    client_local_slip_rules_.clear();
     for (const ActiveStatusEffect& active : state.active) {
         const RuntimeStatusEffectTemplate* status_template =
             world_.find_status_effect_template(active.status_effect_id);
@@ -9258,6 +9266,25 @@ void KernelEngine::rebuild_client_local_speed_modifiers(
                 &error)) {
             continue;
         }
+        // A slip's terms, the last write standing, as systems.cc records them
+        // on the instance.
+        const ActionApplySlipCommand* last_slip = nullptr;
+        for (const ActionGraphCommand& command : commands) {
+            const auto* slip = std::get_if<ActionApplySlipCommand>(&command);
+            if (slip != nullptr && slip->target == target) {
+                last_slip = slip;
+            }
+        }
+        if (last_slip != nullptr) {
+            PredictedSlipRules slip_rules;
+            slip_rules.applied_tick = active.applied_tick;
+            slip_rules.expire_tick = active.expire_tick;
+            slip_rules.grace_ticks = last_slip->grace_ticks;
+            slip_rules.rules.run_distance_meters = last_slip->run_distance_meters;
+            slip_rules.rules.slide_distance_meters = last_slip->slide_distance_meters;
+            slip_rules.rules.recover_ticks = last_slip->recover_ticks;
+            client_local_slip_rules_.push_back(slip_rules);
+        }
         // One modifier per instance, the last write standing, as the
         // authority keeps them (systems.cc's ApplySpeedModifier).
         const ActionApplySpeedModifierCommand* last = nullptr;
@@ -9280,6 +9307,27 @@ void KernelEngine::rebuild_client_local_speed_modifiers(
         }
         client_local_speed_modifiers_.push_back(predicted);
     }
+}
+
+// The newest slip status standing at prediction_tick, as world.cc's
+// active_slip picks the newest instance.
+const KernelEngine::PredictedSlipRules* KernelEngine::local_slip_rules_at(
+    std::uint32_t prediction_tick) const {
+    const PredictedSlipRules* newest = nullptr;
+    for (const PredictedSlipRules& slip : client_local_slip_rules_) {
+        if (static_cast<std::int32_t>(prediction_tick - slip.applied_tick) < 0) {
+            continue;
+        }
+        if (slip.expire_tick != 0u &&
+            static_cast<std::int32_t>(prediction_tick - slip.expire_tick) >= 0) {
+            continue;
+        }
+        if (newest == nullptr ||
+            static_cast<std::int32_t>(slip.applied_tick - newest->applied_tick) >= 0) {
+            newest = &slip;
+        }
+    }
+    return newest;
 }
 
 float KernelEngine::local_prediction_move_speed(
@@ -10455,6 +10503,7 @@ void KernelEngine::handle_client_despawn(const EntityDespawnPacket& packet) {
     client_status_effect_states_.erase(packet.net_id);
     if (packet.net_id == local_player_net_id_) {
         client_local_speed_modifiers_.clear();
+        client_local_slip_rules_.clear();
     }
     // A held root that goes before its chain could have ended was called off,
     // or left range; either way nothing under it should be drawn. At the
@@ -10559,6 +10608,7 @@ void KernelEngine::clear_client_action_sync_state() {
     remote_presentation_dedup_.clear();
     client_status_effect_states_.clear();
     client_local_speed_modifiers_.clear();
+    client_local_slip_rules_.clear();
     predicted_local_entity_.action_template_id = 0u;
     predicted_local_entity_.action_instance_id = 0u;
     predicted_local_entity_.action_start_tick = 0u;
@@ -10635,6 +10685,8 @@ void KernelEngine::clear_client_session() {
     predicted_hover_until_tick_ = 0u;
     has_predicted_stamina_ = false;
     predicted_sprinting_ = false;
+    has_predicted_slip_ = false;
+    predicted_slip_ = SlipState{};
     predicted_local_dead_ = false;
     predicted_local_downed_ = false;
     predicted_hovering_ = false;
@@ -11563,9 +11615,19 @@ bool KernelEngine::step_local_character_prediction(
     // in a suspension -- and the stamina steps every tick either way.
     glm::vec3 input_move = movement_solver::input_move_to_world(input);
     input_move.y = 0.0f;
-    const bool wants_sprint = !predicted_local_dead_ &&
+    // The slip's twin of player_movement.cc: the state is there while a slip
+    // status stands or a slip it started is still playing out.
+    const PredictedSlipRules* slip_rules = local_slip_rules_at(prediction_tick);
+    if (slip_rules != nullptr && !has_predicted_slip_) {
+        predicted_slip_ = SlipState{};
+        has_predicted_slip_ = true;
+    }
+    const bool slip_locked = has_predicted_slip_ && predicted_slip_.locked;
+    // What player_movement.cc calls moved_by_input, less the suspension.
+    const bool moves_itself = !predicted_local_dead_ &&
         predicted_shelter_net_id_ == 0u && !impulse_locked &&
-        !predicted_local_downed_ && !suspended &&
+        !predicted_local_downed_ && !slip_locked && !suspended;
+    const bool wants_sprint = moves_itself &&
         local_player_sprint_speed_meters_per_second_ > 0.0f &&
         (input.buttons & InputButton_Sprint) != 0u &&
         glm::dot(input_move, input_move) > 1e-6f;
@@ -11573,7 +11635,7 @@ bool KernelEngine::step_local_character_prediction(
         movement_solver::step_stamina(predicted_stamina_, wants_sprint);
     // Inside a building the authority holds the player still whatever the
     // stick says (player_movement.cc), so the prediction does too.
-    const glm::vec3 desired_horizontal = predicted_shelter_net_id_ != 0u
+    glm::vec3 desired_horizontal = predicted_shelter_net_id_ != 0u
         ? glm::vec3{0.0f}
         : impulse_locked
         ? (predicted_impulse_lockout_recovering_
@@ -11585,8 +11647,34 @@ bool KernelEngine::step_local_character_prediction(
         // Downed, after the lockout as player_movement.cc has it.
         : predicted_local_downed_
         ? glm::vec3{0.0f}
+        // Sliding, or down after it: the slide moves it, not the stick.
+        : slip_locked
+        ? movement_solver::slip_desired_horizontal(predicted_slip_)
         : input_move *
               local_prediction_move_speed(prediction_tick, predicted_sprinting_);
+    if (has_predicted_slip_) {
+        const bool counting = slip_rules != nullptr &&
+            static_cast<std::int32_t>(
+                prediction_tick -
+                (slip_rules->applied_tick + slip_rules->grace_ticks)) >= 0;
+        if (movement_solver::slip_check(
+                predicted_slip_,
+                slip_rules != nullptr ? &slip_rules->rules : nullptr,
+                counting,
+                moves_itself,
+                predicted_sprinting_,
+                false,
+                desired_horizontal,
+                tick_loop_.fixed_delta_seconds(),
+                prediction_tick)) {
+            desired_horizontal = predicted_slip_.velocity;
+            predicted_sprinting_ = false;
+        }
+        if (slip_rules == nullptr && !predicted_slip_.locked) {
+            predicted_slip_ = SlipState{};
+            has_predicted_slip_ = false;
+        }
+    }
     // The hover's twin of player_movement.cc, in the same order: not dead, not
     // sheltered, not suspended, and not in a lockout that is not a knockback
     // -- the drop after a bubble or the recovery from its landing, which the
@@ -11647,6 +11735,23 @@ bool KernelEngine::step_local_character_prediction(
             (predicted_character_state_.position - position_before_step) /
             tick_loop_.fixed_delta_seconds();
     }
+    // The slide counts down by what the step made good; off the ground it
+    // falls on as a knockback, as player_movement.cc arms it. After the
+    // landing release below has read this tick's impulse_locked, which the
+    // authority's release also runs ahead of this.
+    bool slip_left_ground = false;
+    if (has_predicted_slip_ && predicted_slip_.locked) {
+        const glm::vec3 moved =
+            predicted_character_state_.position - position_before_step;
+        slip_left_ground =
+            movement_solver::slip_after_step(
+                predicted_slip_,
+                glm::length(glm::vec3{moved.x, 0.0f, moved.z}),
+                predicted_character_state_.ground_state ==
+                    physics::CharacterGroundState::kGrounded,
+                tick_loop_.fixed_delta_seconds(),
+                prediction_tick) == movement_solver::SlipStepEnd::kLeftGround;
+    }
     // Same rule as the authority: the landing release cannot fire on the tick
     // the impulse armed, or a flat knockback on a grounded actor releases
     // before it has held anything off.
@@ -11663,6 +11768,13 @@ bool KernelEngine::step_local_character_prediction(
         } else {
             predicted_impulse_lockout_until_tick_ = 0u;
         }
+    }
+    if (slip_left_ground) {
+        predicted_impulse_lockout_armed_tick_ = prediction_tick;
+        predicted_impulse_lockout_until_tick_ =
+            prediction_tick + KERNEL_MAX_IMPULSE_LOCKOUT_TICKS;
+        predicted_impulse_lockout_recovering_ = false;
+        predicted_impulse_is_knockback_ = false;
     }
     predicted_character_tick_ = prediction_tick;
     predicted_local_entity_.position = predicted_character_state_.position;
@@ -11995,6 +12107,22 @@ void KernelEngine::adopt_authoritative_stamina(const EntitySnapshot& authoritati
     predicted_stamina_.exhausted = authoritative.stamina_exhausted;
 }
 
+// The slip as the authority had it at the snapshot's tick.
+void KernelEngine::adopt_authoritative_slip(const EntitySnapshot& authoritative) {
+    has_predicted_slip_ = authoritative.has_slip;
+    predicted_slip_ = SlipState{};
+    if (!authoritative.has_slip) {
+        return;
+    }
+    predicted_slip_.meter_meters = authoritative.slip_meter_meters;
+    predicted_slip_.locked = authoritative.slip_locked;
+    predicted_slip_.velocity = authoritative.slip_velocity;
+    predicted_slip_.remaining_meters = authoritative.slip_remaining_meters;
+    predicted_slip_.until_tick = authoritative.slip_until_tick;
+    predicted_slip_.recover_until_tick = authoritative.slip_recover_until_tick;
+    predicted_slip_.recover_ticks = authoritative.slip_recover_ticks;
+}
+
 void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
     if (local_player_net_id_ == 0) {
         return;
@@ -12076,6 +12204,7 @@ void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
         adopt_authoritative_suspension(*authoritative);
         adopt_authoritative_hover(*authoritative);
         adopt_authoritative_stamina(*authoritative);
+        adopt_authoritative_slip(*authoritative);
         movement_solver::CharacterMovementConfig movement_config{};
         std::string error;
         if (!build_local_character_movement_config(&movement_config)) {
@@ -13750,9 +13879,12 @@ void KernelEngine::append_predicted_local_render_state() {
     if (prediction_physics_world_ != nullptr) {
         state.visual_flags &= ~(kVisualFlagGrounded | kVisualFlagFalling |
                                 kVisualFlagKnockedBack | kVisualFlagHovering |
-                                kVisualFlagSprinting);
+                                kVisualFlagSprinting | kVisualFlagSlipping);
         if (predicted_sprinting_) {
             state.visual_flags |= kVisualFlagSprinting;
+        }
+        if (has_predicted_slip_ && predicted_slip_.locked) {
+            state.visual_flags |= kVisualFlagSlipping;
         }
         state.visual_flags |= predicted_hovering_
             ? kVisualFlagHovering
@@ -15498,6 +15630,8 @@ WorldSnapshot KernelEngine::build_relevant_snapshot(
                 entity.has_hover && entity.net_id == session.player;
             filtered_entity.has_stamina =
                 entity.has_stamina && entity.net_id == session.player;
+            filtered_entity.has_slip =
+                entity.has_slip && entity.net_id == session.player;
             filtered.entities.push_back(filtered_entity);
         }
     }

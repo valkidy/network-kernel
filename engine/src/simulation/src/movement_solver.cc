@@ -92,6 +92,81 @@ bool apply_combat_sprint(
     return true;
 }
 
+bool slip_check(
+    SlipState& state,
+    const SlipRules* rules,
+    bool counting,
+    bool moves_itself,
+    bool sprinting,
+    bool charging,
+    const glm::vec3& desired_horizontal,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick) {
+    if (rules == nullptr) {
+        state.meter_meters = 0.0f;
+        return false;
+    }
+    if (state.locked || !counting || !(moves_itself || charging)) {
+        return false;
+    }
+    const glm::vec3 horizontal{desired_horizontal.x, 0.0f, desired_horizontal.z};
+    const float speed = glm::length(horizontal);
+    if (!(speed > 1e-3f) || !(fixed_delta_seconds > 0.0f)) {
+        return false;
+    }
+    if (!sprinting && !charging) {
+        state.meter_meters += speed * fixed_delta_seconds;
+        if (state.meter_meters < rules->run_distance_meters) {
+            return false;
+        }
+    }
+    state.meter_meters = 0.0f;
+    state.locked = true;
+    state.velocity = horizontal;
+    state.remaining_meters = rules->slide_distance_meters;
+    // The slide's own length in ticks, and a second more for slopes and
+    // corners; past it the slide ends wherever it got to.
+    const float slide_ticks =
+        rules->slide_distance_meters / (speed * fixed_delta_seconds);
+    state.until_tick = current_tick +
+        static_cast<std::uint32_t>(std::ceil(std::min(slide_ticks, 600.0f))) + 30u;
+    state.recover_until_tick = 0u;
+    state.recover_ticks = rules->recover_ticks;
+    return true;
+}
+
+SlipStepEnd slip_after_step(
+    SlipState& state,
+    float traveled_meters,
+    bool grounded,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick) {
+    if (!state.locked) {
+        return SlipStepEnd::kNone;
+    }
+    if (state.recover_until_tick != 0u) {
+        if (static_cast<std::int32_t>(current_tick - state.recover_until_tick) >= 0) {
+            state.locked = false;
+            state.recover_until_tick = 0u;
+        }
+        return SlipStepEnd::kNone;
+    }
+    if (!grounded) {
+        state.locked = false;
+        return SlipStepEnd::kLeftGround;
+    }
+    state.remaining_meters -= traveled_meters;
+    const float expected = glm::length(state.velocity) * fixed_delta_seconds;
+    if (state.remaining_meters <= 0.0f || traveled_meters < 0.25f * expected ||
+        static_cast<std::int32_t>(current_tick - state.until_tick) >= 0) {
+        state.remaining_meters = 0.0f;
+        state.velocity = glm::vec3{0.0f};
+        state.recover_until_tick =
+            current_tick + std::max<std::uint32_t>(1u, state.recover_ticks);
+    }
+    return SlipStepEnd::kNone;
+}
+
 void apply_player_input(
     EntitySnapshot& entity,
     const KernelPlayerInput& input,

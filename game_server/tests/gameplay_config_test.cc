@@ -1683,7 +1683,7 @@ int main() {
         network_example::game_server::make_player_combat_state(config);
     require(player_combat_state.hp == 1000);
     require(player_combat_state.max_hp == 1000);
-    require(player_combat_state.move_speed_meters_per_second == 5.0f);
+    require(player_combat_state.move_speed_meters_per_second == 4.0f);
     require(player_combat_state.collider_template_id == 1);
 
     const network_example::game_server::KernelGameplayCatalogStorage catalog =

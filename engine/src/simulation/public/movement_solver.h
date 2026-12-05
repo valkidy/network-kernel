@@ -42,6 +42,56 @@ bool apply_combat_sprint(
     entt::entity entity,
     const KernelCombatStateDefinition& combat);
 
+// The slip rules (docs/SLIP_SPRINT_STAMINA_PLAN.md §4), the authority's and
+// the local prediction's alike. What a standing slip status says.
+struct SlipRules {
+    float run_distance_meters = 0.0f;
+    float slide_distance_meters = 0.0f;
+    std::uint16_t recover_ticks = 0;
+};
+
+// Once this tick's movement is decided, before the step. rules is null when
+// no slip status stands: the meter empties. counting is false inside the
+// status's grace. moves_itself: the actor's own input moves it this tick;
+// charging: a charge does. A sprint or a charge slips at once; a run fills the
+// meter by the distance it asks for, and slips when it reaches
+// run_distance_meters. Returns whether it slipped this tick: the slide then
+// starts at desired_horizontal, at once.
+bool slip_check(
+    SlipState& state,
+    const SlipRules* rules,
+    bool counting,
+    bool moves_itself,
+    bool sprinting,
+    bool charging,
+    const glm::vec3& desired_horizontal,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick);
+
+// The horizontal velocity a held slip moves at: the slide's, or none while
+// down after it.
+inline glm::vec3 slip_desired_horizontal(const SlipState& state) {
+    return state.recover_until_tick == 0u ? state.velocity : glm::vec3{0.0f};
+}
+
+enum class SlipStepEnd : std::uint8_t {
+    kNone = 0,
+    // The slide left the ground: the caller arms a knockback's fall, keeping
+    // the slide's horizontal speed. The slip is over.
+    kLeftGround = 1,
+};
+
+// After the step: traveled_meters is the horizontal distance the step made
+// good. The slide ends after slide_distance_meters, against a wall (under a
+// quarter of its speed made good) or at its tick ceiling, and the actor is
+// down for recover_ticks; then the slip is over.
+SlipStepEnd slip_after_step(
+    SlipState& state,
+    float traveled_meters,
+    bool grounded,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick);
+
 // The re-sprint threshold after running dry: a fifth of max.
 inline std::uint16_t stamina_recovered_threshold(const Stamina& stamina) {
     return static_cast<std::uint16_t>(stamina.max / 5u);

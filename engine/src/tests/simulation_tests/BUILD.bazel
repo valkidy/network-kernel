@@ -275,3 +275,9 @@ cc_test(
     srcs = ["idle_agent_move_skip_test.cc"],
     deps = ["//engine/src/kernel:kernel"],
 )
+
+cc_test(
+    name = "slip_rules_test",
+    srcs = ["slip_rules_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)

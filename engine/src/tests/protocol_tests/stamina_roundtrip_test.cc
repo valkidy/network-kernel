@@ -1,8 +1,8 @@
 // Snapshot schema 34: an own player's sprint stamina -- its value and whether
 // it ran dry -- survives the wire, and costs its 3 bytes only when sent. An
 // agent carrying one is written as a full actor record. The SPRINTING flag
-// (0x10000) survives a full actor record; the compact agent record carries 16
-// bits of flags and drops it (docs/SLIP_SPRINT_STAMINA_PLAN.md P1).
+// (0x10000) survives a full actor record, and since schema 35 a compact agent
+// record too (its high-flags field; slip_roundtrip_test covers that field).
 
 #include <cstdint>
 #include <cstdio>
@@ -83,7 +83,7 @@ int main() {
     require(ne::estimate_snapshot_entity_size(with) ==
             ne::estimate_snapshot_entity_size(without) + 3u);
 
-    // The flag: kept on a player's full record, dropped by a compact agent's.
+    // The flag: kept on a player's full record and on a compact agent's.
     ne::EntitySnapshot sprinting_player = without;
     sprinting_player.flags = ne::kVisualFlagSprinting | ne::kVisualFlagGrounded;
     ne::EntitySnapshot decoded;
@@ -92,7 +92,7 @@ int main() {
     ne::EntitySnapshot sprinting_agent = actor(ne::ActorType::kAgent, false);
     sprinting_agent.flags = ne::kVisualFlagSprinting | ne::kVisualFlagGrounded;
     require(decodes(sprinting_agent, &decoded));
-    require((decoded.flags & ne::kVisualFlagSprinting) == 0u);
+    require((decoded.flags & ne::kVisualFlagSprinting) != 0u);
     require((decoded.flags & ne::kVisualFlagGrounded) != 0u);
 
     // An exhausted byte the encoder never writes is refused. The byte is the
