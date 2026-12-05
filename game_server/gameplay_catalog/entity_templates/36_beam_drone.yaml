@@ -16,6 +16,10 @@ collider_template: sentry_grunt_hit_aabb
 health:
   hp: 200
   max_hp: 200
+# 1.0: spared slip (strength 1.0, docs/SLIP_SPRINT_STAMINA_PLAN.md §4.6) --
+# it flies. Every shipped push, pull and bubble is 6 or more, so nothing
+# else changes.
+force_resistance: 1.0
 movement:
   controller: hover
   move_speed_meters_per_second: 4.0

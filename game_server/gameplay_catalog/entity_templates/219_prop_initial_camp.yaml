@@ -83,3 +83,4 @@ loadout:
     - stateful_weapon_call_lightning
     - stateful_weapon_water_bubble
     - stateful_weapon_water_jet
+    - stateful_weapon_slip_flask

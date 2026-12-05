@@ -60,6 +60,13 @@ constexpr std::size_t kActorImpulseLockoutPayloadSize = 8;
 constexpr std::size_t kActorSuspensionPayloadSize = 16;
 // Schema 32: clearance and vertical speed (two f32) and end tick (u32).
 constexpr std::size_t kActorHoverPayloadSize = 12u;
+// Schema 34: stamina (u16) and exhausted (u8).
+constexpr std::size_t kActorStaminaPayloadSize = 3u;
+// Schema 35: meter f32 + locked u8 + velocity x, z (two f32) + remaining f32 +
+// until tick u32 + recover-until tick u32 + recover ticks u16.
+constexpr std::size_t kActorSlipPayloadSize = 27u;
+// Schema 35: visual flags 16-31 (u16), only while one of them is set.
+constexpr std::size_t kAgentHighFlagsPayloadSize = 2u;
 constexpr std::size_t kActorShelterPayloadSize = 5;
 constexpr std::size_t kActorHeldWeaponPayloadSize = 1;
 constexpr std::size_t kActorPlayerNumberPayloadSize = 1;
@@ -279,9 +286,13 @@ enum AgentSnapshotRecordFlag : std::uint8_t {
     kAgentSnapshotHasActionTimeline = 1u << 0,
     // Only with the timeline: it is in the full 20 B form.
     kAgentSnapshotHasWideActionTimeline = 1u << 1,
+    // Schema 35. Visual flags 16-31 (KERNEL_VISUAL_FLAG_SPRINTING,
+    // _SLIPPING, ...) as a u16 after the low 16, only while one is set.
+    kAgentSnapshotHasHighFlags = 1u << 2,
 };
 constexpr std::uint8_t kAgentSnapshotKnownRecordFlags =
-    kAgentSnapshotHasActionTimeline | kAgentSnapshotHasWideActionTimeline;
+    kAgentSnapshotHasActionTimeline | kAgentSnapshotHasWideActionTimeline |
+    kAgentSnapshotHasHighFlags;
 
 enum AgentPositionMode : std::uint8_t {
     kAgentPositionCompact = 0,
@@ -319,6 +330,12 @@ enum ActorSnapshotRecordFlag : std::uint16_t {
     // Schema 33. Which player this is on the server (u8, 1..N), on every
     // player record that has one.
     kActorSnapshotHasPlayerNumber = 1u << 12,
+    // Schema 34. The actor's sprint stamina: value (u16) and exhausted (u8).
+    // The receiving session's own player only.
+    kActorSnapshotHasStamina = 1u << 13,
+    // Schema 35. The actor's slip state (kActorSlipPayloadSize). The
+    // receiving session's own player only.
+    kActorSnapshotHasSlip = 1u << 14,
 };
 
 bool is_actor_entity_type(EntityType type) {
@@ -361,6 +378,12 @@ std::uint16_t actor_record_flags(const EntitySnapshot& entity) {
     if (entity.has_hover) {
         flags |= kActorSnapshotHasHover;
     }
+    if (entity.has_stamina) {
+        flags |= kActorSnapshotHasStamina;
+    }
+    if (entity.has_slip) {
+        flags |= kActorSnapshotHasSlip;
+    }
     if (entity.actor_type == ActorType::kPlayer && entity.player_number != 0u) {
         flags |= kActorSnapshotHasPlayerNumber;
     }
@@ -379,6 +402,9 @@ std::uint8_t agent_record_flags(const EntitySnapshot& entity) {
             entity.action_commit_count > 0xFFFFu) {
             flags |= kAgentSnapshotHasWideActionTimeline;
         }
+    }
+    if ((entity.flags >> 16) != 0u) {
+        flags |= kAgentSnapshotHasHighFlags;
     }
     return flags;
 }
@@ -519,6 +545,8 @@ SnapshotSectionType snapshot_section_type(const EntitySnapshot& entity) {
                 !entity.has_impulse_lockout &&
                 !entity.has_suspension &&
                 !entity.has_hover &&
+                !entity.has_stamina &&
+                !entity.has_slip &&
                 entity.shelter_net_id == 0u
             ? SnapshotSectionType::kActorAgent
             : SnapshotSectionType::kActor;
@@ -735,6 +763,20 @@ std::vector<std::uint8_t> encode_snapshot_packet(
                         payload.write_float(entity->hover_vertical_speed);
                         payload.write_u32(entity->hover_until_tick);
                     }
+                    if ((record_flags & kActorSnapshotHasStamina) != 0u) {
+                        payload.write_u16(entity->stamina);
+                        payload.write_u8(entity->stamina_exhausted ? 1u : 0u);
+                    }
+                    if ((record_flags & kActorSnapshotHasSlip) != 0u) {
+                        payload.write_float(entity->slip_meter_meters);
+                        payload.write_u8(entity->slip_locked ? 1u : 0u);
+                        payload.write_float(entity->slip_velocity.x);
+                        payload.write_float(entity->slip_velocity.z);
+                        payload.write_float(entity->slip_remaining_meters);
+                        payload.write_u32(entity->slip_until_tick);
+                        payload.write_u32(entity->slip_recover_until_tick);
+                        payload.write_u16(entity->slip_recover_ticks);
+                    }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         payload.write_u8(entity->player_number);
                     }
@@ -775,6 +817,10 @@ std::vector<std::uint8_t> encode_snapshot_packet(
                             : 0.0f)));
                     payload.write_u16(entity->state);
                     payload.write_u16(static_cast<std::uint16_t>(entity->flags));
+                    if ((record_flags & kAgentSnapshotHasHighFlags) != 0u) {
+                        payload.write_u16(
+                            static_cast<std::uint16_t>(entity->flags >> 16));
+                    }
                     if ((record_flags & kAgentSnapshotHasWideActionTimeline) != 0u) {
                         payload.write_u32(entity->action_template_id);
                         payload.write_u32(entity->action_instance_id);
@@ -1131,6 +1177,37 @@ bool decode_snapshot_packet(
                         }
                         entity.has_hover = true;
                     }
+                    if ((record_flags & kActorSnapshotHasStamina) != 0u) {
+                        std::uint8_t exhausted = 0;
+                        if (!reader.read_u16(&entity.stamina) ||
+                            !reader.read_u8(&exhausted) || exhausted > 1u) {
+                            return false;
+                        }
+                        entity.stamina_exhausted = exhausted != 0u;
+                        entity.has_stamina = true;
+                    }
+                    if ((record_flags & kActorSnapshotHasSlip) != 0u) {
+                        std::uint8_t locked = 0;
+                        float velocity_x = 0.0f;
+                        float velocity_z = 0.0f;
+                        if (!reader.read_float(&entity.slip_meter_meters) ||
+                            !reader.read_u8(&locked) || locked > 1u ||
+                            !reader.read_float(&velocity_x) ||
+                            !reader.read_float(&velocity_z) ||
+                            !reader.read_float(&entity.slip_remaining_meters) ||
+                            !reader.read_u32(&entity.slip_until_tick) ||
+                            !reader.read_u32(&entity.slip_recover_until_tick) ||
+                            !reader.read_u16(&entity.slip_recover_ticks) ||
+                            !std::isfinite(entity.slip_meter_meters) ||
+                            !std::isfinite(velocity_x) ||
+                            !std::isfinite(velocity_z) ||
+                            !std::isfinite(entity.slip_remaining_meters)) {
+                            return false;
+                        }
+                        entity.slip_locked = locked != 0u;
+                        entity.slip_velocity = glm::vec3{velocity_x, 0.0f, velocity_z};
+                        entity.has_slip = true;
+                    }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         if (entity.actor_type != ActorType::kPlayer ||
                             !reader.read_u8(&entity.player_number) ||
@@ -1200,6 +1277,13 @@ bool decode_snapshot_packet(
                         std::sin(aim_pitch_radians),
                         aim_cos_pitch * std::sin(aim_yaw_radians)};
                     entity.flags = visual_flags;
+                    if ((record_flags & kAgentSnapshotHasHighFlags) != 0u) {
+                        std::uint16_t high_flags = 0;
+                        if (!reader.read_u16(&high_flags) || high_flags == 0u) {
+                            return false;
+                        }
+                        entity.flags |= static_cast<std::uint32_t>(high_flags) << 16;
+                    }
                     if ((record_flags & kAgentSnapshotHasWideActionTimeline) != 0u) {
                         std::uint16_t action_phase = 0;
                         std::uint16_t padding = 0;
@@ -1375,12 +1459,21 @@ std::size_t estimate_snapshot_entity_size(const EntitySnapshot& entity) {
                    ((actor_record_flags(entity) & kActorSnapshotHasHover) != 0u
                         ? kActorHoverPayloadSize
                         : 0u) +
+                   ((actor_record_flags(entity) & kActorSnapshotHasStamina) != 0u
+                        ? kActorStaminaPayloadSize
+                        : 0u) +
+                   ((actor_record_flags(entity) & kActorSnapshotHasSlip) != 0u
+                        ? kActorSlipPayloadSize
+                        : 0u) +
                    ((actor_record_flags(entity) & kActorSnapshotHasPlayerNumber) != 0u
                         ? kActorPlayerNumberPayloadSize
                         : 0u);
         case SnapshotSectionType::kActorAgent: {
             const std::uint8_t flags = agent_record_flags(entity);
             return varint_size(entity.net_id) + kAgentSnapshotBasePayloadSize +
+                   ((flags & kAgentSnapshotHasHighFlags) != 0u
+                        ? kAgentHighFlagsPayloadSize
+                        : 0u) +
                    ((flags & kAgentSnapshotHasWideActionTimeline) != 0u
                         ? kActorActionTimelinePayloadSize
                         : (flags & kAgentSnapshotHasActionTimeline) != 0u

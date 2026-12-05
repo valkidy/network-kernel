@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace network_example::movement_solver {
 
@@ -12,6 +13,158 @@ glm::vec3 input_move_to_world(const KernelPlayerInput& input) {
         move /= length;
     }
     return move;
+}
+
+bool make_stamina(
+    std::uint16_t sprint_ticks,
+    std::uint16_t recover_ticks,
+    Stamina* out_stamina) {
+    if (out_stamina == nullptr || sprint_ticks == 0u || recover_ticks == 0u) {
+        return false;
+    }
+    const std::uint64_t lcm = std::lcm(
+        static_cast<std::uint64_t>(sprint_ticks),
+        static_cast<std::uint64_t>(recover_ticks));
+    if (lcm > KERNEL_MAX_STAMINA) {
+        return false;
+    }
+    Stamina stamina;
+    stamina.max = static_cast<std::uint16_t>(lcm);
+    stamina.value = stamina.max;
+    stamina.drain = static_cast<std::uint16_t>(lcm / sprint_ticks);
+    stamina.regen = static_cast<std::uint16_t>(lcm / recover_ticks);
+    stamina.exhausted = false;
+    *out_stamina = stamina;
+    return true;
+}
+
+bool step_stamina(Stamina& stamina, bool wants_sprint) {
+    if (stamina.max == 0u) {
+        return false;
+    }
+    if (wants_sprint && !stamina.exhausted && stamina.value >= stamina.drain) {
+        stamina.value = static_cast<std::uint16_t>(stamina.value - stamina.drain);
+        if (stamina.value < stamina.drain) {
+            // Run dry: this tick sprints, the next cannot.
+            stamina.exhausted = true;
+        }
+        return true;
+    }
+    const std::uint32_t regained =
+        static_cast<std::uint32_t>(stamina.value) + stamina.regen;
+    stamina.value = static_cast<std::uint16_t>(
+        std::min<std::uint32_t>(regained, stamina.max));
+    if (stamina.exhausted && stamina.value >= stamina_recovered_threshold(stamina)) {
+        stamina.exhausted = false;
+    }
+    return false;
+}
+
+bool combat_sprint_is_valid(const KernelCombatStateDefinition& combat) {
+    if (combat.sprint_speed_meters_per_second == 0.0f) {
+        return true;
+    }
+    Stamina stamina;
+    return std::isfinite(combat.sprint_speed_meters_per_second) &&
+        combat.sprint_speed_meters_per_second > 0.0f &&
+        make_stamina(
+            combat.stamina_sprint_ticks, combat.stamina_recover_ticks, &stamina);
+}
+
+bool apply_combat_sprint(
+    entt::registry& registry,
+    entt::entity entity,
+    const KernelCombatStateDefinition& combat) {
+    MovementState& movement = registry.get_or_emplace<MovementState>(entity);
+    if (!(combat.sprint_speed_meters_per_second > 0.0f)) {
+        movement.sprint_speed_meters_per_second = 0.0f;
+        registry.remove<Stamina>(entity);
+        return true;
+    }
+    Stamina stamina;
+    if (!std::isfinite(combat.sprint_speed_meters_per_second) ||
+        !make_stamina(
+            combat.stamina_sprint_ticks, combat.stamina_recover_ticks, &stamina)) {
+        return false;
+    }
+    movement.sprint_speed_meters_per_second = combat.sprint_speed_meters_per_second;
+    registry.emplace_or_replace<Stamina>(entity, stamina);
+    return true;
+}
+
+bool slip_check(
+    SlipState& state,
+    const SlipRules* rules,
+    bool counting,
+    bool moves_itself,
+    bool sprinting,
+    bool charging,
+    const glm::vec3& desired_horizontal,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick) {
+    if (rules == nullptr) {
+        state.meter_meters = 0.0f;
+        return false;
+    }
+    if (state.locked || !counting || !(moves_itself || charging)) {
+        return false;
+    }
+    const glm::vec3 horizontal{desired_horizontal.x, 0.0f, desired_horizontal.z};
+    const float speed = glm::length(horizontal);
+    if (!(speed > 1e-3f) || !(fixed_delta_seconds > 0.0f)) {
+        return false;
+    }
+    if (!sprinting && !charging) {
+        state.meter_meters += speed * fixed_delta_seconds;
+        if (state.meter_meters < rules->run_distance_meters) {
+            return false;
+        }
+    }
+    state.meter_meters = 0.0f;
+    state.locked = true;
+    state.velocity = horizontal;
+    state.remaining_meters = rules->slide_distance_meters;
+    // The slide's own length in ticks, and a second more for slopes and
+    // corners; past it the slide ends wherever it got to.
+    const float slide_ticks =
+        rules->slide_distance_meters / (speed * fixed_delta_seconds);
+    state.until_tick = current_tick +
+        static_cast<std::uint32_t>(std::ceil(std::min(slide_ticks, 600.0f))) + 30u;
+    state.recover_until_tick = 0u;
+    state.recover_ticks = rules->recover_ticks;
+    return true;
+}
+
+SlipStepEnd slip_after_step(
+    SlipState& state,
+    float traveled_meters,
+    bool grounded,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick) {
+    if (!state.locked) {
+        return SlipStepEnd::kNone;
+    }
+    if (state.recover_until_tick != 0u) {
+        if (static_cast<std::int32_t>(current_tick - state.recover_until_tick) >= 0) {
+            state.locked = false;
+            state.recover_until_tick = 0u;
+        }
+        return SlipStepEnd::kNone;
+    }
+    if (!grounded) {
+        state.locked = false;
+        return SlipStepEnd::kLeftGround;
+    }
+    state.remaining_meters -= traveled_meters;
+    const float expected = glm::length(state.velocity) * fixed_delta_seconds;
+    if (state.remaining_meters <= 0.0f || traveled_meters < 0.25f * expected ||
+        static_cast<std::int32_t>(current_tick - state.until_tick) >= 0) {
+        state.remaining_meters = 0.0f;
+        state.velocity = glm::vec3{0.0f};
+        state.recover_until_tick =
+            current_tick + std::max<std::uint32_t>(1u, state.recover_ticks);
+    }
+    return SlipStepEnd::kNone;
 }
 
 void apply_player_input(

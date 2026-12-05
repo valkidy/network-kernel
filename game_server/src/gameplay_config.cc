@@ -1,4 +1,6 @@
 #include "game_server/src/gameplay_config.h"
+
+#include <numeric>
 #include "game_server/src/terrain/terrain_biome_modules.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_recipe.h"
@@ -76,6 +78,17 @@ bool hover_height_is_authorable(float height) {
 bool hover_speed_is_authorable(float speed) {
     return std::isfinite(speed) && speed > 0.0f &&
         speed <= KERNEL_MAX_SUSPEND_SPEED;
+}
+
+// Mirror slip_distance_is_authorable and slip_ticks_are_authorable in
+// simulation/public/action_graph.h, for the same reason.
+bool slip_distance_is_authorable(float meters) {
+    return std::isfinite(meters) && meters > 0.0f &&
+        meters <= KERNEL_MAX_SLIP_DISTANCE;
+}
+
+bool slip_ticks_are_authorable(std::uint32_t ticks) {
+    return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
 // Mirrors pull_is_authorable in simulation/public/action_graph.h, which the
@@ -381,6 +394,9 @@ void hash_actor_template(
     hash_float(hash, actor_template.movement_ground_probe_distance);
     hash_float(hash, actor_template.movement_ground_snap_distance);
     hash_float(hash, actor_template.movement_max_yaw_degrees_per_second);
+    hash_float(hash, actor_template.movement_sprint_speed_meters_per_second);
+    hash_scalar(hash, actor_template.movement_sprint_ticks);
+    hash_scalar(hash, actor_template.movement_sprint_recover_ticks);
     hash_float(hash, actor_template.force_resistance);
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
@@ -453,6 +469,8 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.chaser.retreat.fire_while_retreating);
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.chaser.retreat.style));
     hash_scalar(hash, actor_template.chaser.retreat.run_ticks);
+    hash_scalar(hash, actor_template.chaser.retreat.sprint);
+    hash_float(hash, actor_template.chaser.sprint_beyond_meters);
     hash_float(hash, actor_template.chaser.leap.min_distance_meters);
     hash_float(hash, actor_template.chaser.leap.max_distance_meters);
     hash_float(hash, actor_template.chaser.leap.landing_distance_meters);
@@ -2319,6 +2337,10 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "collider",
                 "mode",
                 "origin_lift",
+                "run_distance_meters",
+                "slide_distance_meters",
+                "grace_ticks",
+                "recover_ticks",
             },
             path,
             source_kind,
@@ -2366,6 +2388,13 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "height_meters and vertical_speed_meters_per_second are only "
                 "supported on apply_hover_movement: " + path);
+        }
+        if ((action["run_distance_meters"] || action["slide_distance_meters"] ||
+             action["grace_ticks"] || action["recover_ticks"]) &&
+            compiled_action.action_type != "apply_slip") {
+            throw std::runtime_error(
+                "run_distance_meters, slide_distance_meters, grace_ticks and "
+                "recover_ticks are only supported on apply_slip: " + path);
         }
         if (action["ui_id"] && compiled_action.action_type != "open_ui") {
             throw std::runtime_error(
@@ -2911,6 +2940,48 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                     " m, vertical_speed_meters_per_second above 0 and at most " +
                     std::to_string(KERNEL_MAX_SUSPEND_SPEED) + " m/s: " + path);
             }
+            compiled_action.target_parameter =
+                parameter_reference_from_yaml(action["target"], "target");
+            action_parameters = {&compiled_action.target_parameter};
+        } else if (compiled_action.action_type == "apply_slip") {
+            // Whom it makes slip, and on what terms; how long the ground stays
+            // slippery is the status's duration_ticks
+            // (docs/SLIP_SPRINT_STAMINA_PLAN.md §4).
+            for (const auto& field : action) {
+                const std::string key = field.first.as<std::string>();
+                if (key != "type" && key != "target" && key != "when" &&
+                    key != "possibility" && key != "run_distance_meters" &&
+                    key != "slide_distance_meters" && key != "grace_ticks" &&
+                    key != "recover_ticks") {
+                    throw std::runtime_error(
+                        "apply_slip takes only target, run_distance_meters, "
+                        "slide_distance_meters, grace_ticks and recover_ticks: " +
+                        path);
+                }
+            }
+            if (!action["run_distance_meters"] || !action["slide_distance_meters"] ||
+                !action["grace_ticks"] || !action["recover_ticks"]) {
+                throw std::runtime_error(
+                    "apply_slip requires run_distance_meters, slide_distance_meters, "
+                    "grace_ticks and recover_ticks: " + path);
+            }
+            compiled_action.slip_run_distance_meters =
+                action["run_distance_meters"].as<float>();
+            compiled_action.slip_slide_distance_meters =
+                action["slide_distance_meters"].as<float>();
+            const std::uint32_t grace = action["grace_ticks"].as<std::uint32_t>();
+            const std::uint32_t recover = action["recover_ticks"].as<std::uint32_t>();
+            if (!slip_distance_is_authorable(compiled_action.slip_run_distance_meters) ||
+                !slip_distance_is_authorable(compiled_action.slip_slide_distance_meters) ||
+                !slip_ticks_are_authorable(grace) || !slip_ticks_are_authorable(recover)) {
+                throw std::runtime_error(
+                    "apply_slip distances must be above 0 and at most " +
+                    std::to_string(KERNEL_MAX_SLIP_DISTANCE) +
+                    " m, grace_ticks and recover_ticks at most " +
+                    std::to_string(KERNEL_MAX_SLIP_TICKS) + ": " + path);
+            }
+            compiled_action.slip_grace_ticks = static_cast<std::uint16_t>(grace);
+            compiled_action.slip_recover_ticks = static_cast<std::uint16_t>(recover);
             compiled_action.target_parameter =
                 parameter_reference_from_yaml(action["target"], "target");
             action_parameters = {&compiled_action.target_parameter};
@@ -4597,6 +4668,8 @@ AgentSentryConfig sentry_config_from_yaml(
     AgentSentryConfig sentry = actor_template.sentry;
     sentry.move_speed_meters_per_second =
         actor_template.move_speed_meters_per_second;
+    sentry.sprint_speed_meters_per_second =
+        actor_template.movement_sprint_speed_meters_per_second;
     sentry.weapon_id = active_weapon_id(actor_template);
     sentry.animation_idle = actor_template.animation_idle;
     sentry.animation_attack = actor_template.animation_chasing;
@@ -4740,6 +4813,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "resume_distance_meters",
             "input_magnitude",
             "spacing_meters",
+            "sprint_beyond_meters",
             "retreat",
         },
         path,
@@ -4760,6 +4834,9 @@ AgentChaseTuning chaser_config_from_yaml(
     if (chaser_node["spacing_meters"]) {
         chaser.spacing_meters = chaser_node["spacing_meters"].as<float>();
     }
+    if (chaser_node["sprint_beyond_meters"]) {
+        chaser.sprint_beyond_meters = chaser_node["sprint_beyond_meters"].as<float>();
+    }
     if (const YAML::Node retreat = chaser_node["retreat"]) {
         reject_unknown_keys(
             retreat,
@@ -4772,6 +4849,7 @@ AgentChaseTuning chaser_config_from_yaml(
                 "cooldown_ticks",
                 "fire_while_retreating",
                 "run_ticks",
+                "sprint",
             },
             path,
             source_kind,
@@ -4823,8 +4901,11 @@ AgentChaseTuning chaser_config_from_yaml(
             tuning.fire_while_retreating = false;
             if (!retreat["run_ticks"]) refuse("turn_and_run requires run_ticks");
             tuning.run_ticks = retreat["run_ticks"].as<std::uint32_t>();
+            if (retreat["sprint"]) tuning.sprint = retreat["sprint"].as<bool>();
         } else if (style == "backpedal") {
             if (retreat["run_ticks"]) refuse("run_ticks is turn_and_run's");
+            // A backpedal faces the target: no sprint backwards.
+            if (retreat["sprint"]) refuse("sprint is turn_and_run's");
         } else {
             refuse("style must be backpedal or turn_and_run, not " + style);
         }
@@ -5535,6 +5616,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "max_yaw_degrees_per_second",
             "collision_mask",
             "hover",
+            "sprint",
         },
         path,
         source_kind,
@@ -5601,6 +5683,44 @@ ActorTemplateConfig actor_template_from_yaml(
             hover["height_meters"].as<float>();
         actor_template.movement_hover_vertical_speed_meters_per_second =
             hover["vertical_speed_meters_per_second"].as<float>();
+    }
+
+    // Sprint and its stamina, in ticks like every other duration here
+    // (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2). move_speed_meters_per_second
+    // is the run speed.
+    if (const YAML::Node sprint = movement["sprint"]) {
+        if (!sprint["speed_meters_per_second"] || !sprint["sprint_ticks"] ||
+            !sprint["recover_ticks"]) {
+            throw std::runtime_error(
+                "movement sprint requires speed_meters_per_second, sprint_ticks "
+                "and recover_ticks: " + actor_template.name);
+        }
+        reject_unknown_keys(
+            sprint,
+            {"speed_meters_per_second", "sprint_ticks", "recover_ticks"},
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+            actor_template.actor_template_id);
+        actor_template.movement_sprint_speed_meters_per_second =
+            sprint["speed_meters_per_second"].as<float>();
+        actor_template.movement_sprint_ticks =
+            sprint["sprint_ticks"].as<std::uint16_t>();
+        actor_template.movement_sprint_recover_ticks =
+            sprint["recover_ticks"].as<std::uint16_t>();
+        const std::uint64_t scale = std::lcm(
+            static_cast<std::uint64_t>(actor_template.movement_sprint_ticks),
+            static_cast<std::uint64_t>(actor_template.movement_sprint_recover_ticks));
+        if (!std::isfinite(actor_template.movement_sprint_speed_meters_per_second) ||
+            actor_template.movement_sprint_speed_meters_per_second <= 0.0f ||
+            actor_template.movement_sprint_ticks == 0u ||
+            actor_template.movement_sprint_recover_ticks == 0u ||
+            scale > KERNEL_MAX_STAMINA) {
+            throw std::runtime_error(
+                "movement sprint needs a positive speed, non-zero sprint_ticks "
+                "and recover_ticks, and lcm(sprint_ticks, recover_ticks) <= " +
+                std::to_string(KERNEL_MAX_STAMINA) + ": " + actor_template.name);
+        }
     }
 
     // Still a known key, so that an old template is told where its box went
@@ -9800,6 +9920,20 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             compiled_action.hover_vertical_speed = action.hover_vertical_speed;
             continue;
         }
+        if (action.action_type == "apply_slip") {
+            if (trigger_name != "on_apply") {
+                throw std::runtime_error("apply_slip is only valid in status on_apply");
+            }
+            compiled_action.action_type = KernelEntityTriggerActionType_ApplySlip;
+            compiled_action.target_source = entity_ref_source(
+                trigger_parameter_value(
+                    binding, graph_parameter(action.target_parameter)));
+            compiled_action.slip_run_distance_meters = action.slip_run_distance_meters;
+            compiled_action.slip_slide_distance_meters = action.slip_slide_distance_meters;
+            compiled_action.slip_grace_ticks = action.slip_grace_ticks;
+            compiled_action.slip_recover_ticks = action.slip_recover_ticks;
+            continue;
+        }
         if (action.action_type == "apply_block_actions" ||
             action.action_type == "apply_block_movement" ||
             action.action_type == "apply_untargetable") {
@@ -12140,6 +12274,30 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                          "target it sees");
                 }
             }
+        }
+        // AI sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md §5): a chaser closing in,
+        // or a turn_and_run running off. Only on the ground and on two
+        // character legs: a hover has no gaits, and a legged walker's speed is
+        // bound to its swing timing, so neither sprints in this version.
+        const auto refuse_sprint = [&](const std::string& what) {
+            throw std::runtime_error("actor template ai.locomotion " + what + ": " + agent.name);
+        };
+        if (agent.chaser.sprint_beyond_meters != 0.0f || agent.chaser.retreat.sprint) {
+            if (sentry) refuse_sprint("sprints: a sentry does not move");
+            if (agent.movement_sprint_speed_meters_per_second <= 0.0f) {
+                refuse_sprint("sprints without movement.sprint");
+            }
+            if (agent.skeleton.locomotion_type == "procedural_legged") {
+                refuse_sprint("sprints on a legged template: its speed is bound to its swing timing");
+            }
+            if (agent.movement_controller_type == KernelMovementControllerType_Hover) {
+                refuse_sprint("sprints on a hover template: it has no gaits");
+            }
+        }
+        if (agent.chaser.sprint_beyond_meters != 0.0f &&
+            !(agent.chaser.sprint_beyond_meters > agent.chaser.resume_distance_meters)) {
+            refuse_sprint("sprint_beyond_meters must lie past resume_distance_meters, "
+                 "or it sprints into its own stop band");
         }
         // A chaser closes to its stop distance and holds; something has to
         // reach from there, or it parks in front of a target it cannot hit.
@@ -15731,6 +15889,7 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
                 action_type == KernelEntityTriggerActionType_ApplyBlockActions ||
                 action_type == KernelEntityTriggerActionType_ApplySuspendMovement ||
                 action_type == KernelEntityTriggerActionType_ApplyHoverMovement ||
+                action_type == KernelEntityTriggerActionType_ApplySlip ||
                 action_type == KernelEntityTriggerActionType_ApplyBlockMovement ||
                 action_type == KernelEntityTriggerActionType_ApplyUntargetable;
             if (!damage_or_health && !speed_modifier && !block_actions) {
@@ -15920,6 +16079,11 @@ KernelCombatStateDefinition make_combat_state_from_actor_template(
     combat_state.collider_template_id = actor_template.collider_template_id;
     combat_state.move_speed_meters_per_second =
         actor_template.move_speed_meters_per_second;
+    combat_state.sprint_speed_meters_per_second =
+        actor_template.movement_sprint_speed_meters_per_second;
+    combat_state.stamina_sprint_ticks = actor_template.movement_sprint_ticks;
+    combat_state.stamina_recover_ticks =
+        actor_template.movement_sprint_recover_ticks;
     combat_state.hitbox_center = actor_template.hitbox_center;
     combat_state.hitbox_half_extents = actor_template.hitbox_half_extents;
     for (std::uint8_t slot = 0; slot < actor_template.weapon_slot_count; ++slot) {

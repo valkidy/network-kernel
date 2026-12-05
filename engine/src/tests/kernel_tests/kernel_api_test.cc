@@ -317,7 +317,7 @@ int main() {
     // Rejected before it can reach a world: an unknown movement layer bit, and
     // a null handle.
     require(!Kernel_ServerSetEntityMovementCollisionMask(nullptr, 1u, 0u));
-    require(KERNEL_ABI_VERSION == 110u);
+    require(KERNEL_ABI_VERSION == 112u);
     require(Kernel_QueryStatusEffects(nullptr, 1u, nullptr, 0u) == 0u);
     require((abi_info.capability_flags &
             KERNEL_CAPABILITY_SKELETON_RENDER_STATES) != 0u);
@@ -418,7 +418,7 @@ int main() {
     require(build_info.module_file_name[0] != '\0');
     require(has_version_revision_suffix(build_info.module_version));
     require(build_info.protocol_version == 3u);
-    require(build_info.snapshot_schema_version == 33u);
+    require(build_info.snapshot_schema_version == 35u);
     require(build_info.packet_schema_version == 34u);
     require(build_info.git_commit[0] != '\0');
     require(std::strcmp(build_info.git_commit, "unknown") != 0);

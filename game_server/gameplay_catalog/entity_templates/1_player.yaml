@@ -31,7 +31,14 @@ knockdown:
   recovery_ticks: 13
 movement:
   controller: character
-  move_speed_meters_per_second: 5.0
+  # run speed (docs/SLIP_SPRINT_STAMINA_PLAN.md); sprint below.
+  move_speed_meters_per_second: 4.0
+  # Hold sprint: 6 m/s for 240 ticks (8 s) from full stamina; back from empty
+  # in 360 ticks (12 s), sprinting again from a fifth of it.
+  sprint:
+    speed_meters_per_second: 6.0
+    sprint_ticks: 240
+    recover_ticks: 360
   collider_template: player_movement_capsule
   gravity: {x: 0.0, y: -9.81, z: 0.0}
   max_slope_degrees: 50.0

@@ -16,7 +16,7 @@ static void require_impl(int condition, const char* expression, int line) {
 #define require(condition) require_impl((condition) ? 1 : 0, #condition, __LINE__)
 
 _Static_assert(
-    KERNEL_ABI_VERSION == 110u,
+    KERNEL_ABI_VERSION == 112u,
     "action possibility");
 _Static_assert(
     offsetof(KernelActionDefinition, possibility_percent) ==
@@ -41,9 +41,22 @@ _Static_assert(
             offsetof(KernelActionDefinition, lock_origin_lift) + 4u &&
         offsetof(KernelActionDefinition, hover_vertical_speed) ==
             offsetof(KernelActionDefinition, hover_height_meters) + 4u &&
-        sizeof(KernelActionDefinition) ==
+        offsetof(KernelActionDefinition, slip_run_distance_meters) ==
             offsetof(KernelActionDefinition, hover_vertical_speed) + 4u,
     "the ABI 109 hover fields are appended after lock_origin_lift");
+_Static_assert(
+    KernelEntityTriggerActionType_ApplySlip == 19 &&
+        KERNEL_VISUAL_FLAG_SLIPPING == 0x00020000u &&
+        offsetof(KernelActionDefinition, slip_slide_distance_meters) ==
+            offsetof(KernelActionDefinition, slip_run_distance_meters) + 4u &&
+        offsetof(KernelActionDefinition, slip_grace_ticks) ==
+            offsetof(KernelActionDefinition, slip_slide_distance_meters) + 4u &&
+        offsetof(KernelActionDefinition, slip_recover_ticks) ==
+            offsetof(KernelActionDefinition, slip_grace_ticks) + 2u &&
+        sizeof(KernelActionDefinition) ==
+            offsetof(KernelActionDefinition, slip_recover_ticks) + 2u,
+    "ABI 112: the slip action type, visual flag and slip fields are appended "
+    "after the hover fields");
 _Static_assert(
     KernelEventVec3Source_SurfaceNormal == 5,
     "ABI 108: the surface normal source is an appended enum value");
@@ -318,22 +331,24 @@ _Static_assert(
     "stance crouch is appended to the skeleton binding ABI");
 _Static_assert(
     sizeof(KernelActionDefinition) ==
-        84u + 16u + 16u + 8u + 4u + 4u + 16u + 16u + 8u,
+        84u + 16u + 16u + 8u + 4u + 4u + 16u + 16u + 8u + 12u,
     "KernelActionDefinition ABI size: 84 bytes before ABI 94, plus the "
     "16-byte spawn lifetime and repeat block, plus ABI 95's 16-byte pull "
     "block, plus ABI 96's ui_id and spawn_placement, plus ABI 100's "
     "pull_strength, plus ABI 101's two reserve refill fields, plus ABI 102's "
     "status direction flag, two suspend speeds and status strength, plus "
-    "ABI 107's 16-byte lock_strike block, plus ABI 109's two hover fields");
+    "ABI 107's 16-byte lock_strike block, plus ABI 109's two hover fields, "
+    "plus ABI 112's 12-byte slip block");
 _Static_assert(
     sizeof(KernelActionTriggerDefinition) ==
         764u + 8u * 16u + 8u * 16u + 8u * 8u + 8u * 4u + 8u * 4u + 8u * 16u +
-            8u * 16u + 8u * 8u,
+            8u * 16u + 8u * 8u + 8u * 12u,
     "KernelActionTriggerDefinition ABI size: its eight actions each grew by "
     "the ABI 94 repeat block, the ABI 95 pull block, ABI 96's ui_id and "
     "spawn_placement, ABI 100's pull_strength, ABI 101's reserve refill and "
     "ABI 102's status direction, suspend speeds and status strength, ABI "
-    "107's lock_strike block and ABI 109's hover fields");
+    "107's lock_strike block, ABI 109's hover fields and ABI 112's slip "
+    "block");
 _Static_assert(
     offsetof(KernelActionDefinition, spawn_placement) >
             offsetof(KernelActionDefinition, ui_id) &&

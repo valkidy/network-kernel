@@ -256,6 +256,8 @@ const ActiveStatusEffect* active_suspension(const World& world, entt::entity ent
 // when there are several, or null. Whether the hover is what moves it this
 // tick is the movement step's call (docs/PLAYER_HOVER_PLAN.md §2.1).
 const ActiveStatusEffect* active_hover(const World& world, entt::entity entity);
+// The newest status instance that slips its subject, or null.
+const ActiveStatusEffect* active_slip(const World& world, entt::entity entity);
 
 // Fills in every template's derived_chain_ticks: the longest a chain of
 // derived projectiles it spawns can run past its own expiry -- each spawn's

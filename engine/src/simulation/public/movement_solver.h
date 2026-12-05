@@ -10,10 +10,92 @@
 #include "kernel/public/kernel_types.h"
 #include "physics/public/physics_world.h"
 #include "sync/public/snapshot.h"
+#include "world/public/components.h"
 
 namespace network_example::movement_solver {
 
 glm::vec3 input_move_to_world(const KernelPlayerInput& input);
+
+// Stamina from authored tick counts (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2):
+// max = lcm(sprint_ticks, recover_ticks), drain = max / sprint_ticks, regen =
+// max / recover_ticks, starting full. False when either count is zero or the
+// lcm passes KERNEL_MAX_STAMINA.
+bool make_stamina(
+    std::uint16_t sprint_ticks,
+    std::uint16_t recover_ticks,
+    Stamina* out_stamina);
+
+// One tick of stamina, the authority's and the prediction's alike. Returns
+// whether the actor sprints this tick: it wants to, is not exhausted, and can
+// pay the tick's drain. A tick that does not sprint gives back regen.
+bool step_stamina(Stamina& stamina, bool wants_sprint);
+
+// A combat state's sprint is either absent (speed 0) or a finite positive
+// speed with a stamina make_stamina accepts.
+bool combat_sprint_is_valid(const KernelCombatStateDefinition& combat);
+
+// Writes a combat state's sprint (ABI 111) onto the actor: its sprint speed,
+// and a full Stamina, or none when it only runs. False, writing nothing, when
+// the sprint is authored but its stamina is not valid.
+bool apply_combat_sprint(
+    entt::registry& registry,
+    entt::entity entity,
+    const KernelCombatStateDefinition& combat);
+
+// The slip rules (docs/SLIP_SPRINT_STAMINA_PLAN.md §4), the authority's and
+// the local prediction's alike. What a standing slip status says.
+struct SlipRules {
+    float run_distance_meters = 0.0f;
+    float slide_distance_meters = 0.0f;
+    std::uint16_t recover_ticks = 0;
+};
+
+// Once this tick's movement is decided, before the step. rules is null when
+// no slip status stands: the meter empties. counting is false inside the
+// status's grace. moves_itself: the actor's own input moves it this tick;
+// charging: a charge does. A sprint or a charge slips at once; a run fills the
+// meter by the distance it asks for, and slips when it reaches
+// run_distance_meters. Returns whether it slipped this tick: the slide then
+// starts at desired_horizontal, at once.
+bool slip_check(
+    SlipState& state,
+    const SlipRules* rules,
+    bool counting,
+    bool moves_itself,
+    bool sprinting,
+    bool charging,
+    const glm::vec3& desired_horizontal,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick);
+
+// The horizontal velocity a held slip moves at: the slide's, or none while
+// down after it.
+inline glm::vec3 slip_desired_horizontal(const SlipState& state) {
+    return state.recover_until_tick == 0u ? state.velocity : glm::vec3{0.0f};
+}
+
+enum class SlipStepEnd : std::uint8_t {
+    kNone = 0,
+    // The slide left the ground: the caller arms a knockback's fall, keeping
+    // the slide's horizontal speed. The slip is over.
+    kLeftGround = 1,
+};
+
+// After the step: traveled_meters is the horizontal distance the step made
+// good. The slide ends after slide_distance_meters, against a wall (under a
+// quarter of its speed made good) or at its tick ceiling, and the actor is
+// down for recover_ticks; then the slip is over.
+SlipStepEnd slip_after_step(
+    SlipState& state,
+    float traveled_meters,
+    bool grounded,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick);
+
+// The re-sprint threshold after running dry: a fifth of max.
+inline std::uint16_t stamina_recovered_threshold(const Stamina& stamina) {
+    return static_cast<std::uint16_t>(stamina.max / 5u);
+}
 
 void apply_player_input(
     EntitySnapshot& entity,

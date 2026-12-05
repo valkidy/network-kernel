@@ -119,6 +119,9 @@ struct AgentRetreatTuning {
     // turn_and_run only: how long it runs before it turns back. A fixed time,
     // not a distance; target_distance_meters and max_ticks are backpedal's.
     std::uint32_t run_ticks = 0;
+    // turn_and_run only: it sprints while it runs (docs/SLIP_SPRINT_STAMINA_PLAN.md
+    // §5), as far as its stamina lets it. Needs the template's movement.sprint.
+    bool sprint = false;
 };
 
 // Movement tuning layered on top of the sentry's perception and attack tuning.
@@ -154,6 +157,11 @@ struct AgentChaseTuning {
     // quadratic in the template's population, so only a template that is
     // never many uses it.
     float spacing_meters = 0.0f;
+    // Pursuing a target it sees further off than this, origin to origin and
+    // across the ground, it sprints to close the gap (docs/SLIP_SPRINT_STAMINA_PLAN.md
+    // §5), as far as its stamina lets it. Zero never sprints. Needs the
+    // template's movement.sprint, and must lie past resume_distance_meters.
+    float sprint_beyond_meters = 0.0f;
     AgentLeapTuning leap;
     AgentChargeTuning charge;
     AgentRetreatTuning retreat;

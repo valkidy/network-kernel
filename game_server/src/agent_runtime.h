@@ -277,6 +277,9 @@ struct AgentSentryConfig {
     float patrol_rotation_min_degrees = 15.0f;
     float patrol_rotation_max_degrees = 30.0f;
     float move_speed_meters_per_second = 0.0f;
+    // The template's movement.sprint speed, or 0 when it only runs
+    // (docs/SLIP_SPRINT_STAMINA_PLAN.md §5).
+    float sprint_speed_meters_per_second = 0.0f;
     std::uint16_t weapon_id = UINT16_MAX;
     BallisticAimProfile ballistic_aim;
     // The weapon's charge time when its fire action charges (D21), else 0.

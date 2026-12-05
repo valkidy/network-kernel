@@ -762,6 +762,7 @@ void simulate_actor_movement(
         // never has its MovementState written back, and must not go on
         // replicating the last motion it made.
         view.get<MovementState>(entity).has_made_good_velocity = false;
+        view.get<MovementState>(entity).sprinting = false;
         MovementState next_movement = view.get<MovementState>(entity);
         next_movement.landed_this_tick = false;
         next_movement.hovering = false;
@@ -805,6 +806,17 @@ void simulate_actor_movement(
         // speed: the authority runs it, whatever the controller asks for.
         const ChargeLockout* charge =
             world.registry().try_get<ChargeLockout>(entity);
+        glm::vec3 input_move{0.0f};
+        bool wants_sprint = false;
+        // What moved it, for the slip below: its own input, or a charge.
+        bool moved_by_input = false;
+        bool moved_by_charge = false;
+        // A slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the status's terms,
+        // and the actor's meter and slide.
+        const ActiveStatusEffect* slip_status = active_slip(world, entity);
+        SlipState* slip = slip_status != nullptr
+            ? &world.registry().get_or_emplace<SlipState>(entity)
+            : world.registry().try_get<SlipState>(entity);
         const Health* health = world.registry().try_get<Health>(entity);
         const bool dead =
             health != nullptr && health->max_hp > 0u && health->hp == 0u;
@@ -846,15 +858,83 @@ void simulate_actor_movement(
                 world.registry().remove<ChargeLockout>(entity);
                 charge = nullptr;
             }
+        } else if (slip != nullptr && slip->locked) {
+            // Sliding, or down after the slide: neither input nor its AI
+            // moves it. After the root and the stagger, which stop a slide
+            // where it is; a charge it was on is over.
+            desired_horizontal = movement_solver::slip_desired_horizontal(*slip);
+            if (charge != nullptr) {
+                world.registry().remove<ChargeLockout>(entity);
+                charge = nullptr;
+            }
         } else if (charge != nullptr) {
             desired_horizontal = charge->velocity;
+            moved_by_charge = true;
         } else if (movement_input != nullptr) {
-            desired_horizontal =
-                movement_solver::input_move_to_world(movement_input->input) *
-                next_movement.speed_meters_per_second;
-            desired_horizontal.y = 0.0f;
+            moved_by_input = true;
+            input_move = movement_solver::input_move_to_world(movement_input->input);
+            input_move.y = 0.0f;
+            desired_horizontal = input_move * next_movement.speed_meters_per_second;
+            // Run or sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.1): only
+            // here, where the actor moves itself. Every branch above it --
+            // dead, sheltered, knocked back, leaping, downed, staggered,
+            // charging -- neither sprints nor pays for one.
+            // A suspension (the water bubble) lets input through to here
+            // and overrides it below; it does not sprint either.
+            wants_sprint =
+                next_movement.sprint_speed_meters_per_second > 0.0f &&
+                (movement_input->input.buttons & InputButton_Sprint) != 0u &&
+                glm::dot(input_move, input_move) > 1e-6f &&
+                active_suspension(world, entity) == nullptr;
         } else if (world.registry().all_of<PlayerTag>(entity)) {
             desired_horizontal = glm::vec3{0.0f};
+        }
+        // Stamina runs every tick it has one, sprinting or not: what it does
+        // not spend it gets back.
+        if (Stamina* stamina = world.registry().try_get<Stamina>(entity);
+            stamina != nullptr &&
+            movement_solver::step_stamina(*stamina, wants_sprint)) {
+            next_movement.sprinting = true;
+            desired_horizontal = input_move *
+                (next_movement.sprint_speed_meters_per_second *
+                     next_movement.speed_multiplier +
+                 next_movement.speed_additive);
+        }
+        if (slip != nullptr) {
+            movement_solver::SlipRules rules;
+            if (slip_status != nullptr) {
+                rules.run_distance_meters = slip_status->slip_run_distance_meters;
+                rules.slide_distance_meters = slip_status->slip_slide_distance_meters;
+                rules.recover_ticks = slip_status->slip_recover_ticks;
+            }
+            const bool counting = slip_status != nullptr &&
+                static_cast<std::int32_t>(
+                    current_tick -
+                    (slip_status->applied_tick + slip_status->slip_grace_ticks)) >= 0;
+            // Held in a suspension, its input does not move it (below).
+            const bool suspended = active_suspension(world, entity) != nullptr;
+            if (movement_solver::slip_check(
+                    *slip,
+                    slip_status != nullptr ? &rules : nullptr,
+                    counting,
+                    moved_by_input && !suspended,
+                    next_movement.sprinting,
+                    moved_by_charge && !suspended,
+                    desired_horizontal,
+                    fixed_delta_seconds,
+                    current_tick)) {
+                // It slips on this tick's own move: the slide starts now.
+                desired_horizontal = slip->velocity;
+                next_movement.sprinting = false;
+                if (charge != nullptr) {
+                    world.registry().remove<ChargeLockout>(entity);
+                    charge = nullptr;
+                }
+            }
+            if (slip_status == nullptr && !slip->locked) {
+                world.registry().remove<SlipState>(entity);
+                slip = nullptr;
+            }
         }
 
         BufferedMovementResult result{};
@@ -1315,6 +1395,32 @@ void simulate_actor_movement(
                 lockout->until_tick = current_tick + knockdown->recovery_ticks;
             } else if (current_tick >= lockout->until_tick || landed_from_it) {
                 world.registry().remove<ImpulseLockout>(result.entity);
+            }
+        }
+        // A slip's slide counts down by what the step made good, ends at a
+        // wall or its distance into the recovery, and a slide that left the
+        // ground falls on as a knockback, its horizontal speed kept
+        // (docs/SLIP_SPRINT_STAMINA_PLAN.md §4.3).
+        if (SlipState* slip = world.registry().try_get<SlipState>(result.entity);
+            slip != nullptr && slip->locked) {
+            const float traveled =
+                glm::length(glm::vec3{made_good.x, 0.0f, made_good.z}) *
+                fixed_delta_seconds;
+            if (movement_solver::slip_after_step(
+                    *slip,
+                    traveled,
+                    result.movement.ground_state ==
+                        MovementState::GroundState::kGrounded,
+                    fixed_delta_seconds,
+                    current_tick) == movement_solver::SlipStepEnd::kLeftGround) {
+                world.registry().emplace_or_replace<ImpulseLockout>(
+                    result.entity,
+                    ImpulseLockout{
+                        current_tick + KERNEL_MAX_IMPULSE_LOCKOUT_TICKS,
+                        current_tick,
+                        false,
+                        false,
+                    });
             }
         }
         // A leap hands the actor back the tick it lands, with no recovery:
