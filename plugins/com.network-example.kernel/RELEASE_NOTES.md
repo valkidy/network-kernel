@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- lets sliding actors pass through other actors while world geometry still blocks them
+
+
+0.7.0 release notes:
+
 - adds sprint stamina and slip status support with matching C# ABI 112 layouts
 
 
