@@ -126,16 +126,18 @@ void catalog_checks() {
     require(shipped.has_value());
     for (const gs::ActorTemplateConfig& actor : shipped->entity_templates) {
         const gs::AgentRetreatTuning& tuning = actor.chaser.retreat;
+        // The mage and the archer turn and sprint off since P4b
+        // (docs/SLIP_SPRINT_STAMINA_PLAN.md §11); ai_sprint_test runs them.
         if (actor.name == "gingerbread_mage") {
+            require(tuning.style == gs::AgentRetreatStyle::kTurnAndRun);
             require(tuning.trigger_distance_meters == 8.0f);
-            require(tuning.target_distance_meters == 19.0f);
-            require(tuning.max_ticks == 330u && tuning.cooldown_ticks == 150u);
-            require(tuning.fire_while_retreating);
+            require(tuning.run_ticks == 45u && tuning.cooldown_ticks == 150u);
+            require(!tuning.fire_while_retreating && tuning.sprint);
         } else if (actor.name == "gingerbread_archer") {
+            require(tuning.style == gs::AgentRetreatStyle::kTurnAndRun);
             require(tuning.trigger_distance_meters == 10.0f);
-            require(tuning.target_distance_meters == 21.0f);
-            require(tuning.max_ticks == 330u && tuning.cooldown_ticks == 150u);
-            require(tuning.fire_while_retreating);
+            require(tuning.run_ticks == 45u && tuning.cooldown_ticks == 150u);
+            require(!tuning.fire_while_retreating && tuning.sprint);
         } else if (actor.name == "beam_drone") {
             require(tuning.trigger_distance_meters == 4.0f);
             require(tuning.target_distance_meters == 9.5f);

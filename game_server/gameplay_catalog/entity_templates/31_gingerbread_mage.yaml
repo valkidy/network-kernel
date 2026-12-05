@@ -28,6 +28,13 @@ movement:
   # is what chaser_grunt uses for the same reason.
   controller: character
   move_speed_meters_per_second: 1.8
+  # Sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md P4): 3.4 m/s -- past the
+  # player's 4.0 run, short of its 6.0 sprint, so a player outruns it only
+  # by sprinting. 90 ticks (3 s) from full, 270 (9 s) back from empty.
+  sprint:
+    speed_meters_per_second: 3.4
+    sprint_ticks: 90
+    recover_ticks: 270
   collider_template: sentry_grunt_movement_capsule
   gravity: {x: 0.0, y: -9.81, z: 0.0}
   max_slope_degrees: 50.0
@@ -82,17 +89,16 @@ ai:
     stop_distance_meters: 16.0
     resume_distance_meters: 20.0
     input_magnitude: 1.0
-    # A player inside 8 m is backed away from, still firing, out to 19 m --
-    # inside the hold band, a little short of the grenade's 22 m. At 1.8 m/s
-    # even a player standing on it is 19 m off in ~10.6 s, hence 11 s before it
-    # gives up; a player who keeps coming outruns it all the same. In the
-    # warband too: its squad leash (30 m, below) still bounds it, and it walks
-    # back to its slot once the fight is over.
+    # A player inside 8 m: it turns its back, sprints off for 45 ticks
+    # (1.5 s, about 5 m at its sprint) without firing, then turns back to
+    # fight (docs/SLIP_SPRINT_STAMINA_PLAN.md P4; it used to backpedal while
+    # still firing). Its squad leash still bounds it.
     retreat:
+      style: turn_and_run
       trigger_distance_meters: 8.0
-      target_distance_meters: 19.0
-      max_ticks: 330
+      run_ticks: 45
       cooldown_ticks: 150
+      sprint: true
   # Only read when this mage is in a squad; a lone one has no slot and none of
   # this applies to it.
   behaviors:

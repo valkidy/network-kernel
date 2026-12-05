@@ -94,7 +94,12 @@ void catalog_checks() {
     const char* kQuadruped = "entity_templates/21_quadruped_actor.yaml";
     const auto with = [](const std::string& sprint_block, const std::string& locomotion) {
         return [sprint_block, locomotion](YAML::Node& node) {
-            if (!sprint_block.empty()) node["movement"]["sprint"] = YAML::Load(sprint_block);
+            // Empty: no movement.sprint at all, whatever the template ships.
+            if (sprint_block.empty()) {
+                node["movement"].remove("sprint");
+            } else {
+                node["movement"]["sprint"] = YAML::Load(sprint_block);
+            }
             const YAML::Node extra = YAML::Load(locomotion);
             for (const auto& entry : extra) {
                 node["ai"]["locomotion"][entry.first.as<std::string>()] = entry.second;
@@ -112,7 +117,6 @@ void catalog_checks() {
     require(mage != nullptr);
     require(mage->chaser.sprint_beyond_meters == 25.0f);
     require(mage->sentry.sprint_speed_meters_per_second == 3.6f);
-    require(!mage->chaser.retreat.sprint);
     require(!load_after("mage sprint_beyond without movement.sprint", kMage,
         with("", "{sprint_beyond_meters: 25}")).has_value());
     require(!load_after("mage sprint_beyond inside its resume distance", kMage,
@@ -156,6 +160,9 @@ struct Tuning {
     float sprint_beyond = 0.0f;
     bool retreat_sprint = false;
     bool turn_and_run = false;
+    // Run the template as shipped: none of the above is applied, only the
+    // one-tick alert.
+    bool shipped = false;
 };
 
 struct Outcome {
@@ -187,14 +194,15 @@ Outcome run(const char* label, const std::string& unit, const Tuning& tuning,
     for (auto* templates : {&config.actor_templates, &config.entity_templates}) {
         for (gs::ActorTemplateConfig& actor : *templates) {
             if (actor.actor_template_id != unit_id) continue;
+            // Straight into the pursuit: the alert walks (it does not
+            // sprint), and its 90 ticks would close the gap first.
+            actor.sentry.alert_ticks = 1;
+            if (tuning.shipped) continue;
             actor.movement_sprint_speed_meters_per_second = tuning.sprint_speed;
             actor.movement_sprint_ticks = tuning.sprint_ticks;
             actor.movement_sprint_recover_ticks = tuning.recover_ticks;
             actor.sentry.sprint_speed_meters_per_second = tuning.sprint_speed;
             actor.chaser.sprint_beyond_meters = tuning.sprint_beyond;
-            // Straight into the pursuit: the alert walks (it does not
-            // sprint), and its 90 ticks would close the gap first.
-            actor.sentry.alert_ticks = 1;
             if (tuning.turn_and_run) {
                 gs::AgentRetreatTuning& retreat = actor.chaser.retreat;
                 retreat = gs::AgentRetreatTuning{};
@@ -367,6 +375,60 @@ int main() {
     require(e.retreat_ticks > 30);
     require(e.sprinting_ticks == 0);
     require(e.run_step < 1.8f * kTickSeconds + 0.01f);
+
+    // The shipped set (P4b): five chasers sprint beyond 6 m, the archer and
+    // the mage turn and sprint off. Each between the player's run (4.0) and
+    // sprint (6.0) -- the ranged two below it.
+    struct Shipped { std::uint32_t id; float run; float sprint; std::uint16_t ticks;
+                     std::uint16_t recover; bool chaser; };
+    const gs::GameServerGameplayConfig shipped_config = gs::default_game_server_gameplay_config();
+    for (const Shipped& unit : {Shipped{26, 2.5f, 4.5f, 90, 270, true},
+                                Shipped{35, 2.5f, 4.5f, 90, 270, true},
+                                Shipped{30, 3.2f, 5.0f, 90, 270, true},
+                                Shipped{33, 2.2f, 4.0f, 60, 300, true},
+                                Shipped{34, 2.2f, 4.0f, 60, 300, true},
+                                Shipped{41, 2.0f, 3.6f, 90, 270, false},
+                                Shipped{31, 1.8f, 3.4f, 90, 270, false}}) {
+        const gs::ActorTemplateConfig* actor = gs::find_actor_template(shipped_config, unit.id);
+        require(actor != nullptr);
+        require(actor->move_speed_meters_per_second == unit.run);
+        require(actor->movement_sprint_speed_meters_per_second == unit.sprint);
+        require(actor->movement_sprint_ticks == unit.ticks);
+        require(actor->movement_sprint_recover_ticks == unit.recover);
+        require(actor->movement_sprint_speed_meters_per_second < 6.0f);
+        if (unit.chaser) {
+            require(actor->chaser.sprint_beyond_meters == 6.0f);
+            require(!actor->chaser.retreat.sprint);
+        } else {
+            require(actor->chaser.sprint_beyond_meters == 0.0f);
+            require(actor->chaser.retreat.style == gs::AgentRetreatStyle::kTurnAndRun);
+            require(actor->chaser.retreat.sprint);
+            require(actor->chaser.retreat.run_ticks == 45u);
+        }
+    }
+    // Nothing else sprints.
+    int sprinters = 0;
+    for (const gs::ActorTemplateConfig& actor : shipped_config.actor_templates) {
+        if (actor.chaser.sprint_beyond_meters > 0.0f || actor.chaser.retreat.sprint) ++sprinters;
+    }
+    require(sprinters == 7);
+
+    // The shipped grunt from 11 m: sprints at 4.5 m/s, runs the last 6 m.
+    Tuning as_shipped;
+    as_shipped.shipped = true;
+    const Outcome f = run("F shipped grunt", "chaser_grunt", as_shipped, 11.0f, 150, 8107);
+    require(f.sprinting_ticks > 10);
+    require(f.longest_sprint == f.sprinting_ticks);
+    require(near(f.sprint_step, 4.5f * kTickSeconds));
+    require(f.distance_at_last_sprint > 6.0f - 4.5f * kTickSeconds - 0.01f &&
+            f.distance_at_last_sprint < 6.4f);
+    require(f.closest < 3.0f);
+    // The shipped mage from 5 m: turns and sprints off at 3.4 m/s for its 45
+    // ticks.
+    const Outcome g = run("G shipped mage", "gingerbread_mage", as_shipped, 5.0f, 90, 8108);
+    require(g.retreat_ticks >= 40);
+    require(g.sprinting_ticks >= 40);
+    require(near(g.sprint_step, 3.4f * kTickSeconds));
 
     std::printf("ai_sprint_test passed\n");
     return 0;
