@@ -1075,6 +1075,17 @@ void simulate_actor_movement(
                     physics::collision_layer_bit(
                         physics::CollisionLayer::kActorLimb));
             }
+            if (slip != nullptr && slip->locked && slip->recover_until_tick == 0u) {
+                // A slide goes through other actors: only the world stops it
+                // (a wall, a rock, a ledge's edge). Blocked by a crowd, the
+                // wall test in slip_after_step would end it where it started,
+                // and a pack of agents would drop in place without a slide.
+                config.filter.collision_mask &= ~(
+                    physics::collision_layer_bit(
+                        physics::CollisionLayer::kActorMovement) |
+                    physics::collision_layer_bit(
+                        physics::CollisionLayer::kActorLimb));
+            }
             movement_solver::CharacterMovementState state{};
             state.position = transform.position;
             if (!coincident_offsets.empty()) {
