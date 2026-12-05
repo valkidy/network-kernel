@@ -16,6 +16,7 @@
 #include "kernel/src/kernel.h"
 #include "simulation/public/action_graph.h"
 #include "simulation/public/collision_filter.h"
+#include "simulation/public/movement_solver.h"
 #include "simulation/src/item_gameplay_system.h"
 
 namespace network_example {
@@ -262,6 +263,8 @@ void recompute_speed(World& world, entt::entity entity) {
             additive += modifier.additive;
         }
     }
+    movement.speed_multiplier = multiplier;
+    movement.speed_additive = additive;
     movement.speed_meters_per_second =
         movement.base_speed_meters_per_second * multiplier + additive;
 }
@@ -2203,6 +2206,8 @@ bool EntityLifecycleSystem::create_entity(
                 entity_template->combat.move_speed_meters_per_second;
             movement.speed_meters_per_second =
                 entity_template->combat.move_speed_meters_per_second;
+            (void)movement_solver::apply_combat_sprint(
+                registry, *entity, entity_template->combat);
             movement.controller_type = static_cast<MovementState::ControllerType>(
                 entity_template->movement.controller_type);
             movement.movement_collider_template_id =

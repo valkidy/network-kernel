@@ -60,6 +60,8 @@ constexpr std::size_t kActorImpulseLockoutPayloadSize = 8;
 constexpr std::size_t kActorSuspensionPayloadSize = 16;
 // Schema 32: clearance and vertical speed (two f32) and end tick (u32).
 constexpr std::size_t kActorHoverPayloadSize = 12u;
+// Schema 34: stamina (u16) and exhausted (u8).
+constexpr std::size_t kActorStaminaPayloadSize = 3u;
 constexpr std::size_t kActorShelterPayloadSize = 5;
 constexpr std::size_t kActorHeldWeaponPayloadSize = 1;
 constexpr std::size_t kActorPlayerNumberPayloadSize = 1;
@@ -319,6 +321,9 @@ enum ActorSnapshotRecordFlag : std::uint16_t {
     // Schema 33. Which player this is on the server (u8, 1..N), on every
     // player record that has one.
     kActorSnapshotHasPlayerNumber = 1u << 12,
+    // Schema 34. The actor's sprint stamina: value (u16) and exhausted (u8).
+    // The receiving session's own player only.
+    kActorSnapshotHasStamina = 1u << 13,
 };
 
 bool is_actor_entity_type(EntityType type) {
@@ -360,6 +365,9 @@ std::uint16_t actor_record_flags(const EntitySnapshot& entity) {
     }
     if (entity.has_hover) {
         flags |= kActorSnapshotHasHover;
+    }
+    if (entity.has_stamina) {
+        flags |= kActorSnapshotHasStamina;
     }
     if (entity.actor_type == ActorType::kPlayer && entity.player_number != 0u) {
         flags |= kActorSnapshotHasPlayerNumber;
@@ -519,6 +527,7 @@ SnapshotSectionType snapshot_section_type(const EntitySnapshot& entity) {
                 !entity.has_impulse_lockout &&
                 !entity.has_suspension &&
                 !entity.has_hover &&
+                !entity.has_stamina &&
                 entity.shelter_net_id == 0u
             ? SnapshotSectionType::kActorAgent
             : SnapshotSectionType::kActor;
@@ -734,6 +743,10 @@ std::vector<std::uint8_t> encode_snapshot_packet(
                         payload.write_float(entity->hover_height_meters);
                         payload.write_float(entity->hover_vertical_speed);
                         payload.write_u32(entity->hover_until_tick);
+                    }
+                    if ((record_flags & kActorSnapshotHasStamina) != 0u) {
+                        payload.write_u16(entity->stamina);
+                        payload.write_u8(entity->stamina_exhausted ? 1u : 0u);
                     }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         payload.write_u8(entity->player_number);
@@ -1131,6 +1144,15 @@ bool decode_snapshot_packet(
                         }
                         entity.has_hover = true;
                     }
+                    if ((record_flags & kActorSnapshotHasStamina) != 0u) {
+                        std::uint8_t exhausted = 0;
+                        if (!reader.read_u16(&entity.stamina) ||
+                            !reader.read_u8(&exhausted) || exhausted > 1u) {
+                            return false;
+                        }
+                        entity.stamina_exhausted = exhausted != 0u;
+                        entity.has_stamina = true;
+                    }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         if (entity.actor_type != ActorType::kPlayer ||
                             !reader.read_u8(&entity.player_number) ||
@@ -1374,6 +1396,9 @@ std::size_t estimate_snapshot_entity_size(const EntitySnapshot& entity) {
                         : 0u) +
                    ((actor_record_flags(entity) & kActorSnapshotHasHover) != 0u
                         ? kActorHoverPayloadSize
+                        : 0u) +
+                   ((actor_record_flags(entity) & kActorSnapshotHasStamina) != 0u
+                        ? kActorStaminaPayloadSize
                         : 0u) +
                    ((actor_record_flags(entity) & kActorSnapshotHasPlayerNumber) != 0u
                         ? kActorPlayerNumberPayloadSize

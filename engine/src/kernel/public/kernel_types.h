@@ -5,6 +5,15 @@
 #include <stdint.h>
 
 /*
+ * 111: run / sprint and stamina (docs/SLIP_SPRINT_STAMINA_PLAN.md P1).
+ *     KernelCombatStateDefinition gained sprint_speed_meters_per_second,
+ *     stamina_sprint_ticks and stamina_recover_ticks, appended after
+ *     reserve_magazines; move_speed_meters_per_second is the run speed. An
+ *     actor with a sprint speed sprints while InputButton_Sprint is held, it
+ *     is moving, and it has the stamina. KERNEL_VISUAL_FLAG_SPRINTING
+ *     (0x10000) says so; snapshot schema 34 sends the owner its stamina.
+ *     KernelCombatStateDefinition is embedded in the entity template, so
+ *     every managed mirror of those shifts.
  * 110: action possibility (docs/PLAYER_WEAPON_REVAMP_PLAN.md I1).
  *     KernelActionDefinition's reserved1 byte, after modifier_operation, is
  *     now possibility_percent: 1-99 runs the action that many times in 100,
@@ -417,7 +426,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 110u
+#define KERNEL_ABI_VERSION 111u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -697,6 +706,9 @@ typedef enum KernelFootholdQueryType {
  *                       FALLING or GROUNDED; ABI 109)
  * Downed                visual_flags & KERNEL_VISUAL_FLAG_DOWNED (a status
  *                       holds it where it lies: paralysis; ABI 110)
+ * Sprinting             visual_flags & KERNEL_VISUAL_FLAG_SPRINTING (moving
+ *                       at its sprint speed; ABI 111; players only, see the
+ *                       flag)
  * Firing                visual_flags & KERNEL_VISUAL_FLAG_FIRING, or
  *                       action.phase == KernelActionPhase_Active
  * Windup                action.phase == KernelActionPhase_Windup
@@ -738,6 +750,10 @@ typedef enum KernelFootholdQueryType {
  * does not move itself, though a push still carries it. The last bit the
  * snapshot's 16-bit flags carry. */
 #define KERNEL_VISUAL_FLAG_DOWNED UINT32_C(0x00008000)
+/* Moving at its sprint speed this tick (ABI 111). Past the 16 bits the
+ * compact agent record carries, so a client sees it on players and on agents
+ * that travel in the full actor record, never on a compact agent. */
+#define KERNEL_VISUAL_FLAG_SPRINTING UINT32_C(0x00010000)
 
 #define KERNEL_MAX_VISIBLE_HOSTILES 16u
 #define KERNEL_MAX_VISIBLE_ALLIES 16u
@@ -3215,7 +3231,18 @@ typedef struct KernelCombatStateDefinition {
     // that should not exhaust reserves in normal play. It is not a sentinel:
     // reload logic decrements it like any other count and must not special-case 65535.
     uint16_t reserve_magazines[KERNEL_MAX_WEAPON_SLOTS];
+    /* ABI 111. Zero: the actor only runs, at move_speed_meters_per_second.
+     * Otherwise it sprints at this speed for stamina_sprint_ticks ticks from
+     * full stamina, and comes back from empty in stamina_recover_ticks; both
+     * must then be non-zero (KERNEL_MAX_STAMINA bounds their lcm). */
+    float sprint_speed_meters_per_second;
+    uint16_t stamina_sprint_ticks;
+    uint16_t stamina_recover_ticks;
 } KernelCombatStateDefinition;
+
+/* The stamina scale: lcm(stamina_sprint_ticks, stamina_recover_ticks), the
+ * owner snapshot's u16. */
+#define KERNEL_MAX_STAMINA 65535u
 
 typedef enum KernelMovementControllerType {
     KernelMovementControllerType_None = 0,

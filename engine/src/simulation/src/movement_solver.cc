@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace network_example::movement_solver {
 
@@ -12,6 +13,83 @@ glm::vec3 input_move_to_world(const KernelPlayerInput& input) {
         move /= length;
     }
     return move;
+}
+
+bool make_stamina(
+    std::uint16_t sprint_ticks,
+    std::uint16_t recover_ticks,
+    Stamina* out_stamina) {
+    if (out_stamina == nullptr || sprint_ticks == 0u || recover_ticks == 0u) {
+        return false;
+    }
+    const std::uint64_t lcm = std::lcm(
+        static_cast<std::uint64_t>(sprint_ticks),
+        static_cast<std::uint64_t>(recover_ticks));
+    if (lcm > KERNEL_MAX_STAMINA) {
+        return false;
+    }
+    Stamina stamina;
+    stamina.max = static_cast<std::uint16_t>(lcm);
+    stamina.value = stamina.max;
+    stamina.drain = static_cast<std::uint16_t>(lcm / sprint_ticks);
+    stamina.regen = static_cast<std::uint16_t>(lcm / recover_ticks);
+    stamina.exhausted = false;
+    *out_stamina = stamina;
+    return true;
+}
+
+bool step_stamina(Stamina& stamina, bool wants_sprint) {
+    if (stamina.max == 0u) {
+        return false;
+    }
+    if (wants_sprint && !stamina.exhausted && stamina.value >= stamina.drain) {
+        stamina.value = static_cast<std::uint16_t>(stamina.value - stamina.drain);
+        if (stamina.value < stamina.drain) {
+            // Run dry: this tick sprints, the next cannot.
+            stamina.exhausted = true;
+        }
+        return true;
+    }
+    const std::uint32_t regained =
+        static_cast<std::uint32_t>(stamina.value) + stamina.regen;
+    stamina.value = static_cast<std::uint16_t>(
+        std::min<std::uint32_t>(regained, stamina.max));
+    if (stamina.exhausted && stamina.value >= stamina_recovered_threshold(stamina)) {
+        stamina.exhausted = false;
+    }
+    return false;
+}
+
+bool combat_sprint_is_valid(const KernelCombatStateDefinition& combat) {
+    if (combat.sprint_speed_meters_per_second == 0.0f) {
+        return true;
+    }
+    Stamina stamina;
+    return std::isfinite(combat.sprint_speed_meters_per_second) &&
+        combat.sprint_speed_meters_per_second > 0.0f &&
+        make_stamina(
+            combat.stamina_sprint_ticks, combat.stamina_recover_ticks, &stamina);
+}
+
+bool apply_combat_sprint(
+    entt::registry& registry,
+    entt::entity entity,
+    const KernelCombatStateDefinition& combat) {
+    MovementState& movement = registry.get_or_emplace<MovementState>(entity);
+    if (!(combat.sprint_speed_meters_per_second > 0.0f)) {
+        movement.sprint_speed_meters_per_second = 0.0f;
+        registry.remove<Stamina>(entity);
+        return true;
+    }
+    Stamina stamina;
+    if (!std::isfinite(combat.sprint_speed_meters_per_second) ||
+        !make_stamina(
+            combat.stamina_sprint_ticks, combat.stamina_recover_ticks, &stamina)) {
+        return false;
+    }
+    movement.sprint_speed_meters_per_second = combat.sprint_speed_meters_per_second;
+    registry.emplace_or_replace<Stamina>(entity, stamina);
+    return true;
 }
 
 void apply_player_input(

@@ -1629,7 +1629,19 @@ private:
     };
     std::vector<PredictedSpeedModifier> client_local_speed_modifiers_;
     void rebuild_client_local_speed_modifiers(NetId target, const StatusEffectState& state);
-    float local_prediction_move_speed(std::uint32_t prediction_tick) const;
+    // The run (or, sprinting, the sprint) speed with the status modifiers
+    // standing at prediction_tick.
+    float local_prediction_move_speed(
+        std::uint32_t prediction_tick, bool sprinting = false) const;
+    // The local player's sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.3): its
+    // template's sprint speed, and its stamina stepped tick for tick as the
+    // authority steps it, taken back from the owner snapshot at every
+    // reconciliation before the pending inputs replay.
+    float local_player_sprint_speed_meters_per_second_ = 0.0f;
+    bool has_predicted_stamina_ = false;
+    Stamina predicted_stamina_{};
+    bool predicted_sprinting_ = false;
+    void adopt_authoritative_stamina(const EntitySnapshot& authoritative);
     std::vector<NetId> pending_prop_state_changes_;
     // net_id -> floor_y, first impulse of the tick wins the floor.
     std::vector<std::pair<NetId, float>> pending_actor_impulses_;

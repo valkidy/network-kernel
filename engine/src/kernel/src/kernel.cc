@@ -7618,6 +7618,7 @@ bool KernelEngine::server_set_entity_combat_state(
              ? combat_state.active_weapon_slot != 0u
              : combat_state.active_weapon_slot >= combat_state.weapon_slot_count) ||
         combat_state.collider_template_id == 0 ||
+        !movement_solver::combat_sprint_is_valid(combat_state) ||
         find_collider_template(
             collider_templates_,
             combat_state.collider_template_id) == nullptr) {
@@ -7651,6 +7652,8 @@ bool KernelEngine::server_set_entity_combat_state(
     MovementState& movement = world_.registry().get_or_emplace<MovementState>(*entity);
     movement.base_speed_meters_per_second = combat_state.move_speed_meters_per_second;
     movement.speed_meters_per_second = combat_state.move_speed_meters_per_second;
+    (void)movement_solver::apply_combat_sprint(
+        world_.registry(), *entity, combat_state);
 
     WeaponState& weapon = world_.registry().get_or_emplace<WeaponState>(*entity);
     weapon.active_weapon_slot = combat_state.active_weapon_slot;
@@ -8634,6 +8637,8 @@ void KernelEngine::reset_runtime_state(KernelMode mode) {
     predicted_hover_height_meters_ = 0.0f;
     predicted_hover_vertical_speed_ = 0.0f;
     predicted_hover_until_tick_ = 0u;
+    has_predicted_stamina_ = false;
+    predicted_sprinting_ = false;
     predicted_local_dead_ = false;
     predicted_local_downed_ = false;
     predicted_hovering_ = false;
@@ -9277,7 +9282,8 @@ void KernelEngine::rebuild_client_local_speed_modifiers(
     }
 }
 
-float KernelEngine::local_prediction_move_speed(std::uint32_t prediction_tick) const {
+float KernelEngine::local_prediction_move_speed(
+    std::uint32_t prediction_tick, bool sprinting) const {
     float multiplier = 1.0f;
     float additive = 0.0f;
     for (const PredictedSpeedModifier& modifier : client_local_speed_modifiers_) {
@@ -9291,7 +9297,10 @@ float KernelEngine::local_prediction_move_speed(std::uint32_t prediction_tick) c
         multiplier *= modifier.multiplier;
         additive += modifier.additive;
     }
-    return local_player_move_speed_meters_per_second_ * multiplier + additive;
+    return (sprinting ? local_player_sprint_speed_meters_per_second_
+                      : local_player_move_speed_meters_per_second_) *
+               multiplier +
+        additive;
 }
 
 void KernelEngine::handle_client_reliable_event(const TransportEvent& transport_event) {
@@ -10624,6 +10633,8 @@ void KernelEngine::clear_client_session() {
     predicted_hover_height_meters_ = 0.0f;
     predicted_hover_vertical_speed_ = 0.0f;
     predicted_hover_until_tick_ = 0u;
+    has_predicted_stamina_ = false;
+    predicted_sprinting_ = false;
     predicted_local_dead_ = false;
     predicted_local_downed_ = false;
     predicted_hovering_ = false;
@@ -11356,6 +11367,26 @@ bool KernelEngine::build_local_character_movement_config(
     config.filter.ignored_entity_net_id = local_player_net_id_;
     local_player_move_speed_meters_per_second_ =
         entity_template->combat.move_speed_meters_per_second;
+    // The stamina's scale is the template's; its value carries over, and is
+    // reset to full only when the scale itself changes.
+    Stamina scale;
+    if (entity_template->combat.sprint_speed_meters_per_second > 0.0f &&
+        movement_solver::make_stamina(
+            entity_template->combat.stamina_sprint_ticks,
+            entity_template->combat.stamina_recover_ticks,
+            &scale)) {
+        local_player_sprint_speed_meters_per_second_ =
+            entity_template->combat.sprint_speed_meters_per_second;
+        if (!has_predicted_stamina_ || predicted_stamina_.max != scale.max ||
+            predicted_stamina_.drain != scale.drain ||
+            predicted_stamina_.regen != scale.regen) {
+            predicted_stamina_ = scale;
+            has_predicted_stamina_ = true;
+        }
+    } else {
+        local_player_sprint_speed_meters_per_second_ = 0.0f;
+        has_predicted_stamina_ = false;
+    }
     *out_config = config;
     return true;
 }
@@ -11523,6 +11554,23 @@ bool KernelEngine::step_local_character_prediction(
     }
     const bool impulse_locked =
         prediction_tick < predicted_impulse_lockout_until_tick_;
+    // The suspension's twin of player_movement.cc: held, the step is the
+    // authority's own -- step_character_at_velocity at the suspension's
+    // velocity, off the ground, whatever the stick says.
+    const bool suspended = prediction_tick < predicted_suspension_until_tick_;
+    // Run or sprint, the authority's rule (player_movement.cc): only when the
+    // player moves itself -- not dead, sheltered, in a lockout, downed or held
+    // in a suspension -- and the stamina steps every tick either way.
+    glm::vec3 input_move = movement_solver::input_move_to_world(input);
+    input_move.y = 0.0f;
+    const bool wants_sprint = !predicted_local_dead_ &&
+        predicted_shelter_net_id_ == 0u && !impulse_locked &&
+        !predicted_local_downed_ && !suspended &&
+        local_player_sprint_speed_meters_per_second_ > 0.0f &&
+        (input.buttons & InputButton_Sprint) != 0u &&
+        glm::dot(input_move, input_move) > 1e-6f;
+    predicted_sprinting_ = has_predicted_stamina_ &&
+        movement_solver::step_stamina(predicted_stamina_, wants_sprint);
     // Inside a building the authority holds the player still whatever the
     // stick says (player_movement.cc), so the prediction does too.
     const glm::vec3 desired_horizontal = predicted_shelter_net_id_ != 0u
@@ -11537,12 +11585,8 @@ bool KernelEngine::step_local_character_prediction(
         // Downed, after the lockout as player_movement.cc has it.
         : predicted_local_downed_
         ? glm::vec3{0.0f}
-        : movement_solver::input_move_to_world(input) *
-              local_prediction_move_speed(prediction_tick);
-    // The suspension's twin of player_movement.cc: held, the step is the
-    // authority's own -- step_character_at_velocity at the suspension's
-    // velocity, off the ground, whatever the stick says.
-    const bool suspended = prediction_tick < predicted_suspension_until_tick_;
+        : input_move *
+              local_prediction_move_speed(prediction_tick, predicted_sprinting_);
     // The hover's twin of player_movement.cc, in the same order: not dead, not
     // sheltered, not suspended, and not in a lockout that is not a knockback
     // -- the drop after a bubble or the recovery from its landing, which the
@@ -11940,6 +11984,17 @@ void KernelEngine::adopt_authoritative_hover(const EntitySnapshot& authoritative
     predicted_local_downed_ = (authoritative.flags & kVisualFlagDowned) != 0u;
 }
 
+// The stamina as the authority had it at the snapshot's tick; the pending
+// inputs replay it forward from there.
+void KernelEngine::adopt_authoritative_stamina(const EntitySnapshot& authoritative) {
+    if (!has_predicted_stamina_ || !authoritative.has_stamina) {
+        return;
+    }
+    predicted_stamina_.value =
+        std::min(authoritative.stamina, predicted_stamina_.max);
+    predicted_stamina_.exhausted = authoritative.stamina_exhausted;
+}
+
 void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
     if (local_player_net_id_ == 0) {
         return;
@@ -12020,6 +12075,7 @@ void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
             *authoritative, snapshot.header.server_tick);
         adopt_authoritative_suspension(*authoritative);
         adopt_authoritative_hover(*authoritative);
+        adopt_authoritative_stamina(*authoritative);
         movement_solver::CharacterMovementConfig movement_config{};
         std::string error;
         if (!build_local_character_movement_config(&movement_config)) {
@@ -13693,7 +13749,11 @@ void KernelEngine::append_predicted_local_render_state() {
     // answer is the only one there is.
     if (prediction_physics_world_ != nullptr) {
         state.visual_flags &= ~(kVisualFlagGrounded | kVisualFlagFalling |
-                                kVisualFlagKnockedBack | kVisualFlagHovering);
+                                kVisualFlagKnockedBack | kVisualFlagHovering |
+                                kVisualFlagSprinting);
+        if (predicted_sprinting_) {
+            state.visual_flags |= kVisualFlagSprinting;
+        }
         state.visual_flags |= predicted_hovering_
             ? kVisualFlagHovering
             : predicted_character_state_.ground_state ==
@@ -15436,6 +15496,8 @@ WorldSnapshot KernelEngine::build_relevant_snapshot(
                 entity.has_suspension && entity.net_id == session.player;
             filtered_entity.has_hover =
                 entity.has_hover && entity.net_id == session.player;
+            filtered_entity.has_stamina =
+                entity.has_stamina && entity.net_id == session.player;
             filtered.entities.push_back(filtered_entity);
         }
     }

@@ -1,4 +1,6 @@
 #include "game_server/src/gameplay_config.h"
+
+#include <numeric>
 #include "game_server/src/terrain/terrain_biome_modules.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_recipe.h"
@@ -381,6 +383,9 @@ void hash_actor_template(
     hash_float(hash, actor_template.movement_ground_probe_distance);
     hash_float(hash, actor_template.movement_ground_snap_distance);
     hash_float(hash, actor_template.movement_max_yaw_degrees_per_second);
+    hash_float(hash, actor_template.movement_sprint_speed_meters_per_second);
+    hash_scalar(hash, actor_template.movement_sprint_ticks);
+    hash_scalar(hash, actor_template.movement_sprint_recover_ticks);
     hash_float(hash, actor_template.force_resistance);
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
@@ -5535,6 +5540,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "max_yaw_degrees_per_second",
             "collision_mask",
             "hover",
+            "sprint",
         },
         path,
         source_kind,
@@ -5601,6 +5607,44 @@ ActorTemplateConfig actor_template_from_yaml(
             hover["height_meters"].as<float>();
         actor_template.movement_hover_vertical_speed_meters_per_second =
             hover["vertical_speed_meters_per_second"].as<float>();
+    }
+
+    // Sprint and its stamina, in ticks like every other duration here
+    // (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2). move_speed_meters_per_second
+    // is the run speed.
+    if (const YAML::Node sprint = movement["sprint"]) {
+        if (!sprint["speed_meters_per_second"] || !sprint["sprint_ticks"] ||
+            !sprint["recover_ticks"]) {
+            throw std::runtime_error(
+                "movement sprint requires speed_meters_per_second, sprint_ticks "
+                "and recover_ticks: " + actor_template.name);
+        }
+        reject_unknown_keys(
+            sprint,
+            {"speed_meters_per_second", "sprint_ticks", "recover_ticks"},
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+            actor_template.actor_template_id);
+        actor_template.movement_sprint_speed_meters_per_second =
+            sprint["speed_meters_per_second"].as<float>();
+        actor_template.movement_sprint_ticks =
+            sprint["sprint_ticks"].as<std::uint16_t>();
+        actor_template.movement_sprint_recover_ticks =
+            sprint["recover_ticks"].as<std::uint16_t>();
+        const std::uint64_t scale = std::lcm(
+            static_cast<std::uint64_t>(actor_template.movement_sprint_ticks),
+            static_cast<std::uint64_t>(actor_template.movement_sprint_recover_ticks));
+        if (!std::isfinite(actor_template.movement_sprint_speed_meters_per_second) ||
+            actor_template.movement_sprint_speed_meters_per_second <= 0.0f ||
+            actor_template.movement_sprint_ticks == 0u ||
+            actor_template.movement_sprint_recover_ticks == 0u ||
+            scale > KERNEL_MAX_STAMINA) {
+            throw std::runtime_error(
+                "movement sprint needs a positive speed, non-zero sprint_ticks "
+                "and recover_ticks, and lcm(sprint_ticks, recover_ticks) <= " +
+                std::to_string(KERNEL_MAX_STAMINA) + ": " + actor_template.name);
+        }
     }
 
     // Still a known key, so that an old template is told where its box went
@@ -15920,6 +15964,11 @@ KernelCombatStateDefinition make_combat_state_from_actor_template(
     combat_state.collider_template_id = actor_template.collider_template_id;
     combat_state.move_speed_meters_per_second =
         actor_template.move_speed_meters_per_second;
+    combat_state.sprint_speed_meters_per_second =
+        actor_template.movement_sprint_speed_meters_per_second;
+    combat_state.stamina_sprint_ticks = actor_template.movement_sprint_ticks;
+    combat_state.stamina_recover_ticks =
+        actor_template.movement_sprint_recover_ticks;
     combat_state.hitbox_center = actor_template.hitbox_center;
     combat_state.hitbox_half_extents = actor_template.hitbox_half_extents;
     for (std::uint8_t slot = 0; slot < actor_template.weapon_slot_count; ++slot) {

@@ -10,10 +10,42 @@
 #include "kernel/public/kernel_types.h"
 #include "physics/public/physics_world.h"
 #include "sync/public/snapshot.h"
+#include "world/public/components.h"
 
 namespace network_example::movement_solver {
 
 glm::vec3 input_move_to_world(const KernelPlayerInput& input);
+
+// Stamina from authored tick counts (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2):
+// max = lcm(sprint_ticks, recover_ticks), drain = max / sprint_ticks, regen =
+// max / recover_ticks, starting full. False when either count is zero or the
+// lcm passes KERNEL_MAX_STAMINA.
+bool make_stamina(
+    std::uint16_t sprint_ticks,
+    std::uint16_t recover_ticks,
+    Stamina* out_stamina);
+
+// One tick of stamina, the authority's and the prediction's alike. Returns
+// whether the actor sprints this tick: it wants to, is not exhausted, and can
+// pay the tick's drain. A tick that does not sprint gives back regen.
+bool step_stamina(Stamina& stamina, bool wants_sprint);
+
+// A combat state's sprint is either absent (speed 0) or a finite positive
+// speed with a stamina make_stamina accepts.
+bool combat_sprint_is_valid(const KernelCombatStateDefinition& combat);
+
+// Writes a combat state's sprint (ABI 111) onto the actor: its sprint speed,
+// and a full Stamina, or none when it only runs. False, writing nothing, when
+// the sprint is authored but its stamina is not valid.
+bool apply_combat_sprint(
+    entt::registry& registry,
+    entt::entity entity,
+    const KernelCombatStateDefinition& combat);
+
+// The re-sprint threshold after running dry: a fifth of max.
+inline std::uint16_t stamina_recovered_threshold(const Stamina& stamina) {
+    return static_cast<std::uint16_t>(stamina.max / 5u);
+}
 
 void apply_player_input(
     EntitySnapshot& entity,

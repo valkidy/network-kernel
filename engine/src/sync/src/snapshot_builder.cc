@@ -52,6 +52,9 @@ std::uint32_t derived_visual_flags(const World& world, entt::entity entity) {
         if (movement.landed_this_tick) {
             flags |= kVisualFlagLanded;
         }
+        if (movement.sprinting) {
+            flags |= kVisualFlagSprinting;
+        }
     }
     if ((flags & kVisualFlagDead) == 0u) {
         if (const ImpulseLockout* lockout =
@@ -149,6 +152,11 @@ WorldSnapshot build_world_snapshot(
             entity_snapshot.hover_height_meters = hover->hover_height_meters;
             entity_snapshot.hover_vertical_speed = hover->hover_vertical_speed;
             entity_snapshot.hover_until_tick = hover->expire_tick;
+        }
+        if (const Stamina* stamina = world.registry().try_get<Stamina>(entity)) {
+            entity_snapshot.has_stamina = true;
+            entity_snapshot.stamina = stamina->value;
+            entity_snapshot.stamina_exhausted = stamina->exhausted;
         }
         if (const Sheltered* sheltered = world.registry().try_get<Sheltered>(entity)) {
             entity_snapshot.shelter_net_id = sheltered->shelter_net_id;

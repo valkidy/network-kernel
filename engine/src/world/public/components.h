@@ -1440,8 +1440,19 @@ struct ProjectileBeamRuntime {
 };
 
 struct MovementState {
+    // The run speed, and the run speed with the status speed modifiers on it
+    // (recompute_speed).
     float base_speed_meters_per_second = 0.0f;
     float speed_meters_per_second = 0.0f;
+    // The sprint speed (ABI 111), 0 for an actor that only runs, and the
+    // modifiers recompute_speed last applied, so the sprint is modified the
+    // same way: sprint * speed_multiplier + speed_additive.
+    float sprint_speed_meters_per_second = 0.0f;
+    float speed_multiplier = 1.0f;
+    float speed_additive = 0.0f;
+    // It moved at its sprint speed this tick: KERNEL_VISUAL_FLAG_SPRINTING.
+    // Rewritten by every movement step.
+    bool sprinting = false;
     enum class ControllerType : std::uint8_t {
         kNone = 0,
         kGrounded = 1,
@@ -1537,6 +1548,21 @@ inline constexpr std::uint32_t kVisualFlagCharging = 0x00002000u;
 inline constexpr std::uint32_t kVisualFlagHovering = 0x00004000u;
 // KERNEL_VISUAL_FLAG_DOWNED: a status holds the actor where it is.
 inline constexpr std::uint32_t kVisualFlagDowned = 0x00008000u;
+// KERNEL_VISUAL_FLAG_SPRINTING: MovementState::sprinting.
+inline constexpr std::uint32_t kVisualFlagSprinting = 0x00010000u;
+
+// An actor's sprint stamina (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2), on actors
+// with a sprint speed only. Integer units so the authority and the owner's
+// prediction agree to the unit: max = lcm(sprint_ticks, recover_ticks), a
+// sprinting tick costs drain, any other tick gives back regen. Run dry, it
+// cannot sprint again until it is back to a fifth of max.
+struct Stamina {
+    std::uint16_t value = 0;
+    std::uint16_t max = 0;
+    std::uint16_t drain = 0;
+    std::uint16_t regen = 0;
+    bool exhausted = false;
+};
 
 struct ReplicationState {
     std::uint16_t animation_state = 0;

@@ -338,6 +338,11 @@ struct ActorTemplateConfig {
     float movement_ground_probe_distance = 0.25f;
     float movement_ground_snap_distance = 0.5f;
     float movement_max_yaw_degrees_per_second = 0.0f;
+    // movement.sprint (ABI 111, docs/SLIP_SPRINT_STAMINA_PLAN.md §3): absent,
+    // the actor only runs at move_speed_meters_per_second.
+    float movement_sprint_speed_meters_per_second = 0.0f;
+    std::uint16_t movement_sprint_ticks = 0;
+    std::uint16_t movement_sprint_recover_ticks = 0;
     float force_resistance = 0.0f;
     StaggerConfig stagger{};
     // actor `knockdown:` block. Ticks a knockback that lands keeps the actor

@@ -762,6 +762,7 @@ void simulate_actor_movement(
         // never has its MovementState written back, and must not go on
         // replicating the last motion it made.
         view.get<MovementState>(entity).has_made_good_velocity = false;
+        view.get<MovementState>(entity).sprinting = false;
         MovementState next_movement = view.get<MovementState>(entity);
         next_movement.landed_this_tick = false;
         next_movement.hovering = false;
@@ -805,6 +806,8 @@ void simulate_actor_movement(
         // speed: the authority runs it, whatever the controller asks for.
         const ChargeLockout* charge =
             world.registry().try_get<ChargeLockout>(entity);
+        glm::vec3 input_move{0.0f};
+        bool wants_sprint = false;
         const Health* health = world.registry().try_get<Health>(entity);
         const bool dead =
             health != nullptr && health->max_hp > 0u && health->hp == 0u;
@@ -849,12 +852,33 @@ void simulate_actor_movement(
         } else if (charge != nullptr) {
             desired_horizontal = charge->velocity;
         } else if (movement_input != nullptr) {
-            desired_horizontal =
-                movement_solver::input_move_to_world(movement_input->input) *
-                next_movement.speed_meters_per_second;
-            desired_horizontal.y = 0.0f;
+            input_move = movement_solver::input_move_to_world(movement_input->input);
+            input_move.y = 0.0f;
+            desired_horizontal = input_move * next_movement.speed_meters_per_second;
+            // Run or sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.1): only
+            // here, where the actor moves itself. Every branch above it --
+            // dead, sheltered, knocked back, leaping, downed, staggered,
+            // charging -- neither sprints nor pays for one.
+            // A suspension (the water bubble) lets input through to here
+            // and overrides it below; it does not sprint either.
+            wants_sprint =
+                next_movement.sprint_speed_meters_per_second > 0.0f &&
+                (movement_input->input.buttons & InputButton_Sprint) != 0u &&
+                glm::dot(input_move, input_move) > 1e-6f &&
+                active_suspension(world, entity) == nullptr;
         } else if (world.registry().all_of<PlayerTag>(entity)) {
             desired_horizontal = glm::vec3{0.0f};
+        }
+        // Stamina runs every tick it has one, sprinting or not: what it does
+        // not spend it gets back.
+        if (Stamina* stamina = world.registry().try_get<Stamina>(entity);
+            stamina != nullptr &&
+            movement_solver::step_stamina(*stamina, wants_sprint)) {
+            next_movement.sprinting = true;
+            desired_horizontal = input_move *
+                (next_movement.sprint_speed_meters_per_second *
+                     next_movement.speed_multiplier +
+                 next_movement.speed_additive);
         }
 
         BufferedMovementResult result{};
