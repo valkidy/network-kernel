@@ -1,6 +1,6 @@
 # Slip 狀態與 Run / Sprint / 體力 實作計劃書
 
-狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8），尚未實作。**
+狀態：**計劃已定案（Q1–Q9 於 2026-12-05 決定，見 §8）。P0、P1、P2 已實作（見 §11），P3、P4 未開始。**
 分支：計劃書在 `claude/slip-sprint-plan`，從 `main`（8079abce，ABI 110，snapshot schema 33）開。
 實作時每個階段另開 `claude/*` 分支。
 最後更新：2026-12-05。
@@ -107,7 +107,8 @@ stamina:
 |---|---|
 | sprint | 立刻觸發 |
 | run | 每移動 1 m 加 1，到 `N_run` 觸發（3 m） |
-| 擊退、被推、leap、charge 中 | 不累積 |
+| charge | 立刻觸發（Q8） |
+| 擊退、被推、leap、水泡懸浮中 | 不累積 |
 
 用自主移動的理由：
 - 被擊退或推過 AOE 不應該滑倒。
@@ -124,7 +125,7 @@ stamina:
 - 方向：觸發當下的移動方向（不是面向）。
 - 速度：觸發當下的步態速度（sprint 6、run 4）；距離到 `M` 或撞牆就結束。
 - 期間拒絕輸入（同 bubble），不能發動新動作（同 `apply_block_actions`）。
-- 位置在 `player_movement.cc` 的優先順序：**擊退/leap 之後、status 定身之前**。被擊退會蓋掉滑行；滑行中被定身（paralysis）會停下。
+- 位置在 `player_movement.cc` 的優先順序：**擊退/leap、status 定身、stagger 之後，charge 之前**。被擊退會蓋掉滑行；滑行中被定身（paralysis）或 stagger 會停在原地（實作時改的，原本寫「定身之前」）。
 - 結束後站起來 `slip_recover_ticks`（15）定身，累積量歸零，避免還在 AOE 上馬上又滑倒（Q4）。
 
 ### 4.3 SlipDrop
@@ -135,14 +136,15 @@ stamina:
 ### 4.4 Prediction 與同步
 
 - 本機玩家用同一套規則預測觸發和滑行（輸入、步態、status、累積量都在本機）。
-- owner snapshot 加 slip 欄位：累積量、滑行方向與剩餘距離、恢復 tick（約 12 B）。和第一部分同一次 schema bump 就一起放；分開做的話 schema 33 → 34 → 35。
-- 遠端：新 visual flag `SLIPPING`（建議 `0x10000`，實作時核對）+ snapshot 的速度。
+- owner snapshot 加 slip 欄位（schema 35，27 B）：累積量、locked、滑行速度 xz、剩餘距離、滑行 tick 上限、恢復結束 tick、恢復長度。
+- 遠端：新 visual flag `SLIPPING`（`0x20000`；`0x10000` 已給 `SPRINTING`）+ snapshot 的速度。
+- compact agent record 原本只帶 16 bit 的 visual flag，`SPRINTING`、`SLIPPING` 都在 16 bit 以上。schema 35 加一個 agent record flag（`kAgentSnapshotHasHighFlags`），只有 bit 16–31 有值時才多寫 2 B（使用者選的方案）。
 - SlipDrop 沿用現有 `KNOCKED_BACK` / 落地恢復的旗標。
 
 ### 4.5 Slip AOE（武器）
 
 - 一個 `area_effect` projectile，`lifetime_ticks` 180–240，`damage_behavior: area_interval`，每 5 tick 對範圍內單位 `apply_status: slip`。
-- slip status 本身很短（約 15 tick），`replace_policy: replace` 刷新時間；單位離開 AOE 後 status 自然結束，不需要「在範圍內」的判定。
+- slip status 本身很短（約 15 tick），`replace_policy: refresh` 刷新時間（保留同一個 instance，寬限只跑一次；`replace` 每次都換新 instance，寬限會一直重來）；單位離開 AOE 後 status 自然結束，不需要「在範圍內」的判定。
 - **待驗證**：速度 0（原地）的 `area_effect` 能不能正常跑 `area_interval`（記憶記過 standard projectile 需要 speed > 0）。P3 一開始先驗證。
 - **無視敵我（Q6）**：`collision_mask: damageable`，和 Ice Spike 一樣施放者自己也算在內。P3 驗證 `damageable` 在 `area_interval` 上確實包含友軍和施放者。
 
@@ -185,7 +187,7 @@ stamina:
 |---|---|---|---|
 | P0 | 本機 prediction 套用速度修正；測試：純 client 中 freeze 時預測不被拉回。 | 無 | 不需要 |
 | P1 | run/sprint + 體力（kernel + catalog），玩家；owner snapshot、`SPRINTING` flag。 | ABI 111、schema 34 | 需要 |
-| P2 | slip status、`SlipMeter`、`SlipLockout`、SlipDrop、`SLIPPING` flag、prediction。 | 併入 P1 的 bump，或 schema 35 | 需要 |
+| P2 | slip status、`SlipState`（累積量 + 滑行）、SlipDrop、`SLIPPING` flag、prediction。 | ABI 112、schema 35 | 需要 |
 | P3 | slip AOE 武器、抗性、catalog 內容。先驗證原地 area_effect。 | 無 | 需要（catalog） |
 | P4 | AI sprint：template 欄位、chaser 與 turn_and_run。 | 無 | 需要（catalog） |
 
@@ -225,3 +227,31 @@ stamina:
 - ABI / snapshot schema 有沒有變（client 和 server 必須用同一版）。
 - package 的 `bundle.bytes` 是否需要更新。
 - C# mirror 需要的新欄位與常數（使用者處理）。
+
+---
+
+## 11. 實作結果
+
+| 階段 | 分支 | commit | 內容 |
+|---|---|---|---|
+| P0 | `claude/slip-p0-prediction-speed` | a2760487 | client 從 status 的 on_apply graph 算出速度修正，套在 prediction 上。 |
+| P1 | `claude/slip-p1-sprint-stamina`（從 P0 開） | 3ad5ccd7 | run/sprint、體力、owner snapshot、`SPRINTING`。ABI 111、schema 34。 |
+| P2 | `claude/slip-p2-slip`（從 P1 開） | 26ff5350 | slip status（1009）、`apply_slip` action、`SlipState`、SlipDrop、`SLIPPING`、prediction。ABI 112、schema 35。 |
+
+P2 的設計和計劃不同的地方：
+- `SlipMeter` 和 `SlipLockout` 合成一個元件 `SlipState`（累積量、locked、滑行速度、剩餘距離、tick 上限、恢復結束 tick）。status 在就有；status 結束且沒在滑行就移除，累積量跟著歸零（Q5）。
+- 滑行的 tick 上限：滑行距離換算的 tick 數再加 30；撞牆的判定是一個 tick 走不到預期距離的四分之一。
+- 判定點：`slip_check` 在本 tick 的移動決定後（含 sprint 的 stamina 判定），觸發的那一 tick 就開始滑。剩餘距離用 step 實際走到的水平距離扣，最後一步可能多走最多一步（實測 run 滑 4.13 m）。
+- 滑行中的 action 一律擋下（`action_block_reason` 回 `StatusBlocked`），不另外寫 `apply_block_actions`。
+- 順序放在定身和 stagger 之後（§4.2 已更正）。
+
+P2 實測（`slip_status_test`，真的用子彈打中，plane 200 m）：
+- 站著不動不滑；run 在第 23 tick 觸發（3 m ÷ 0.133 m）；sprint 第 1 tick 觸發，滑行每 tick 0.200 m。
+- 滑行中搖桿反向不影響，滑 4 m 後倒地 15 tick，共 45 tick（sprint 34 tick）；倒地期間開火不扣彈。
+- 從 z = -98 sprint 滑出邊緣：離地後保留水平速度繼續飛出，帶 `KNOCKED_BACK`，`SLIPPING` 清掉。
+- status 結束後跑 60 tick 不會滑。
+- mutation：sprint 不立刻觸發、slip 欄位不限 owner，兩者都會讓測試失敗。
+
+沒驗證的部分：
+- client prediction 的滑行沒有跑真的 client 物理世界做位置比對，只測了規則抽取、owner snapshot 的接收和 adopt。要在 Unity 裡實際玩過確認不會被拉回。
+- slip 寬限（6 tick）只在規則層測過，沒有端到端量測。
