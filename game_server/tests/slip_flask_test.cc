@@ -3,7 +3,7 @@
 //
 //   - weapon 28 throws slip_flask, which spills slip_puddle where it lands;
 //   - the puddle puts slip on everyone inside, the thrower included (Q6), and
-//     keeps it on them for its 210 ticks, plus the status's 15 after; one
+//     keeps it on them for its 210 ticks, plus the status's 6 after; one
 //     who leaves loses it on its own;
 //   - on the puddle a sprint slips at once (the puddle's status is the
 //     shipped one, so this is the P2 slip, reached through the weapon);
@@ -311,7 +311,8 @@ int main() {
     require(!has_slip(arena.kernel, arena.target.net_id));
 
     // The thrower never moved: the puddle keeps the status on it for the
-    // puddle's lifetime, and it ends ~15 ticks after the puddle does.
+    // puddle's lifetime, and it ends ~6 ticks after the puddle does (a
+    // 15-tick status, as first shipped, ends past the bound).
     int held = waited + 2 + 5 + 10 + 1 + slipping;
     while (has_slip(arena.kernel, arena.shooter.net_id) && held < 400) {
         arena.idle(1);
@@ -319,7 +320,7 @@ int main() {
     }
     std::fprintf(stderr, "slip_flask: thrower's status held ~%d ticks from the throw\n", held);
     require(!has_slip(arena.kernel, arena.shooter.net_id));
-    require(held >= 210 && held <= 210 + 15 + 10);
+    require(held >= 210 && held <= 210 + 6 + 5);
 
     std::puts("slip_flask_test passed");
     return 0;

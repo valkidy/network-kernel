@@ -15,7 +15,7 @@
 //
 // The hit is the water bubble staff's bullet with its status swapped for slip
 // in a copy of the shipped catalog (as freeze_status_test does), and the
-// slip's 15 ticks raised to 400 there so one hit covers every phase. Player
+// slip's 6 ticks raised to 400 there so one hit covers every phase. Player
 // one shoots; player two, 3 m away, is the one that slips.
 //
 // Every check uses require(), never assert(): -c opt compiles assert out along
@@ -108,7 +108,7 @@ gs::GameServerGameplayConfig slipping_catalog() {
     rewrite(bullet, text);
     const fs::path status = root / "status_effect_templates" / "1009_status_effect_slip.yaml";
     text = read_text(status);
-    replace_once(text, "duration_ticks: 15", "duration_ticks: " + std::to_string(kSlipTicks));
+    replace_once(text, "duration_ticks: 6", "duration_ticks: " + std::to_string(kSlipTicks));
     rewrite(status, text);
     return gs::load_gameplay_config_from_catalog_file((root / "gameplay_catalog.yaml").string());
 }
