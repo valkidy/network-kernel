@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- adds 45-second altar defense with staff rewards and managed objective hold states
+- adjusts meteor approach beneath canopy decks and removes starting and camp frag grenades
+
+
+0.7.0 release notes:
+
 - adds the gingerbread king boss mission and aligns managed mission protocol constants
 - shortens slip status duration to six ticks
 

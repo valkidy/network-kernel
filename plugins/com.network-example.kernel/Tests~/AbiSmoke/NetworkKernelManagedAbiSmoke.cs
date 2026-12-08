@@ -228,6 +228,10 @@ public static class NetworkKernelManagedAbiSmoke
             GameServerConstants.MissionPhaseExtract == 4 &&
             GameServerConstants.MissionObjectiveAltar == 1 &&
             GameServerConstants.MissionObjectiveKill == 2 &&
+            GameServerConstants.MissionObjectiveOpen == 0 &&
+            GameServerConstants.MissionObjectiveDone == 1 &&
+            GameServerConstants.MissionObjectiveHolding == 2 &&
+            GameServerConstants.MissionObjectiveHoldPaused == 3 &&
             GameServerConstants.UiMissionAltar == 6,
             "GameServer mission protocol constants mismatch.");
         Require(

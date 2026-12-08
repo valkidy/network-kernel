@@ -98,6 +98,13 @@ namespace NetworkExample.Kernel
         public const byte MissionObjectiveAltar = 1;
         public const byte MissionObjectiveKill = 2;
 
+        // MISSION_STATE objective.state. For a held altar, hp/max_hp carry
+        // remaining/total tenths of a second instead of health.
+        public const byte MissionObjectiveOpen = 0;
+        public const byte MissionObjectiveDone = 1;
+        public const byte MissionObjectiveHolding = 2;
+        public const byte MissionObjectiveHoldPaused = 3;
+
         // The interface a prop's open_ui names when it means the level list.
         public const uint UiLevelSelect = 4;
         public const uint UiNetworkTerminal = 5;
