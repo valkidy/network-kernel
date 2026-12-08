@@ -1,0 +1,29 @@
+# From 12 m up, not 40: the canopy deck is 24 m over the ground, and a bolt
+# that starts above it would land on it instead of on a player below.
+id: 62
+name: king_lightning_body
+type: standard
+collider_template: projectile_sphere
+damage: 0
+damage_shape: none
+collision_mask: terrain | static_obstacle
+lifetime_ticks: 18
+launch:
+  type: descent
+  elevation_degrees: [75, 85]
+  height: 12.0
+  fall_ticks: 15
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: king_lightning_blast
+      position: event.position
+      direction: event.direction
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: king_lightning_blast
+      position: event.position
+      direction: event.direction
+replication: derived

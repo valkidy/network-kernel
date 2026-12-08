@@ -167,14 +167,14 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, levels 1-3 and 8-13 (desert and highland at 648 and 1440
-    // m, 12 the forest at 648 m, 13 forest alone at 216 m; 4-7, the painted random levels, are retired
+    // 0 the camp, levels 1-3 and 8-14 (desert and highland at 648 and 1440
+    // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo; 4-7, the painted random levels, are retired
     // and their ids left unused), 100-103 the test maps; only the levels are
     // levels.
-    require(root.scene_templates.size() == 14u);
+    require(root.scene_templates.size() == 15u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
-        require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 13u)));
+        require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u)));
     }
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
@@ -390,7 +390,7 @@ void start_scene_rules() {
     // The root names no spawn, so having one says it is the camp's.
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 13u));
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 14u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);

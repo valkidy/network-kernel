@@ -1,0 +1,23 @@
+# grunt_slam_hit (14) at the king's size: it clears whoever crowds him.
+id: 64
+name: king_staff_slam_hit
+type: standard
+movement_model: linear
+sync_mode: server_snapshot_only
+hit_response: destroy
+damage_shape: direct_hit
+damage: 80
+stagger: 120
+collision_mask: player_side
+max_hit_count: 4
+speed: 0.1
+lifetime_ticks: 3
+gravity: {x: 0.0, y: 0.0, z: 0.0}
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [11.0, 4.0]
+      lockout: 32

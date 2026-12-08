@@ -668,6 +668,10 @@ struct ProjectileTemplateConfig {
     KernelProjectileTemplateDefinition definition{};
     ProjectileTriggerBindingConfig projectile_impact_trigger;
     ProjectileTriggerBindingConfig expired_trigger;
+    // on_expired's spawn_entity actions, by index, with the entity template
+    // each names. Projectiles load before entities, so the ids are filled in
+    // once those have loaded.
+    std::vector<std::pair<std::size_t, std::string>> expired_entity_spawns;
 };
 
 struct PropPopulationRuleConfig {

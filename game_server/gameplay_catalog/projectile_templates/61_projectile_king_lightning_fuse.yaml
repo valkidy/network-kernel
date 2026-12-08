@@ -1,0 +1,17 @@
+id: 61
+name: king_lightning_fuse
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 10
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: king_lightning_body
+      position: event.position
+      direction: event.direction
+replication: derived

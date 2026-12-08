@@ -48,10 +48,11 @@ constexpr const char* kNestFile = "entity_templates/208_prop_gingerbread_nest.ya
 constexpr const char* kCourierFile = "entity_templates/35_courier_grunt.yaml";
 // Every shipped template that calls for help. The cases take them all out,
 // so that what calls in a case is only what that case authored.
-constexpr std::array<const char*, 3> kShippedCallerFiles{
+constexpr std::array<const char*, 4> kShippedCallerFiles{
     kCourierFile,
     "entity_templates/37_hive_airship.yaml",
     "entity_templates/38_gingerbread_courier.yaml",
+    "entity_templates/44_gingerbread_king.yaml",
 };
 
 constexpr const char* kAirforcePatrolFile =

@@ -332,6 +332,7 @@ void hash_projectile_template(
             const KernelActionDefinition& action = trigger->actions[index];
             hash_scalar(hash, action.action_type);
             hash_scalar(hash, action.spawn_projectile_template_id);
+            hash_scalar(hash, action.spawn_entity_template_id);
             hash_scalar(hash, action.position_source);
             hash_scalar(hash, action.direction_source);
             hash_scalar(hash, action.target_source);
@@ -7262,6 +7263,24 @@ std::uint32_t entity_template_ref_from_yaml(
     throw std::runtime_error("unknown entity_template name: " + value);
 }
 
+void mirror_first_action(KernelActionTriggerDefinition* trigger);
+
+void resolve_projectile_entity_spawns(
+    const std::vector<EntityTemplateConfig>& entity_templates,
+    std::vector<ProjectileTemplateConfig>* projectile_templates) {
+    for (ProjectileTemplateConfig& projectile : *projectile_templates) {
+        KernelActionTriggerDefinition& trigger =
+            projectile.definition.mechanics.expired_trigger;
+        for (const auto& [index, entity_ref] : projectile.expired_entity_spawns) {
+            trigger.actions[index].spawn_entity_template_id =
+                entity_template_ref_from_yaml(YAML::Node(entity_ref), entity_templates);
+        }
+        if (!projectile.expired_entity_spawns.empty()) {
+            mirror_first_action(&trigger);
+        }
+    }
+}
+
 std::vector<ActorTemplateConfig> actor_templates_from_entity_templates(
     const std::vector<EntityTemplateConfig>& entity_templates) {
     std::vector<ActorTemplateConfig> actor_templates;
@@ -9344,6 +9363,39 @@ void compile_projectile_trigger_binding(
                         static_cast<std::int32_t>(parsed_amount);
                 }
             }
+            continue;
+        }
+        // A marker's delay ending in something that stays: the king's ice
+        // cone. Only an expiry, which happens once; the shooter owns it, since
+        // the projectile is gone by the time the spawn commits.
+        if (action.action_type == "spawn_entity") {
+            const std::string owner = trigger_parameter_value(
+                binding, graph_parameter(action.owner_parameter));
+            const std::string position = trigger_parameter_value(
+                binding, graph_parameter(action.position_parameter));
+            if (!expired || owner != "event.instigator" ||
+                position != "event.position" ||
+                !action.direction_parameter.empty() ||
+                !action.item_template_ref.empty() ||
+                !action.spawn_placement_parameter.empty() ||
+                action.spawn_placement != KERNEL_SPAWN_PLACEMENT_EXACT) {
+                throw std::runtime_error(
+                    "a projectile's spawn_entity is for on_expired, at "
+                    "event.position, owned by event.instigator, with no "
+                    "direction, item or placement: " + projectile_template->name);
+            }
+            compiled_action.action_type =
+                KernelEntityTriggerActionType_SpawnEntity;
+            compiled_action.position_source = KernelEventVec3Source_Position;
+            compiled_action.owner_source = KernelEntityRefSource_EventInstigator;
+            compiled_action.spawn_lifetime_ticks =
+                action.spawn_lifetime_ticks_parameter.empty()
+                ? action.spawn_lifetime_ticks
+                : bound_uint32(binding, *graph, action.spawn_lifetime_ticks_parameter);
+            projectile_template->expired_entity_spawns.emplace_back(
+                index,
+                trigger_parameter_value(
+                    binding, graph_parameter(action.entity_template_parameter)));
             continue;
         }
         if (action.action_type != "spawn_projectile") {
@@ -12004,6 +12056,8 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
             scene_game_rule_director(document));
         config.actor_templates =
             actor_templates_from_entity_templates(config.entity_templates);
+        resolve_projectile_entity_spawns(
+            config.entity_templates, &config.projectile_templates);
     } else if (document["actor_template_dir"]) {
         const std::string actor_template_dir =
             source.resolve_path(base_path, document["actor_template_dir"]);

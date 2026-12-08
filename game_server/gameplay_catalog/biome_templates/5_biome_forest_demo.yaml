@@ -1,0 +1,30 @@
+# The boss demo's forest: forest_solo's one zone with a single canopy layer
+# (layer2_min_total_m2 out of reach) and fewer side links and dead ends, 500 m
+# of road instead of 540-890. The deck keeps its 24 m: lowering it to 14 m saved
+# only ~10 s of the walk up (tests/canopy_walk_report.cc).
+id: 5
+name: forest_demo
+base_level: 3
+stamps: tagged_only
+modules: []
+features:
+  - {id: 0, name: plain, modules: [plain_steps, canopy]}
+feature_sets:
+  - from_edge: 0
+    sets:
+      - {features: [plain], weight: 1}
+shares: {jitter_percent: 10, floor_percent: 20}
+blend: {region_percent: [15, 35], width: [20, 80], region_cap_percent: 60}
+zoning: {bend_percent: 40, meander_percent: [3, 8], wavelength_percent: [25, 50], min_zone_percent: 5}
+plain_steps: {steps: [1, 2], steps_max: 1, wavelength: [80, 200], wavelength_scale: 2, cliff_percent: [0, 10]}
+forest:
+  share_percent: [30, 45]
+  aspect_max: 1.8
+  min_edge: 216
+  canopy:
+    layer1: 24
+    layer2: 38
+    layer2_min_total_m2: 1000000
+    spiral_grade_percent: 20
+    extra_edge_percent: 5
+    dead_end_percent: 8

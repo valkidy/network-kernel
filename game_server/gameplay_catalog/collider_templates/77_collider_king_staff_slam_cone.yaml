@@ -1,0 +1,7 @@
+id: 77
+name: king_staff_slam_cone
+shape: cone
+range: 4.0
+fov_degrees: 140.0
+purpose: damage
+layer: projectile

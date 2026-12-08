@@ -1,0 +1,22 @@
+# The gingerbread king's ice cone, before it grows: the ground mark a player
+# has 45 ticks (1.5 s) to step off. It expires into one hit and the cone.
+id: 56
+name: king_ice_cone_marker
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 45
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_and_entity
+    parameters:
+      template: king_ice_cone_blast
+      entity: king_ice_cone
+      # 60-90 is the range asked for (user 2026-12-07).
+      entity_lifetime: 75
+      position: event.position
+      direction: event.direction
+      owner: event.instigator

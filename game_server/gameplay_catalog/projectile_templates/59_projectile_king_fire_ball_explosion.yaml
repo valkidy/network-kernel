@@ -1,0 +1,21 @@
+# fire_ball_explosion (45) for the king: 200 falling off over the same 4 m,
+# players only, with a lighter shove.
+id: 59
+name: king_fire_ball_explosion
+type: area_effect
+collider_template: fire_ball_explosion_sphere
+damage: 200
+lifetime_ticks: 45
+damage_behavior:
+  type: area_interval
+  damage_interval_ticks: 45
+  falloff: linear
+collision_mask: player_side
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [8.0, 3.5]
+      lockout: 28

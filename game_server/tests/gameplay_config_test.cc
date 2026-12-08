@@ -553,6 +553,17 @@ std::vector<std::uint8_t> make_entity_template_bundle_zip(
     files.push_back({
         "entity_templates/2_sentry_grunt.yaml",
         sentry_template_yaml});
+    // The shipping projectiles this bundle carries spawn it (56, on_expired).
+    files.push_back({
+        "entity_templates/237_prop_king_ice_cone.yaml",
+        "id: 237\n"
+        "name: king_ice_cone\n"
+        "entity_type: prop\n"
+        "health:\n"
+        "  hp: 100\n"
+        "  max_hp: 100\n"
+        "physics:\n"
+        "  collider_template: king_ice_cone_hitbox\n"});
     files.push_back({
         "entity_templates/earth_mother.yaml",
         director_template_yaml.empty()
@@ -1013,7 +1024,7 @@ int main() {
             entity_bundle.data(),
             static_cast<std::uint32_t>(entity_bundle.size()),
             "gameplay_catalog.yaml");
-    require(entity_config.entity_templates.size() == 3);
+    require(entity_config.entity_templates.size() == 4);
     require(entity_config.entity_templates[1].name == "sentry_grunt");
     require(entity_config.entity_templates[1].actor_type ==
            network_example::game_server::kActorTypeAgent);
@@ -1038,7 +1049,7 @@ int main() {
     const network_example::game_server::KernelGameplayCatalogStorage
         entity_catalog =
             network_example::game_server::build_kernel_gameplay_catalog(entity_config);
-    require(entity_catalog.definition.entity_template_count == 2u);
+    require(entity_catalog.definition.entity_template_count == 3u);
     require(std::none_of(
         entity_catalog.entity_templates.begin(),
         entity_catalog.entity_templates.end(),

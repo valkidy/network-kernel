@@ -1,0 +1,14 @@
+# What the king's ice cone leaves standing: cover and an obstacle, like
+# ice_block (204). The marker's graph sets how long it stands (75 ticks).
+id: 237
+name: king_ice_cone
+entity_type: prop
+force_resistance: 1000.0
+lifecycle:
+  lifetime_ticks: 75
+  population_group: temporary_deployable
+health:
+  hp: 100
+  max_hp: 100
+physics:
+  collider_template: king_ice_cone_hitbox

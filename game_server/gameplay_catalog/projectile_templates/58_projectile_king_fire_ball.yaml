@@ -1,0 +1,21 @@
+# fire_ball (44) for the king: same arc, players only.
+id: 58
+name: king_fire_ball
+damage: 45
+sync_mode: server_snapshot_only
+collider_template: projectile_aabb
+movement_model: parabolic
+hit_response: destroy
+damage_shape: direct_hit
+speed: 19.8
+lifetime_ticks: 180
+collision_mask: player_side | terrain | static_obstacle
+max_hit_count: 1
+gravity: {x: 0.0, y: -9.81, z: 0.0}
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: king_fire_ball_explosion
+      position: event.position
+      direction: event.direction
