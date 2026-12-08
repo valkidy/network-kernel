@@ -69,7 +69,9 @@ void GameRuleDirector::activate_node(
     if (!node.has_spawn_effect) {
         // A node with nothing to spawn is only meaningful if it is waiting on
         // something other than a group it never filled.
-        if (node.condition_type != GameRuleConditionType::kPlayerCountAtLeast) {
+        if (node.condition_type == GameRuleConditionType::kCountdown) {
+            runtime->countdown_ticks[node_offset] = node.condition_count;
+        } else if (node.condition_type != GameRuleConditionType::kPlayerCountAtLeast) {
             runtime->status = GameRuleStatus::kFailed;
         }
         return;
@@ -131,6 +133,17 @@ std::vector<SpawnedControllerSpec> GameRuleDirector::take_spawned_controllers() 
     return std::exchange(spawned_controllers_, {});
 }
 
+void GameRuleDirector::note_activated(std::uint32_t net_id) {
+    for (RuleRuntime& runtime : runtimes_) {
+        for (GroupRuntime& group : runtime.groups) {
+            if (std::find(group.member_net_ids.begin(), group.member_net_ids.end(), net_id) !=
+                group.member_net_ids.end()) {
+                group.activated = true;
+            }
+        }
+    }
+}
+
 void GameRuleDirector::tick(KernelHandle* kernel) {
     if (kernel == nullptr) {
         return;
@@ -141,6 +154,9 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
         if (runtime.status != GameRuleStatus::kRunning) {
             continue;
         }
+        for (std::uint32_t& left : runtime.countdown_ticks) {
+            if (left > 0u) --left;
+        }
         if (runtime.ticks_until_update > 0) {
             --runtime.ticks_until_update;
             continue;
@@ -150,13 +166,17 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
         if (!runtime.initialized) {
             runtime.node_states.assign(
                 rule.nodes.size(), GameRuleNodeState::kInactive);
+            runtime.countdown_ticks.assign(rule.nodes.size(), 0u);
             runtime.groups.clear();
-            // A group exists because some node waits on it being cleared.
+            // A group exists because some node waits on it being cleared or
+            // activated.
             for (const GameRuleNodeConfig& node : rule.nodes) {
                 if (node.condition_type ==
-                    GameRuleConditionType::kGroupEliminated) {
+                        GameRuleConditionType::kGroupEliminated ||
+                    node.condition_type ==
+                        GameRuleConditionType::kGroupActivated) {
                     runtime.groups.push_back(
-                        GroupRuntime{node.condition_group_id, {}, false});
+                        GroupRuntime{node.condition_group_id, {}, false, false});
                 }
             }
             runtime.initialized = true;
@@ -201,6 +221,15 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
                         [kernel](std::uint32_t net_id) {
                             return entity_alive(kernel, net_id);
                         });
+            } else if (node.condition_type == GameRuleConditionType::kGroupActivated) {
+                completed = std::any_of(
+                    runtime.groups.begin(), runtime.groups.end(),
+                    [&node](const GroupRuntime& candidate) {
+                        return candidate.group_id == node.condition_group_id &&
+                            candidate.activated;
+                    });
+            } else if (node.condition_type == GameRuleConditionType::kCountdown) {
+                completed = runtime.countdown_ticks[offset] == 0u;
             } else {
                 completed = player_count >= node.condition_count;
             }

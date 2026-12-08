@@ -167,11 +167,11 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, levels 1-3 and 8-14 (desert and highland at 648 and 1440
+    // 0 the camp, 15 the boss demo's camp, levels 1-3 and 8-14 (desert and highland at 648 and 1440
     // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo; 4-7, the painted random levels, are retired
     // and their ids left unused), 100-103 the test maps; only the levels are
     // levels.
-    require(root.scene_templates.size() == 15u);
+    require(root.scene_templates.size() == 16u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
         require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u)));
@@ -208,6 +208,19 @@ void bundle_templates() {
     require(mission.start_scene == "composed_mesh_test");
     require(!mission.preload_director_template_ids.empty());
     require(mission.weapons.catalog_hash != root.weapons.catalog_hash);
+
+    // Template 15, the boss demo's camp: its own inventory, and the root keeps its own.
+    {
+        const gs::GameServerGameplayConfig demo =
+            gs::load_gameplay_config_from_bundle_memory(bundle.data(), size, "gameplay_catalog.scene_15.yaml");
+        const auto player = std::find_if(demo.entity_templates.begin(), demo.entity_templates.end(),
+            [](const gs::EntityTemplateConfig& t) { return t.name == "player"; });
+        require(player != demo.entity_templates.end());
+        require(player->inventory_slots.size() == 1u);
+        require(player->inventory_slots[0].item_template_id == 3043u);
+        require(player->inventory_slots[0].quantity == 5u);
+        require(root.weapons.definitions[0].reserve_magazines != 65535u);
+    }
 
     const gs::GameServerGameplayConfig level =
         gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, kLevel);

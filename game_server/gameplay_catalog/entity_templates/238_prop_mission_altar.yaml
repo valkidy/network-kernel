@@ -1,0 +1,17 @@
+# A mission altar (GAME_SERVER_UI_MISSION_ALTAR): activating it completes the
+# game_rule group_activated condition it was spawned for. No health and no
+# lifecycle, so nothing removes it.
+id: 238
+name: mission_altar
+entity_type: prop
+force_resistance: 1000.0
+interaction:
+  capabilities: [interactable]
+  range: 3.0
+  line_of_sight_required: false
+triggers:
+  on_activated:
+    action_graph: action_open_ui
+    parameters:
+      ui_id: 6
+      target: event.instigator

@@ -93,9 +93,11 @@ struct Follower {
     const std::vector<std::uint8_t>* bundle = nullptr;
     SceneState state;
     int states_received = 0;
+    std::vector<std::uint8_t> mission;  // the last MISSION_STATE
     std::vector<std::uint8_t> ui_results;          // the level list's answers
     std::vector<std::uint8_t> network_ui_results;  // the network terminal's
     std::map<std::uint32_t, std::uint32_t> loaded;
+    const char* entry = kEntry;
 
     void decode(const KernelGameMessage& m) {
         const std::uint8_t* p = m.payload;
@@ -132,6 +134,9 @@ struct Follower {
         while ((count = Kernel_PollGameMessages(kernel, messages, 8u)) != 0u) {
             for (std::uint32_t i = 0; i < count; ++i) {
                 if (messages[i].message_type == GAME_SERVER_MESSAGE_SCENE_STATE) decode(messages[i]);
+                if (messages[i].message_type == GAME_SERVER_MESSAGE_MISSION_STATE) {
+                    mission.assign(messages[i].payload, messages[i].payload + messages[i].payload_size);
+                }
                 if (messages[i].message_type == GAME_SERVER_MESSAGE_OPEN_UI) {
                     require(messages[i].payload_size == 9u);
                     const std::uint32_t ui = u32_at(messages[i].payload);
@@ -155,7 +160,7 @@ struct Follower {
         for (const auto& [slot, entry] : state.slots) {
             if (loaded.count(slot) != 0u) continue;
             require(GameServer_ClientLoadSceneSlot(kernel, bundle->data(),
-                static_cast<std::uint32_t>(bundle->size()), kEntry, entry.second.c_str(), slot, flags));
+                static_cast<std::uint32_t>(bundle->size()), this->entry, entry.second.c_str(), slot, flags));
             loaded[slot] = entry.first;
             const std::uint8_t body[5] = {static_cast<std::uint8_t>(slot),
                 static_cast<std::uint8_t>(entry.first), static_cast<std::uint8_t>(entry.first >> 8),
@@ -355,13 +360,13 @@ void listen_host(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP);
 
     // A client can list the levels from its own synced catalog.
-    require(GameServer_GetSceneTemplateCount(a->kernel) == 9u);  // levels 1-3 and 8-13
+    require(GameServer_GetSceneTemplateCount(a->kernel) == 10u);  // levels 1-3 and 8-14
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
     require(GameServer_GetSceneTemplate(a->kernel, 1u, &info));
     require(info.template_id == index && std::string(info.name) == kLevel);
     require(std::string(info.display_name) == "Mission test");
-    require(!GameServer_GetSceneTemplate(a->kernel, 9u, &info));
+    require(!GameServer_GetSceneTemplate(a->kernel, 10u, &info));
 
     // The camp (0) and the test maps (100, and 103 the retired random level)
     // are scene templates but not levels: none is listed above, and asking
@@ -802,6 +807,97 @@ void level_as_start_scene(const std::vector<std::uint8_t>& bundle) {
 
 }  // namespace
 
+// The boss demo start to finish, from demo_camp's entry (gameplay_catalog.
+// scene_15.yaml): its loadout and level list, three altars, the king, the
+// countdown, the gate home -- followed by MISSION_STATE all the way.
+void boss_demo(const std::vector<std::uint8_t>& bundle) {
+    World world;
+    const char* entry = "gameplay_catalog.scene_15.yaml";
+    const CApiServer server = start_c_api(&world, true, 8239, bundle, entry);
+    Follower host{server.kernel, false, &bundle};
+    host.entry = entry;
+    world.followers.push_back(&host);
+    require(world.until([&] { return host.state.received; }, 5.0));
+    const std::uint32_t player = player_of(server.kernel);
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+
+    require(GameServer_GetSceneTemplateCount(server.kernel) == 1u);
+    world.settle(0.2);
+    const KernelServerEntityState armed = world.state_of(player);
+    bool lance = false, flask = false;
+    for (std::uint32_t slot = 0; slot < armed.weapon_slot_count; ++slot) {
+        if (armed.ammo[slot] == 0u) continue;  // an empty category slot
+        lance = lance || armed.weapon_ids[slot] == 0u;
+        flask = flask || armed.weapon_ids[slot] == 28u;
+        std::printf("demo: slot %u weapon %u ammo %u reserve %u\n", slot, armed.weapon_ids[slot],
+            armed.ammo[slot], armed.reserve_magazines[slot]);
+        require(armed.reserve_magazines[slot] == 65535u);
+    }
+    require(lance && flask);
+
+    select_level(server.kernel, 14u);
+    require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 60.0));
+    require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
+    const auto phase = [&] { return host.mission.empty() ? 0u : static_cast<std::uint32_t>(host.mission[0]); };
+    struct Objective { std::uint8_t kind, done; std::uint32_t net_id; KernelVec3 at; std::uint32_t hp; };
+    const auto objectives = [&] {
+        std::vector<Objective> out;
+        for (std::uint32_t i = 0; i < host.mission[13]; ++i) {
+            const std::uint8_t* q = host.mission.data() + 14u + i * 22u;
+            out.push_back({q[0], q[1], u32_at(q + 2), scene_state_wire::vec3_at(q + 6),
+                static_cast<std::uint32_t>(q[18] | (q[19] << 8))});
+        }
+        require(host.mission.size() == 14u + out.size() * 22u);
+        return out;
+    };
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
+    const std::vector<Objective> altars = objectives();
+    require(altars.size() == 3u);
+    std::uint64_t request = 1;
+    for (const Objective& altar : altars) {
+        require(phase() == GAME_SERVER_MISSION_PHASE_ALTARS);
+        require(altar.kind == GAME_SERVER_MISSION_OBJECTIVE_ALTAR && altar.done == 0u);
+        const KernelVec3 beside{altar.at.x + 1.2f, altar.at.y + 0.5f, altar.at.z};
+        require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
+        world.settle(0.3);
+        const KernelVec3 stood = world.state_of(player).position;
+        std::printf("demo: altar at %.1f %.2f %.1f, player settled at y %.2f\n",
+            altar.at.x, altar.at.y, altar.at.z, stood.y);
+        // On the same ground as the player: not buried, not floating.
+        require(std::abs(stood.y - altar.at.y) < 0.6f);
+        activate(server.kernel, 1u, player, altar.net_id, request++);
+        world.settle(0.3);
+    }
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_BOSS; }, 5.0));
+    Objective king{};
+    for (const Objective& o : objectives()) {
+        if (o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL) king = o;
+        else require(o.done == 1u);
+    }
+    std::printf("demo: king %u at %.1f %.2f %.1f hp %u\n", king.net_id, king.at.x, king.at.y, king.at.z, king.hp);
+    require(king.net_id != 0u && king.hp == 12000u);
+    require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_COUNTDOWN; }, 5.0));
+    const std::uint32_t countdown_ms = u32_at(host.mission.data() + 5);
+    require(countdown_ms > 50000u && countdown_ms <= 60000u);
+    int frames = 0;
+    while (host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN && frames < 2000) {
+        require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+        world.frame(false);
+        ++frames;
+    }
+    std::printf("demo: return gate open %d ticks after the countdown was seen\n", frames);
+    require(frames > 1500 && frames < 1900);
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_EXTRACT; }, 5.0));
+    require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
+    require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
+    require(host.state.outcome == GAME_SERVER_SCENE_OUTCOME_COMPLETED);
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_NONE; }, 5.0));
+    std::printf("demo: home\n");
+    world.followers.clear();
+    stop(&world, server);
+}
+
 int main() {
     const std::vector<std::uint8_t> bundle = read_bundle();
     const std::uint16_t index = level_index(bundle);
@@ -812,6 +908,7 @@ int main() {
     joiner_with_level_out_of_revives(bundle);
     camp_level_terminal(bundle, index);
     level_as_start_scene(bundle);
+    boss_demo(bundle);
     std::printf("scene_flow_startup_test passed\n");
     return 0;
 }

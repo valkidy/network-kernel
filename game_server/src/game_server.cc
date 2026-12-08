@@ -112,6 +112,12 @@ void GameServer::handle_event(const KernelEvent& event) {
                event.code == GAME_SERVER_UI_NETWORK_TERMINAL) {
         // Not a building either; joining another world is the client's job.
         answer_open_ui(event, GAME_SERVER_UI_NETWORK_TERMINAL, GAME_SERVER_OPEN_UI_OK);
+    } else if (event.type == KernelEventType_UiOpened &&
+               event.code == GAME_SERVER_UI_MISSION_ALTAR) {
+        agent_runtime_manager_.note_prop_activated(event.net_id);
+        for (SceneSlot& slot : scene_slots_) {
+            if (slot.manager != nullptr) slot.manager->note_prop_activated(event.net_id);
+        }
     } else {
         shelter_.handle_event(event);
     }

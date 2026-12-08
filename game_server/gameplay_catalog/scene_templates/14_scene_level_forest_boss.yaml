@@ -1,10 +1,16 @@
+# The boss demo: three altars, the gingerbread king, a minute's wait, the way
+# home. One map for every run (seed 11), so the places below are that map's:
+# rerun tests/canopy_walk_report.cc with CANOPY_WALK_SITES=1 before changing the
+# seed or the biome. Opened from demo_camp (15) or the ordinary level list.
 id: 14
 name: level_forest_boss
 level:
   display_name: Gingerbread King
+  description: Light the three altars, kill the Gingerbread King, hold out for a minute and leave through the gate.
 terrain:
   map_size: {x: 216.0, z: 216.0}
-  seed: -1
+  seed: 11
+  recipe: terrain/level_forest_boss.nktr
   biome:
     pick: [{type: forest_demo, weight: 1}]
   stamps: {density: 35000.0, min: 0, max: 4}
@@ -16,12 +22,40 @@ terrain:
   max_retries: 8
 stamp_template_dir: stamp_templates
 preload_directors: []
-objective: {defeat_enemies: 8}
-nests: {entity_template: gingerbread_nest, max_count: 1}
-# Dense copies of 1 and 4 (2026-12-04): twice the squads, twice the rate.
-# [1, 4] is the step back.
+game_rule:
+  nodes:
+    - id: arrive
+      condition: {type: player_count_at_least, count: 1}
+      next: [altar_ground, altar_east, altar_north]
+    # 14 s from the arrival gate, on the ground.
+    - id: altar_ground
+      on_activate:
+        - {type: spawn_group, group: altar_ground, count: 1, entity_template: mission_altar, position: {x: -45.0, y: 15.73, z: -30.0}}
+      condition: {type: group_activated, group: altar_ground}
+      next: [king]
+    # On the canopy, 44 s from the gate.
+    - id: altar_east
+      on_activate:
+        - {type: spawn_group, group: altar_east, count: 1, entity_template: mission_altar, position: {x: 63.1, y: 39.16, z: 4.8}}
+      condition: {type: group_activated, group: altar_east}
+      next: [king]
+    # On the canopy, 58 s from the gate.
+    - id: altar_north
+      on_activate:
+        - {type: spawn_group, group: altar_north, count: 1, entity_template: mission_altar, position: {x: 10.9, y: 39.75, z: 80.6}}
+      condition: {type: group_activated, group: altar_north}
+      next: [king]
+    # Open ground, 18 m of it flat, 15 s from the gate.
+    - id: king
+      on_activate:
+        - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, position: {x: 15.0, y: 15.5, z: -60.0}}
+      condition: {type: group_eliminated, group: king}
+      next: [extraction]
+    # 60 s, then the return gate opens beside the arrival point.
+    - id: extraction
+      condition: {type: countdown, ticks: 1800}
 patrols:
-  - ids: [6, 7]
+  - ids: [8]
 scene_props: []
 agent_routes: []
 # Players-only walls along the map's rectangle (LEVEL_AUTHORING_TOOLS_PLAN

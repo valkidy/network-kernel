@@ -15,6 +15,10 @@ namespace network_example::game_server {
 enum class GameRuleConditionType : std::uint8_t {
     kGroupEliminated = 0,
     kPlayerCountAtLeast = 1,
+    // Someone activated a member of the node's group (an altar).
+    kGroupActivated = 2,
+    // condition_count ticks have passed since the node opened.
+    kCountdown = 3,
 };
 
 enum class GameRuleNodeState : std::uint8_t {
@@ -84,6 +88,9 @@ public:
     // The slot this director's mission plays in: only players inside it
     // count towards a player_count_at_least condition.
     void set_scene_bounds(const SceneBounds& bounds) { bounds_ = bounds; }
+    // A player activated this prop; a group_activated node it belongs to
+    // completes on its next update.
+    void note_activated(std::uint32_t net_id);
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
     // through a command queue, so a group could not know when it was fully
@@ -97,6 +104,7 @@ public:
         std::uint32_t group_id = 0;
         std::vector<std::uint32_t> member_net_ids;
         bool failed = false;
+        bool activated = false;
     };
 
     struct RuleRuntime {
@@ -104,6 +112,8 @@ public:
         GameRuleStatus status = GameRuleStatus::kRunning;
         std::uint32_t ticks_until_update = 0;
         std::vector<GameRuleNodeState> node_states;
+        // Per node: what is left of a countdown, in ticks.
+        std::vector<std::uint32_t> countdown_ticks;
         std::vector<GroupRuntime> groups;
     };
 

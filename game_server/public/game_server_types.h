@@ -215,6 +215,22 @@
  *   u8  result               GAME_SERVER_OPEN_UI_*: BUSY while a level is
  *                            under way, NOT_OWNER for anyone but the owner
  *
+ * MISSION_STATE, server -> client. The party level's mission, for a level that
+ * has one (game_rule): twice a second to everyone while someone has entered
+ * it, and once with phase NONE when it ends. The whole state every time.
+ *   u8  phase                GAME_SERVER_MISSION_PHASE_*
+ *   u32 elapsed_ms           since the party entered the level
+ *   u32 countdown_ms         left of the extraction countdown; 0 otherwise
+ *   i32 remaining_revives    the party's; -1 for unlimited
+ *   u8  objective_count
+ *   objective_count x {      those the mission has opened so far
+ *     u8  kind               GAME_SERVER_MISSION_OBJECTIVE_*
+ *     u8  done
+ *     u32 net_id             0 once it is gone
+ *     f32 x, y, z            where it stands now; where it was put once gone
+ *     u16 hp, max_hp         0 for an altar
+ *   }
+ *
  * SCENE_LOAD_FAILED, client -> server. This client could not build the slot.
  * It stays out of the level; the party does not wait for it.
  *   u8  slot; u32 generation; u8 reason
@@ -227,6 +243,20 @@
 #define GAME_SERVER_MESSAGE_SCENE_RECIPE_REQUEST 9u
 #define GAME_SERVER_MESSAGE_SCENE_LOAD_FAILED 10u
 #define GAME_SERVER_MESSAGE_OPEN_UI 11u
+#define GAME_SERVER_MESSAGE_MISSION_STATE 12u
+
+#define GAME_SERVER_MISSION_PHASE_NONE 0u
+/* Altars left to activate. */
+#define GAME_SERVER_MISSION_PHASE_ALTARS 1u
+/* A group left to kill: the boss. */
+#define GAME_SERVER_MISSION_PHASE_BOSS 2u
+/* Waiting for the way out to open. */
+#define GAME_SERVER_MISSION_PHASE_COUNTDOWN 3u
+/* The return gate is open (SCENE_STATE says where). */
+#define GAME_SERVER_MISSION_PHASE_EXTRACT 4u
+
+#define GAME_SERVER_MISSION_OBJECTIVE_ALTAR 1u
+#define GAME_SERVER_MISSION_OBJECTIVE_KILL 2u
 
 /* The interface a prop's open_ui names (1 rest, 2 loadout and 3 camp are the
  * buildings'): the level list. Answered with OPEN_UI, not by going inside. */
@@ -234,6 +264,9 @@
 /* The network terminal: the LAN list and an address to join. Anyone may open
  * it, so OPEN_UI always answers OK (docs/HOST_MODE_PLAN.md H4). */
 #define GAME_SERVER_UI_NETWORK_TERMINAL 5u
+/* A mission altar: no interface and no OPEN_UI. Activating it completes its
+ * game_rule group_activated condition; MISSION_STATE shows it done. */
+#define GAME_SERVER_UI_MISSION_ALTAR 6u
 
 #define GAME_SERVER_OPEN_UI_OK 0u
 #define GAME_SERVER_OPEN_UI_NOT_OWNER 1u

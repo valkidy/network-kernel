@@ -7000,7 +7000,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node condition = authored["condition"];
             reject_unknown_keys(
                 condition,
-                {"type", "group", "count"},
+                {"type", "group", "count", "ticks"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7011,13 +7011,18 @@ EntityTemplateConfig entity_template_from_yaml(
             }
             const std::string condition_type =
                 condition["type"].as<std::string>();
-            if (condition_type == "group_eliminated") {
+            if (condition["ticks"] && condition_type != "countdown") {
+                throw std::runtime_error("only a countdown condition takes ticks");
+            }
+            if (condition_type == "group_eliminated" ||
+                condition_type == "group_activated") {
                 if (!condition["group"] || condition["count"]) {
                     throw std::runtime_error(
-                        "group_eliminated requires group and must not define count");
+                        condition_type + " requires group and must not define count");
                 }
-                node_config.condition_type =
-                    kGameRuleConditionGroupEliminated;
+                node_config.condition_type = condition_type == "group_activated"
+                    ? kGameRuleConditionGroupActivated
+                    : kGameRuleConditionGroupEliminated;
                 node_config.group = condition["group"].as<std::string>();
                 node_config.group_id = node_config.node_id;
                 if (node_config.group.empty() ||
@@ -7025,6 +7030,14 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(
                         "duplicate or empty game_rule group");
                 }
+            } else if (condition_type == "countdown") {
+                if (!condition["ticks"] || condition["group"] || condition["count"] ||
+                    condition["ticks"].as<std::uint32_t>() == 0u) {
+                    throw std::runtime_error(
+                        "countdown requires positive ticks and nothing else");
+                }
+                node_config.condition_type = kGameRuleConditionCountdown;
+                node_config.condition_count = condition["ticks"].as<std::uint32_t>();
             } else if (condition_type == "player_count_at_least") {
                 if (!condition["count"] || condition["group"]) {
                     throw std::runtime_error(
@@ -7043,10 +7056,9 @@ EntityTemplateConfig entity_template_from_yaml(
                     "unsupported game_rule condition: " + condition_type);
             }
             if (authored["on_activate"]) {
-                if (node_config.condition_type !=
-                    kGameRuleConditionGroupEliminated) {
+                if (node_config.group.empty()) {
                     throw std::runtime_error(
-                        "player_count_at_least node must not define on_activate");
+                        condition_type + " node must not define on_activate");
                 }
                 const YAML::Node effect = authored["on_activate"][0];
                 reject_unknown_keys(
@@ -7099,10 +7111,9 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(
                         "invalid game_rule spawn_group values");
                 }
-            } else if (node_config.condition_type ==
-                       kGameRuleConditionGroupEliminated) {
+            } else if (!node_config.group.empty()) {
                 throw std::runtime_error(
-                    "group_eliminated node requires a matching spawn_group effect");
+                    condition_type + " node requires a matching spawn_group effect");
             }
             if (authored["next"]) {
                 if (!authored["next"].IsSequence()) {
@@ -7450,7 +7461,10 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
                 [&](const EntityTemplateConfig& candidate) {
                     return candidate.actor_template_id ==
                                node.spawn_entity_template_id &&
-                           candidate.health.max_hp > 0u &&
+                           // A group to be activated is never eliminated,
+                           // so it needs no health.
+                           (candidate.health.max_hp > 0u ||
+                            node.condition_type == kGameRuleConditionGroupActivated) &&
                            !(candidate.entity_type == KernelEntityType_Actor &&
                              candidate.actor_type == KernelActorType_Player);
                 });
@@ -11360,7 +11374,7 @@ const std::initializer_list<const char*> kSceneTemplateFileKeys = {
     "navigation_mesh", "static_collision_scene", "terrain", "stamp_template_dir",
     "map", "player", "scene_props", "scene_items", "agent_routes", "preload_directors",
     "patrols", "patrol_budget", "agent_budget", "reinforce_budget",
-    "player_barriers", "map_edge_barrier", "level_gate",
+    "player_barriers", "map_edge_barrier", "level_gate", "demo",
 };
 
 struct LoadedSceneTemplate {
@@ -11497,6 +11511,61 @@ YAML::Node apply_scene_template(
                             : YAML::Clone(entry.second);
     }
     return out;
+}
+
+// `demo:` on a start scene: what makes a session from it the demo. The player
+// template's weapons and inventory are replaced, so joining, reviving and an
+// empty loadout pick all give these; unlimited_reserve gives every weapon the
+// agents' bottomless 65535. A client loads the same entry as its server, so the
+// two agree on all of it. `levels` (applied where the scene templates are
+// listed) is what the terminal offers.
+void apply_demo_config(
+    const YAML::Node& demo,
+    const std::string& path,
+    std::uint32_t source_kind,
+    GameServerGameplayConfig* config) {
+    reject_unknown_keys(
+        demo, {"weapons", "items", "unlimited_reserve", "levels"}, path, source_kind,
+        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+    const auto player = std::find_if(
+        config->entity_templates.begin(), config->entity_templates.end(),
+        [](const EntityTemplateConfig& candidate) { return candidate.name == "player"; });
+    if (player == config->entity_templates.end()) {
+        throw std::runtime_error("demo needs the player entity template: " + path);
+    }
+    if (const YAML::Node weapons = demo["weapons"]) {
+        if (!weapons.IsSequence() || weapons.size() == 0u ||
+            weapons.size() > KERNEL_MAX_WEAPON_SLOTS) {
+            throw std::runtime_error("demo.weapons needs 1 to 4 weapon ids: " + path);
+        }
+        player->weapon_ids = {};
+        for (std::size_t slot = 0; slot < weapons.size(); ++slot) {
+            const std::uint32_t id = weapons[slot].as<std::uint32_t>();
+            if (id >= config->weapons.configured.size() || !config->weapons.configured[id]) {
+                throw std::runtime_error(
+                    "demo.weapons names no weapon " + std::to_string(id) + ": " + path);
+            }
+            player->weapon_ids[slot] = id;
+        }
+        player->weapon_slot_count = static_cast<std::uint8_t>(weapons.size());
+        player->active_weapon_slot = 0u;
+    }
+    if (const YAML::Node items = demo["items"]) {
+        player->inventory_slots.clear();
+        for (const YAML::Node& item : items) {
+            InventorySlotConfig slot;
+            slot.item_template_ref = item["item_template"].as<std::string>();
+            slot.quantity = item["quantity"].as<std::uint32_t>();
+            player->inventory_slots.push_back(std::move(slot));
+        }
+    }
+    if (demo["unlimited_reserve"] && demo["unlimited_reserve"].as<bool>()) {
+        for (std::size_t id = 0; id < config->weapons.definitions.size(); ++id) {
+            if (config->weapons.configured[id]) {
+                config->weapons.definitions[id].reserve_magazines = UINT16_MAX;
+            }
+        }
+    }
 }
 
 // A scene template's own game_rule: as the director entity template it would
@@ -11718,6 +11787,7 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
             "game_rule",
             "objective",
             "nests",
+            "demo",
         },
         path,
         source.source_kind(),
@@ -12081,6 +12151,9 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
             config.entity_templates,
             config.projectile_templates);
     }
+    if (document["demo"]) {
+        apply_demo_config(document["demo"], path, source.source_kind(), &config);
+    }
     resolve_inventory_item_template_references(
         config.item_templates, &config.entity_templates);
     resolve_weapon_item_templates(config.weapons, &config.item_templates);
@@ -12107,6 +12180,19 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
     apply_catalog_spawner_config(&config, path, source.source_kind());
     for (const LoadedSceneTemplate& loaded : scene_templates) {
         config.scene_templates.push_back(loaded.ref);
+    }
+    if (document["demo"] && document["demo"]["levels"]) {
+        const auto levels = document["demo"]["levels"].as<std::vector<std::string>>();
+        for (const std::string& name : levels) {
+            if (std::none_of(config.scene_templates.begin(), config.scene_templates.end(),
+                    [&](const SceneTemplateRef& ref) { return ref.is_level && ref.name == name; })) {
+                throw std::runtime_error("demo.levels names no level " + name + ": " + path);
+            }
+        }
+        for (SceneTemplateRef& ref : config.scene_templates) {
+            ref.is_level = ref.is_level &&
+                std::find(levels.begin(), levels.end(), ref.name) != levels.end();
+        }
     }
     if (const YAML::Node objective = document["objective"]) {
         reject_unknown_keys(
@@ -13408,6 +13494,10 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                     authored_node.condition_type ==
                         kGameRuleConditionPlayerCountAtLeast
                     ? GameRuleConditionType::kPlayerCountAtLeast
+                    : authored_node.condition_type == kGameRuleConditionGroupActivated
+                    ? GameRuleConditionType::kGroupActivated
+                    : authored_node.condition_type == kGameRuleConditionCountdown
+                    ? GameRuleConditionType::kCountdown
                     : GameRuleConditionType::kGroupEliminated;
                 node.condition_group_id = authored_node.group_id;
                 node.condition_count = authored_node.condition_count;

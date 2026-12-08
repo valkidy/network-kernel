@@ -81,6 +81,7 @@ public:
     const PatrolNavigation& navigation_for_template(std::uint32_t actor_template_id) const;
     const WorldRuleDirector& world_rule_director() const;
     const GameRuleDirector& game_rule_director() const;
+    void note_prop_activated(std::uint32_t net_id) { game_rule_director_.note_activated(net_id); }
     const SpawnerDirector& spawner_director() const;
     // Who carried an on_alert spawner and was engaged at the end of the last
     // tick. The spawner reads this on the next one.

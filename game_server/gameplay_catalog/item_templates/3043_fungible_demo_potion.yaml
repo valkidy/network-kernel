@@ -1,0 +1,21 @@
+# The demo's healing potion: fungible_potion (3002) at 300 of the player's
+# 1000, drunk by whoever uses it.
+id: 3043
+name: fungible_demo_potion
+mode: fungible
+max_stack: 5
+capabilities: [consumable, pickupable]
+entity_template: potion
+world_interaction:
+  range: 3.0
+  line_of_sight_required: false
+use:
+  quantity_cost: 1
+  cooldown_ticks: 0
+  destroy_when_empty: true
+triggers:
+  on_item_used:
+    action_graph: action_apply_health_change
+    parameters:
+      target: event.instigator
+      amount: 300
