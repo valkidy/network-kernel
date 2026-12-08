@@ -86,10 +86,23 @@ namespace NetworkExample.Kernel
         public const uint MessageSceneRecipeRequest = 9;  // client -> server
         public const uint MessageSceneLoadFailed = 10;    // client -> server
         public const uint MessageOpenUi = 11;         // server -> client
+        // Packed whole mission state; see MISSION_STATE in game_server_types.h.
+        public const uint MessageMissionState = 12;   // server -> client
+
+        public const byte MissionPhaseNone = 0;
+        public const byte MissionPhaseAltars = 1;
+        public const byte MissionPhaseBoss = 2;
+        public const byte MissionPhaseCountdown = 3;
+        public const byte MissionPhaseExtract = 4;
+
+        public const byte MissionObjectiveAltar = 1;
+        public const byte MissionObjectiveKill = 2;
 
         // The interface a prop's open_ui names when it means the level list.
         public const uint UiLevelSelect = 4;
         public const uint UiNetworkTerminal = 5;
+        // Activates a mission objective; sends no OPEN_UI response.
+        public const uint UiMissionAltar = 6;
 
         // OPEN_UI.result.
         public const byte OpenUiOk = 0;

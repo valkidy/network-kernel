@@ -220,6 +220,17 @@ public static class NetworkKernelManagedAbiSmoke
             KernelLog.Poll(new KernelLogLine[4]) <= 4,
             "Kernel_PollLogMessages returned more lines than asked for.");
         Require(
+            GameServerConstants.MessageMissionState == 12 &&
+            GameServerConstants.MissionPhaseNone == 0 &&
+            GameServerConstants.MissionPhaseAltars == 1 &&
+            GameServerConstants.MissionPhaseBoss == 2 &&
+            GameServerConstants.MissionPhaseCountdown == 3 &&
+            GameServerConstants.MissionPhaseExtract == 4 &&
+            GameServerConstants.MissionObjectiveAltar == 1 &&
+            GameServerConstants.MissionObjectiveKill == 2 &&
+            GameServerConstants.UiMissionAltar == 6,
+            "GameServer mission protocol constants mismatch.");
+        Require(
             KernelConstants.MaxActionRepeat == 32U &&
             GameServerConstants.UiNetworkTerminal == 5U &&
             KernelWeaponFireMode.TargetedStrike == (KernelWeaponFireMode)4 &&

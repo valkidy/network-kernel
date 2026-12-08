@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- adds the gingerbread king boss mission and aligns managed mission protocol constants
+- shortens slip status duration to six ticks
+
+
+0.7.0 release notes:
+
 - lets sliding actors pass through other actors while world geometry still blocks them
 
 
