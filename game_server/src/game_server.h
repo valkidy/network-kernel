@@ -190,6 +190,9 @@ private:
     void place_level_nests();
     void flush_scene_state();
     // Everyone inside the level back at the camp spawn, the dead revived.
+    // The level's hold rewards (game_rule hold_rewards) stay in the level: a
+    // player home with one gets their loadout's weapons back instead.
+    void take_back_hold_rewards();
     void return_level_players_to_camp(const std::vector<KernelServerEntityState>& players);
     // One player to the camp spawn, `arrival` places along; revived if dead.
     void return_player_to_camp(const KernelServerEntityState& player, std::uint32_t arrival);

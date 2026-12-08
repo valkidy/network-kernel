@@ -1,5 +1,7 @@
 # One storm meteor. Spawned on its landing point, it starts 40 m above it,
-# from a seeded direction at 75-85 degrees, and lands in 15 ticks (0.5 s). It hits only
+# from a seeded direction at 45-60 degrees, and lands in 15 ticks (0.5 s). Slanted
+# so it comes in under a canopy deck from the side, where Call Lightning and the
+# rest of the steep ones land on top of it. It hits only
 # the static world: the blast is what hurts, so a meteor whose path crosses an
 # actor still lands where it was aimed.
 id: 19
@@ -12,7 +14,7 @@ collision_mask: terrain | static_obstacle
 lifetime_ticks: 18
 launch:
   type: descent
-  elevation_degrees: [75, 85]
+  elevation_degrees: [45, 60]
   height: 40.0
   fall_ticks: 15
 triggers:

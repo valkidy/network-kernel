@@ -179,6 +179,28 @@ void hash_controller_spec(std::uint64_t* hash, const AgentControllerSpec& spec) 
     }
 }
 
+void hash_game_rule_hold(
+    std::uint64_t* hash,
+    std::uint32_t hold_ticks,
+    float hold_radius,
+    const GameRuleAssaultConfig& assault) {
+    hash_scalar(hash, hold_ticks);
+    hash_float(hash, hold_radius);
+    hash_scalar(hash, assault.authored ? 1u : 0u);
+    hash_scalar(hash, assault.interval_ticks);
+    hash_scalar(hash, assault.max_live);
+    hash_float(hash, assault.ring_min_meters);
+    hash_float(hash, assault.ring_max_meters);
+    hash_scalar(hash, assault.count_min);
+    hash_scalar(hash, assault.count_max);
+    hash_scalar(hash, assault.seed);
+    for (const SpawnCompositionEntry& entry : assault.composition) {
+        hash_scalar(hash, entry.entity_template_id);
+        hash_scalar(hash, entry.min_count);
+        hash_scalar(hash, entry.max_count);
+    }
+}
+
 void hash_vec2(std::uint64_t* hash, const KernelVec2& value) {
     hash_float(hash, value.x);
     hash_float(hash, value.y);
@@ -590,9 +612,13 @@ void hash_actor_template(
         hash_float(hash, node.spawn_radius);
         hash_scalar(hash, node.spawn_seed);
         hash_controller_spec(hash, node.spawn_controller);
+        hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
+    }
+    for (const std::string& reward : actor_template.game_rule_hold_reward_refs) {
+        hash_string(hash, reward);
     }
     hash_string(hash, actor_template.activated_trigger.action_graph_ref);
     for (const auto& parameter : actor_template.activated_trigger.parameters) {
@@ -6336,6 +6362,66 @@ std::uint32_t projectile_template_id_from_ref(
     return found->definition.projectile_template_id;
 }
 
+// A game_rule node's `assault:`. Its templates are resolved with the rule's.
+GameRuleAssaultConfig game_rule_assault_from_yaml(
+    const YAML::Node& node,
+    const std::string& path,
+    std::uint32_t source_kind,
+    std::uint32_t template_id) {
+    const auto only = [&](const YAML::Node& part, std::initializer_list<const char*> keys) {
+        for (const char* key : keys) {
+            if (!part || !part[key]) {
+                throw std::runtime_error(std::string("game_rule assault requires ") + key);
+            }
+        }
+    };
+    reject_unknown_keys(
+        node,
+        {"interval_ticks", "max_live", "ring", "count", "seed", "composition"},
+        path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
+    only(node, {"interval_ticks", "max_live", "ring", "count", "composition"});
+    reject_unknown_keys(
+        node["ring"], {"min_meters", "max_meters"},
+        path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
+    only(node["ring"], {"min_meters", "max_meters"});
+    reject_unknown_keys(
+        node["count"], {"min", "max"},
+        path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
+    only(node["count"], {"min", "max"});
+    GameRuleAssaultConfig assault;
+    assault.authored = true;
+    assault.interval_ticks = node["interval_ticks"].as<std::uint32_t>();
+    assault.max_live = node["max_live"].as<std::uint32_t>();
+    assault.ring_min_meters = node["ring"]["min_meters"].as<float>();
+    assault.ring_max_meters = node["ring"]["max_meters"].as<float>();
+    assault.count_min = node["count"]["min"].as<std::uint32_t>();
+    assault.count_max = node["count"]["max"].as<std::uint32_t>();
+    assault.seed = node["seed"] ? node["seed"].as<std::uint32_t>() : 1u;
+    for (const YAML::Node& entry_node : node["composition"]) {
+        reject_unknown_keys(
+            entry_node, {"entity_template", "min", "max"},
+            path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
+        only(entry_node, {"entity_template", "min", "max"});
+        SpawnCompositionEntry entry;
+        entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
+        entry.min_count = entry_node["min"].as<std::uint32_t>();
+        entry.max_count = entry_node["max"].as<std::uint32_t>();
+        assault.composition.push_back(std::move(entry));
+    }
+    if (assault.interval_ticks == 0u || assault.count_min == 0u ||
+        assault.count_max > assault.max_live ||
+        !std::isfinite(assault.ring_max_meters) || !(assault.ring_min_meters > 0.0f) ||
+        !(assault.ring_min_meters <= assault.ring_max_meters)) {
+        throw std::runtime_error("invalid game_rule assault values");
+    }
+    const std::string error = validate_spawn_composition(
+        assault.composition, assault.count_min, assault.count_max);
+    if (!error.empty()) {
+        throw std::runtime_error("game_rule assault: " + error);
+    }
+    return assault;
+}
+
 EntityTemplateConfig entity_template_from_yaml(
     const YAML::Node& node,
     const std::string& path,
@@ -6961,7 +7047,7 @@ EntityTemplateConfig entity_template_from_yaml(
         const YAML::Node graph = director["graph"];
         reject_unknown_keys(
             graph,
-            {"nodes"},
+            {"nodes", "hold_rewards"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -6972,13 +7058,16 @@ EntityTemplateConfig entity_template_from_yaml(
             throw std::runtime_error(
                 "game_rule graph requires 1..64 nodes: " + entity_template.name);
         }
+        for (const YAML::Node& reward : graph["hold_rewards"]) {
+            entity_template.game_rule_hold_reward_refs.push_back(reward.as<std::string>());
+        }
         std::unordered_map<std::string, std::uint32_t> node_ids;
         std::unordered_set<std::string> groups;
         for (std::size_t index = 0u; index < nodes.size(); ++index) {
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "next"},
+                {"id", "on_activate", "condition", "assault", "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7000,7 +7089,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node condition = authored["condition"];
             reject_unknown_keys(
                 condition,
-                {"type", "group", "count", "ticks"},
+                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7013,6 +7102,28 @@ EntityTemplateConfig entity_template_from_yaml(
                 condition["type"].as<std::string>();
             if (condition["ticks"] && condition_type != "countdown") {
                 throw std::runtime_error("only a countdown condition takes ticks");
+            }
+            if (condition["hold_ticks"] || condition["hold_radius"]) {
+                if (condition_type != "group_activated" || !condition["hold_ticks"] ||
+                    !condition["hold_radius"]) {
+                    throw std::runtime_error(
+                        "hold_ticks and hold_radius go together, on group_activated");
+                }
+                node_config.hold_ticks = condition["hold_ticks"].as<std::uint32_t>();
+                node_config.hold_radius = condition["hold_radius"].as<float>();
+                if (node_config.hold_ticks == 0u || !std::isfinite(node_config.hold_radius) ||
+                    node_config.hold_radius <= 0.0f) {
+                    throw std::runtime_error("hold_ticks and hold_radius must be positive");
+                }
+            }
+            if (authored["assault"]) {
+                if (condition_type != "countdown" && node_config.hold_ticks == 0u) {
+                    throw std::runtime_error(
+                        "game_rule assault needs a countdown or a hold: " + node_config.id);
+                }
+                node_config.assault = game_rule_assault_from_yaml(
+                    authored["assault"], path, source_kind,
+                    entity_template.actor_template_id);
             }
             if (condition_type == "group_eliminated" ||
                 condition_type == "group_activated") {
@@ -7442,6 +7553,10 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
         }
         for (ActorTemplateConfig::GameRuleNodeConfig& node :
              entity_template.game_rule_nodes) {
+            for (SpawnCompositionEntry& entry : node.assault.composition) {
+                entry.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(entry.entity_template_ref), entity_templates);
+            }
             if (!node.has_spawn_effect) {
                 continue;
             }
@@ -13511,7 +13626,21 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.spawn.radius = authored_node.spawn_radius;
                 node.spawn.seed = authored_node.spawn_seed;
                 node.spawn.controller = authored_node.spawn_controller;
+                node.hold_ticks = authored_node.hold_ticks;
+                node.hold_radius = authored_node.hold_radius;
+                node.assault = authored_node.assault;
                 game_rule.nodes.push_back(std::move(node));
+            }
+            for (const std::string& reward : entity_template->game_rule_hold_reward_refs) {
+                const auto item = std::find_if(
+                    config->item_templates.begin(), config->item_templates.end(),
+                    [&reward](const ItemTemplateConfig& candidate) {
+                        return candidate.name == reward && candidate.definition.is_weapon != 0u;
+                    });
+                if (item == config->item_templates.end()) {
+                    throw std::runtime_error("game_rule hold_rewards names no weapon item: " + reward);
+                }
+                game_rule.hold_reward_item_ids.push_back(item->definition.item_template_id);
             }
             config->game_rules.push_back(std::move(game_rule));
             continue;
@@ -14163,6 +14292,10 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_vec3(&hash, node.spawn.position);
             hash_float(&hash, node.spawn.radius);
             hash_scalar(&hash, node.spawn.seed);
+            hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
+        }
+        for (const std::uint32_t reward : rule.hold_reward_item_ids) {
+            hash_scalar(&hash, reward);
         }
     }
     for (const WorldRuleSpawnConfig& rule : config.world_rule_spawns) {
@@ -14707,6 +14840,13 @@ std::vector<std::string> validate_gameplay_config(
             validate_controller_spec(
                 config, node.spawn.controller, node.spawn.entity_template_id,
                 "game_rule " + rule.name + " spawn_group", &errors);
+            AgentControllerSpec charge;
+            charge.role = AgentControllerRole::kLockTarget;
+            for (const SpawnCompositionEntry& entry : node.assault.composition) {
+                validate_controller_spec(
+                    config, charge, entry.entity_template_id,
+                    "game_rule " + rule.name + " assault", &errors);
+            }
         }
     }
     for (const WorldRuleSpawnConfig& rule : config.world_rule_spawns) {

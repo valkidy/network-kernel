@@ -225,10 +225,11 @@
  *   u8  objective_count
  *   objective_count x {      those the mission has opened so far
  *     u8  kind               GAME_SERVER_MISSION_OBJECTIVE_*
- *     u8  done
+ *     u8  state              GAME_SERVER_MISSION_OBJECTIVE_OPEN ...
  *     u32 net_id             0 once it is gone
  *     f32 x, y, z            where it stands now; where it was put once gone
- *     u16 hp, max_hp         0 for an altar
+ *     u16 hp, max_hp         an altar's are 0, or while it is held the tenths of
+ *                            a second left and in all
  *   }
  *
  * SCENE_LOAD_FAILED, client -> server. This client could not build the slot.
@@ -258,6 +259,13 @@
 #define GAME_SERVER_MISSION_OBJECTIVE_ALTAR 1u
 #define GAME_SERVER_MISSION_OBJECTIVE_KILL 2u
 
+#define GAME_SERVER_MISSION_OBJECTIVE_OPEN 0u
+#define GAME_SERVER_MISSION_OBJECTIVE_DONE 1u
+/* An activated altar, to be held until its time is up; PAUSED while no living
+ * player is near enough. */
+#define GAME_SERVER_MISSION_OBJECTIVE_HOLDING 2u
+#define GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED 3u
+
 /* The interface a prop's open_ui names (1 rest, 2 loadout and 3 camp are the
  * buildings'): the level list. Answered with OPEN_UI, not by going inside. */
 #define GAME_SERVER_UI_LEVEL_SELECT 4u
@@ -265,7 +273,8 @@
  * it, so OPEN_UI always answers OK (docs/HOST_MODE_PLAN.md H4). */
 #define GAME_SERVER_UI_NETWORK_TERMINAL 5u
 /* A mission altar: no interface and no OPEN_UI. Activating it completes its
- * game_rule group_activated condition; MISSION_STATE shows it done. */
+ * game_rule group_activated condition, or starts its hold; MISSION_STATE shows
+ * which. */
 #define GAME_SERVER_UI_MISSION_ALTAR 6u
 
 #define GAME_SERVER_OPEN_UI_OK 0u

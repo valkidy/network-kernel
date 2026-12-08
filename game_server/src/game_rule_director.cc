@@ -25,7 +25,9 @@ bool entity_alive(KernelHandle* kernel, std::uint32_t net_id) {
         state.valid != 0u;
 }
 
-std::uint32_t live_player_count(KernelHandle* kernel, const SceneBounds& bounds) {
+// Every player in the scene, dead ones included.
+std::vector<KernelServerEntityState> players_in(
+    KernelHandle* kernel, const SceneBounds& bounds) {
     std::vector<KernelServerEntityState> states(64);
     while (true) {
         for (KernelServerEntityState& state : states) {
@@ -42,16 +44,60 @@ std::uint32_t live_player_count(KernelHandle* kernel, const SceneBounds& bounds)
             states.resize(states.size() * 2);
             continue;
         }
-        std::uint32_t players = 0;
-        for (std::uint32_t index = 0; index < count; ++index) {
-            if (states[index].valid != 0u &&
-                states[index].actor_type == kActorTypePlayer &&
-                bounds.contains(states[index].position.x)) {
-                ++players;
-            }
-        }
-        return players;
+        states.resize(count);
+        std::erase_if(states, [&bounds](const KernelServerEntityState& state) {
+            return state.valid == 0u || state.actor_type != kActorTypePlayer ||
+                !bounds.contains(state.position.x);
+        });
+        return states;
     }
+}
+
+// Someone on the ground below a canopy altar is not holding it.
+constexpr float kHoldHeightMeters = 8.0f;
+// An assault member further than this from every player has lost them.
+constexpr float kAssaultNearMeters = 45.0f;
+constexpr std::uint32_t kAssaultRetryTicks = 10;
+constexpr int kAssaultPlaceAttempts = 12;
+constexpr float kAssaultMaxDetour = 2.5f;
+constexpr float kRewardOffsetMeters = 1.5f;
+
+float horizontal_distance(const KernelVec3& a, const KernelVec3& b) {
+    return std::hypot(a.x - b.x, a.z - b.z);
+}
+
+// Walkable ground in the ring that can walk to the target without a long way
+// round: what keeps a canopy wave on the canopy.
+bool place_in_ring(
+    const PatrolNavigation* navigation,
+    const GameRuleAssaultConfig& assault,
+    const KernelVec3& target,
+    std::uint64_t* random_state,
+    KernelVec3* out) {
+    const bool navigable = navigation != nullptr && navigation->valid();
+    for (int attempt = 0; attempt < kAssaultPlaceAttempts; ++attempt) {
+        const float angle = next_unit(random_state) * 6.2831853f;
+        const float radius = assault.ring_min_meters +
+            next_unit(random_state) * (assault.ring_max_meters - assault.ring_min_meters);
+        KernelVec3 at{
+            target.x + std::cos(angle) * radius,
+            target.y,
+            target.z + std::sin(angle) * radius,
+        };
+        if (navigable) {
+            if (!navigation->snap(at, 1.0f, &at)) continue;
+            PatrolRouteRequest request;
+            request.start = at;
+            request.end = target;
+            request.snap_half_extent_meters = 2.0f;
+            request.max_detour_ratio = kAssaultMaxDetour;
+            std::vector<KernelVec3> route;
+            if (!navigation->find_route(request, &route)) continue;
+        }
+        *out = at;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -133,6 +179,116 @@ std::vector<SpawnedControllerSpec> GameRuleDirector::take_spawned_controllers() 
     return std::exchange(spawned_controllers_, {});
 }
 
+void GameRuleDirector::tick_assault(
+    KernelHandle* kernel,
+    const PatrolNavigation* navigation,
+    AgentBudget* budget,
+    const std::vector<KernelServerEntityState>& targets,
+    const GameRuleAssaultConfig& assault,
+    RuleRuntime::Assault* runtime) {
+    if (runtime->ticks_until_wave > 0u || targets.empty()) {
+        return;
+    }
+    std::uint32_t near = 0;
+    std::erase_if(runtime->member_net_ids, [&](std::uint32_t net_id) {
+        KernelServerEntityState state{};
+        state.struct_size = sizeof(state);
+        if (!Kernel_ServerGetEntityState(kernel, net_id, &state) ||
+            state.valid == 0u || state.hp == 0u) {
+            return true;
+        }
+        near += std::any_of(
+            targets.begin(), targets.end(), [&state](const KernelServerEntityState& target) {
+                return horizontal_distance(state.position, target.position) < kAssaultNearMeters;
+            }) ? 1u : 0u;
+        return false;
+    });
+    if (runtime->random_state == 0u) {
+        runtime->random_state = assault.seed * 0x9e3779b97f4a7c15ull + 1u;
+    }
+    std::uint64_t* random_state = &runtime->random_state;
+    const std::uint32_t count = next_in_range(random_state, assault.count_min, assault.count_max);
+    // Whole waves only, as patrols and spawners.
+    if (near + count > assault.max_live || (budget != nullptr && budget->room() < count)) {
+        runtime->ticks_until_wave = kAssaultRetryTicks;
+        return;
+    }
+    const KernelServerEntityState& target = targets[next_in_range(
+        random_state, 0u, static_cast<std::uint32_t>(targets.size() - 1))];
+    // One place for the wave, so it arrives together.
+    KernelVec3 origin{};
+    if (!place_in_ring(navigation, assault, target.position, random_state, &origin)) {
+        runtime->ticks_until_wave = kAssaultRetryTicks;
+        return;
+    }
+    // How many of each entry.
+    const std::vector<std::uint32_t> drawn =
+        draw_spawn_composition(assault.composition, count, random_state);
+    std::vector<std::uint32_t> template_ids;
+    for (std::size_t entry = 0; entry < drawn.size(); ++entry) {
+        template_ids.insert(
+            template_ids.end(), drawn[entry], assault.composition[entry].entity_template_id);
+    }
+    std::uint32_t spawned = 0;
+    for (const std::uint32_t template_id : template_ids) {
+        const float angle = static_cast<float>(spawned) * kGoldenAngleRadians;
+        KernelVec3 at{origin.x + std::cos(angle) * 1.5f, origin.y, origin.z + std::sin(angle) * 1.5f};
+        if (navigation != nullptr && navigation->valid() && !navigation->snap(at, 1.0f, &at)) {
+            at = origin;
+        }
+        KernelServerEntityCreateInfo create_info{};
+        create_info.struct_size = sizeof(create_info);
+        create_info.entity_template_id = template_id;
+        create_info.position = at;
+        create_info.rotation = kIdentityRotation;
+        std::uint32_t net_id = 0;
+        if (!Kernel_ServerCreateEntity(kernel, &create_info, &net_id) || net_id == 0u) {
+            continue;
+        }
+        ++spawned;
+        runtime->member_net_ids.push_back(net_id);
+        AgentControllerSpec controller;
+        controller.role = AgentControllerRole::kLockTarget;
+        controller.target_net_id = target.net_id;
+        spawned_controllers_.push_back(SpawnedControllerSpec{net_id, controller});
+    }
+    if (budget != nullptr) budget->spend(spawned);
+    ++runtime->waves;
+    runtime->ticks_until_wave = assault.interval_ticks;
+    spdlog::info("game rule assault wave={} count={} target={}", runtime->waves, spawned, target.net_id);
+}
+
+void GameRuleDirector::grant_hold_reward(
+    KernelHandle* kernel,
+    const PatrolNavigation* navigation,
+    const GameRuleConfig& rule,
+    const KernelVec3& position,
+    RuleRuntime* runtime) {
+    const std::size_t index = runtime->reward_items.size();
+    if (index >= rule.hold_reward_item_ids.size()) {
+        return;
+    }
+    KernelVec3 at{position.x + kRewardOffsetMeters, position.y, position.z};
+    if (navigation != nullptr && navigation->valid()) {
+        KernelVec3 snapped{};
+        at = navigation->snap(at, 1.0f, &snapped) &&
+                std::abs(snapped.y - position.y) < 2.0f
+            ? snapped
+            : position;
+    }
+    KernelItemInstanceId item = 0;
+    std::uint32_t prop = 0;
+    if (!Kernel_ServerCreateWorldItem(
+            kernel, rule.hold_reward_item_ids[index], 1u, &at, &item, &prop)) {
+        spdlog::error("game rule reward not placed template={}", rule.hold_reward_item_ids[index]);
+    } else {
+        // Dropped at the body on a death rather than lost with the loadout.
+        (void)Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON);
+    }
+    // Kept even on failure (as 0), so the next hold gives the next one.
+    runtime->reward_items.push_back(item);
+}
+
 void GameRuleDirector::note_activated(std::uint32_t net_id) {
     for (RuleRuntime& runtime : runtimes_) {
         for (GroupRuntime& group : runtime.groups) {
@@ -144,7 +300,10 @@ void GameRuleDirector::note_activated(std::uint32_t net_id) {
     }
 }
 
-void GameRuleDirector::tick(KernelHandle* kernel) {
+void GameRuleDirector::tick(
+    KernelHandle* kernel,
+    const PatrolNavigation* navigation,
+    AgentBudget* budget) {
     if (kernel == nullptr) {
         return;
     }
@@ -154,8 +313,11 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
         if (runtime.status != GameRuleStatus::kRunning) {
             continue;
         }
-        for (std::uint32_t& left : runtime.countdown_ticks) {
-            if (left > 0u) --left;
+        for (std::size_t offset = 0; offset < runtime.countdown_ticks.size(); ++offset) {
+            std::uint32_t& left = runtime.countdown_ticks[offset];
+            if (left > 0u && runtime.hold_paused[offset] == 0u) --left;
+            std::uint32_t& wave = runtime.assaults[offset].ticks_until_wave;
+            if (wave > 0u) --wave;
         }
         if (runtime.ticks_until_update > 0) {
             --runtime.ticks_until_update;
@@ -167,6 +329,9 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
             runtime.node_states.assign(
                 rule.nodes.size(), GameRuleNodeState::kInactive);
             runtime.countdown_ticks.assign(rule.nodes.size(), 0u);
+            runtime.hold_started.assign(rule.nodes.size(), 0u);
+            runtime.hold_paused.assign(rule.nodes.size(), 0u);
+            runtime.assaults.assign(rule.nodes.size(), {});
             runtime.groups.clear();
             // A group exists because some node waits on it being cleared or
             // activated.
@@ -199,7 +364,11 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
             continue;
         }
 
-        const std::uint32_t player_count = live_player_count(kernel, bounds_);
+        std::vector<KernelServerEntityState> players = players_in(kernel, bounds_);
+        const std::uint32_t player_count = static_cast<std::uint32_t>(players.size());
+        std::erase_if(players, [](const KernelServerEntityState& player) {
+            return player.hp == 0u || (player.visual_flags & KERNEL_VISUAL_FLAG_DEAD) != 0u;
+        });
         for (std::size_t offset = 0; offset < rule.nodes.size(); ++offset) {
             if (runtime.node_states[offset] != GameRuleNodeState::kActive) {
                 continue;
@@ -228,8 +397,36 @@ void GameRuleDirector::tick(KernelHandle* kernel) {
                         return candidate.group_id == node.condition_group_id &&
                             candidate.activated;
                     });
+                if (completed && node.hold_ticks > 0u) {
+                    if (runtime.hold_started[offset] == 0u) {
+                        runtime.hold_started[offset] = 1u;
+                        runtime.countdown_ticks[offset] = node.hold_ticks;
+                    }
+                    std::vector<KernelServerEntityState> holders = players;
+                    std::erase_if(holders, [&node](const KernelServerEntityState& player) {
+                        return horizontal_distance(player.position, node.spawn.position) >
+                                node.hold_radius ||
+                            std::abs(player.position.y - node.spawn.position.y) >
+                                kHoldHeightMeters;
+                    });
+                    runtime.hold_paused[offset] = holders.empty() ? 1u : 0u;
+                    completed = runtime.countdown_ticks[offset] == 0u;
+                    if (completed) {
+                        grant_hold_reward(
+                            kernel, navigation, rule, node.spawn.position, &runtime);
+                    } else if (node.assault.authored) {
+                        tick_assault(
+                            kernel, navigation, budget, holders, node.assault,
+                            &runtime.assaults[offset]);
+                    }
+                }
             } else if (node.condition_type == GameRuleConditionType::kCountdown) {
                 completed = runtime.countdown_ticks[offset] == 0u;
+                if (!completed && node.assault.authored) {
+                    tick_assault(
+                        kernel, navigation, budget, players, node.assault,
+                        &runtime.assaults[offset]);
+                }
             } else {
                 completed = player_count >= node.condition_count;
             }

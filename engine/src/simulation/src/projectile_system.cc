@@ -1314,16 +1314,23 @@ ProjectileLaunch descent_launch(
     float fixed_delta_seconds,
     const physics::PhysicsWorld* ground) {
     const float height = projectile_template.launch_height;
-    // Land on whatever is under the target within the fall height, probing
-    // from as high as the fall starts: at these elevations the path is close
-    // to vertical, so the first surface under that point is the one the fall
-    // would meet anyway -- a hill above the target, or a roof over it.
+    // Land on whatever is under the target within the fall height. A steep
+    // fall probes from as high as it starts: its path is close to vertical, so
+    // the first surface under that point is the one the fall would meet anyway
+    // -- a hill above the target, or a roof over it. A slanted one comes in
+    // under a roof, so it only looks for the ground near the target.
+    constexpr float kSlantedBelowDegrees = 70.0f;
+    constexpr float kSlantedProbeMeters = 10.0f;
+    const float probe_height =
+        projectile_template.launch_elevation_max_degrees < kSlantedBelowDegrees
+        ? std::min(height, kSlantedProbeMeters)
+        : height;
     glm::vec3 landing = target;
     if (ground != nullptr && height > 0.0f) {
         physics::RayCastRequest probe{};
-        probe.origin = target + glm::vec3{0.0f, height, 0.0f};
+        probe.origin = target + glm::vec3{0.0f, probe_height, 0.0f};
         probe.direction = glm::vec3{0.0f, -1.0f, 0.0f};
-        probe.max_distance = height * 2.0f;
+        probe.max_distance = probe_height + height;
         probe.filter = collision_filter_from_mask(
             KERNEL_COLLISION_LAYER_TERRAIN |
             KERNEL_COLLISION_LAYER_STATIC_OBSTACLE);

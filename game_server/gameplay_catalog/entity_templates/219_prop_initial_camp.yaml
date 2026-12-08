@@ -40,8 +40,9 @@ loadout:
       quantity: 2
     - item_template: fungible_shockwave_bottle
       quantity: 3
-    - item_template: fungible_frag_grenade_bottle
-      quantity: 2
+    # Not issued (2026-12-08), as in 1_player.yaml.
+    # - item_template: fungible_frag_grenade_bottle
+    #   quantity: 2
     - item_template: fungible_tornado_bottle
       quantity: 3
     - item_template: fungible_chain_lightning_bottle

@@ -324,7 +324,9 @@ std::uint64_t projectile_launch_seed(
 // particular not the spawn direction -- so anyone holding the target and the
 // seed derives the same path. `target` is first dropped onto the ground under
 // it when `ground` is given and has any (terrain or static obstacle) within
-// the fall height; otherwise it is used as is.
+// the fall height; otherwise it is used as is. A range wholly below 70 degrees
+// looks from 10 m above the target at most, so a roof over it is not taken for
+// the ground.
 ProjectileLaunch descent_launch(
     const RuntimeProjectileTemplate& projectile_template,
     const glm::vec3& target,
