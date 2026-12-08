@@ -172,6 +172,37 @@ void every_seed_input_changes_the_seed() {
     require(network_example::projectile_launch_seed(1, 2, 3, 9) != base);
 }
 
+// A roof 24 m over the target takes a steep fall; a slanted one is aimed at
+// the ground under it.
+void a_slanted_fall_comes_in_under_a_roof() {
+    network_example::physics::PhysicsWorld physics;
+    add_ground(&physics);
+    network_example::physics::CollisionObjectDescriptor roof;
+    roof.identity = network_example::physics::CollisionObjectIdentity{
+        0,
+        201,
+        0,
+        network_example::physics::CollisionObjectKind::kTerrain,
+        network_example::physics::CollisionLayer::kTerrain,
+    };
+    roof.shape.type = network_example::physics::CollisionShapeType::kBox;
+    roof.shape.half_extents = glm::vec3{5.0f, 0.5f, 5.0f};
+    roof.position = glm::vec3{0.0f, 24.5f, 0.0f};
+    std::string error;
+    require(physics.upsert_object(roof, &error));
+    const std::uint64_t seed =
+        network_example::projectile_launch_seed(1, 2, 41, 0);
+    const auto landing_y = [&](float low, float high) {
+        const network_example::ProjectileLaunch launch =
+            network_example::descent_launch(
+                descent_template(low, high), glm::vec3{0.0f, 1.0f, 0.0f},
+                seed, kTickSeconds, &physics);
+        return (launch.origin + launch.velocity * (15.0f * kTickSeconds)).y;
+    };
+    require(std::fabs(landing_y(75.0f, 85.0f) - 25.0f) < 1e-2f);
+    require(std::fabs(landing_y(45.0f, 60.0f) - 1.0f) < 1e-2f);
+}
+
 // A target above the ground is dropped onto it; with no ground under it, it is
 // used as given.
 void target_is_dropped_onto_the_ground_under_it() {
@@ -301,6 +332,7 @@ int main() {
     elevation_is_picked_per_seed_within_the_range();
     every_seed_input_changes_the_seed();
     target_is_dropped_onto_the_ground_under_it();
+    a_slanted_fall_comes_in_under_a_roof();
     graph_spawned_descent_impacts_the_target();
     std::printf("descent_launch_test passed\n");
     return 0;
