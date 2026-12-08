@@ -880,14 +880,23 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_COUNTDOWN; }, 5.0));
     const std::uint32_t countdown_ms = u32_at(host.mission.data() + 5);
     require(countdown_ms > 50000u && countdown_ms <= 60000u);
+    // Back on the ground beside the first altar, for a patrol to come to.
+    const KernelVec3 ground{altars[0].at.x + 1.2f, altars[0].at.y + 0.5f, altars[0].at.z};
+    require(Kernel_ServerSetEntityTransform(server.kernel, player, &ground, &facing));
+    const gs::SceneBounds slot = gs::scene_slot_bounds(1u);
+    std::size_t most = 0;
     int frames = 0;
     while (host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN && frames < 2000) {
+        const std::size_t now = enemies_in(world, slot).size();
+        if (now > most) std::printf("demo: %zu enemies out at countdown tick %d\n", now, frames);
+        most = std::max(most, now);
         require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
         world.frame(false);
         ++frames;
     }
     std::printf("demo: return gate open %d ticks after the countdown was seen\n", frames);
     require(frames > 1500 && frames < 1900);
+    require(most >= 4u && most <= 12u);  // one or two squads of 4-6
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_EXTRACT; }, 5.0));
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
