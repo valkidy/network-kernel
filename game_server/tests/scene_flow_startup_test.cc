@@ -866,7 +866,80 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         // On the same ground as the player: not buried, not floating.
         require(std::abs(stood.y - altar.at.y) < 0.6f);
         activate(server.kernel, 1u, player, altar.net_id, request++);
-        world.settle(0.3);
+        const std::size_t which = static_cast<std::size_t>(&altar - altars.data());
+        const auto held = [&] { return objectives()[which]; };
+        require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING; }, 2.0));
+        require(held().hp > 400u && held().hp <= 450u);
+        if (which == 0u) {
+            // Off to the next altar: the time stops.
+            const KernelVec3 away{altars[1].at.x + 1.2f, altars[1].at.y + 0.5f, altars[1].at.z};
+            require(Kernel_ServerSetEntityTransform(server.kernel, player, &away, &facing));
+            require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED; }, 2.0));
+            const std::uint32_t left = held().hp;
+            world.settle(2.0);
+            require(held().hp == left);
+            require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
+        }
+        std::size_t out = 0;
+        float nearest = 1000.0f;
+        int ticks = 0;
+        while (held().done != GAME_SERVER_MISSION_OBJECTIVE_DONE && ticks < 1800) {
+            const auto enemies = enemies_in(world, gs::scene_slot_bounds(1u));
+            out = std::max(out, enemies.size());
+            for (const std::uint32_t net_id : enemies) {
+                const KernelServerEntityState enemy = world.state_of(net_id);
+                // On the altar's own level, so a canopy altar counts only those
+                // that came over the canopy.
+                if (std::abs(enemy.position.y - altar.at.y) > 5.0f) continue;
+                nearest = std::min(nearest, std::hypot(
+                    enemy.position.x - altar.at.x, enemy.position.z - altar.at.z));
+            }
+            require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+            if (ticks % 15 == 0) {  // knocked about, but it stays
+                require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
+            }
+            world.frame(false);
+            ++ticks;
+        }
+        std::printf("demo: altar %zu held in %d ticks, %zu enemies at most, nearest %.1f m\n",
+            which, ticks, out, nearest);
+        require(ticks > 1200 && ticks < 1450);
+        require(out >= 2u && nearest < 6.0f);
+        // Its staff lies beside it, and goes into the hand it was made for.
+        const std::uint32_t staff_weapon[] = {25u, 26u, 18u};
+        world.settle(0.2);
+        const std::uint32_t staff_item[] = {3038u, 3039u, 3028u};
+        std::uint32_t staff = 0;
+        for (KernelItemInstanceId id = 1; id < 5000u && staff == 0u; ++id) {
+            KernelItemInstanceView item{};
+            item.struct_size = sizeof(item);
+            if (!Kernel_GetItemInstance(server.kernel, id, &item) || item.prop_entity_id == 0u ||
+                item.item_template_id != staff_item[which]) continue;
+            staff = item.prop_entity_id;
+            const KernelVec3 lies = world.state_of(staff).position;
+            std::printf("demo: staff item %u at %.1f %.2f %.1f\n", item.item_template_id, lies.x, lies.y, lies.z);
+            require(std::hypot(lies.x - altar.at.x, lies.z - altar.at.z) < 2.5f);
+            require(std::abs(lies.y - altar.at.y) < 1.5f);
+            require(item.drop_tag == KERNEL_DROP_TAG_MAP_WEAPON);
+            KernelGameplayRequest take{};
+            take.struct_size = sizeof(take);
+            take.requester_peer = 1u;
+            take.request_id = request++;
+            take.instigator_net_id = player;
+            take.domain_action = KernelDomainAction_Pickup;
+            take.selected_item_instance_id = id;
+            take.target_net_id = staff;
+            take.requested_quantity = 1;
+            require(Kernel_SubmitGameplayRequest(server.kernel, &take));
+        }
+        require(staff != 0u);
+        require(world.until([&] {
+            const KernelServerEntityState now = world.state_of(player);
+            for (std::uint32_t slot = 0; slot < now.weapon_slot_count; ++slot) {
+                if (now.weapon_ids[slot] == staff_weapon[which] && now.ammo[slot] != 0u) return true;
+            }
+            return false;
+        }, 2.0));
     }
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_BOSS; }, 5.0));
     Objective king{};
@@ -885,9 +958,16 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &ground, &facing));
     const gs::SceneBounds slot = gs::scene_slot_bounds(1u);
     std::size_t most = 0;
+    int in_reach = 0;
     int frames = 0;
     while (host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN && frames < 2000) {
-        const std::size_t now = enemies_in(world, slot).size();
+        const std::vector<std::uint32_t> out = enemies_in(world, slot);
+        for (const std::uint32_t net_id : out) {
+            const KernelVec3 at = world.state_of(net_id).position;
+            const KernelVec3 me = world.state_of(player).position;
+            if (std::abs(at.y - me.y) < 3.0f && std::hypot(at.x - me.x, at.z - me.z) < 3.0f) ++in_reach;
+        }
+        const std::size_t now = out.size();
         if (now > most) std::printf("demo: %zu enemies out at countdown tick %d\n", now, frames);
         most = std::max(most, now);
         require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
@@ -896,12 +976,24 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     }
     std::printf("demo: return gate open %d ticks after the countdown was seen\n", frames);
     require(frames > 1500 && frames < 1900);
-    require(most >= 4u && most <= 12u);  // one or two squads of 4-6
+    std::printf("demo: %d enemy-ticks within 3 m during the countdown\n", in_reach);
+    require(in_reach > 300);
+    require(most >= 8u && most <= 40u);  // waves of 3-4 and the patrols
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_EXTRACT; }, 5.0));
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
     require(host.state.outcome == GAME_SERVER_SCENE_OUTCOME_COMPLETED);
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_NONE; }, 5.0));
+    // The staffs stayed in the level: the demo's own weapons again.
+    const KernelServerEntityState home = world.state_of(player);
+    bool lance_again = false;
+    for (std::uint32_t slot = 0; slot < home.weapon_slot_count; ++slot) {
+        if (home.ammo[slot] == 0u) continue;
+        std::printf("demo: home with weapon %u\n", home.weapon_ids[slot]);
+        lance_again = lance_again || home.weapon_ids[slot] == 0u;
+        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 28u);
+    }
+    require(lance_again);
     std::printf("demo: home\n");
     world.followers.clear();
     stop(&world, server);

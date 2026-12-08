@@ -376,9 +376,64 @@ void a_spawn_that_cannot_happen_fails_the_rule() {
     Kernel_Destroy(kernel);
 }
 
+// An altar with a hold: lighting it starts the time, which runs only while a
+// living player is near, under assault up to max_live; then it is done.
+void a_hold_runs_only_with_someone_near() {
+    KernelHandle* kernel = start_server(7859);
+    GameRuleNodeConfig altar = wave_node(1, 10, 1);
+    altar.condition_type = GameRuleConditionType::kGroupActivated;
+    altar.spawn.radius = 0.0f;
+    altar.hold_ticks = 60;
+    altar.hold_radius = 10.0f;
+    altar.assault.authored = true;
+    altar.assault.interval_ticks = 10;
+    altar.assault.max_live = 4;
+    altar.assault.ring_min_meters = 12.0f;
+    altar.assault.ring_max_meters = 14.0f;
+    altar.assault.count_min = altar.assault.count_max = 2;
+    altar.assault.composition.push_back({"agent", kAgentTemplateId, 2, 2});
+    GameRuleDirector director({rule_of({altar})});
+    const std::uint32_t player = create_player(kernel);
+    require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    const auto stand = [&](float x) {
+        const KernelVec3 at{x, 0.0f, 0.0f};
+        require(Kernel_ServerSetEntityTransform(kernel, player, &at, &facing));
+        Kernel_Update(kernel, 1.0f / 30.0f);
+    };
+    const auto run = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) director.tick(kernel);
+    };
+    stand(2.0f);
+    run(30);
+    const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
+    require(runtime.hold_started[0] == 0u && agent_count(kernel) == 1u);
+
+    director.note_activated(runtime.groups[0].member_net_ids[0]);
+    run(20);
+    require(runtime.status == GameRuleStatus::kRunning);
+    require(runtime.hold_started[0] == 1u && runtime.hold_paused[0] == 0u);
+    require(runtime.countdown_ticks[0] < 60u && runtime.countdown_ticks[0] > 30u);
+    require(agent_count(kernel) == 5u);
+    require(director.take_spawned_controllers().size() == 4u);
+
+    // Away, and then back.
+    stand(40.0f);
+    run(4);
+    const std::uint32_t left = runtime.countdown_ticks[0];
+    run(200);
+    require(runtime.hold_paused[0] == 1u && runtime.countdown_ticks[0] == left);
+    stand(2.0f);
+    run(70);
+    require(runtime.status == GameRuleStatus::kCompleted);
+    require(agent_count(kernel) == 5u);
+    Kernel_Destroy(kernel);
+}
+
 }  // namespace
 
 int main() {
+    a_hold_runs_only_with_someone_near();
     a_wave_waits_for_its_player_gate();
     a_cleared_wave_opens_the_next();
     a_join_waits_for_every_branch();

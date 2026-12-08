@@ -1,12 +1,12 @@
-# The boss demo: three altars, the gingerbread king, a minute's wait, the way
-# home. One map for every run (seed 11), so the places below are that map's:
+# The boss demo: three altars to light and hold, the gingerbread king, a minute
+# under attack, the way home. One map for every run (seed 11), so the places below are that map's:
 # rerun tests/canopy_walk_report.cc with CANOPY_WALK_SITES=1 before changing the
 # seed or the biome. Opened from demo_camp (15) or the ordinary level list.
 id: 14
 name: level_forest_boss
 level:
   display_name: Gingerbread King
-  description: Light the three altars, kill the Gingerbread King, hold out for a minute and leave through the gate.
+  description: Light and hold the three altars, take their staffs, kill the Gingerbread King, hold out for a minute and leave through the gate.
 terrain:
   map_size: {x: 216.0, z: 216.0}
   seed: 11
@@ -23,6 +23,11 @@ terrain:
 stamp_template_dir: stamp_templates
 preload_directors: []
 game_rule:
+  # An altar is lit, then held for 45 s: the time runs only while a living
+  # player is within 14 m, and assault waves come at them all the while. Each
+  # one held leaves the next of these staffs beside it. They are taken back
+  # when the party goes home.
+  hold_rewards: [stateful_weapon_fire_ball, stateful_weapon_call_lightning, stateful_weapon_chain_lightning]
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}
@@ -31,19 +36,46 @@ game_rule:
     - id: altar_ground
       on_activate:
         - {type: spawn_group, group: altar_ground, count: 1, entity_template: mission_altar, position: {x: -45.0, y: 15.73, z: -30.0}}
-      condition: {type: group_activated, group: altar_ground}
+      condition: {type: group_activated, group: altar_ground, hold_ticks: 1350, hold_radius: 14.0}
+      assault:
+        interval_ticks: 240
+        max_live: 5
+        ring: {min_meters: 20.0, max_meters: 28.0}
+        count: {min: 2, max: 3}
+        seed: 101
+        composition:
+          - {entity_template: gingerbread, min: 2, max: 3}
+          - {entity_template: gingerbread_warrior, min: 0, max: 1}
       next: [king]
     # On the canopy, 44 s from the gate.
     - id: altar_east
       on_activate:
         - {type: spawn_group, group: altar_east, count: 1, entity_template: mission_altar, position: {x: 63.1, y: 39.16, z: 4.8}}
-      condition: {type: group_activated, group: altar_east}
+      condition: {type: group_activated, group: altar_east, hold_ticks: 1350, hold_radius: 14.0}
+      assault:
+        interval_ticks: 240
+        max_live: 5
+        ring: {min_meters: 20.0, max_meters: 28.0}
+        count: {min: 2, max: 3}
+        seed: 102
+        composition:
+          - {entity_template: gingerbread, min: 2, max: 3}
+          - {entity_template: gingerbread_warrior, min: 0, max: 1}
       next: [king]
     # On the canopy, 58 s from the gate.
     - id: altar_north
       on_activate:
         - {type: spawn_group, group: altar_north, count: 1, entity_template: mission_altar, position: {x: 10.9, y: 39.75, z: 80.6}}
-      condition: {type: group_activated, group: altar_north}
+      condition: {type: group_activated, group: altar_north, hold_ticks: 1350, hold_radius: 14.0}
+      assault:
+        interval_ticks: 240
+        max_live: 5
+        ring: {min_meters: 20.0, max_meters: 28.0}
+        count: {min: 2, max: 3}
+        seed: 103
+        composition:
+          - {entity_template: gingerbread, min: 2, max: 3}
+          - {entity_template: gingerbread_warrior, min: 0, max: 1}
       next: [king]
     # Open ground, 18 m of it flat, 15 s from the gate.
     - id: king
@@ -51,9 +83,19 @@ game_rule:
         - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, position: {x: 15.0, y: 15.5, z: -60.0}}
       condition: {type: group_eliminated, group: king}
       next: [extraction]
-    # 60 s, then the return gate opens beside the arrival point.
+    # 60 s, then the return gate opens beside the arrival point. Waves charge
+    # the players until it does.
     - id: extraction
       condition: {type: countdown, ticks: 1800}
+      assault:
+        interval_ticks: 180
+        max_live: 8
+        ring: {min_meters: 20.0, max_meters: 30.0}
+        count: {min: 3, max: 4}
+        seed: 104
+        composition:
+          - {entity_template: gingerbread, min: 3, max: 4}
+          - {entity_template: gingerbread_warrior, min: 0, max: 1}
 patrols:
   - ids: [8]
 scene_props: []

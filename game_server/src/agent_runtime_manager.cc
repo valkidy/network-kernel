@@ -1561,7 +1561,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     agent_budget.spend(
         world_rule_director_.spawned_agent_count() - world_rule_spawned_before);
 
-    game_rule_director_.tick(kernel_);
+    game_rule_director_.tick(kernel_, &patrol_navigation_, &agent_budget);
     take_controllers(game_rule_director_.take_spawned_controllers(), &pending_controllers_);
     // Last tick's engagement: the controllers that produced it have all run,
     // and nothing has been created since.

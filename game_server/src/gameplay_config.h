@@ -442,10 +442,15 @@ struct ActorTemplateConfig {
         // spawn_group.behavior: a role and/or a world-space route, which a
         // patrol walks pathed over the navmesh and ping-ponged.
         AgentControllerSpec spawn_controller;
+        std::uint32_t hold_ticks = 0;
+        float hold_radius = 0.0f;
+        GameRuleAssaultConfig assault;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };
     std::vector<GameRuleNodeConfig> game_rule_nodes;
+    // graph.hold_rewards: item templates, resolved with the rule.
+    std::vector<std::string> game_rule_hold_reward_refs;
     TriggerBindingConfig activated_trigger;
     TriggerBindingConfig collision_trigger;
     std::uint32_t collision_trigger_mask = KERNEL_COLLISION_MASK_NONE;

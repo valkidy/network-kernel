@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -458,13 +459,23 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
                 ++count;
                 put_u8(&objectives, altar ? GAME_SERVER_MISSION_OBJECTIVE_ALTAR
                                           : GAME_SERVER_MISSION_OBJECTIVE_KILL);
-                put_u8(&objectives, active ? 0u : 1u);
+                const bool holding = altar && active && runtime.hold_started[n] != 0u;
+                put_u8(&objectives, !active ? GAME_SERVER_MISSION_OBJECTIVE_DONE
+                    : !holding ? GAME_SERVER_MISSION_OBJECTIVE_OPEN
+                    : runtime.hold_paused[n] != 0u ? GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED
+                                                   : GAME_SERVER_MISSION_OBJECTIVE_HOLDING);
                 put_u32(&objectives, alive ? net_id : 0u);
                 put_f32(&objectives, position.x);
                 put_f32(&objectives, position.y);
                 put_f32(&objectives, position.z);
-                put_u16(&objectives, alive && !altar ? state.hp : 0u);
-                put_u16(&objectives, alive && !altar ? state.max_hp : 0u);
+                const auto tenths = [this](std::uint32_t ticks) {
+                    return static_cast<std::uint16_t>(std::min(65535.0f,
+                        std::ceil(static_cast<float>(ticks) * Kernel_GetFixedDeltaSeconds(kernel_) * 10.0f)));
+                };
+                put_u16(&objectives, holding ? tenths(runtime.countdown_ticks[n])
+                    : alive && !altar ? state.hp : 0u);
+                put_u16(&objectives, holding ? tenths(node.hold_ticks)
+                    : alive && !altar ? state.max_hp : 0u);
             }
         }
         if (flow_ == GAME_SERVER_SCENE_FLOW_RETURN_OPEN) phase = GAME_SERVER_MISSION_PHASE_EXTRACT;
@@ -599,10 +610,45 @@ void GameServer::update_portal_blocks(bool everyone_free) {
     portal_blocked_ = std::move(held);
 }
 
+void GameServer::take_back_hold_rewards() {
+    const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
+    if (level_ai == nullptr) return;
+    std::set<KernelItemInstanceId> rewards;
+    for (const GameRuleDirector::RuleRuntime& rule : level_ai->game_rule_director().runtimes()) {
+        for (const KernelItemInstanceId item : rule.reward_items) {
+            // Untagged, it goes with the next loadout reset; one still on the
+            // level's ground goes with the level.
+            if (item != 0u && Kernel_ServerSetItemDropTag(kernel_, item, KERNEL_DROP_TAG_NONE)) {
+                rewards.insert(item);
+            }
+        }
+    }
+    if (rewards.empty()) return;
+    for (const auto& [peer, player] : peer_players_) {
+        (void)peer;
+        KernelInventoryContainerView owned[4]{};
+        for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
+        const std::uint32_t count = Kernel_CopyOwnedInventoryContainers(kernel_, player, owned, 4u);
+        bool holds = false;
+        for (std::uint32_t index = 0; index < count; ++index) {
+            if (owned[index].container_kind != KernelInventoryContainerKind_Weapons) continue;
+            KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
+            for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
+            const std::uint32_t held_count = Kernel_CopyInventorySlots(
+                kernel_, owned[index].inventory_container_id, held, KERNEL_WEAPON_CATEGORY_COUNT);
+            for (std::uint32_t slot = 0; slot < held_count; ++slot) {
+                holds = holds || rewards.count(held[slot].item_instance_id) != 0u;
+            }
+        }
+        if (holds) (void)configure_player_weapons(player, true);
+    }
+}
+
 void GameServer::finish_level(std::uint8_t outcome) {
     const bool had_entered = level_entered_;
     respawn_.reset(config_.player.respawn);
     if (scene_state(kPartyLevelSlot) == SceneSlotState::kReady) {
+        take_back_hold_rewards();
         unload_scene(kPartyLevelSlot);
     }
     level_ready_.clear();

@@ -5,8 +5,11 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/agent_budget.h"
 #include "game_server/src/agent_runtime.h"
+#include "game_server/src/patrol_navigation.h"
 #include "game_server/src/scene_bounds.h"
+#include "game_server/src/spawn_sampling.h"
 #include "kernel/public/kernel_api.h"
 #include "kernel/public/kernel_types.h"
 
@@ -48,6 +51,21 @@ struct GameRuleSpawnEffectConfig {
     AgentControllerSpec controller;
 };
 
+// Enemies sent at the players while a node is being held or counted down:
+// spawned on walkable ground in a ring around one of them, locked onto them.
+struct GameRuleAssaultConfig {
+    bool authored = false;
+    std::uint32_t interval_ticks = 0;
+    // Live members near a player; one left far behind no longer counts.
+    std::uint32_t max_live = 0;
+    float ring_min_meters = 0.0f;
+    float ring_max_meters = 0.0f;
+    std::uint32_t count_min = 0;
+    std::uint32_t count_max = 0;
+    std::uint32_t seed = 1;
+    std::vector<SpawnCompositionEntry> composition;
+};
+
 struct GameRuleNodeConfig {
     std::uint32_t node_id = 0;
     GameRuleConditionType condition_type =
@@ -57,6 +75,12 @@ struct GameRuleNodeConfig {
     std::vector<std::uint32_t> next_node_ids;
     bool has_spawn_effect = false;
     GameRuleSpawnEffectConfig spawn;
+    // kGroupActivated only. Non-zero: activation starts this many ticks, which
+    // run only while a living player is within hold_radius of spawn.position,
+    // and the node completes when they are up.
+    std::uint32_t hold_ticks = 0;
+    float hold_radius = 0.0f;
+    GameRuleAssaultConfig assault;
 };
 
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
@@ -66,6 +90,9 @@ struct GameRuleConfig {
     std::string name;
     std::uint32_t tick_interval = 1;
     std::vector<GameRuleNodeConfig> nodes;
+    // Weapon items, one put down beside each node whose hold completes, in
+    // the order they complete.
+    std::vector<std::uint32_t> hold_reward_item_ids;
 };
 
 // Runs the authored mission flows.
@@ -84,12 +111,17 @@ class GameRuleDirector {
 public:
     explicit GameRuleDirector(std::vector<GameRuleConfig> rules = {});
 
-    void tick(KernelHandle* kernel);
+    // Without a navigation, assaults spawn at their target's height; without a
+    // budget they are not refused for room.
+    void tick(
+        KernelHandle* kernel,
+        const PatrolNavigation* navigation = nullptr,
+        AgentBudget* budget = nullptr);
     // The slot this director's mission plays in: only players inside it
     // count towards a player_count_at_least condition.
     void set_scene_bounds(const SceneBounds& bounds) { bounds_ = bounds; }
     // A player activated this prop; a group_activated node it belongs to
-    // completes on its next update.
+    // completes, or starts its hold, on its next update.
     void note_activated(std::uint32_t net_id);
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
@@ -112,8 +144,21 @@ public:
         GameRuleStatus status = GameRuleStatus::kRunning;
         std::uint32_t ticks_until_update = 0;
         std::vector<GameRuleNodeState> node_states;
-        // Per node: what is left of a countdown, in ticks.
+        // Per node: what is left of a countdown or a hold, in ticks.
         std::vector<std::uint32_t> countdown_ticks;
+        // Per node: a hold has begun, and whether nobody is near enough for it
+        // to run.
+        std::vector<std::uint8_t> hold_started;
+        std::vector<std::uint8_t> hold_paused;
+        struct Assault {
+            std::uint32_t ticks_until_wave = 0;
+            std::uint32_t waves = 0;
+            // Counts failed draws too, so a retry draws differently.
+            std::uint64_t random_state = 0;
+            std::vector<std::uint32_t> member_net_ids;
+        };
+        std::vector<Assault> assaults;
+        std::vector<KernelItemInstanceId> reward_items;
         std::vector<GroupRuntime> groups;
     };
 
@@ -125,6 +170,19 @@ public:
     std::vector<SpawnedControllerSpec> take_spawned_controllers();
 
 private:
+    void tick_assault(
+        KernelHandle* kernel,
+        const PatrolNavigation* navigation,
+        AgentBudget* budget,
+        const std::vector<KernelServerEntityState>& targets,
+        const GameRuleAssaultConfig& assault,
+        RuleRuntime::Assault* runtime);
+    void grant_hold_reward(
+        KernelHandle* kernel,
+        const PatrolNavigation* navigation,
+        const GameRuleConfig& rule,
+        const KernelVec3& position,
+        RuleRuntime* runtime);
     void activate_node(
         KernelHandle* kernel,
         const GameRuleConfig& rule,
