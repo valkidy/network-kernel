@@ -959,6 +959,22 @@ std::vector<std::uint32_t> spawned_projectile_ids(
     return ids;
 }
 
+bool spawned_entities_exist(
+    const KernelActionTriggerDefinition& trigger,
+    const std::vector<KernelEntityTemplateDefinition>& templates) {
+    for (std::uint32_t index = 0;
+         index < trigger.action_count && index < KERNEL_MAX_ACTION_GRAPH_ACTIONS;
+         ++index) {
+        const KernelActionDefinition& action = trigger.actions[index];
+        if (action.action_type == KernelEntityTriggerActionType_SpawnEntity &&
+            find_entity_template(templates, action.spawn_entity_template_id) ==
+                nullptr) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool projectile_trigger_is_valid(
     const KernelActionTriggerDefinition& trigger,
     const std::vector<KernelProjectileTemplateDefinition>& templates) {
@@ -1915,7 +1931,8 @@ bool validate_projectile_mechanics(
     const bool impact_has_surface =
         mechanics.projectile_type == KernelProjectileType_Standard;
     const auto valid_trigger = [](const KernelActionTriggerDefinition& trigger,
-                                  bool surface_normal_available) {
+                                  bool surface_normal_available,
+                                  bool entity_spawn_available) {
         if (trigger.struct_size == 0u) return true;
         if (trigger.struct_size < sizeof(KernelActionTriggerDefinition)) return false;
         const std::uint32_t count = trigger.action_count == 0u ? 1u : trigger.action_count;
@@ -1956,6 +1973,17 @@ bool validate_projectile_mechanics(
                      !(surface_normal_available &&
                        action.direction_source ==
                            KernelEventVec3Source_SurfaceNormal))) {
+                    return false;
+                }
+            } else if (action.action_type == KernelEntityTriggerActionType_SpawnEntity) {
+                // A marker's delay ending in something that stays. The shooter
+                // owns it: the projectile is gone when the spawn commits.
+                if (!entity_spawn_available ||
+                    action.spawn_entity_template_id == 0u ||
+                    action.spawn_item_template_id != 0u ||
+                    action.spawn_placement != KERNEL_SPAWN_PLACEMENT_EXACT ||
+                    action.position_source != KernelEventVec3Source_Position ||
+                    action.owner_source != KernelEntityRefSource_EventInstigator) {
                     return false;
                 }
             } else if (action.action_type == KernelEntityTriggerActionType_ApplyDamage) {
@@ -2021,8 +2049,9 @@ bool validate_projectile_mechanics(
              ? mechanics.damage != 0
              : mechanics.damage == 0) ||
         mechanics.max_hit_count == 0 ||
-        !valid_trigger(mechanics.projectile_impact_trigger, impact_has_surface) ||
-        !valid_trigger(mechanics.expired_trigger, false)) {
+        !valid_trigger(
+            mechanics.projectile_impact_trigger, impact_has_surface, false) ||
+        !valid_trigger(mechanics.expired_trigger, false, true)) {
         return false;
     }
     // Kept in step with the same sets in gameplay_config.cc, which is where
@@ -4356,6 +4385,8 @@ bool KernelEngine::load_gameplay_catalog(
             !projectile_trigger_is_valid(
                 mechanics.expired_trigger,
                 validated_projectile_templates) ||
+            !spawned_entities_exist(
+                mechanics.expired_trigger, validated_entity_templates) ||
             // A projectile's lock_strike (ABI 110), on an entity's terms.
             !lock_strikes_reach_their_templates(
                 {&mechanics.projectile_impact_trigger, &mechanics.expired_trigger},

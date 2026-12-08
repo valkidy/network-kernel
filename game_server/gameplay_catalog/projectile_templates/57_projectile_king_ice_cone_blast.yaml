@@ -1,0 +1,12 @@
+# The cone breaking through the ground: one hit on players within 3.5 m
+# (interval = lifetime), the same at the edge as at the centre.
+id: 57
+name: king_ice_cone_blast
+type: area_effect
+collider_template: king_ice_cone_blast_sphere
+damage: 150
+lifetime_ticks: 2
+damage_behavior:
+  type: area_interval
+  damage_interval_ticks: 2
+collision_mask: player_side

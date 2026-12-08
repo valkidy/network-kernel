@@ -1,0 +1,22 @@
+# The king's lightning field: call_lightning_barrage_marker (46) with fewer,
+# slower strikes and a 45-tick warning.
+id: 60
+name: king_lightning_marker
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 45
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_repeated
+    parameters:
+      template: king_lightning_fuse
+      position: event.position
+      direction: event.direction
+      lifetime: 10
+      count: [8, 12]
+      scatter_radius: 6.0
+      lifetime_spread: 45

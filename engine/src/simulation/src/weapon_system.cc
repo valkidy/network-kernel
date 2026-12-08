@@ -232,6 +232,9 @@ glm::vec3 compensated_projectile_origin(
 // ray: a strike lands under what the reticle is on, or not at all. The second
 // ray drops from that point onto terrain or a static obstacle, passing
 // through actors, so aiming at someone lands at their feet.
+//
+// A server-driven agent (no peer) casts past its own side: it aims at a player,
+// not at whichever of its own walks between them.
 std::optional<glm::vec3> resolve_strike_target(
     World& world,
     const HistoryFrame* rewind_frame,
@@ -284,7 +287,13 @@ std::optional<glm::vec3> resolve_strike_target(
         }
     } else {
         physics::RayCastRequest actor_ray = world_ray;
-        actor_ray.filter = collision_filter_from_mask(KERNEL_COLLISION_MASK_ACTOR);
+        const std::optional<entt::entity> shooter = world.find_entity(shooter_net_id);
+        const bool hostile_agent = shooter.has_value() &&
+            world.registry().all_of<AgentTag, NetworkIdentity>(*shooter) &&
+            world.registry().get<NetworkIdentity>(*shooter).owner_peer == 0u;
+        actor_ray.filter = collision_filter_from_mask(
+            hostile_agent ? KERNEL_COLLISION_LAYER_PLAYER_SIDE
+                          : KERNEL_COLLISION_MASK_ACTOR);
         actor_ray.filter.ignored_entity_net_id = shooter_net_id;
         physics::CollisionHit actor_hit{};
         if (collision_world->ray_cast_closest(actor_ray, &actor_hit) &&

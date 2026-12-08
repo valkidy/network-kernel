@@ -1,0 +1,8 @@
+id: 74
+name: gingerbread_king_movement_capsule
+shape: capsule
+center: {x: 0.0, y: 1.6, z: 0.0}
+half_height: 0.7
+radius: 0.9
+purpose: movement
+layer: hostile_side

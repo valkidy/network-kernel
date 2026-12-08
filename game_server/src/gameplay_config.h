@@ -39,6 +39,8 @@ inline constexpr std::size_t kWeaponIdCount = 256;
 inline constexpr std::uint32_t kAiControllerTypeDirector = 2;
 inline constexpr std::uint32_t kGameRuleConditionGroupEliminated = 1;
 inline constexpr std::uint32_t kGameRuleConditionPlayerCountAtLeast = 2;
+inline constexpr std::uint32_t kGameRuleConditionGroupActivated = 3;
+inline constexpr std::uint32_t kGameRuleConditionCountdown = 4;
 inline constexpr std::size_t kMaxGameRuleNodes = 64;
 inline constexpr std::size_t kMaxGameRuleEdges = 256;
 inline constexpr std::size_t kMaxGameRuleEffects = 64;
@@ -668,6 +670,10 @@ struct ProjectileTemplateConfig {
     KernelProjectileTemplateDefinition definition{};
     ProjectileTriggerBindingConfig projectile_impact_trigger;
     ProjectileTriggerBindingConfig expired_trigger;
+    // on_expired's spawn_entity actions, by index, with the entity template
+    // each names. Projectiles load before entities, so the ids are filled in
+    // once those have loaded.
+    std::vector<std::pair<std::size_t, std::string>> expired_entity_spawns;
 };
 
 struct PropPopulationRuleConfig {

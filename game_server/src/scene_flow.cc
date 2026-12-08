@@ -30,6 +30,7 @@ constexpr float kGateUnusedTimeoutSeconds = 300.0f;
 // SCENE_STATE is idempotent and small: re-sent this often so a client that
 // missed one for any reason is never stuck on an old state.
 constexpr float kSceneStateRefreshSeconds = 5.0f;
+constexpr float kMissionStateSeconds = 0.5f;
 
 void put_u8(std::vector<std::uint8_t>* out, std::uint8_t v) { out->push_back(v); }
 void put_u16(std::vector<std::uint8_t>* out, std::uint16_t v) {
@@ -411,6 +412,83 @@ void GameServer::answer_open_ui(
     }
 }
 
+std::vector<std::uint8_t> GameServer::encode_mission_state() const {
+    std::vector<std::uint8_t> out;
+    const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
+    std::uint8_t phase = GAME_SERVER_MISSION_PHASE_NONE;
+    std::uint32_t countdown_ticks = 0;
+    std::uint8_t count = 0;
+    std::vector<std::uint8_t> objectives;
+    if (level_entered_ && level_ai != nullptr) {
+        const GameRuleDirector& director = level_ai->game_rule_director();
+        for (std::size_t r = 0; r < director.rules().size(); ++r) {
+            const GameRuleConfig& rule = director.rules()[r];
+            const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[r];
+            for (std::size_t n = 0; n < runtime.node_states.size(); ++n) {
+                const GameRuleNodeConfig& node = rule.nodes[n];
+                const bool active = runtime.node_states[n] == GameRuleNodeState::kActive;
+                if (runtime.node_states[n] == GameRuleNodeState::kInactive) continue;
+                if (node.condition_type == GameRuleConditionType::kCountdown) {
+                    if (active) {
+                        phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_COUNTDOWN);
+                        countdown_ticks = runtime.countdown_ticks[n];
+                    }
+                    continue;
+                }
+                if (!node.has_spawn_effect) continue;
+                const bool altar = node.condition_type == GameRuleConditionType::kGroupActivated;
+                if (active) {
+                    phase = std::max<std::uint8_t>(phase, altar
+                        ? GAME_SERVER_MISSION_PHASE_ALTARS : GAME_SERVER_MISSION_PHASE_BOSS);
+                }
+                // One entry a group, its first member: the demo's are altars
+                // and a boss, one each.
+                std::uint32_t net_id = 0;
+                for (const GameRuleDirector::GroupRuntime& group : runtime.groups) {
+                    if (group.group_id == node.condition_group_id && !group.member_net_ids.empty()) {
+                        net_id = group.member_net_ids.front();
+                    }
+                }
+                KernelServerEntityState state{};
+                state.struct_size = sizeof(state);
+                const bool alive = net_id != 0u &&
+                    Kernel_ServerGetEntityState(kernel_, net_id, &state) && state.valid != 0u;
+                const KernelVec3 position = alive ? state.position : node.spawn.position;
+                if (count == 0xffu) continue;
+                ++count;
+                put_u8(&objectives, altar ? GAME_SERVER_MISSION_OBJECTIVE_ALTAR
+                                          : GAME_SERVER_MISSION_OBJECTIVE_KILL);
+                put_u8(&objectives, active ? 0u : 1u);
+                put_u32(&objectives, alive ? net_id : 0u);
+                put_f32(&objectives, position.x);
+                put_f32(&objectives, position.y);
+                put_f32(&objectives, position.z);
+                put_u16(&objectives, alive && !altar ? state.hp : 0u);
+                put_u16(&objectives, alive && !altar ? state.max_hp : 0u);
+            }
+        }
+        if (flow_ == GAME_SERVER_SCENE_FLOW_RETURN_OPEN) phase = GAME_SERVER_MISSION_PHASE_EXTRACT;
+    }
+    put_u8(&out, phase);
+    put_u32(&out, static_cast<std::uint32_t>(level_elapsed_seconds_ * 1000.0f));
+    put_u32(&out, static_cast<std::uint32_t>(
+        static_cast<float>(countdown_ticks) * Kernel_GetFixedDeltaSeconds(kernel_) * 1000.0f));
+    put_u32(&out, static_cast<std::uint32_t>(respawn_.remaining_revives()));
+    put_u8(&out, count);
+    out.insert(out.end(), objectives.begin(), objectives.end());
+    return out;
+}
+
+void GameServer::broadcast_mission_state() const {
+    const std::vector<std::uint8_t> body = encode_mission_state();
+    for (const auto& [peer, player] : peer_players_) {
+        (void)player;
+        // Unsent is fine: the next one is half a second away.
+        (void)Kernel_ServerSendGameMessage(kernel_, peer, GAME_SERVER_MESSAGE_MISSION_STATE,
+            body.data(), static_cast<std::uint32_t>(body.size()));
+    }
+}
+
 bool GameServer::level_objective_met() const {
     const GameServerGameplayConfig* level = scene_config(kPartyLevelSlot);
     const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
@@ -522,6 +600,7 @@ void GameServer::update_portal_blocks(bool everyone_free) {
 }
 
 void GameServer::finish_level(std::uint8_t outcome) {
+    const bool had_entered = level_entered_;
     respawn_.reset(config_.player.respawn);
     if (scene_state(kPartyLevelSlot) == SceneSlotState::kReady) {
         unload_scene(kPartyLevelSlot);
@@ -535,6 +614,9 @@ void GameServer::finish_level(std::uint8_t outcome) {
     update_portal_blocks(true);
     flow_outcome_ = outcome;
     spdlog::info("party level finished outcome={}", outcome);
+    if (had_entered) broadcast_mission_state();
+    level_elapsed_seconds_ = 0.0f;
+    mission_state_seconds_ = 0.0f;
     set_flow(GAME_SERVER_SCENE_FLOW_CAMP);
 }
 
@@ -642,6 +724,15 @@ void GameServer::tick_scene_flow(float delta_seconds) {
         }
         return level_entered_ && inside != 0u && respawn_.remaining_revives() == 0;
     };
+
+    if (level_entered_ && !level_ai->game_rule_director().rules().empty()) {
+        level_elapsed_seconds_ += delta_seconds;
+        mission_state_seconds_ -= delta_seconds;
+        if (mission_state_seconds_ <= 0.0f) {
+            mission_state_seconds_ = kMissionStateSeconds;
+            broadcast_mission_state();
+        }
+    }
 
     if (flow_ == GAME_SERVER_SCENE_FLOW_GATE_OPEN) {
         // The gate itself is the kernel's portal; the server only says who

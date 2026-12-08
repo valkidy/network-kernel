@@ -1,0 +1,10 @@
+# One of the gingerbread king's four (44_gingerbread_king.yaml).
+id: 144
+name: King Staff Slam
+weapon_type: melee
+magazine_size: 1
+reserve_magazines: 65535
+melee_collider: king_staff_slam_cone
+fire_action_template: king_staff_slam_swing
+reload_action_template: shared_reload
+projectile_template: king_staff_slam_hit

@@ -1,0 +1,10 @@
+# One of the gingerbread king's four (44_gingerbread_king.yaml).
+id: 142
+name: King Ice Cone
+weapon_type: targeted_strike
+magazine_size: 1
+reserve_magazines: 65535
+max_range: 30.0
+fire_action_template: king_ice_cone_cast
+reload_action_template: shared_reload
+projectile_template: king_ice_cone_marker

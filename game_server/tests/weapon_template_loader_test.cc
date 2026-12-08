@@ -2045,7 +2045,8 @@ void weapons_name_their_own_reload_action() {
 
     // Distinct templates, and none of them the catalog's shared fallback --
     // except the grunts' claw (132) and slam (133), the warrior's charge horns
-    // (136) and the giant's sweep and its allied twin's (137, 138), which name
+    // (136), the giant's sweep and its allied twin's (137, 138),
+    // the allied sully's swipe (140) and the gingerbread king's four (141-144), which name
     // `shared_reload` themselves: a bottomless AI weapon has no reload of its
     // own to author.
     require(reload_of(network_example::game_server::kWeaponIceLance) !=
@@ -2055,7 +2056,8 @@ void weapons_name_their_own_reload_action() {
             continue;
         }
         const bool names_shared_reload =
-            id == 132u || id == 133u || id == 136u || id == 137u || id == 138u;
+            id == 132u || id == 133u || id == 136u || id == 137u || id == 138u ||
+            (id >= 140u && id <= 144u);
         require(
             (config.weapons.definitions[id].reload_action_template_id == 4199u) ==
             names_shared_reload);

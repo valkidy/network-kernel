@@ -182,6 +182,8 @@ private:
     bool level_objective_met() const;
     // Someone activated the level list prop.
     void answer_level_select(const KernelEvent& event) const;
+    std::vector<std::uint8_t> encode_mission_state() const;
+    void broadcast_mission_state() const;
     // Sends the activating player OPEN_UI for ui_id with result.
     void answer_open_ui(const KernelEvent& event, std::uint32_t ui_id, std::uint8_t result) const;
     // A generated level's nests go up when the party first arrives.
@@ -269,6 +271,9 @@ private:
     std::string auto_level_;
     std::set<std::uint32_t> scene_state_owed_;
     float scene_state_refresh_seconds_ = 0.0f;
+    // MISSION_STATE: the level clock, and when the next one goes out.
+    float level_elapsed_seconds_ = 0.0f;
+    float mission_state_seconds_ = 0.0f;
 };
 
 }  // namespace network_example::game_server
