@@ -991,7 +991,8 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         if (home.ammo[slot] == 0u) continue;
         std::printf("demo: home with weapon %u\n", home.weapon_ids[slot]);
         lance_again = lance_again || home.weapon_ids[slot] == 0u;
-        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 28u);
+        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 28u ||
+                home.weapon_ids[slot] == 30u);
     }
     require(lance_again);
     std::printf("demo: home\n");

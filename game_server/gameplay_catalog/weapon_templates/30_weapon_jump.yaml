@@ -1,0 +1,14 @@
+# Throws its holder into the air: 5 m/s along the aim (level), 8 m/s up --
+# about 3.3 m high, 1.6 s in the air and 8 m forward on flat ground. The
+# angle is fixed; only the heading is aimed. A first cut for play: the
+# server applies the lift, so it starts a round trip after the press.
+id: 30
+name: Jump
+# Weapon group / container slot 0-3 (any slot holds any weapon).
+category: 3
+weapon_type: projectile
+magazine_size: 1
+reserve_magazines: 3
+fire_action_template: jump_cast
+reload_action_template: jump_reload
+projectile_template: jump_lift

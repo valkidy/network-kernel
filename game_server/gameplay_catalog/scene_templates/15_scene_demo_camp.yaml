@@ -50,8 +50,9 @@ patrols: []
 player:
   spawn_position: {x: 4.05, y: 2.0, z: -3.0}
 demo:
-  # Ice Lance, Slip Flask.
-  weapons: [0, 28]
+  # Ice Lance, Slip Flask, Jump: one slot left for the first altar's staff;
+  # the ones after it take the place of whatever is in hand.
+  weapons: [0, 28, 30]
   items:
     - {item_template: fungible_demo_potion, quantity: 4}
   unlimited_reserve: true
