@@ -1,11 +1,35 @@
 # Remote Presentation — Next Implementation Plan
 
-Status: **Planned（下一單）**
+Status: **已結案（2026-12-11 更新）**。W1–W6、W5a、G0、G1 都已完成並進 main；
+G2 改採方案 D + B；W4、W7 經量測判斷不需要。只剩兩件小事沒做，見下方
+「目前狀態」。以下內容保留當時的計畫與量測紀錄。
 
 - 基準分支：`claude/thrown-prop-end-timing`（`2dc3e27`）
 - 同步政策：`docs/NETCODE_SYNC_POLICY.md`，尤其是 § Remote Entities、
-  § Render Clock and AI Movement Intent (Next)
-- 延後項目：§ Homing Projectiles (Deferred)（不在本文件範圍）
+  § Render Clock and AI Movement Intent
+- 延後項目：§ Homing Projectiles (Not Used)（不在本文件範圍）
+
+## 目前狀態（2026-12-11）
+
+| ID | 結果 | 進 main 的 merge |
+|---|---|---|
+| G0 | 完成，量測結果見 §3.1 | — |
+| W1 | 完成：render clock 可超前最新 snapshot 0.25 s，追趕速率 0.9x–1.1x（§4.8–4.10）；之後補了 host 時間驅動時鐘的修正 | `05215bf0`、`a2121e34`、`3958cf33` |
+| W2 + W3 | 完成：戰鬥事件逐 session 依 relevance 過濾，非發起者依畫面時間釋放（§5.7） | `5b01a517` |
+| W4 | 不需要：G0 四次測試 `presBudgetDropped` 都是 0。`presStaleDropped` 每秒約 2.7 筆的原因沒有再查 | — |
+| W5 | 完成：預測 projectile 打中 actor（§8.5），以及別人的 projectile 打中本地玩家（§8.6） | `e96f5693`、`c29ddb9f` |
+| W5a | 完成（§8a.8） | `413d3f96` |
+| W6 | 完成：自己投擲的預測（§9.5），延伸量測見 §9.6 | `3229559f`、`fcf9a81f` |
+| G1 | 完成：`remote_actor_error_bench`（§10.3） | `5203c7fd` |
+| G2 | Hermite 內插沒做（G1 判讀改善有限）；改做方案 D 縮小 agent 紀錄、方案 B 每個間隔最多 4 個封包（§10.5、§10.6） | `df5305e3`、`34555ff8` |
+| W7 | 不需要：D + B 之後，200 隻同時戰鬥的近、中距離帶已乾淨（§10.6） | — |
+
+還沒做的：
+
+- **動態內插延遲（W1 第二階段）：** 內插延遲仍固定為兩個 snapshot 間隔
+  （`render_target_server_time_us`），沒有改成依實測 `jitter_us` 決定。
+- **遠距離帶跳動：** 200 隻戰鬥時遠距離帶每分鐘仍跳約 26 次（p90 5 cm），
+  需要時再加第 5 包。
 
 本文件把「遠端呈現 jitter」這條工作線上尚未處理的項目整理成可實作的計畫：
 共用畫面時鐘（W1）、AI 移動意圖同步（W7），以及討論中發現、尚未排程的
