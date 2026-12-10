@@ -26,7 +26,7 @@ namespace NetworkExample.Kernel.Editor
             KernelAbi.ValidateNativeAbi();
             GameServerAbi.ValidateNativeAbi();
             KernelAbiInfo info = KernelAbi.GetInfo();
-            Require(KernelConstants.AbiVersion == 112, "Managed kernel ABI version was not v112.");
+            Require(KernelConstants.AbiVersion == 113, "Managed kernel ABI version was not v113.");
             Require(
                 KernelPlayerBarrierBox.StructSize == 28 &&
                 KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&
@@ -356,7 +356,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelConstants.LockStrikeFlagGraph == 1 &&
                 KernelConstants.LockMissileFlagFromOrigin == 1 &&
                 KernelEventType.ActorTeleported == (KernelEventType)18 &&
-                KernelEntityTriggerActionType.Teleport == (KernelEntityTriggerActionType)15 &&
+                KernelEntityTriggerActionType.Portal == (KernelEntityTriggerActionType)15 &&
                 KernelWeaponFireMode.LockInstant == (KernelWeaponFireMode)5 &&
                 KernelWeaponFireMode.LockMissile == (KernelWeaponFireMode)6 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("enter_trigger") ==
@@ -403,7 +403,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelConstants.MaxSlipDistance == 20.0f &&
                 KernelConstants.MaxSlipTicks == 300U &&
                 KernelConstants.MaxStamina == 65535U &&
-                KernelEntityTriggerActionType.ApplySlip == (KernelEntityTriggerActionType)19 &&
+                KernelEntityTriggerActionType.ApplySlip == (KernelEntityTriggerActionType)19 && KernelEntityTriggerActionType.Teleport == (KernelEntityTriggerActionType)20 && KernelConstants.MaxTeleportDistance == 32.0f &&
                 KernelCombatStateDefinition.StructSize == 84 &&
                 KernelEntityTemplateDefinition.StructSize == 12264 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&

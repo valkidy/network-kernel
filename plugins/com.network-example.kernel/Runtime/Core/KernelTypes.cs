@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 112;
+        public const uint AbiVersion = 113;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -40,6 +40,8 @@ namespace NetworkExample.Kernel
         // hover_vertical_speed shares MaxSuspendSpeed.
         public const float MaxHoverHeight = 20.0f;
         public const float MaxSlipDistance = 20.0f;
+        // ABI 113: the farthest one teleport moves its target, in metres.
+        public const float MaxTeleportDistance = 32.0f;
         public const uint MaxSlipTicks = 300U;
         public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
@@ -552,7 +554,7 @@ namespace NetworkExample.Kernel
         ApplyBlockActions = 12,
         ApplySuspendMovement = 13,
         ApplyUntargetable = 14,
-        Teleport = 15,
+        Portal = 15,
         // ABI 107: an entity trigger's lock -- up to its shot's max_hit_count
         // actors in a damage sphere or cone, struck at once or by a certain
         // missile each; see KernelActionDefinition's lock_* fields.
@@ -569,6 +571,10 @@ namespace NetworkExample.Kernel
         ApplyBlockMovement = 18,
         // ABI 112: status on_apply; slides after running, sprinting or charging.
         ApplySlip = 19,
+        // ABI 113: the Teleport staff's move. Its target goes at once up to
+        // pull_distance metres along the level part of direction_source, short
+        // of the first wall. Not a Portal: no destination of its own.
+        Teleport = 20,
     }
 
     // How a lock_strike strikes what it locks (ABI 107).
