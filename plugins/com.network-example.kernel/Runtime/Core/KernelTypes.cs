@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 112;
+        public const uint AbiVersion = 113;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -40,6 +40,8 @@ namespace NetworkExample.Kernel
         // hover_vertical_speed shares MaxSuspendSpeed.
         public const float MaxHoverHeight = 20.0f;
         public const float MaxSlipDistance = 20.0f;
+        // ABI 113: the farthest one blink moves its target, in metres.
+        public const float MaxBlinkDistance = 32.0f;
         public const uint MaxSlipTicks = 300U;
         public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
@@ -569,6 +571,10 @@ namespace NetworkExample.Kernel
         ApplyBlockMovement = 18,
         // ABI 112: status on_apply; slides after running, sprinting or charging.
         ApplySlip = 19,
+        // ABI 113: moves its target at once up to pull_distance metres along
+        // the level part of direction_source, short of the first wall (the
+        // Teleport staff). Not a portal's Teleport: no destination of its own.
+        Blink = 20,
     }
 
     // How a lock_strike strikes what it locks (ABI 107).
