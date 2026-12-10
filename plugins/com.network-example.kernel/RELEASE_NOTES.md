@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- fixes predicted charges to wait for release like the authority
+- turns the initial camp into a weapon test bench
+
+
+0.7.0 release notes:
+
 - updates mission map spawns, hold offsets and named assaults
 - updates weapon loadouts, visible pickups within ten meters, the Jump staff and gingerbread king scale
 
