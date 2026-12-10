@@ -1,8 +1,8 @@
 id: 74
 name: gingerbread_king_movement_capsule
 shape: capsule
-center: {x: 0.0, y: 2.37, z: 0.0}
-half_height: 1.04
-radius: 1.33
+center: {x: 0.0, y: 3.2, z: 0.0}
+half_height: 1.4
+radius: 1.8
 purpose: movement
 layer: hostile_side

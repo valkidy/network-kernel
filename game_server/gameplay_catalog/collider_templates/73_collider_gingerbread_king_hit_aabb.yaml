@@ -1,10 +1,10 @@
-# The king's body at prefab scale 2: 4.7 m tall without the crown (the 1.35
-# box scaled by 2 / 1.35). The arms reach 2.2 m but carry no volume, so a
-# shot past the torso misses.
+# The king's body at prefab scale 2.7: 6.4 m tall without the crown (the
+# 1.35 box doubled). The arms reach 3 m but carry no volume, so a shot past
+# the torso misses.
 id: 73
 name: gingerbread_king_hit_aabb
 shape: aabb
-center: {x: 0.0, y: 2.37, z: 0.0}
-half_extents: {x: 1.33, y: 2.37, z: 1.04}
+center: {x: 0.0, y: 3.2, z: 0.0}
+half_extents: {x: 1.8, y: 3.2, z: 1.4}
 purpose: hit
 layer: hostile_side

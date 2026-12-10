@@ -1,8 +1,8 @@
 id: 77
 name: king_staff_slam_cone
 shape: cone
-# 4 m at the king's old scale 1.35, scaled with him to 2.
-range: 5.9
+# 4 m at the king's old scale 1.35, doubled with him to 2.7.
+range: 8.0
 fov_degrees: 140.0
 purpose: damage
 layer: projectile
