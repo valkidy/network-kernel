@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- updates mission map spawns, hold offsets and named assaults
+- updates weapon loadouts, visible pickups within ten meters, the Jump staff and gingerbread king scale
+
+
+0.7.0 release notes:
+
 - adds 45-second altar defense with staff rewards and managed objective hold states
 - adjusts meteor approach beneath canopy decks and removes starting and camp frag grenades
 
