@@ -996,15 +996,15 @@ struct ActionOpenUiDefinition {
 };
 
 // A portal sending its target to the portal's destination; see
-// KernelEntityTriggerActionType_Teleport.
-struct ActionTeleportDefinition {
+// KernelEntityTriggerActionType_Portal.
+struct ActionPortalDefinition {
     std::string target_parameter;
     ActionConditionType condition = ActionConditionType::kAlways;
 };
 
-// A blink moving its target along the event's direction; see
-// KernelEntityTriggerActionType_Blink.
-struct ActionBlinkDefinition {
+// A teleport moving its target along the event's direction; see
+// KernelEntityTriggerActionType_Teleport.
+struct ActionTeleportDefinition {
     std::string target_parameter;
     std::string direction_parameter;
     float distance = 0.0f;
@@ -1140,7 +1140,7 @@ using ActionGraphAction = std::variant<
     ActionSpawnEntityDefinition,
     ActionApplyPullDefinition,
     ActionOpenUiDefinition,
-    ActionTeleportDefinition,
+    ActionPortalDefinition,
     ActionRefillWeaponReserveDefinition,
     ActionApplyBlockActionsDefinition,
     ActionApplySuspendMovementDefinition,
@@ -1148,7 +1148,7 @@ using ActionGraphAction = std::variant<
     ActionLockStrikeDefinition,
     ActionApplyHoverMovementDefinition,
     ActionApplySlipDefinition,
-    ActionBlinkDefinition>;
+    ActionTeleportDefinition>;
 
 struct ActionGraphTemplate {
     std::string id;

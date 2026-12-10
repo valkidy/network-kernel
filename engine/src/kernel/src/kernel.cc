@@ -2013,11 +2013,11 @@ bool validate_projectile_mechanics(
                 }
             } else if (action.action_type == KernelEntityTriggerActionType_ApplyPull) {
                 if (!pull_action_is_authorable(action)) return false;
-            } else if (action.action_type == KernelEntityTriggerActionType_Blink) {
+            } else if (action.action_type == KernelEntityTriggerActionType_Teleport) {
                 // ABI 113: a projectile moving whoever it names, along a
                 // heading the event carries.
                 if (action.target_source > KernelEntityRefSource_EventInstigator ||
-                    !blink_is_authorable(action.pull_distance) ||
+                    !teleport_is_authorable(action.pull_distance) ||
                     (action.direction_source != KernelEventVec3Source_Direction &&
                      action.direction_source !=
                          KernelEventVec3Source_SubjectDirection)) {
@@ -4095,7 +4095,7 @@ bool KernelEngine::load_gameplay_catalog(
                 // An actor walking into a portal: only a portal has somewhere
                 // to send it, and only its volume knows who walked in.
                 if (action.action_type ==
-                    KernelEntityTriggerActionType_Teleport) {
+                    KernelEntityTriggerActionType_Portal) {
                     if ((trigger != &entity_template.enter_trigger &&
                          trigger != &entity_template.overlap_trigger) ||
                         entity_template.portal.struct_size == 0u ||
@@ -16658,7 +16658,8 @@ void KernelEngine::queue_actor_teleport(
     NetId net_id,
     std::uint32_t portal_entity_template_id,
     NetId portal_net_id) {
-    // A portal template of zero is a blink (ABI 113): no portal moved it.
+    // A portal template of zero is the Teleport staff (ABI 113): no portal
+    // moved it.
     if (net_id == 0u) return;
     // A second portal in the same tick: the last one is where it is.
     std::erase_if(pending_actor_teleports_, [net_id](const auto& pending) {

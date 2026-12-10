@@ -2277,7 +2277,7 @@ glm::vec3 knockback_flight_velocity_at(
 
 namespace movement_solver {
 
-bool blink_destination(
+bool teleport_destination(
     physics::PhysicsWorld& physics_world,
     const World& world,
     NetId net_id,
@@ -2305,7 +2305,7 @@ bool blink_destination(
     }
     const Transform& transform = world.registry().get<Transform>(*entity);
     const MovementState& movement = world.registry().get<MovementState>(*entity);
-    // The world, never another actor: a blink passes a crowd, and lands where
+    // The world, never another actor: a teleport passes a crowd, and lands where
     // the controller's own push-out separates it from whoever stands there.
     // A player barrier stops it only when it stops the actor's walk.
     const std::uint32_t authored = movement.movement_collision_mask == 0u
@@ -2317,19 +2317,19 @@ bool blink_destination(
          physics::collision_layer_bit(physics::CollisionLayer::kPlayerBarrier));
     // Up first, as far as the ceiling allows, so ground rising along the way
     // -- a hill, a ramp -- does not stop it as a wall would; then across; then
-    // down onto whatever is within reach below. Nothing there (it blinked off
+    // down onto whatever is within reach below. Nothing there (it teleported off
     // a deck): it is left in the air, and falls.
-    constexpr float kBlinkLiftMeters = 1.0f;
-    constexpr float kBlinkDropReachMeters = 1.5f;
+    constexpr float kTeleportLiftMeters = 1.0f;
+    constexpr float kTeleportDropReachMeters = 1.5f;
     glm::vec3 normal{0.0f};
     float travelled = 1.0f;
     const glm::vec3 lifted = sweep(
         physics_world, *collider, transform.position, transform.rotation,
-        glm::vec3{0.0f, kBlinkLiftMeters, 0.0f}, mask, &normal, &travelled);
+        glm::vec3{0.0f, kTeleportLiftMeters, 0.0f}, mask, &normal, &travelled);
     const glm::vec3 across = sweep(
         physics_world, *collider, lifted, transform.rotation,
         glm::normalize(level) * distance, mask, &normal, &travelled);
-    const float drop = (lifted.y - transform.position.y) + kBlinkDropReachMeters;
+    const float drop = (lifted.y - transform.position.y) + kTeleportDropReachMeters;
     const glm::vec3 landed = sweep(
         physics_world, *collider, across, transform.rotation,
         glm::vec3{0.0f, -drop, 0.0f}, mask, &normal, &travelled);

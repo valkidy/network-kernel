@@ -710,19 +710,19 @@ bool execute_action_graph_commands(
             }
             continue;
         }
-        if (const auto* blink = std::get_if<ActionBlinkCommand>(&command)) {
-            if (!world.find_entity(blink->target).has_value() ||
-                !blink_is_authorable(blink->distance)) {
+        if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
+            if (!world.find_entity(teleport->target).has_value() ||
+                !teleport_is_authorable(teleport->distance)) {
                 return false;
             }
             continue;
         }
-        if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
+        if (const auto* portal = std::get_if<ActionPortalCommand>(&command)) {
             const std::optional<entt::entity> source =
-                world.find_entity(teleport->source);
+                world.find_entity(portal->source);
             if (!source.has_value() ||
                 !world.registry().all_of<PortalLink>(*source) ||
-                !world.find_entity(teleport->target).has_value()) {
+                !world.find_entity(portal->target).has_value()) {
                 return false;
             }
             continue;
@@ -1598,14 +1598,14 @@ bool execute_action_graph_commands(
                     amount);
             continue;
         }
-        if (const auto* blink = std::get_if<ActionBlinkCommand>(&command)) {
-            EntityStateSystem{}.blink(
-                engine, blink->target, blink->direction, blink->distance);
+        if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
+            EntityStateSystem{}.teleport(
+                engine, teleport->target, teleport->direction, teleport->distance);
             continue;
         }
-        if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
-            EntityStateSystem{}.teleport_through_portal(
-                engine, teleport->source, teleport->target);
+        if (const auto* portal = std::get_if<ActionPortalCommand>(&command)) {
+            EntityStateSystem{}.send_through_portal(
+                engine, portal->source, portal->target);
             continue;
         }
         if (const auto* strike = std::get_if<ActionLockStrikeCommand>(&command)) {
@@ -4187,9 +4187,9 @@ bool EntityStateSystem::set_shelter(
     return true;
 }
 
-// A portal's teleport (ABI 103): the actor arrives at the destination as if it
+// A portal sending an actor through (ABI 103): the actor arrives at the destination as if it
 // had stood there all along -- nothing it was doing comes with it.
-void EntityStateSystem::teleport_through_portal(
+void EntityStateSystem::send_through_portal(
     KernelEngine& engine,
     NetId portal_net_id,
     NetId target_net_id) const {
@@ -4249,7 +4249,7 @@ void EntityStateSystem::teleport_through_portal(
     }
 }
 
-void EntityStateSystem::blink(
+void EntityStateSystem::teleport(
     KernelEngine& engine,
     NetId target_net_id,
     const glm::vec3& direction,
@@ -4268,7 +4268,7 @@ void EntityStateSystem::blink(
         return;
     }
     glm::vec3 destination{0.0f};
-    if (!movement_solver::blink_destination(
+    if (!movement_solver::teleport_destination(
             *engine.physics_world_, world, target_net_id, direction, distance,
             &destination)) {
         return;

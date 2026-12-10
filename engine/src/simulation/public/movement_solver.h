@@ -16,13 +16,13 @@ namespace network_example::movement_solver {
 
 glm::vec3 input_move_to_world(const KernelPlayerInput& input);
 
-// Where a blink (ABI 113) puts an actor: its movement capsule lifted up to a
+// Where a teleport (ABI 113) puts an actor: its movement capsule lifted up to a
 // metre, swept up to `distance` along the level part of `direction` against
 // the static world its walk collides with, stopping short of the first wall,
 // then dropped onto the ground within reach below -- or, with none, left in
 // the air. False, writing nothing, for an actor with no movement capsule or a
 // direction with no level part.
-bool blink_destination(
+bool teleport_destination(
     physics::PhysicsWorld& physics_world,
     const World& world,
     NetId net_id,

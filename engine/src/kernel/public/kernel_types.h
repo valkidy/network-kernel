@@ -5,16 +5,19 @@
 #include <stdint.h>
 
 /*
- * 113: blink (the Teleport staff). KernelEntityTriggerActionType gained
- *     _Blink: its target -- an actor on the character controller -- moves at
- *     once up to pull_distance metres (0 < d <= KERNEL_MAX_BLINK_DISTANCE)
+ * 113: teleport (the Teleport staff). Naming: "teleport" is the staff's
+ *     move, "portal" is a portal's. KernelEntityTriggerActionType_Teleport
+ *     (15, a portal's) is renamed _Portal, same value; _Teleport is now 20:
+ *     its target -- an actor on the character controller -- moves at
+ *     once up to pull_distance metres (0 < d <= KERNEL_MAX_TELEPORT_DISTANCE)
  *     along the level part of direction_source, stopping short of the first
  *     wall its movement capsule meets a metre up; it then drops onto the
  *     ground within reach below, or, with none (off a deck), is left in the
  *     air to fall. Velocity is cleared. No new fields: it reads
  *     target_source, direction_source and pull_distance. The move is sent as
  *     KernelEventType_ActorTeleported with code (the portal template) zero,
- *     which packet schema 35 now accepts, so interpolation cuts across it.
+ *     which packet schema 35 now accepts (a portal sends
+ *     its template id), so interpolation cuts across it.
  * 112: slip (docs/SLIP_SPRINT_STAMINA_PLAN.md P2).
  *     KernelEntityTriggerActionType gained _ApplySlip, a status on_apply
  *     action: while the instance stands, its subject slips once it has run
@@ -180,7 +183,8 @@
  *     struct, so every managed mirror of it shifts.
  *     Portals: KernelEntityTemplateDefinition also gained portal (a
  *     KernelPortalDefinition), appended after overlap_trigger_instigators,
- *     and KernelEntityTriggerActionType gained _Teleport. A portal's exit
+ *     and KernelEntityTriggerActionType gained _Portal (named _Teleport
+ *     until 113). A portal's exit
  *     prop is created and destroyed with it, for the same despawn reason.
  *     KernelEventType gained _ActorTeleported, the client's word that a
  *     portal moved an actor; packet schema 32 carries it
@@ -1202,7 +1206,7 @@ typedef enum KernelEntityTriggerActionType {
      * level, and for the portal's arrival_grace_ticks no portal takes it and
      * for its arrival_immunity_ticks nothing hurts it. A portal's on_enter
      * and on_overlap graphs only; target_source is the only field read. */
-    KernelEntityTriggerActionType_Teleport = 15,
+    KernelEntityTriggerActionType_Portal = 15,
     /* A lock taken from position (lifted by lock_origin_lift) and struck at
      * once or by missiles (ABI 107); see KernelActionDefinition's lock_*
      * fields. Entity triggers only. Reads spawn_projectile_template_id,
@@ -1226,14 +1230,15 @@ typedef enum KernelEntityTriggerActionType {
      * at once when it sprints or charges (KERNEL_VISUAL_FLAG_SLIPPING).
      * Status on_apply graphs only, onto the status's own subject (ABI 112). */
     KernelEntityTriggerActionType_ApplySlip = 19,
-    /* Moves its target, an actor, at once up to pull_distance metres along
-     * the level part of direction_source, short of the first wall; see the
-     * ABI 113 note. Not a status lifecycle action (ABI 113). */
-    KernelEntityTriggerActionType_Blink = 20,
+    /* The Teleport staff's move: its target, an actor, moves at once up to
+     * pull_distance metres along the level part of direction_source, short
+     * of the first wall; see the ABI 113 note. Not a portal (_Portal), and
+     * not a status lifecycle action (ABI 113). */
+    KernelEntityTriggerActionType_Teleport = 20,
 } KernelEntityTriggerActionType;
 
-/* The farthest one blink moves its target, in metres. */
-#define KERNEL_MAX_BLINK_DISTANCE 32.0f
+/* The farthest one teleport moves its target, in metres. */
+#define KERNEL_MAX_TELEPORT_DISTANCE 32.0f
 
 /* How a lock_strike strikes what it locks (ABI 107). */
 typedef enum KernelLockStrikeMode {
