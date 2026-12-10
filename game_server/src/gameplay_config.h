@@ -299,7 +299,11 @@ struct AgentSkillConfig {
     // when.range_meters, origin to origin. A max of zero is no limit.
     float range_min_meters = 0.0f;
     float range_max_meters = 0.0f;
+    // `cooldown_ticks: n` or `{min, max}`: each use draws its cooldown from
+    // min..max inclusive, so a crowd of one template does not swing in step.
+    // A max of zero (a plain number) is a fixed cooldown.
     std::uint32_t cooldown_ticks = 0;
+    std::uint32_t cooldown_max_ticks = 0;
     std::uint32_t weight = 1;
     // kItem: the item template, by name, and its id once resolved.
     std::string item_ref;

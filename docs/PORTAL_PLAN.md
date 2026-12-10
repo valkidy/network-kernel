@@ -4,6 +4,8 @@
 分支：`claude/portal`（從 main fc4e964 開出）。
 最後更新：2026-10-10（第七輪 review：與帳篷共用 population group 並改名 `building`；觸發區分成 on_enter / on_overlap / on_exit）。
 
+> 命名（2026-12-11，ABI 113）：傳送門一律用 **portal**——kernel 動作 `KernelEntityTriggerActionType_Portal`（值 15，原名 `_Teleport`）、YAML `type: portal`、graph `action_portal`、`EntityStateSystem::send_through_portal`。**teleport** 只指傳送法杖的瞬移（`_Teleport` = 20）。兩者共用 `KernelEventType_ActorTeleported`，portal template 為 0 時代表傳送法杖。
+
 本文件整理 2026-10-10 七輪設計討論的結論。
 
 ---
@@ -109,7 +111,7 @@ triggers:
   on_enter:                                     # NEW；另有 on_overlap、on_exit（D22）
     collision_mask: player_side
     instigators: players                        # NEW：players | actors
-    action_graph: action_teleport_through_portal
+    action_graph: action_portal
     parameters:
       target: event.instigator
       portal: self
@@ -123,13 +125,13 @@ entity_type: prop
 ```
 
 ```yaml
-# action_graph_templates/action_teleport_through_portal.yaml
-id: action_teleport_through_portal
+# action_graph_templates/action_portal.yaml
+id: action_portal
 parameters:
   target: null
   portal: null
 actions:
-  - type: teleport                # NEW
+  - type: portal                  # NEW
     target: params.target
     portal: params.portal
 ```
@@ -225,10 +227,10 @@ triggers:
 
 - **ABI 仍然是 103**：103 還沒打包，所以 P2 的改動併入 103，沒有再升版。新增：
   - `KernelPortalDefinition`：`exit_entity_template_id`、`destination`、`forward`、`arrival_grace_ticks`、`arrival_immunity_ticks`。附加在 `KernelEntityTemplateDefinition` 的 `portal` 欄位，`struct_size` 為 0 代表不是傳送門。
-  - `KernelEntityTriggerActionType_Teleport = 15`。
+  - `KernelEntityTriggerActionType_Portal = 15`。
 - **與 §3 示意的差異**：`teleport` action 只有 `target` 一個參數。傳送門就是執行這個 graph 的 prop 本身，不用另外傳 `portal: self`。目的地、方向、grace、immunity 都從入口的 `portal:` 區塊讀取。
 - **K3**：入口建立時，kernel 在 `destination` 生成出口，owner 和入口相同；出口的 yaw 取自 `forward` 的水平分量。入口被刪除時，在 `destroy_entity_with_context` 裡用**同一個 despawn 原因**刪除出口，位置在釋放帳篷住客之後。
-- **K4**：`EntityStateSystem::teleport_through_portal` 依序做：
+- **K4**：`EntityStateSystem::send_through_portal` 依序做：
   1. 放下搬著的 prop。
   2. 移到 destination：forward 是水平的話面向 forward，朝正下方就保留原本的朝向。
   3. 清掉 `ImpulseLockout`、stagger、速度。
@@ -241,7 +243,7 @@ triggers:
   - `42_collider_portal_hitbox`、`43_collider_portal_gate`
   - `225_prop_portal_kit`、`226_prop_portal_entrance`、`227_prop_portal_exit`
   - `3032_fungible_portal_kit`（只有 throwable）
-  - `action_teleport_through_portal`
+  - `action_portal`
   - initial camp 的選項加上 `fungible_portal_kit`
 
   目的地暫定 (50, 0, 50)，forward 是 +z，grace 30 tick，immunity 60 tick。

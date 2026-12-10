@@ -152,7 +152,9 @@ struct Arena {
 int main() {
     rounding_table();
 
-    const gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config();
+    // Scene 100, not the initial camp: the camp has the demo's bottomless
+    // reserve (2026-12-10), which leaves a refill nothing to fill.
+    const gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config(100);
     const std::uint32_t mp_potion = item_template_id_of(config, "fungible_mp_potion");
     require(mp_potion != 0u);
 

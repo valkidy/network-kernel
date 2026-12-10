@@ -16,7 +16,7 @@ static void require_impl(int condition, const char* expression, int line) {
 #define require(condition) require_impl((condition) ? 1 : 0, #condition, __LINE__)
 
 _Static_assert(
-    KERNEL_ABI_VERSION == 112u,
+    KERNEL_ABI_VERSION == 113u,
     "action possibility");
 _Static_assert(
     offsetof(KernelActionDefinition, possibility_percent) ==

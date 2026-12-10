@@ -52,6 +52,14 @@ std::uint32_t next_random(AgentRuntimeState* agent) {
     return agent->skill_random;
 }
 
+// min..max inclusive off the agent's own stream; a max at or below the min
+// is just the min, so a fixed cooldown draws nothing and changes no stream.
+std::uint32_t draw_ticks(
+    std::uint32_t min, std::uint32_t max, AgentRuntimeState* agent) {
+    if (max <= min) return min;
+    return min + next_random(agent) % (max - min + 1u);
+}
+
 // D14: keeps the weapon in hand while it can still be used and the agent has
 // not just fired it; otherwise, once the agent is free to switch, draws one by
 // weight from the skills that are in reach, off cooldown and loaded. With none
@@ -97,6 +105,37 @@ constexpr float kSearchArrivalMeters = 1.0f;
 
 bool is_zero_move(const KernelVec2& move) {
     return move.x == 0.0f && move.y == 0.0f;
+}
+
+// ai.locomotion.pause: counts the ticks the agent walks at its target, and
+// every so often holds it still for a while. A tick that is not plain closing
+// in -- backing off, a run-up, a leap, a charge, or already standing -- neither
+// counts nor pauses, and ends a pause under way, so the pause never fights
+// those.
+void step_chase_pause(
+    const AgentChasePauseTuning& pause, AgentRuntimeState* agent, KernelVec2* move) {
+    if (pause.every_min_ticks == 0u) return;
+    if (agent->retreating || agent->leap_runup_ticks > 0u ||
+        agent->leap_ticks_to_landing > 0u || agent->charge_windup_ticks > 0u ||
+        agent->charge_ticks_left > 0u || is_zero_move(*move)) {
+        agent->chase_pause_ticks_left = 0u;
+        return;
+    }
+    if (agent->chase_pause_ticks_left > 0u) {
+        --agent->chase_pause_ticks_left;
+        *move = KernelVec2{0.0f, 0.0f};
+        return;
+    }
+    // Held one over the walking ticks left, so zero is "not drawn yet".
+    if (agent->chase_pause_countdown == 0u) {
+        agent->chase_pause_countdown =
+            draw_ticks(pause.every_min_ticks, pause.every_max_ticks, agent) + 1u;
+    }
+    if (--agent->chase_pause_countdown == 0u) {
+        agent->chase_pause_ticks_left =
+            draw_ticks(pause.for_min_ticks, pause.for_max_ticks, agent) - 1u;
+        *move = KernelVec2{0.0f, 0.0f};
+    }
 }
 
 // Distance from where the agent broke off, which is what the leash bounds. A
@@ -284,7 +323,8 @@ bool try_start_leap(
         return false;
     }
     agent->leap_ticks_to_landing = airtime;
-    agent->leap_cooldown_ticks = airtime + leap.cooldown_ticks;
+    agent->leap_cooldown_ticks =
+        airtime + draw_ticks(leap.cooldown_ticks, leap.cooldown_max_ticks, agent);
     agent->leap_awaiting_arm = true;
     agent->leap_up_a_ledge = up_a_ledge;
     agent->leap_destination = destination;
@@ -506,7 +546,8 @@ void release_charge(
     AgentRuntimeState* agent,
     const KernelVec3& target_feet) {
     const AgentChargeTuning& charge = config.chase.charge;
-    agent->charge_cooldown_ticks = charge.cooldown_ticks;
+    agent->charge_cooldown_ticks =
+        draw_ticks(charge.cooldown_ticks, charge.cooldown_max_ticks, agent);
     const float dx = target_feet.x - agent->position.x;
     const float dz = target_feet.z - agent->position.z;
     const float distance = std::hypot(dx, dz);
@@ -531,7 +572,7 @@ void release_charge(
     }
     agent->charge_ticks_left = duration;
     agent->charge_direction = direction;
-    agent->charge_cooldown_ticks = duration + charge.cooldown_ticks;
+    agent->charge_cooldown_ticks = duration + agent->charge_cooldown_ticks;
 }
 
 // Where one agent of a spaced template stands this tick (chase.spacing_meters):
@@ -1106,8 +1147,9 @@ void AgentChaserController::tick(
             agent.seen_action_instance_id = entity_state.action.action_instance_id;
             if (entity_state.is_reloading == 0u &&
                 entity_state.action.phase != KernelActionPhase_None) {
+                const AgentWeaponSkill& fired = config_.weapon_skills[agent.weapon_skill];
                 agent.skill_cooldown_ticks[agent.weapon_skill] =
-                    config_.weapon_skills[agent.weapon_skill].cooldown_ticks;
+                    draw_ticks(fired.cooldown_ticks, fired.cooldown_max_ticks, &agent);
                 agent.choose_weapon = true;
             }
         }
@@ -1495,6 +1537,10 @@ void AgentChaserController::tick(
                         target_state->position,
                         config_.hovers ? nullptr : navigation);
                 }
+                // Now and then it stops short and sizes the target up
+                // (ai.locomotion.pause) -- only while it walks at it, never
+                // backing off, in a run-up, a charge or a leap.
+                step_chase_pause(config_.chase.pause, &agent, &move);
                 // Far off and closing, it sprints: not backing away, not in a
                 // ledge run-up (timed at the run), a charge or a leap.
                 sprint = config_.chase.sprint_beyond_meters > 0.0f && !agent.retreating &&

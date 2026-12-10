@@ -60,6 +60,11 @@ ai:
     stop_distance_meters: 1.8
     resume_distance_meters: 2.1
     input_magnitude: 1.0
+    # Every 1.5-3 s of walking at its target it stops for 0.3-0.75 s, still
+    # facing it, then comes on again: a crowd no longer homes in as one.
+    pause:
+      every_ticks: {min: 90, max: 180}
+      for_ticks: {min: 20, max: 45}
   # Only read when this one is in a squad; a lone chaser has no slot.
   #
   # input_magnitude is a fraction of this template's own move speed, and the
@@ -82,8 +87,10 @@ ai:
     # this lets the gingerbread attack, it can actually hit.
     - use: {type: weapon, value: 132}
       when: {range_meters: {max: 2.2}}
+      # Drawn afresh after every swing, so two side by side drift apart.
+      cooldown_ticks: {min: 20, max: 70}
     # Closing the gap in one long jump. The band is origin to origin like the
     # claw's range, and its far end has to stay inside the vision cone.
     - use: {type: sp_attack, value: gingerbread_leap}
       when: {range_meters: {min: 10.5, max: 24.0}}
-      cooldown_ticks: 90
+      cooldown_ticks: {min: 60, max: 150}

@@ -26,7 +26,10 @@ struct AgentWeaponSkill {
     // Origin to origin. A max of zero is no limit.
     float range_min_meters = 0.0f;
     float range_max_meters = 0.0f;
+    // Drawn from cooldown_ticks..cooldown_max_ticks on each shot; a max at or
+    // below the min is a fixed cooldown.
     std::uint32_t cooldown_ticks = 0;
+    std::uint32_t cooldown_max_ticks = 0;
     std::uint32_t weight = 1;
 };
 
@@ -45,8 +48,10 @@ struct AgentLeapTuning {
     // The highest it leaps up: a target standing more than this above its
     // feet is not leapt at, however near. Zero: no cap.
     float max_rise_meters = 0.0f;
-    // Ticks after one leap lands before the next may start.
+    // Ticks after one leap lands before the next may start, drawn from
+    // cooldown_ticks..cooldown_max_ticks (a max at or below the min: fixed).
     std::uint32_t cooldown_ticks = 90;
+    std::uint32_t cooldown_max_ticks = 0;
     // Start the swing this many ticks before the landing, so a wind-up of the
     // same length puts the hit on touchdown. Zero swings once it is down.
     std::uint32_t attack_lead_ticks = 0;
@@ -72,8 +77,10 @@ struct AgentChargeTuning {
     // Run this far past where the target stood, so a target that holds still
     // is reached rather than stopped short of.
     float overshoot_meters = 1.0f;
-    // Ticks after one charge ends before the next may wind up.
+    // Ticks after one charge ends before the next may wind up, drawn like
+    // the leap's.
     std::uint32_t cooldown_ticks = 90;
+    std::uint32_t cooldown_max_ticks = 0;
     // A melee weapon in the loadout. Not the one the chaser swings.
     std::uint8_t weapon_id = 0;
     // Shown while winding up. Defaults to the sentry's idle.
@@ -124,6 +131,19 @@ struct AgentRetreatTuning {
     bool sprint = false;
 };
 
+// A pause in a pursuit (`ai.locomotion.pause`): after closing for a while it
+// stops where it is, still facing the target, then comes on again -- so a
+// chaser reads as sizing the player up instead of homing in like a missile.
+// Both lengths are drawn afresh each time, min..max inclusive. Only ticks it
+// actually walks count towards the next pause, and none starts while it backs
+// off, leaps or charges. every_min_ticks of zero turns it off.
+struct AgentChasePauseTuning {
+    std::uint32_t every_min_ticks = 0;
+    std::uint32_t every_max_ticks = 0;
+    std::uint32_t for_min_ticks = 0;
+    std::uint32_t for_max_ticks = 0;
+};
+
 // Movement tuning layered on top of the sentry's perception and attack tuning.
 struct AgentChaseTuning {
     // Closer than this and the agent holds still instead of walking into the
@@ -165,6 +185,7 @@ struct AgentChaseTuning {
     AgentLeapTuning leap;
     AgentChargeTuning charge;
     AgentRetreatTuning retreat;
+    AgentChasePauseTuning pause;
 };
 
 // What walking to a squad slot costs and what it tolerates (`behaviors.squad`).

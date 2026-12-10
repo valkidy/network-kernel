@@ -1,10 +1,12 @@
 #include "game_server/src/agent_chaser_controller.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "game_server/src/ai_perception_adapter.h"
@@ -37,6 +39,9 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::uint32_t kTestFireActionTemplateId = 100;
 constexpr std::uint32_t kTestReloadActionTemplateId = 101;
+// A swing the controller can see: it lasts long enough to be in a phase when
+// the next tick's perception reads the agent.
+constexpr std::uint32_t kTestSwingActionTemplateId = 102;
 constexpr std::uint32_t kAgentEntityTemplateId = 102;
 constexpr float kFixedDelta = 1.0f / 30.0f;
 constexpr float kAgentMoveSpeed = 2.5f;
@@ -127,6 +132,14 @@ KernelActionTemplateDefinition fire_action_template() {
     return action;
 }
 
+KernelActionTemplateDefinition swing_action_template() {
+    KernelActionTemplateDefinition action = fire_action_template();
+    action.action_template_id = kTestSwingActionTemplateId;
+    action.commit_offset_ticks = 2;
+    action.recovery_ticks = 3;
+    return action;
+}
+
 KernelActionTemplateDefinition reload_action_template() {
     KernelActionTemplateDefinition action{};
     action.struct_size = sizeof(action);
@@ -201,9 +214,10 @@ void load_catalog(KernelHandle* kernel) {
         movement_collider_template(),
     };
     const KernelProjectileTemplateDefinition projectile = projectile_template();
-    const std::array<KernelActionTemplateDefinition, 2> actions = {
+    const std::array<KernelActionTemplateDefinition, 3> actions = {
         fire_action_template(),
         reload_action_template(),
+        swing_action_template(),
     };
     const KernelEntityTemplateDefinition entity_template =
         agent_entity_template();
@@ -1074,6 +1088,97 @@ void agents_sharing_a_target_spread_round_it(
     }
 }
 
+// Attack rhythm: a weapon skill's cooldown is drawn afresh after each shot
+// from its range, and a pursuit stops short now and then (ai.locomotion.pause).
+void a_chasers_rhythm_varies_its_cooldowns_and_pauses(
+    KernelHandle* kernel,
+    std::uint32_t agent_net_id,
+    std::uint32_t player_net_id,
+    std::vector<network_example::game_server::AgentRuntimeState>* agents) {
+    // Cooldowns: parked in reach, it fires, and every shot's cooldown lands
+    // inside 4..12 -- and not always on the same value.
+    {
+        network_example::game_server::AgentChaserConfig chaser = chaser_config();
+        chaser.chase.stop_distance_meters = 20.0f;
+        chaser.chase.resume_distance_meters = 21.0f;
+        network_example::game_server::AgentWeaponSkill weapon;
+        weapon.executor.weapon_id = network_example::game_server::kAgentSpammerWeaponId;
+        weapon.cooldown_ticks = 4u;
+        weapon.cooldown_max_ticks = 12u;
+        chaser.weapon_skills.push_back(weapon);
+        const network_example::game_server::AgentChaserController controller(chaser);
+        set_position(kernel, agent_net_id, {0.0f, 0.0f, 0.0f});
+        set_position(kernel, player_net_id, {4.0f, 0.0f, 0.0f});
+        set_combat(kernel, agent_net_id, 30);
+        KernelWeaponMechanicsDefinition swing{};
+        swing.struct_size = sizeof(swing);
+        swing.weapon_id = network_example::game_server::kAgentSpammerWeaponId;
+        swing.fire_mode = KernelWeaponFireMode_Projectile;
+        swing.magazine_size = 30;
+        swing.damage = 1;
+        swing.fire_action_template_id = kTestSwingActionTemplateId;
+        swing.reload_action_template_id = kTestReloadActionTemplateId;
+        swing.projectile_template_id = 3;
+        require(Kernel_ServerSetEntityWeaponMechanics(kernel, agent_net_id, &swing));
+        Kernel_Update(kernel, kFixedDelta);
+        std::uint32_t lowest = 1000u;
+        std::uint32_t highest = 0u;
+        int shots = 0;
+        std::uint32_t previous = 0u;
+        for (int tick = 0; tick < 400; ++tick) {
+            run_frame(kernel, controller, agents);
+            const std::uint32_t cooldown = (*agents)[0].skill_cooldown_ticks[0];
+            if (cooldown > previous) {
+                ++shots;
+                lowest = std::min(lowest, cooldown);
+                highest = std::max(highest, cooldown);
+            }
+            previous = cooldown;
+        }
+        std::printf("[rhythm] %d shots, cooldowns %u..%u\n", shots, lowest, highest);
+        require(shots >= 8);
+        require(lowest >= 4u && highest <= 12u);
+        require(lowest < highest);
+        // Back to the weapon the later sub-tests expect.
+        set_weapon_mechanics(kernel, agent_net_id);
+    }
+    // Pauses: chasing a target far off, it walks 3 ticks, stands 2, walks 3
+    // again -- the move it sends is zero only on the pause ticks.
+    {
+        network_example::game_server::AgentChaserConfig chaser = chaser_config();
+        chaser.chase.pause.every_min_ticks = 3u;
+        chaser.chase.pause.every_max_ticks = 3u;
+        chaser.chase.pause.for_min_ticks = 2u;
+        chaser.chase.pause.for_max_ticks = 2u;
+        const network_example::game_server::AgentChaserController controller(chaser);
+        (*agents)[0].chase_pause_countdown = 0u;
+        (*agents)[0].chase_pause_ticks_left = 0u;
+        set_position(kernel, agent_net_id, {0.0f, 0.0f, 0.0f});
+        set_position(kernel, player_net_id, {12.0f, 0.0f, 0.0f});
+        set_combat(kernel, agent_net_id, 0);
+        Kernel_Update(kernel, kFixedDelta);
+        // Into the pursuit first; the pattern is read once it is walking.
+        int settle = 0;
+        while (!(network_example::game_server::is_pursuing((*agents)[0].sentry.state) &&
+                 (*agents)[0].velocity.x > 0.0f && (*agents)[0].chase_pause_countdown == 3u)) {
+            run_frame(kernel, controller, agents);
+            set_position(kernel, player_net_id,
+                         {query_state(kernel, agent_net_id).position.x + 12.0f, 0.0f, 0.0f});
+            require(++settle < 60);
+        }
+        std::string pattern;
+        for (int tick = 0; tick < 10; ++tick) {
+            run_frame(kernel, controller, agents);
+            set_position(kernel, player_net_id,
+                         {query_state(kernel, agent_net_id).position.x + 12.0f, 0.0f, 0.0f});
+            pattern += (*agents)[0].velocity.x > 0.0f ? 'w' : '.';
+        }
+        std::printf("[rhythm] pause pattern %s\n", pattern.c_str());
+        // Two walked ticks were left of the first stretch.
+        require(pattern == "ww..www..w");
+    }
+}
+
 // Holding is not a dead stop. A target walking away from a holding chaser used
 // to cross the 0.3 m stop/resume band in a few ticks: the chaser stood still,
 // ran, closed and stood still again, ~50 ms stops every ~60 ms
@@ -1264,6 +1369,8 @@ int main() {
     require(agents[0].sentry.target == 0u);
 
     a_chaser_attacks_only_inside_its_attack_range(
+        kernel, agent_net_id, player_net_id, &agents);
+    a_chasers_rhythm_varies_its_cooldowns_and_pauses(
         kernel, agent_net_id, player_net_id, &agents);
     a_holding_chaser_keeps_pace_with_a_target_walking_away(
         kernel, agent_net_id, player_net_id, &agents);

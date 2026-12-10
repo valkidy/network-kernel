@@ -361,6 +361,21 @@ struct ActionApplyPullCommand {
     ActionExecutionProvenance provenance;
 };
 
+// The destination is found when the command commits, from where the target
+// stands then; `direction` is the event's, levelled there.
+struct ActionTeleportCommand {
+    NetId source = 0;
+    NetId target = 0;
+    glm::vec3 direction{0.0f};
+    float distance = 0.0f;
+    ActionExecutionProvenance provenance;
+};
+
+inline bool teleport_is_authorable(float distance) {
+    return std::isfinite(distance) && distance > 0.0f &&
+        distance <= KERNEL_MAX_TELEPORT_DISTANCE;
+}
+
 // `source` is the building whose graph ran, `target` the actor it opens for.
 struct ActionOpenUiCommand {
     NetId source = 0;
@@ -370,7 +385,7 @@ struct ActionOpenUiCommand {
 };
 
 // `source` is the portal whose graph ran, `target` the actor it sends.
-struct ActionTeleportCommand {
+struct ActionPortalCommand {
     NetId source = 0;
     NetId target = 0;
     ActionExecutionProvenance provenance;
@@ -474,14 +489,15 @@ using ActionGraphCommand = std::variant<
     ActionSpawnEntityCommand,
     ActionApplyPullCommand,
     ActionOpenUiCommand,
-    ActionTeleportCommand,
+    ActionPortalCommand,
     ActionRefillWeaponReserveCommand,
     ActionApplyBlockActionsCommand,
     ActionApplySuspendMovementCommand,
     ActionApplyUntargetableCommand,
     ActionLockStrikeCommand,
     ActionApplyHoverMovementCommand,
-    ActionApplySlipCommand>;
+    ActionApplySlipCommand,
+    ActionTeleportCommand>;
 
 struct ActionGraphQueuedTrigger {
     CompiledActionGraphBinding binding;

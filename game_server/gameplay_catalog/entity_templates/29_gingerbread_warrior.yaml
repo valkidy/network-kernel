@@ -60,6 +60,11 @@ ai:
     stop_distance_meters: 1.8
     resume_distance_meters: 2.1
     input_magnitude: 1.0
+    # Every 1.5-3 s of walking at its target it stops for 0.3-0.75 s, still
+    # facing it, then comes on again: a crowd no longer homes in as one.
+    pause:
+      every_ticks: {min: 90, max: 180}
+      for_ticks: {min: 20, max: 45}
   # Only read when this one is in a squad; a lone chaser has no slot.
   #
   # input_magnitude is a fraction of this template's own move speed, and the
@@ -81,8 +86,9 @@ ai:
     # you widen or shorten the slam's cone, this has to move with it.
     - use: {type: weapon, value: 133}
       when: {range_meters: {max: 2.2}}
+      cooldown_ticks: {min: 30, max: 90}
     # The band reaches nearly as far as it sees, so a target it locks onto at
     # range is charged, not walked to.
     - use: {type: sp_attack, value: warrior_charge}
       when: {range_meters: {min: 4.0, max: 18.0}}
-      cooldown_ticks: 150
+      cooldown_ticks: {min: 120, max: 210}

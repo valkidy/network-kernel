@@ -124,13 +124,20 @@ public:
 
 class EntityStateSystem {
 public:
-    // A portal's teleport action (ABI 103); see
-    // KernelEntityTriggerActionType_Teleport. Does nothing to a dead,
+    // A portal's action (ABI 103); see
+    // KernelEntityTriggerActionType_Portal. Does nothing to a dead,
     // sheltered or non-actor target.
-    void teleport_through_portal(
+    void send_through_portal(
         KernelEngine& engine,
         NetId portal_net_id,
         NetId target_net_id) const;
+    // A teleport (ABI 113); see KernelEntityTriggerActionType_Teleport. Does
+    // nothing to a dead, sheltered or non-actor target.
+    void teleport(
+        KernelEngine& engine,
+        NetId target_net_id,
+        const glm::vec3& direction,
+        float distance) const;
     bool set_actor_template(
         KernelEngine& engine,
         NetId net_id,

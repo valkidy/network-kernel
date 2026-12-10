@@ -711,11 +711,18 @@ bool execute_action_graph_commands(
             continue;
         }
         if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
+            if (!world.find_entity(teleport->target).has_value() ||
+                !teleport_is_authorable(teleport->distance)) {
+                return false;
+            }
+            continue;
+        }
+        if (const auto* portal = std::get_if<ActionPortalCommand>(&command)) {
             const std::optional<entt::entity> source =
-                world.find_entity(teleport->source);
+                world.find_entity(portal->source);
             if (!source.has_value() ||
                 !world.registry().all_of<PortalLink>(*source) ||
-                !world.find_entity(teleport->target).has_value()) {
+                !world.find_entity(portal->target).has_value()) {
                 return false;
             }
             continue;
@@ -1592,8 +1599,13 @@ bool execute_action_graph_commands(
             continue;
         }
         if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
-            EntityStateSystem{}.teleport_through_portal(
-                engine, teleport->source, teleport->target);
+            EntityStateSystem{}.teleport(
+                engine, teleport->target, teleport->direction, teleport->distance);
+            continue;
+        }
+        if (const auto* portal = std::get_if<ActionPortalCommand>(&command)) {
+            EntityStateSystem{}.send_through_portal(
+                engine, portal->source, portal->target);
             continue;
         }
         if (const auto* strike = std::get_if<ActionLockStrikeCommand>(&command)) {
@@ -4175,9 +4187,9 @@ bool EntityStateSystem::set_shelter(
     return true;
 }
 
-// A portal's teleport (ABI 103): the actor arrives at the destination as if it
+// A portal sending an actor through (ABI 103): the actor arrives at the destination as if it
 // had stood there all along -- nothing it was doing comes with it.
-void EntityStateSystem::teleport_through_portal(
+void EntityStateSystem::send_through_portal(
     KernelEngine& engine,
     NetId portal_net_id,
     NetId target_net_id) const {
@@ -4234,6 +4246,41 @@ void EntityStateSystem::teleport_through_portal(
             registry.get_or_emplace<DamageImmunity>(*target, DamageImmunity{0u});
         immunity.until_tick =
             std::max(immunity.until_tick, now + link.arrival_immunity_ticks);
+    }
+}
+
+void EntityStateSystem::teleport(
+    KernelEngine& engine,
+    NetId target_net_id,
+    const glm::vec3& direction,
+    float distance) const {
+    World& world = engine.world_;
+    entt::registry& registry = world.registry();
+    const std::optional<entt::entity> target = world.find_entity(target_net_id);
+    if (engine.physics_world_ == nullptr || !target.has_value() ||
+        !registry.all_of<EntityKind, Transform>(*target) ||
+        registry.get<EntityKind>(*target).type != EntityType::kActor ||
+        registry.all_of<Sheltered>(*target)) {
+        return;
+    }
+    const Health* health = registry.try_get<Health>(*target);
+    if (health != nullptr && health->max_hp != 0u && health->hp == 0u) {
+        return;
+    }
+    glm::vec3 destination{0.0f};
+    if (!movement_solver::teleport_destination(
+            *engine.physics_world_, world, target_net_id, direction, distance,
+            &destination)) {
+        return;
+    }
+    const glm::quat& own = registry.get<Transform>(*target).rotation;
+    (void)set_transform(
+        engine, target_net_id, to_kernel_vec3(destination),
+        KernelQuat{own.x, own.y, own.z, own.w});
+    // Not a portal (template zero): clients cut interpolation, nothing more.
+    engine.queue_actor_teleport(target_net_id, 0u, 0u);
+    if (Velocity* velocity = registry.try_get<Velocity>(*target)) {
+        velocity->linear = glm::vec3{0.0f};
     }
 }
 

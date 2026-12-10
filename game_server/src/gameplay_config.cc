@@ -111,6 +111,12 @@ bool pull_is_authorable(
     return mode == KERNEL_PULL_MODE_ALONG && distance != 0.0f;
 }
 
+// Mirrors teleport_is_authorable in simulation/public/action_graph.h.
+bool teleport_is_authorable(float distance) {
+    return std::isfinite(distance) && distance > 0.0f &&
+        distance <= KERNEL_MAX_TELEPORT_DISTANCE;
+}
+
 // Mirrors the kernel's catalog validator; both bound against
 // KERNEL_MAX_STAGGER_TICKS.
 bool stagger_profile_is_authorable(
@@ -2402,7 +2408,9 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                     path);
             }
         }
-        if ((action["anchor"] || action["distance"] ||
+        if (action["distance"] && compiled_action.action_type == "teleport") {
+            // teleport's own distance, read below.
+        } else if ((action["anchor"] || action["distance"] ||
              action["airtime_ticks"] || action["max_speed"]) &&
             compiled_action.action_type != "apply_pull") {
             throw std::runtime_error(
@@ -2725,6 +2733,38 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 &compiled_action.strength_parameter,
                 &compiled_action.direction_parameter,
             };
+        } else if (compiled_action.action_type == "teleport") {
+            // Who moves, along which heading, and how far at most (ABI 113).
+            for (const auto& field : action) {
+                const std::string key = field.first.as<std::string>();
+                if (key != "type" && key != "target" && key != "direction" &&
+                    key != "distance" && key != "when" && key != "possibility") {
+                    throw std::runtime_error(
+                        "teleport takes only target, direction and distance: " + path);
+                }
+            }
+            if (!action["target"] || !action["direction"] || !action["distance"]) {
+                throw std::runtime_error(
+                    "teleport requires target, direction and distance: " + path);
+            }
+            compiled_action.target_parameter =
+                parameter_reference_from_yaml(action["target"], "target");
+            compiled_action.direction_parameter =
+                parameter_reference_from_yaml(action["direction"], "direction");
+            compiled_action.pull_distance_parameter =
+                optional_parameter_reference(action["distance"]);
+            if (compiled_action.pull_distance_parameter.empty()) {
+                compiled_action.pull_distance = action["distance"].as<float>();
+                if (!teleport_is_authorable(compiled_action.pull_distance)) {
+                    throw std::runtime_error(
+                        "teleport distance must be in (0, " +
+                        std::to_string(KERNEL_MAX_TELEPORT_DISTANCE) + "]: " + path);
+                }
+            }
+            action_parameters = {
+                &compiled_action.target_parameter,
+                &compiled_action.direction_parameter,
+            };
         } else if (compiled_action.action_type == "apply_pull") {
             // One of anchor (land near a point) or direction (move along a
             // heading); the numbers are literals, like lockout_ticks.
@@ -3025,7 +3065,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
         } else if (compiled_action.action_type == "apply_block_actions" ||
                    compiled_action.action_type == "apply_block_movement" ||
                    compiled_action.action_type == "apply_untargetable" ||
-                   compiled_action.action_type == "teleport") {
+                   compiled_action.action_type == "portal") {
             // Whom it holds, and nothing else: how long is the status's
             // duration_ticks, not the action's.
             for (const auto& field : action) {
@@ -4652,8 +4692,20 @@ void ai_role_from_yaml(
                     if (range["max"]) skill.range_max_meters = range["max"].as<float>();
                 }
             }
-            if (node["cooldown_ticks"]) {
-                skill.cooldown_ticks = node["cooldown_ticks"].as<std::uint32_t>();
+            if (const YAML::Node cooldown = node["cooldown_ticks"]) {
+                if (cooldown.IsMap()) {
+                    reject(cooldown, {"min", "max"});
+                    if (!cooldown["min"] || !cooldown["max"]) {
+                        fail("cooldown_ticks as a range needs both min and max");
+                    }
+                    skill.cooldown_ticks = cooldown["min"].as<std::uint32_t>();
+                    skill.cooldown_max_ticks = cooldown["max"].as<std::uint32_t>();
+                    if (skill.cooldown_max_ticks < skill.cooldown_ticks) {
+                        fail("cooldown_ticks max below its min");
+                    }
+                } else {
+                    skill.cooldown_ticks = cooldown.as<std::uint32_t>();
+                }
             }
             if (node["weight"]) {
                 skill.weight = node["weight"].as<std::uint32_t>();
@@ -4852,6 +4904,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "spacing_meters",
             "sprint_beyond_meters",
             "retreat",
+            "pause",
         },
         path,
         source_kind,
@@ -4873,6 +4926,31 @@ AgentChaseTuning chaser_config_from_yaml(
     }
     if (chaser_node["sprint_beyond_meters"]) {
         chaser.sprint_beyond_meters = chaser_node["sprint_beyond_meters"].as<float>();
+    }
+    if (const YAML::Node pause = chaser_node["pause"]) {
+        const auto refuse = [&](const std::string& what) {
+            throw std::runtime_error(
+                "actor template ai.locomotion.pause " + what + ": " + actor_template.name);
+        };
+        for (const auto& entry : pause) {
+            const std::string key = entry.first.as<std::string>();
+            if (key != "every_ticks" && key != "for_ticks") {
+                refuse("has an unknown key " + key);
+            }
+        }
+        const auto range = [&](const char* key, std::uint32_t* min, std::uint32_t* max) {
+            const YAML::Node node = pause[key];
+            if (!node || !node.IsMap() || !node["min"] || !node["max"] || node.size() != 2u) {
+                refuse(std::string("needs ") + key + ": {min, max}");
+            }
+            *min = node["min"].as<std::uint32_t>();
+            *max = node["max"].as<std::uint32_t>();
+            if (*min == 0u || *max < *min) {
+                refuse(std::string(key) + " needs 0 < min <= max");
+            }
+        };
+        range("every_ticks", &chaser.pause.every_min_ticks, &chaser.pause.every_max_ticks);
+        range("for_ticks", &chaser.pause.for_min_ticks, &chaser.pause.for_max_ticks);
     }
     if (const YAML::Node retreat = chaser_node["retreat"]) {
         reject_unknown_keys(
@@ -9496,6 +9574,41 @@ void compile_projectile_trigger_binding(
                 &compiled_action);
             continue;
         }
+        if (action.action_type == "teleport") {
+            compiled_action.action_type = KernelEntityTriggerActionType_Teleport;
+            compiled_action.target_source = entity_ref_source(
+                trigger_parameter_value(
+                    binding, graph_parameter(action.target_parameter)));
+            compiled_action.pull_distance = action.pull_distance_parameter.empty()
+                ? action.pull_distance
+                : bound_float(binding, *graph, action.pull_distance_parameter);
+            if (!teleport_is_authorable(compiled_action.pull_distance)) {
+                throw std::runtime_error(
+                    "teleport distance must be in (0, " +
+                    std::to_string(KERNEL_MAX_TELEPORT_DISTANCE) + "]: " + graph->id);
+            }
+            const std::string heading = trigger_parameter_value(
+                binding, graph_parameter(action.direction_parameter));
+            if (heading == "event.direction") {
+                compiled_action.direction_source = KernelEventVec3Source_Direction;
+            } else if (heading == "event.subject_direction") {
+                compiled_action.direction_source =
+                    KernelEventVec3Source_SubjectDirection;
+            } else {
+                throw std::runtime_error(
+                    "teleport direction must be event.direction or "
+                    "event.subject_direction: " + graph->id);
+            }
+            // The same refusal apply_impulse makes, for the same reason.
+            if (compiled_action.direction_source ==
+                    KernelEventVec3Source_SubjectDirection &&
+                projectile_template->definition.mechanics.speed <= 0.0f) {
+                throw std::runtime_error(
+                    "event.subject_direction needs a projectile that travels: " +
+                    projectile_template->name);
+            }
+            continue;
+        }
         if (action.action_type == "apply_pull") {
             compiled_action.target_source = entity_ref_source(
                 trigger_parameter_value(
@@ -10101,14 +10214,14 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
                 &compiled_action);
             continue;
         }
-        if (action.action_type == "teleport") {
+        if (action.action_type == "portal") {
             // Mirrors the kernel: only a portal's volume knows who walked in.
             if (trigger_name != "on_enter" && trigger_name != "on_overlap") {
                 throw std::runtime_error(
-                    "teleport is only supported in on_enter and on_overlap: " +
+                    "portal is only supported in on_enter and on_overlap: " +
                     binding.action_graph_ref);
             }
-            compiled_action.action_type = KernelEntityTriggerActionType_Teleport;
+            compiled_action.action_type = KernelEntityTriggerActionType_Portal;
             compiled_action.target_source = entity_ref_source(
                 trigger_parameter_value(
                     binding, graph_parameter(action.target_parameter)));
@@ -12571,6 +12684,7 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 leap_tuning.min_distance_meters = skill.range_min_meters;
                 leap_tuning.max_distance_meters = skill.range_max_meters;
                 leap_tuning.cooldown_ticks = skill.cooldown_ticks;
+                leap_tuning.cooldown_max_ticks = skill.cooldown_max_ticks;
                 leap_tuning.on_landing_weapon_id = found->on_landing_weapon_id;
                 leap_weapon_id = found->on_landing_weapon_id;
             } else {
@@ -12580,6 +12694,7 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 charge_tuning.min_distance_meters = skill.range_min_meters;
                 charge_tuning.max_distance_meters = skill.range_max_meters;
                 charge_tuning.cooldown_ticks = skill.cooldown_ticks;
+                charge_tuning.cooldown_max_ticks = skill.cooldown_max_ticks;
                 if (!config->weapons.configured[charge_tuning.weapon_id]) {
                     fail("charge " + skill.sp_attack_ref + " has an unknown contact_weapon");
                 }
@@ -15978,10 +16093,10 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
             // Mirrors the kernel: only a portal has somewhere to send it.
             for (std::uint32_t index = 0; index < compiled->action_count; ++index) {
                 if (compiled->actions[index].action_type ==
-                        KernelEntityTriggerActionType_Teleport &&
+                        KernelEntityTriggerActionType_Portal &&
                     authored_template.portal.struct_size == 0u) {
                     throw std::runtime_error(
-                        "teleport needs the template's portal block: " +
+                        "portal needs the template's portal block: " +
                         authored_template.name);
                 }
             }

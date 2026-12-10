@@ -79,13 +79,23 @@ void the_catalog_resolves(const gs::GameServerGameplayConfig& config) {
     require(gingerbread->chaser.leap.max_rise_meters == 10.8f);
     require(gingerbread->chaser.leap.min_distance_meters == 10.5f);
     require(gingerbread->chaser.leap.max_distance_meters == 24.0f);
-    require(gingerbread->chaser.leap.cooldown_ticks == 90u);
+    // Cooldowns are ranges, each use drawing its own (attack rhythm).
+    require(gingerbread->chaser.leap.cooldown_ticks == 60u);
+    require(gingerbread->chaser.leap.cooldown_max_ticks == 150u);
+    require(gingerbread->skills[0].cooldown_ticks == 20u);
+    require(gingerbread->skills[0].cooldown_max_ticks == 70u);
+    require(gingerbread->chaser.pause.every_min_ticks == 90u);
+    require(gingerbread->chaser.pause.every_max_ticks == 180u);
+    require(gingerbread->chaser.pause.for_min_ticks == 20u);
+    require(gingerbread->chaser.pause.for_max_ticks == 45u);
     const gs::ActorTemplateConfig* warrior = gs::find_actor_template(config, 29u);
     require(warrior != nullptr);
     require(warrior->chaser.charge.weapon_id == 136u);
     require(warrior->chaser.charge.windup_ticks == 18u);
     require(warrior->chaser.charge.max_distance_meters == 18.0f);
-    require(warrior->chaser.charge.cooldown_ticks == 150u);
+    require(warrior->chaser.charge.cooldown_ticks == 120u);
+    require(warrior->chaser.charge.cooldown_max_ticks == 210u);
+    require(warrior->chaser.pause.every_min_ticks == 90u);
     const gs::ActorTemplateConfig* sentry = gs::find_actor_template(config, 2u);
     require(sentry != nullptr && sentry->sentry.weapon_id == 128u);
     require(sentry->chaser.attack_range_meters == 0.0f);
@@ -119,6 +129,29 @@ void bad_skills_are_refused() {
         second["cooldown_ticks"] = 30;
         second["weight"] = 3;
         root["ai"]["skills"].push_back(second);
+    }));
+    // Attack rhythm: a cooldown is a number or {min, max}; a pause needs both
+    // ranges, each 0 < min <= max.
+    require(loads_after("fixed claw cooldown", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["cooldown_ticks"] = 40;
+    }));
+    require(!loads_after("cooldown max below min", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["cooldown_ticks"]["min"] = 80;
+    }));
+    require(!loads_after("cooldown range without max", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["cooldown_ticks"].remove("max");
+    }));
+    require(loads_after("no pause", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["locomotion"].remove("pause");
+    }));
+    require(!loads_after("pause without for_ticks", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["locomotion"]["pause"].remove("for_ticks");
+    }));
+    require(!loads_after("pause of zero", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["locomotion"]["pause"]["for_ticks"]["min"] = 0;
+    }));
+    require(!loads_after("pause with an unknown key", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["locomotion"]["pause"]["often"] = 3;
     }));
     require(!loads_after("nothing reaches from the stop distance", kGingerbread,
                          [](YAML::Node& root) {

@@ -1,0 +1,16 @@
+# The Teleport staff as an item: picked up into any empty slot of its owner's
+# weapon container, or in place of the one in hand when all four are full (one
+# of each weapon), dropped with Place. Its magazine and reserve travel with it.
+id: 3046
+name: stateful_weapon_teleport
+mode: stateful
+max_stack: 1
+capabilities: [pickupable, deployable]
+entity_template: weapon_pickup
+# 10 m, in sight: reached from where the player aims (aim + T). The client
+# keeps an ordinary T press to 3 m.
+world_interaction:
+  range: 10.0
+  line_of_sight_required: true
+  blocking_mask: terrain | static_obstacle
+weapon: Teleport
