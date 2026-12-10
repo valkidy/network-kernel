@@ -4652,8 +4652,20 @@ void ai_role_from_yaml(
                     if (range["max"]) skill.range_max_meters = range["max"].as<float>();
                 }
             }
-            if (node["cooldown_ticks"]) {
-                skill.cooldown_ticks = node["cooldown_ticks"].as<std::uint32_t>();
+            if (const YAML::Node cooldown = node["cooldown_ticks"]) {
+                if (cooldown.IsMap()) {
+                    reject(cooldown, {"min", "max"});
+                    if (!cooldown["min"] || !cooldown["max"]) {
+                        fail("cooldown_ticks as a range needs both min and max");
+                    }
+                    skill.cooldown_ticks = cooldown["min"].as<std::uint32_t>();
+                    skill.cooldown_max_ticks = cooldown["max"].as<std::uint32_t>();
+                    if (skill.cooldown_max_ticks < skill.cooldown_ticks) {
+                        fail("cooldown_ticks max below its min");
+                    }
+                } else {
+                    skill.cooldown_ticks = cooldown.as<std::uint32_t>();
+                }
             }
             if (node["weight"]) {
                 skill.weight = node["weight"].as<std::uint32_t>();
@@ -4852,6 +4864,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "spacing_meters",
             "sprint_beyond_meters",
             "retreat",
+            "pause",
         },
         path,
         source_kind,
@@ -4873,6 +4886,31 @@ AgentChaseTuning chaser_config_from_yaml(
     }
     if (chaser_node["sprint_beyond_meters"]) {
         chaser.sprint_beyond_meters = chaser_node["sprint_beyond_meters"].as<float>();
+    }
+    if (const YAML::Node pause = chaser_node["pause"]) {
+        const auto refuse = [&](const std::string& what) {
+            throw std::runtime_error(
+                "actor template ai.locomotion.pause " + what + ": " + actor_template.name);
+        };
+        for (const auto& entry : pause) {
+            const std::string key = entry.first.as<std::string>();
+            if (key != "every_ticks" && key != "for_ticks") {
+                refuse("has an unknown key " + key);
+            }
+        }
+        const auto range = [&](const char* key, std::uint32_t* min, std::uint32_t* max) {
+            const YAML::Node node = pause[key];
+            if (!node || !node.IsMap() || !node["min"] || !node["max"] || node.size() != 2u) {
+                refuse(std::string("needs ") + key + ": {min, max}");
+            }
+            *min = node["min"].as<std::uint32_t>();
+            *max = node["max"].as<std::uint32_t>();
+            if (*min == 0u || *max < *min) {
+                refuse(std::string(key) + " needs 0 < min <= max");
+            }
+        };
+        range("every_ticks", &chaser.pause.every_min_ticks, &chaser.pause.every_max_ticks);
+        range("for_ticks", &chaser.pause.for_min_ticks, &chaser.pause.for_max_ticks);
     }
     if (const YAML::Node retreat = chaser_node["retreat"]) {
         reject_unknown_keys(
@@ -12571,6 +12609,7 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 leap_tuning.min_distance_meters = skill.range_min_meters;
                 leap_tuning.max_distance_meters = skill.range_max_meters;
                 leap_tuning.cooldown_ticks = skill.cooldown_ticks;
+                leap_tuning.cooldown_max_ticks = skill.cooldown_max_ticks;
                 leap_tuning.on_landing_weapon_id = found->on_landing_weapon_id;
                 leap_weapon_id = found->on_landing_weapon_id;
             } else {
@@ -12580,6 +12619,7 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 charge_tuning.min_distance_meters = skill.range_min_meters;
                 charge_tuning.max_distance_meters = skill.range_max_meters;
                 charge_tuning.cooldown_ticks = skill.cooldown_ticks;
+                charge_tuning.cooldown_max_ticks = skill.cooldown_max_ticks;
                 if (!config->weapons.configured[charge_tuning.weapon_id]) {
                     fail("charge " + skill.sp_attack_ref + " has an unknown contact_weapon");
                 }

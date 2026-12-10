@@ -415,6 +415,10 @@ struct AgentRuntimeState {
     std::array<std::uint32_t, kMaxAgentSkills> skill_cooldown_ticks{};
     bool choose_weapon = true;
     std::uint32_t skill_random = 0;
+    // ai.locomotion.pause: one more than the walking ticks left before the
+    // next pause (zero: not drawn yet), and ticks left of the one under way.
+    std::uint32_t chase_pause_countdown = 0;
+    std::uint32_t chase_pause_ticks_left = 0;
     // The last action instance it saw start: a new one that is not a reload is
     // the weapon in hand going off, which is when its cooldown starts and the
     // next draw is due -- not when the input asking for it was sent, which an

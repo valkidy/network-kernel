@@ -230,6 +230,7 @@ AgentRuntimeManager::AgentControllerBinding AgentRuntimeManager::make_binding(
                 weapon.range_min_meters = skill.range_min_meters;
                 weapon.range_max_meters = skill.range_max_meters;
                 weapon.cooldown_ticks = skill.cooldown_ticks;
+                weapon.cooldown_max_ticks = skill.cooldown_max_ticks;
                 weapon.weight = skill.weight;
                 chaser.weapon_skills.push_back(weapon);
             }
