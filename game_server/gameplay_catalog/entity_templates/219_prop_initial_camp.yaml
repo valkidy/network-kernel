@@ -87,3 +87,4 @@ loadout:
     - stateful_weapon_slip_flask
     - stateful_weapon_tornado
     - stateful_weapon_jump
+    - stateful_weapon_teleport

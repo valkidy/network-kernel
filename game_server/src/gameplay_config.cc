@@ -111,6 +111,12 @@ bool pull_is_authorable(
     return mode == KERNEL_PULL_MODE_ALONG && distance != 0.0f;
 }
 
+// Mirrors blink_is_authorable in simulation/public/action_graph.h.
+bool blink_is_authorable(float distance) {
+    return std::isfinite(distance) && distance > 0.0f &&
+        distance <= KERNEL_MAX_BLINK_DISTANCE;
+}
+
 // Mirrors the kernel's catalog validator; both bound against
 // KERNEL_MAX_STAGGER_TICKS.
 bool stagger_profile_is_authorable(
@@ -2402,7 +2408,9 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                     path);
             }
         }
-        if ((action["anchor"] || action["distance"] ||
+        if (action["distance"] && compiled_action.action_type == "blink") {
+            // blink's own distance, read below.
+        } else if ((action["anchor"] || action["distance"] ||
              action["airtime_ticks"] || action["max_speed"]) &&
             compiled_action.action_type != "apply_pull") {
             throw std::runtime_error(
@@ -2723,6 +2731,38 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             action_parameters = {
                 &compiled_action.target_parameter,
                 &compiled_action.strength_parameter,
+                &compiled_action.direction_parameter,
+            };
+        } else if (compiled_action.action_type == "blink") {
+            // Who moves, along which heading, and how far at most (ABI 113).
+            for (const auto& field : action) {
+                const std::string key = field.first.as<std::string>();
+                if (key != "type" && key != "target" && key != "direction" &&
+                    key != "distance" && key != "when" && key != "possibility") {
+                    throw std::runtime_error(
+                        "blink takes only target, direction and distance: " + path);
+                }
+            }
+            if (!action["target"] || !action["direction"] || !action["distance"]) {
+                throw std::runtime_error(
+                    "blink requires target, direction and distance: " + path);
+            }
+            compiled_action.target_parameter =
+                parameter_reference_from_yaml(action["target"], "target");
+            compiled_action.direction_parameter =
+                parameter_reference_from_yaml(action["direction"], "direction");
+            compiled_action.pull_distance_parameter =
+                optional_parameter_reference(action["distance"]);
+            if (compiled_action.pull_distance_parameter.empty()) {
+                compiled_action.pull_distance = action["distance"].as<float>();
+                if (!blink_is_authorable(compiled_action.pull_distance)) {
+                    throw std::runtime_error(
+                        "blink distance must be in (0, " +
+                        std::to_string(KERNEL_MAX_BLINK_DISTANCE) + "]: " + path);
+                }
+            }
+            action_parameters = {
+                &compiled_action.target_parameter,
                 &compiled_action.direction_parameter,
             };
         } else if (compiled_action.action_type == "apply_pull") {
@@ -9532,6 +9572,41 @@ void compile_projectile_trigger_binding(
             compile_lock_strike(
                 binding, *graph, action, *colliders, *projectile_templates,
                 &compiled_action);
+            continue;
+        }
+        if (action.action_type == "blink") {
+            compiled_action.action_type = KernelEntityTriggerActionType_Blink;
+            compiled_action.target_source = entity_ref_source(
+                trigger_parameter_value(
+                    binding, graph_parameter(action.target_parameter)));
+            compiled_action.pull_distance = action.pull_distance_parameter.empty()
+                ? action.pull_distance
+                : bound_float(binding, *graph, action.pull_distance_parameter);
+            if (!blink_is_authorable(compiled_action.pull_distance)) {
+                throw std::runtime_error(
+                    "blink distance must be in (0, " +
+                    std::to_string(KERNEL_MAX_BLINK_DISTANCE) + "]: " + graph->id);
+            }
+            const std::string heading = trigger_parameter_value(
+                binding, graph_parameter(action.direction_parameter));
+            if (heading == "event.direction") {
+                compiled_action.direction_source = KernelEventVec3Source_Direction;
+            } else if (heading == "event.subject_direction") {
+                compiled_action.direction_source =
+                    KernelEventVec3Source_SubjectDirection;
+            } else {
+                throw std::runtime_error(
+                    "blink direction must be event.direction or "
+                    "event.subject_direction: " + graph->id);
+            }
+            // The same refusal apply_impulse makes, for the same reason.
+            if (compiled_action.direction_source ==
+                    KernelEventVec3Source_SubjectDirection &&
+                projectile_template->definition.mechanics.speed <= 0.0f) {
+                throw std::runtime_error(
+                    "event.subject_direction needs a projectile that travels: " +
+                    projectile_template->name);
+            }
             continue;
         }
         if (action.action_type == "apply_pull") {
