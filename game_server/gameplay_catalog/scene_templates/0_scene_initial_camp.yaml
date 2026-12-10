@@ -13,6 +13,12 @@ scene_props:
     position: {x: -4.0, y: 0.0, z: 5.0}
     rotation: {x: 0.0, y: -0.5, z: 0.0, w: 0.866025}
     grounded: true
+# A staff lying about 7 m from the player spawn, to try an aimed pickup
+# (aim + T) without a trip to the camp first. A map weapon: a loadout
+# reapplied leaves it be.
+scene_items:
+  - item_template: stateful_weapon_jump
+    position: {x: 8.0, y: 0.3, z: 3.0}
 player_barriers:
   # 31 walls along the terrain's outline (outlineBarrier)
   - {center: {x: -9.736, y: 1.664, z: -5.495}, half_extents: {x: 3.524, y: 2.661, z: 0.5}, yaw_degrees: 74.932}
@@ -54,3 +60,7 @@ preload_directors: []
 patrols: []
 player:
   spawn_position: {x: 4.05, y: 2.0, z: -3.0}
+# Weapon tests run from here (2026-12-10): every weapon's reload is its
+# cooldown, as in the demo camp, so no reserve ever runs out.
+demo:
+  unlimited_reserve: true
