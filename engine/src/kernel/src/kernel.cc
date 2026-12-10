@@ -12546,6 +12546,33 @@ bool KernelEngine::predict_local_action(const KernelPlayerInput& input) {
         return false;
     }
 
+    // A charge casts on release, and only once charged (action_system.cc,
+    // D21): held past full it waits, let go early it ends at no cost. Without
+    // this the prediction cast the shot the moment the charge filled, still
+    // held, and drew a projectile the authority never fired.
+    if (action_template->trigger_mode == KernelActionTriggerMode_Charge &&
+        predicted_local_entity_.action_commit_count == 0u &&
+        predicted_local_entity_.action_phase != KernelActionPhase_Recovery) {
+        const bool released =
+            input.action_input.action_instance_id ==
+                predicted_local_entity_.action_instance_id &&
+            input.action_input.held == 0u;
+        if (released && current_tick < predicted_action_next_commit_tick_) {
+            predicted_local_entity_.action_template_id = 0u;
+            predicted_local_entity_.action_instance_id = 0u;
+            predicted_local_entity_.action_phase = KernelActionPhase_None;
+            predicted_local_entity_.action_start_tick = 0u;
+            predicted_action_next_commit_tick_ = 0u;
+            predicted_action_binding_id_ = 0u;
+            return false;
+        }
+        if (!released) {
+            predicted_local_entity_.action_phase = KernelActionPhase_Windup;
+            return false;
+        }
+        // Released, charged: cast now, below.
+    }
+
     bool committed = false;
     const bool cancel_on_release =
         input.action_input.action_instance_id ==

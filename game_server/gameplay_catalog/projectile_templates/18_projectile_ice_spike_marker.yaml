@@ -1,6 +1,6 @@
 # Ice Spike's landing mark. It sits where the cast resolved the strike for its
-# 90-tick lifetime -- the telegraph every client sees -- then expires into the
-# spike. Speed 0 with nothing to hit is what makes it a marker.
+# 30-tick lifetime -- the telegraph every client sees -- then expires into the
+# spike. 90 ticks on top of the 1 s charge felt far too slow (2026-12-10). Speed 0 with nothing to hit is what makes it a marker.
 id: 18
 name: ice_spike_marker
 type: standard
@@ -9,7 +9,7 @@ damage_shape: none
 speed: 0.0
 collision_mask: none
 sync_mode: server_snapshot_only
-lifetime_ticks: 90
+lifetime_ticks: 30
 triggers:
   on_expired:
     action_graph: action_spawn_projectile
