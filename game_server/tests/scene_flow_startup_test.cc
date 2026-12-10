@@ -853,6 +853,18 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
     const std::vector<Objective> altars = objectives();
     require(altars.size() == 3u);
+    // Found on the map (spawn_group.at): the ground altar on the ground, the
+    // canopy ones on the nearest layer 1 platforms -- where they were placed
+    // by hand before, relative to the first (the slot offset cancels).
+    {
+        const KernelVec3 was[3] = {{-45.0f, 15.73f, -30.0f}, {63.1f, 39.16f, 4.8f}, {10.9f, 39.75f, 80.6f}};
+        for (std::size_t i = 1; i < 3u; ++i) {
+            require(std::abs((altars[i].at.x - altars[0].at.x) - (was[i].x - was[0].x)) < 0.1f);
+            require(std::abs((altars[i].at.z - altars[0].at.z) - (was[i].z - was[0].z)) < 0.1f);
+            require(std::abs(altars[i].at.y - was[i].y) < 0.05f);
+        }
+        require(std::abs(altars[0].at.y - was[0].y) < 0.05f);
+    }
     std::uint64_t request = 1;
     for (const Objective& altar : altars) {
         require(phase() == GAME_SERVER_MISSION_PHASE_ALTARS);

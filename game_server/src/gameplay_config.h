@@ -437,6 +437,8 @@ struct ActorTemplateConfig {
         std::string spawn_entity_template_ref;
         std::uint32_t spawn_entity_template_id = 0;
         KernelVec3 spawn_position{};
+        // spawn_group.at, in place of position: found on the generated map.
+        std::vector<GameRuleSpawnAnchor> spawn_at;
         float spawn_radius = 0.0f;
         std::uint32_t spawn_seed = 1;
         // spawn_group.behavior: a role and/or a world-space route, which a
@@ -444,6 +446,7 @@ struct ActorTemplateConfig {
         AgentControllerSpec spawn_controller;
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
+        KernelVec3 hold_offset{};
         GameRuleAssaultConfig assault;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
@@ -710,6 +713,10 @@ struct StampSiteOptionConfig {
     KernelVec3 position{};
     KernelQuat rotation{0.0f, 0.0f, 0.0f, 1.0f};
     bool grounded = true;
+    // Non-empty: the place is also recorded under this name (level_sites),
+    // where a game_rule spawn_group `at: {site: ...}` finds it. With no
+    // entity_template the option is a bare named place.
+    std::string tag;
 };
 
 // A site draws one of its options per placed stamp.
@@ -1030,6 +1037,14 @@ struct GameServerGameplayConfig {
     KernelVec3 scene_offset{0.0f, 0.0f, 0.0f};
     LevelObjectiveConfig objective;
     LevelNestsConfig level_nests;
+    // The places tagged stamp site options put on this map, in placement
+    // order, in the map's own frame (before the slot offset). Filled and used
+    // while the level is made; nothing reads it after.
+    struct LevelSite {
+        std::string tag;
+        KernelVec3 position{};
+    };
+    std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).
     LevelGateConfig level_gate;
 };

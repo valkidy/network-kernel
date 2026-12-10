@@ -28,6 +28,24 @@ game_rule:
   # one held leaves the next of these staffs beside it. They are taken back
   # when the party goes home.
   hold_rewards: [stateful_weapon_fire_ball, stateful_weapon_call_lightning, stateful_weapon_tornado]
+  # Where each spawn_group stands comes from the map (spawn_group.at, tried in
+  # order): a place a stamp site option tagged so put down, else the canopy
+  # platform or the ground named after it. No forest stamp carries these tags
+  # yet, so today the second one is used. A node's hold is centred on its
+  # spawn, moved by hold_offset when the building's middle is elsewhere.
+  assaults:
+    # A lone player's patrol squad (patrol 8): the canopy is where they learn
+    # the warrior and the mage, mage shells and all.
+    canopy_squad:
+      interval_ticks: 240
+      max_live: 6
+      ring: {min_meters: 20.0, max_meters: 28.0}
+      count: {min: 4, max: 6}
+      seed: 102
+      composition:
+        - {entity_template: gingerbread_warrior, min: 0, max: 1}
+        - {entity_template: gingerbread_mage, min: 0, max: 1}
+        - {entity_template: gingerbread, min: 3, max: 4}
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}
@@ -35,7 +53,7 @@ game_rule:
     # 14 s from the arrival gate, on the ground.
     - id: altar_ground
       on_activate:
-        - {type: spawn_group, group: altar_ground, count: 1, entity_template: mission_altar, position: {x: -45.0, y: 15.73, z: -30.0}}
+        - {type: spawn_group, group: altar_ground, count: 1, entity_template: mission_altar, at: [{site: altar_ground}, {ground: {x: -45.0, z: -30.0}}]}
       condition: {type: group_activated, group: altar_ground, hold_ticks: 1350, hold_radius: 14.0}
       assault:
         interval_ticks: 240
@@ -50,43 +68,21 @@ game_rule:
     # On the canopy, 44 s from the gate.
     - id: altar_east
       on_activate:
-        - {type: spawn_group, group: altar_east, count: 1, entity_template: mission_altar, position: {x: 63.1, y: 39.16, z: 4.8}}
+        - {type: spawn_group, group: altar_east, count: 1, entity_template: mission_altar, at: [{site: altar_canopy, index: 0}, {canopy: {layer: 1, near: {x: 63.1, z: 4.8}}}]}
       condition: {type: group_activated, group: altar_east, hold_ticks: 1350, hold_radius: 14.0}
-      assault:
-        interval_ticks: 240
-        max_live: 6
-        ring: {min_meters: 20.0, max_meters: 28.0}
-        count: {min: 4, max: 6}
-        seed: 102
-        # A lone player's patrol squad (patrol 8): the canopy is where they
-        # learn the warrior and the mage, mage shells and all.
-        composition:
-          - {entity_template: gingerbread_warrior, min: 0, max: 1}
-          - {entity_template: gingerbread_mage, min: 0, max: 1}
-          - {entity_template: gingerbread, min: 3, max: 4}
+      assault: canopy_squad
       next: [king]
     # On the canopy, 58 s from the gate.
     - id: altar_north
       on_activate:
-        - {type: spawn_group, group: altar_north, count: 1, entity_template: mission_altar, position: {x: 10.9, y: 39.75, z: 80.6}}
+        - {type: spawn_group, group: altar_north, count: 1, entity_template: mission_altar, at: [{site: altar_canopy, index: 1}, {canopy: {layer: 1, near: {x: 10.9, z: 80.6}}}]}
       condition: {type: group_activated, group: altar_north, hold_ticks: 1350, hold_radius: 14.0}
-      assault:
-        interval_ticks: 240
-        max_live: 6
-        ring: {min_meters: 20.0, max_meters: 28.0}
-        count: {min: 4, max: 6}
-        seed: 103
-        # A lone player's patrol squad (patrol 8): the canopy is where they
-        # learn the warrior and the mage, mage shells and all.
-        composition:
-          - {entity_template: gingerbread_warrior, min: 0, max: 1}
-          - {entity_template: gingerbread_mage, min: 0, max: 1}
-          - {entity_template: gingerbread, min: 3, max: 4}
+      assault: {use: canopy_squad, seed: 103}
       next: [king]
     # Open ground, 18 m of it flat, 15 s from the gate.
     - id: king
       on_activate:
-        - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, position: {x: 15.0, y: 15.5, z: -60.0}}
+        - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, at: [{site: king_arena}, {ground: {x: 15.0, z: -60.0}}]}
       condition: {type: group_eliminated, group: king}
       next: [extraction]
     # 60 s, then the return gate opens beside the arrival point. Waves charge

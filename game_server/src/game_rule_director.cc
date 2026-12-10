@@ -402,12 +402,14 @@ void GameRuleDirector::tick(
                         runtime.hold_started[offset] = 1u;
                         runtime.countdown_ticks[offset] = node.hold_ticks;
                     }
+                    const KernelVec3 centre{
+                        node.spawn.position.x + node.hold_offset.x,
+                        node.spawn.position.y + node.hold_offset.y,
+                        node.spawn.position.z + node.hold_offset.z};
                     std::vector<KernelServerEntityState> holders = players;
-                    std::erase_if(holders, [&node](const KernelServerEntityState& player) {
-                        return horizontal_distance(player.position, node.spawn.position) >
-                                node.hold_radius ||
-                            std::abs(player.position.y - node.spawn.position.y) >
-                                kHoldHeightMeters;
+                    std::erase_if(holders, [&](const KernelServerEntityState& player) {
+                        return horizontal_distance(player.position, centre) > node.hold_radius ||
+                            std::abs(player.position.y - centre.y) > kHoldHeightMeters;
                     });
                     runtime.hold_paused[offset] = holders.empty() ? 1u : 0u;
                     completed = runtime.countdown_ticks[offset] == 0u;

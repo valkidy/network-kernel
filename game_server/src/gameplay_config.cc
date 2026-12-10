@@ -609,10 +609,20 @@ void hash_actor_template(
         hash_string(hash, node.spawn_entity_template_ref);
         hash_scalar(hash, node.spawn_entity_template_id);
         hash_vec3(hash, node.spawn_position);
+        hash_scalar(hash, static_cast<std::uint32_t>(node.spawn_at.size()));
+        for (const GameRuleSpawnAnchor& anchor : node.spawn_at) {
+            hash_scalar(hash, static_cast<std::uint32_t>(anchor.kind));
+            hash_string(hash, anchor.site);
+            hash_scalar(hash, anchor.index);
+            hash_scalar(hash, static_cast<std::uint32_t>(anchor.layer));
+            hash_float(hash, anchor.x);
+            hash_float(hash, anchor.z);
+        }
         hash_float(hash, node.spawn_radius);
         hash_scalar(hash, node.spawn_seed);
         hash_controller_spec(hash, node.spawn_controller);
         hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
+        hash_vec3(hash, node.hold_offset);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
@@ -6363,6 +6373,62 @@ std::uint32_t projectile_template_id_from_ref(
 }
 
 // A game_rule node's `assault:`. Its templates are resolved with the rule's.
+// spawn_group.at: one place, or a sequence of them tried in order --
+//   {site: <tag>, index: <n>}      the n-th place stamp sites tagged so (0)
+//   {canopy: {layer: <1|2>, near: {x, z}}}  the platform nearest, on its deck
+//   {ground: {x, z}}               the ground there
+std::vector<GameRuleSpawnAnchor> game_rule_spawn_anchors_from_yaml(
+    const YAML::Node& node, const std::string& what) {
+    std::vector<GameRuleSpawnAnchor> anchors;
+    const auto xz = [&](const YAML::Node& at, float* x, float* z) {
+        if (!at || !at.IsMap() || !at["x"] || !at["z"] || at.size() != 2u) {
+            throw std::runtime_error(what + " at needs {x, z}");
+        }
+        *x = at["x"].as<float>();
+        *z = at["z"].as<float>();
+        if (!std::isfinite(*x) || !std::isfinite(*z)) throw std::runtime_error(what + " at is not finite");
+    };
+    const auto one = [&](const YAML::Node& entry) {
+        if (!entry.IsMap()) throw std::runtime_error(what + " at entries are mappings");
+        GameRuleSpawnAnchor anchor;
+        if (entry["site"]) {
+            for (const auto& key : entry) {
+                const std::string name = key.first.as<std::string>();
+                if (name != "site" && name != "index") throw std::runtime_error(what + " at.site takes site and index");
+            }
+            anchor.kind = GameRuleSpawnAnchor::Kind::kSite;
+            anchor.site = entry["site"].as<std::string>();
+            anchor.index = entry["index"] ? entry["index"].as<std::uint32_t>() : 0u;
+            if (anchor.site.empty()) throw std::runtime_error(what + " at.site is empty");
+        } else if (entry["canopy"]) {
+            const YAML::Node canopy = entry["canopy"];
+            if (entry.size() != 1u || !canopy.IsMap() || !canopy["layer"] || !canopy["near"] ||
+                canopy.size() != 2u) {
+                throw std::runtime_error(what + " at.canopy takes layer and near");
+            }
+            const std::uint32_t layer = canopy["layer"].as<std::uint32_t>();
+            if (layer != 1u && layer != 2u) throw std::runtime_error(what + " at.canopy layer is 1 or 2");
+            anchor.kind = GameRuleSpawnAnchor::Kind::kCanopy;
+            anchor.layer = static_cast<std::uint8_t>(layer);
+            xz(canopy["near"], &anchor.x, &anchor.z);
+        } else if (entry["ground"]) {
+            if (entry.size() != 1u) throw std::runtime_error(what + " at.ground stands alone");
+            anchor.kind = GameRuleSpawnAnchor::Kind::kGround;
+            xz(entry["ground"], &anchor.x, &anchor.z);
+        } else {
+            throw std::runtime_error(what + " at needs site, canopy or ground");
+        }
+        anchors.push_back(std::move(anchor));
+    };
+    if (node.IsSequence()) {
+        for (const YAML::Node& entry : node) one(entry);
+    } else {
+        one(node);
+    }
+    if (anchors.empty()) throw std::runtime_error(what + " at is empty");
+    return anchors;
+}
+
 GameRuleAssaultConfig game_rule_assault_from_yaml(
     const YAML::Node& node,
     const std::string& path,
@@ -7047,7 +7113,7 @@ EntityTemplateConfig entity_template_from_yaml(
         const YAML::Node graph = director["graph"];
         reject_unknown_keys(
             graph,
-            {"nodes", "hold_rewards"},
+            {"nodes", "hold_rewards", "assaults"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7060,6 +7126,11 @@ EntityTemplateConfig entity_template_from_yaml(
         }
         for (const YAML::Node& reward : graph["hold_rewards"]) {
             entity_template.game_rule_hold_reward_refs.push_back(reward.as<std::string>());
+        }
+        // graph.assaults: named assaults a node names instead of writing out.
+        const YAML::Node assault_presets = graph["assaults"];
+        if (assault_presets && !assault_presets.IsMap()) {
+            throw std::runtime_error("game_rule assaults must be a mapping: " + entity_template.name);
         }
         std::unordered_map<std::string, std::uint32_t> node_ids;
         std::unordered_set<std::string> groups;
@@ -7089,7 +7160,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node condition = authored["condition"];
             reject_unknown_keys(
                 condition,
-                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius"},
+                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius", "hold_offset"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7103,7 +7174,7 @@ EntityTemplateConfig entity_template_from_yaml(
             if (condition["ticks"] && condition_type != "countdown") {
                 throw std::runtime_error("only a countdown condition takes ticks");
             }
-            if (condition["hold_ticks"] || condition["hold_radius"]) {
+            if (condition["hold_ticks"] || condition["hold_radius"] || condition["hold_offset"]) {
                 if (condition_type != "group_activated" || !condition["hold_ticks"] ||
                     !condition["hold_radius"]) {
                     throw std::runtime_error(
@@ -7111,6 +7182,9 @@ EntityTemplateConfig entity_template_from_yaml(
                 }
                 node_config.hold_ticks = condition["hold_ticks"].as<std::uint32_t>();
                 node_config.hold_radius = condition["hold_radius"].as<float>();
+                if (condition["hold_offset"]) {
+                    node_config.hold_offset = vec3_from_yaml(condition["hold_offset"]);
+                }
                 if (node_config.hold_ticks == 0u || !std::isfinite(node_config.hold_radius) ||
                     node_config.hold_radius <= 0.0f) {
                     throw std::runtime_error("hold_ticks and hold_radius must be positive");
@@ -7121,8 +7195,30 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(
                         "game_rule assault needs a countdown or a hold: " + node_config.id);
                 }
+                // A name, or {use: <name>, ...} for the named one with the
+                // keys given here in place of its own (a seed, say).
+                YAML::Node assault = authored["assault"];
+                const bool named = assault.IsScalar() || (assault.IsMap() && assault["use"]);
+                if (named) {
+                    const std::string name =
+                        (assault.IsScalar() ? assault : assault["use"]).as<std::string>();
+                    if (!assault_presets || !assault_presets[name]) {
+                        throw std::runtime_error(
+                            "game_rule node " + node_config.id + " names no assault: " + name);
+                    }
+                    // A clone: assigning into the preset's node writes through
+                    // to the preset itself.
+                    YAML::Node merged = YAML::Clone(assault_presets[name]);
+                    if (assault.IsMap()) {
+                        for (const auto& entry : assault) {
+                            const std::string key = entry.first.as<std::string>();
+                            if (key != "use") merged[key] = YAML::Clone(entry.second);
+                        }
+                    }
+                    assault = merged;
+                }
                 node_config.assault = game_rule_assault_from_yaml(
-                    authored["assault"], path, source_kind,
+                    assault, path, source_kind,
                     entity_template.actor_template_id);
             }
             if (condition_type == "group_eliminated" ||
@@ -7174,7 +7270,7 @@ EntityTemplateConfig entity_template_from_yaml(
                 const YAML::Node effect = authored["on_activate"][0];
                 reject_unknown_keys(
                     effect,
-                    {"type", "group", "count", "entity_template", "position", "radius", "seed",
+                    {"type", "group", "count", "entity_template", "position", "at", "radius", "seed",
                      "behavior", "patrol_route"},
                     path,
                     source_kind,
@@ -7192,9 +7288,17 @@ EntityTemplateConfig entity_template_from_yaml(
                 node_config.spawn_count = effect["count"].as<std::uint32_t>();
                 node_config.spawn_entity_template_ref =
                     effect["entity_template"].as<std::string>();
+                if (effect["position"] && effect["at"]) {
+                    throw std::runtime_error(
+                        "game_rule spawn_group takes position or at, not both: " + node_config.id);
+                }
                 node_config.spawn_position = effect["position"]
                     ? vec3_from_yaml(effect["position"])
                     : entity_template.transform_position;
+                if (effect["at"]) {
+                    node_config.spawn_at = game_rule_spawn_anchors_from_yaml(
+                        effect["at"], "game_rule node " + node_config.id);
+                }
                 node_config.spawn_radius =
                     effect["radius"] ? effect["radius"].as<float>() : 0.0f;
                 node_config.spawn_seed =
@@ -10783,23 +10887,28 @@ StampContentConfig stamp_content_from_yaml(
             std::uint64_t total = 0;
             for (const YAML::Node& option : options) {
                 reject_unknown_keys(option,
-                    {"weight", "entity_template", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
+                    {"weight", "entity_template", "tag", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
                     file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
                 StampSiteOptionConfig o;
                 o.weight = option["weight"] ? option["weight"].as<std::uint32_t>() : 1u;
                 if (o.weight == 0u) throw std::runtime_error(what + " option weight must be at least 1: " + file);
                 total += o.weight;
                 if (option["entity_template"]) o.entity_template = option["entity_template"].as<std::string>();
+                if (option["tag"]) {
+                    o.tag = option["tag"].as<std::string>();
+                    if (o.tag.empty()) throw std::runtime_error(what + " option tag is empty: " + file);
+                }
+                const bool marks = !o.entity_template.empty() || !o.tag.empty();
                 if (option["position"]) {
                     o.position = vec3_from_yaml(option["position"]);
                 } else if (has_position) {
                     o.position = position;
-                } else if (!o.entity_template.empty()) {
+                } else if (marks) {
                     throw std::runtime_error(what + " option needs a position, or the site one: " + file);
                 }
                 o.rotation = rotation_of(option, rotation, what);
                 o.grounded = option["grounded"] ? option["grounded"].as<bool>() : grounded;
-                if (!o.entity_template.empty() && !inside(o.position)) {
+                if (marks && !inside(o.position)) {
                     throw std::runtime_error(what + " is outside the stamp or in its 2 m rim: " + file);
                 }
                 parsed.options.push_back(std::move(o));
@@ -13626,8 +13735,10 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.spawn.radius = authored_node.spawn_radius;
                 node.spawn.seed = authored_node.spawn_seed;
                 node.spawn.controller = authored_node.spawn_controller;
+                node.spawn.at = authored_node.spawn_at;
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
+                node.hold_offset = authored_node.hold_offset;
                 node.assault = authored_node.assault;
                 game_rule.nodes.push_back(std::move(node));
             }

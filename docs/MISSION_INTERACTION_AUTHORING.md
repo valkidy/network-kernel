@@ -1,0 +1,118 @@
+# Mission interactions: altars, holds, and where they stand
+
+How a level's objective buildings are put together. The forest boss level
+(`scene_templates/14_scene_level_forest_boss.yaml`) is the worked example. The
+second half lists what adding a new kind of interaction takes.
+
+## The pieces
+
+```
+stamp site option (tag) ──► level_sites ──┐
+canopy platform / ground (x, z) ──────────┴─► spawn_group.at ─► spawn position
+                                                    │
+entity template (prop, interaction, on_activated) ◄─┘ spawned by the game_rule node
+        │ action_open_ui ui_id
+        ▼
+GameServer::handle_event (UiOpened, code) ─► note_prop_activated ─► group_activated
+        │
+        ▼
+hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─► next nodes
+```
+
+1. **The building** is an entity template, a prop with
+   `interaction.capabilities: [interactable]` and a `triggers.on_activated`
+   binding. The altar (`238_prop_mission_altar.yaml`) runs `action_open_ui` with
+   `ui_id: 6` (`GAME_SERVER_UI_MISSION_ALTAR`). Nothing opens on the client. The
+   kernel reports the activation as a `UiOpened` event with that code.
+2. **The game server** turns the event into game state. In
+   `GameServer::handle_event` (`game_server.cc`), the altar's code calls
+   `note_prop_activated(net_id)` on every agent runtime manager. The game rule
+   director marks the group holding that prop as activated.
+3. **The game rule node** that spawned the prop waits on
+   `condition: {type: group_activated, group: <its group>}`. The condition can
+   add a hold:
+   - `hold_ticks`, `hold_radius`: the countdown runs only while a living
+     player is within `hold_radius` horizontally and 3 m vertically of the
+     hold centre.
+   - `hold_offset: {x, y, z}` (optional): the hold centre is the spawn
+     position plus this offset. Use it when the building's middle is not where
+     it stands, for example an altar at the edge of its platform.
+4. **The assault** (node `assault:`) sends waves at the players while the hold
+   or countdown runs. Write it out in full, name one from `graph.assaults`
+   (`assault: canopy_squad`), or name one and override some keys
+   (`assault: {use: canopy_squad, seed: 103}`).
+5. **The reward.** When a hold completes, the next item in
+   `graph.hold_rewards` is put down beside the spawn position, in completion
+   order. Then the node's `next` nodes open.
+6. **The HUD** reads every group node in `scene_flow.cc`, mission objectives:
+   altar or kill, open, holding or paused, net id and position.
+
+## Where it stands: `spawn_group.at`
+
+A level with generated terrain should not hard-code coordinates: a new seed,
+biome or stamp moves the ground. `at:` replaces `position:` (the two are
+mutually exclusive). It takes one place or a list of places, tried in order;
+the first one this map has wins. If none matches, the level fails to load.
+
+| Form | Resolves to |
+| --- | --- |
+| `{site: <tag>, index: <n>}` | The n-th place (default 0) that a stamp site option tagged `<tag>` put on this map, in stamp placement order. Grounded unless the option says `grounded: false`. |
+| `{canopy: {layer: 1\|2, near: {x, z}}}` | The canopy platform of that layer nearest (x, z), at its walking surface. |
+| `{ground: {x, z}}` | The terrain height at (x, z). |
+
+All positions are in the map's own frame; the scene slot offset is added
+later, as for everything else. `place_level_content` (`scene_table.cc`)
+resolves them after the stamps are placed and logs each one as
+`game_rule <name> node <n>: spawn at (...)`. A scene without generated terrain
+that uses `at:` is refused.
+
+### Tagging a place in a stamp
+
+A stamp's site option takes `tag:`. With an `entity_template` the option places
+that prop and also records its place. Without one it is a bare named place:
+
+```yaml
+sites:
+  - name: altar
+    position: {x: 0.0, y: 0.0, z: 0.0}
+    options:
+      - {tag: altar_ground}        # the game rule puts the altar here
+  - name: dressing
+    options:
+      - {entity_template: rock_pile, position: {x: 4.0, y: 0.0, z: 2.0}}
+```
+
+The site draw is unchanged: an option is drawn by weight, so a site whose only
+option is the tag always records it. Give the tagged stamp `per_map_limits` or
+a biome tag so the map gets the number of them the game rule asks for. Scene 14
+lists its stamp tags first (`altar_ground`, `altar_canopy` 0 and 1,
+`king_arena`) with the old coordinates as fallbacks. No forest stamp carries
+these tags yet, so the fallbacks are used.
+
+## Adding a new kind of interaction
+
+For a building whose activation means something other than "this group is
+activated" (a lever, a terminal, a door):
+
+1. **The prop.** Add an entity template with `interaction` and
+   `triggers.on_activated: action_open_ui` and a new `ui_id`.
+2. **The code.** Add `GAME_SERVER_UI_<NAME>` next to the other UI codes and
+   handle it in `GameServer::handle_event`. If the activation should complete a
+   game rule node, call `note_prop_activated` like the altar does. Then the
+   node needs nothing new: `group_activated`, the hold and the assault work
+   for any prop.
+3. **A new condition** (only if the existing ones cannot express it): add a
+   `GameRuleConditionType`, parse it next to `group_activated` in
+   `gameplay_config.cc` (game_rule graph), evaluate it in
+   `game_rule_director.cc`, add it to the catalog hash
+   (`hash_game_rule_hold` and the node loop), and decide how `scene_flow.cc`
+   reports it on the HUD.
+4. **The client.** The client does not open the UI id; the Unity HUD shows
+   the objective from the mission objectives packet. A new objective kind
+   (`GAME_SERVER_MISSION_OBJECTIVE_*`) needs the C# side too, in a separate
+   `claude/*-csharp` branch.
+5. **Catalog keys.** New YAML keys change the catalog bundle. The client and
+   server must run the same build, so the Unity package needs a rebuild.
+6. **Tests.** `scene_flow_startup_test.cc` plays the forest boss flow end to
+   end (altars, holds, rewards, king, extraction). Extend it, or copy its
+   shape for a new level.
