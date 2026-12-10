@@ -38,6 +38,27 @@ enum class GameRuleStatus : std::uint8_t {
 
 // What activating a node spawns. One group per node at most, which is what the
 // authoring allows.
+// spawn_group.at: one way to find a spawn's place on a generated map, read
+// when the map is made (scene_table.cc place_level_content) and written into
+// position. Alternatives are tried in order; the first that the map has wins.
+struct GameRuleSpawnAnchor {
+    enum class Kind : std::uint8_t {
+        // The index-th place a stamp site option tagged `site` put on the
+        // map, in the order the stamps were placed.
+        kSite,
+        // The canopy platform of `layer` nearest (x, z), on its deck.
+        kCanopy,
+        // The ground at (x, z).
+        kGround,
+    };
+    Kind kind = Kind::kGround;
+    std::string site;
+    std::uint32_t index = 0;
+    std::uint8_t layer = 1;
+    float x = 0.0f;
+    float z = 0.0f;
+};
+
 struct GameRuleSpawnEffectConfig {
     std::uint32_t group_id = 0;
     std::uint32_t count = 0;
@@ -45,6 +66,8 @@ struct GameRuleSpawnEffectConfig {
     KernelVec3 position{0.0f, 0.0f, 0.0f};
     float radius = 0.0f;
     std::uint32_t seed = 1;
+    // Non-empty: position is the map's, found from these (see above).
+    std::vector<GameRuleSpawnAnchor> at;
     // Handed to every member it spawns. The director only reports it:
     // following a route is the agent runtime's business, and turning
     // waypoints into a walkable path needs the navmesh, which the runtime owns.
@@ -76,10 +99,12 @@ struct GameRuleNodeConfig {
     bool has_spawn_effect = false;
     GameRuleSpawnEffectConfig spawn;
     // kGroupActivated only. Non-zero: activation starts this many ticks, which
-    // run only while a living player is within hold_radius of spawn.position,
-    // and the node completes when they are up.
+    // run only while a living player is within hold_radius of the hold
+    // centre, spawn.position + hold_offset, and the node completes when they
+    // are up.
     std::uint32_t hold_ticks = 0;
     float hold_radius = 0.0f;
+    KernelVec3 hold_offset{0.0f, 0.0f, 0.0f};
     GameRuleAssaultConfig assault;
 };
 

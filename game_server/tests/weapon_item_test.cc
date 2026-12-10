@@ -42,6 +42,8 @@ constexpr std::uint32_t kPeer = 7;
 constexpr std::uint8_t kRifle = 0;
 constexpr std::uint8_t kShotgun = 1;
 constexpr std::uint8_t kCallLightning = 26;  // category 2
+constexpr std::uint8_t kFireBall = 25;
+constexpr std::uint8_t kMeteorStorm = 14;
 
 std::vector<std::uint8_t> read_ground_scene() {
     const char* test_srcdir = std::getenv("TEST_SRCDIR");
@@ -176,6 +178,8 @@ int main() {
     const std::uint32_t rifle_item = item_id(config, "stateful_weapon_ice_lance");
     const std::uint32_t shotgun_item = item_id(config, "stateful_weapon_shotgunning");
     const std::uint32_t beam_item = item_id(config, "stateful_weapon_call_lightning");
+    const std::uint32_t fire_ball_item = item_id(config, "stateful_weapon_fire_ball");
+    const std::uint32_t meteor_item = item_id(config, "stateful_weapon_meteor_storm");
     const std::uint32_t potion_item = item_id(config, "fungible_potion");
     const gs::ActorTemplateConfig* grunt_template = nullptr;
     for (const auto& candidate : config.actor_templates) {
@@ -285,15 +289,53 @@ int main() {
     // In hand, the magazine is the snapshot's to report, not the item's.
     require(portable(arena.item(rifle), KERNEL_PORTABLE_FIELD_WEAPON_AMMO) == full);
 
-    // A shotgun is the same category: it takes slot 0, the rifle goes to the
-    // picker's feet with the rounds it had.
+    // Four weapons of any kind: the shotgun shares the rifle's category and
+    // still goes into the next empty slot, the rifle staying.
     auto [shotgun, shotgun_prop] = arena.drop_in_world(shotgun_item);
     KernelGameplayRequestOutcome outcome = arena.request(
         arena.player, kPeer, KernelDomainAction_Pickup, shotgun, shotgun_prop);
     require(outcome.status == KernelGameplayRequestStatus_Committed);
     me = arena.state(arena.player);
-    require(me.weapon_slot_count == 1u);
-    require(me.weapon_ids[0] == kShotgun);
+    require(me.weapon_slot_count == 2u);
+    require(me.weapon_ids[0] == kRifle);
+    require(me.weapon_ids[1] == kShotgun);
+    require(arena.item(shotgun).slot == 1u);
+
+    // One of each: a second rifle is refused and stays where it lies.
+    // Off to the side, out of the way of the weapons dropped in front.
+    KernelItemInstanceId rifle2 = 0;
+    std::uint32_t rifle2_prop = 0;
+    {
+        const KernelVec3 at{me.position.x + 1.0f, me.position.y, me.position.z - 1.5f};
+        require(Kernel_ServerCreateWorldItem(arena.kernel, rifle_item, 1, &at, &rifle2, &rifle2_prop));
+        arena.tick();
+    }
+    outcome = arena.request(arena.player, kPeer, KernelDomainAction_Pickup, rifle2, rifle2_prop);
+    require(outcome.status == KernelGameplayRequestStatus_Rejected);
+    require(outcome.rejection_reason == KernelGameplayRequestRejection_InvalidContext);
+    require(arena.item(rifle2).residency == KernelItemResidency_World);
+    require(arena.state(arena.player).weapon_slot_count == 2u);
+
+    auto [beam, beam_prop] = arena.drop_in_world(beam_item);
+    require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, beam, beam_prop)
+                .status == KernelGameplayRequestStatus_Committed);
+    auto [fire_ball, fire_ball_prop] = arena.drop_in_world(fire_ball_item);
+    require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, fire_ball, fire_ball_prop)
+                .status == KernelGameplayRequestStatus_Committed);
+    me = arena.state(arena.player);
+    require(me.weapon_slot_count == 4u);
+    require(me.weapon_ids[2] == kCallLightning && me.weapon_ids[3] == kFireBall);
+    require(arena.item(beam).slot == 2u);
+
+    // Full: the one in hand (the rifle) goes to the picker's feet with the
+    // rounds it had, and the new one takes its slot.
+    auto [meteor, meteor_prop] = arena.drop_in_world(meteor_item);
+    outcome = arena.request(arena.player, kPeer, KernelDomainAction_Pickup, meteor, meteor_prop);
+    require(outcome.status == KernelGameplayRequestStatus_Committed);
+    me = arena.state(arena.player);
+    require(me.weapon_slot_count == 4u);
+    require(me.weapon_ids[0] == kMeteorStorm);
+    require(me.weapon_ids[1] == kShotgun);
     KernelItemInstanceView rifle_view = arena.item(rifle);
     require(rifle_view.residency == KernelItemResidency_World);
     require(rifle_view.prop_entity_id != 0u);
@@ -303,7 +345,7 @@ int main() {
     require(std::fabs(rifle_prop_state.position.x - me.position.x) < 0.5f);
 
     // The rifle goes on firing from where it stopped after being picked back
-    // up, and the shotgun goes down in turn.
+    // up, and the meteor staff, now in hand, goes down in turn.
     arena.tick(3);
     outcome = arena.request(
         arena.player, kPeer, KernelDomainAction_Pickup, rifle, rifle_prop);
@@ -311,17 +353,7 @@ int main() {
     me = arena.state(arena.player);
     require(me.weapon_ids[0] == kRifle);
     require(me.ammo[0] == rifle_left);
-    require(arena.item(shotgun).residency == KernelItemResidency_World);
-
-    // A different category packs in category order.
-    auto [beam, beam_prop] = arena.drop_in_world(beam_item);
-    require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, beam, beam_prop)
-                .status == KernelGameplayRequestStatus_Committed);
-    me = arena.state(arena.player);
-    require(me.weapon_slot_count == 2u);
-    require(me.weapon_ids[0] == kRifle);
-    require(me.weapon_ids[1] == kCallLightning);
-    require(arena.item(beam).slot == 2u);
+    require(arena.item(meteor).residency == KernelItemResidency_World);
 
     // A reload spends a reserve magazine, and the item hears of it.
     // Ice Lance's reload is 60 ticks.
@@ -335,15 +367,17 @@ int main() {
             me.reserve_magazines[0]);
 
     // Place drops a weapon: out of the loadout, onto the ground, state kept.
-    // Behind the player, clear of the shotgun lying at its feet, and just
-    // clear of the ground: a placement may not overlap anything.
-    const KernelVec3 drop_at{me.position.x - 2.5f, me.position.y + 0.1f, me.position.z};
+    // Behind the player and to the side, clear of the meteor staff lying at
+    // its feet and the spare rifle, and just clear of the ground: a
+    // placement may not overlap anything.
+    const KernelVec3 drop_at{me.position.x - 2.5f, me.position.y + 0.1f, me.position.z + 2.5f};
     outcome = arena.request(
         arena.player, kPeer, KernelDomainAction_Place, rifle, 0u, drop_at);
     require(outcome.status == KernelGameplayRequestStatus_Committed);
     me = arena.state(arena.player);
-    require(me.weapon_slot_count == 1u);
-    require(me.weapon_ids[0] == kCallLightning);
+    require(me.weapon_slot_count == 3u);
+    require(me.weapon_ids[0] == kShotgun);
+    require(me.weapon_ids[1] == kCallLightning);
     rifle_view = arena.item(rifle);
     require(rifle_view.residency == KernelItemResidency_World);
     require(portable(rifle_view, KERNEL_PORTABLE_FIELD_WEAPON_RESERVE) ==

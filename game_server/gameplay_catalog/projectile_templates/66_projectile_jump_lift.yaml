@@ -1,0 +1,29 @@
+# The Jump staff's lift: nothing anyone sees, gone the tick after it is fired,
+# and on going it throws whoever fired it -- [5, 8]: 5 m/s level along the
+# way it flew (the aim), 8 m/s up. Their own movement is held off for the
+# 45 ticks of a jump on flat ground, so the run does not take the level
+# part away at once. (A stationary projectile cannot expire into a trigger,
+# hence the crawl.)
+id: 66
+name: jump_lift
+type: standard
+# A projectile weapon's shot needs a body; with collision_mask none it meets
+# nothing.
+collider_template: projectile_aabb
+movement_model: linear
+sync_mode: server_snapshot_only
+hit_response: destroy
+damage_shape: none
+damage: 0
+collision_mask: none
+speed: 0.1
+lifetime_ticks: 1
+gravity: {x: 0.0, y: 0.0, z: 0.0}
+triggers:
+  on_expired:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.instigator
+      direction: event.subject_direction
+      strength: [5.0, 8.0]
+      lockout: 45

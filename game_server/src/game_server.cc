@@ -479,30 +479,41 @@ bool GameServer::configure_player_weapons(std::uint32_t net_id, bool reset) cons
     const PlayerLoadout* picked = loadout_.loadout_of(net_id);
     const std::vector<std::uint32_t>& weapon_items =
         picked != nullptr ? picked->weapon_items : default_weapon_items_;
-    // What is still in the container is a kept map weapon, by category.
-    std::array<KernelItemInstanceId, KERNEL_WEAPON_CATEGORY_COUNT> kept{};
+    // What is still in the container is a kept map weapon.
+    std::vector<KernelItemInstanceId> kept;
+    std::vector<std::uint32_t> kept_templates;
     {
         KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
         for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
         const std::uint32_t held_count = Kernel_CopyInventorySlots(
             kernel_, weapons, held, KERNEL_WEAPON_CATEGORY_COUNT);
         for (std::uint32_t index = 0; index < held_count; ++index) {
-            if (held[index].slot < KERNEL_WEAPON_CATEGORY_COUNT) {
-                kept[held[index].slot] = held[index].item_instance_id;
-            }
+            if (held[index].item_instance_id == 0u) continue;
+            kept.push_back(held[index].item_instance_id);
+            kept_templates.push_back(held[index].item_template_id);
         }
     }
-    bool all_placed = true;
-    for (const std::uint32_t item_template_id : weapon_items) {
-        // The picked weapon takes its slot; a map weapon kept there goes to the
-        // player's feet, as a same-category pickup would put it (D23, D11).
-        std::uint8_t category = KERNEL_WEAPON_CATEGORY_COUNT;
+    const auto weapon_id_of = [this](std::uint32_t item_template_id) -> std::uint32_t {
         for (const ItemTemplateConfig& candidate : config_.item_templates) {
             if (candidate.definition.item_template_id == item_template_id) {
-                category = candidate.definition.weapon_category;
+                return candidate.definition.weapon_id;
             }
         }
-        if (category < KERNEL_WEAPON_CATEGORY_COUNT && kept[category] != 0u) {
+        return 0xffffffffu;
+    };
+    bool all_placed = true;
+    std::uint32_t occupied = static_cast<std::uint32_t>(kept.size());
+    for (const std::uint32_t item_template_id : weapon_items) {
+        // Four weapons, one of each: a kept map weapon of the same weapon
+        // already stands in for this one.
+        bool already = false;
+        for (const std::uint32_t kept_template : kept_templates) {
+            already = already || weapon_id_of(kept_template) == weapon_id_of(item_template_id);
+        }
+        if (already) continue;
+        // No room: the last kept map weapon goes to the player's feet, as a
+        // pickup into a full container would put one there (D23, D11).
+        if (occupied >= KERNEL_WEAPON_CATEGORY_COUNT && !kept.empty()) {
             // A pick is made from inside the camp, where the player stands at
             // the camp's centre: its feet are where it went in.
             KernelVec3 feet{};
@@ -515,14 +526,17 @@ bool GameServer::configure_player_weapons(std::uint32_t net_id, bool reset) cons
             }
             std::uint32_t prop = 0;
             if (have_feet &&
-                Kernel_ServerDropInventoryItem(kernel_, kept[category], &feet, &prop)) {
-                kept[category] = 0u;
+                Kernel_ServerDropInventoryItem(kernel_, kept.back(), &feet, &prop)) {
+                kept.pop_back();
+                kept_templates.pop_back();
+                --occupied;
             }
         }
         KernelItemInstanceId item = 0;
-        // Two default weapons of one category: the second has no slot.
-        all_placed &= Kernel_ServerCreateInventoryItem(
+        const bool placed = Kernel_ServerCreateInventoryItem(
             kernel_, item_template_id, 1u, weapons, &item);
+        occupied += placed ? 1u : 0u;
+        all_placed &= placed;
     }
     return all_placed;
 }

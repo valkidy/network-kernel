@@ -149,8 +149,8 @@ void LoadoutDirector::handle_message(const KernelGameMessage& message) {
         }
         picked.items.push_back(camp_config->loadout_options[option]);
     }
-    // One weapon per category: the container has one slot for each.
-    std::array<bool, KERNEL_WEAPON_CATEGORY_COUNT> category_taken{};
+    // Four weapons of any kind, one of each: a second pick of the same weapon
+    // (or a fifth) is refused as a category clash was.
     for (std::uint32_t index = 0; index < weapon_pick_count; ++index) {
         const std::uint8_t option = message.payload[6u + pick_count + index];
         if (option >= camp_config->loadout_weapon_options.size()) {
@@ -159,13 +159,17 @@ void LoadoutDirector::handle_message(const KernelGameMessage& message) {
         }
         const std::uint32_t item_template_id =
             camp_config->loadout_weapon_options[option].item_template_id;
-        const std::uint8_t category = weapon_category_of(item_template_id);
-        if (category >= KERNEL_WEAPON_CATEGORY_COUNT || category_taken[category]) {
+        const std::uint32_t weapon_id = weapon_id_of(item_template_id);
+        bool taken = weapon_id == 0xffffffffu ||
+            picked.weapon_items.size() >= KERNEL_WEAPON_CATEGORY_COUNT;
+        for (const std::uint32_t earlier : picked.weapon_items) {
+            taken = taken || weapon_id_of(earlier) == weapon_id;
+        }
+        if (taken) {
             reply(message.peer, camp,
                   GAME_SERVER_LOADOUT_RESULT_CATEGORY_TAKEN, 0u);
             return;
         }
-        category_taken[category] = true;
         picked.weapon_items.push_back(item_template_id);
     }
     // No picks at all: back to the player template's default.
@@ -181,6 +185,16 @@ void LoadoutDirector::handle_message(const KernelGameMessage& message) {
     reply(message.peer, camp, GAME_SERVER_LOADOUT_RESULT_APPLIED,
           static_cast<std::uint8_t>(pick_count),
           static_cast<std::uint8_t>(weapon_pick_count));
+}
+
+std::uint32_t LoadoutDirector::weapon_id_of(std::uint32_t item_template_id) const {
+    for (const ItemTemplateConfig& item : config_.item_templates) {
+        if (item.definition.item_template_id == item_template_id &&
+            item.definition.is_weapon != 0u) {
+            return item.definition.weapon_id;
+        }
+    }
+    return 0xffffffffu;
 }
 
 std::uint8_t LoadoutDirector::weapon_category_of(std::uint32_t item_template_id) const {

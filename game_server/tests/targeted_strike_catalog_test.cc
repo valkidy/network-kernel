@@ -487,7 +487,11 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
         if (tick >= marker_life + 2 && tick < marker_life + fuse_life) {
             most_resting = std::max(most_resting, resting);
         }
-        const std::uint16_t now = entity_state(arena.kernel, arena.target).hp;
+        // The storm is tight enough now to kill the grunt: gone counts as hit.
+        KernelServerEntityState now_state{};
+        now_state.struct_size = sizeof(now_state);
+        const std::uint16_t now =
+            Kernel_ServerGetEntityState(arena.kernel, arena.target, &now_state) ? now_state.hp : 0u;
         if (now < hp) {
             ++hits;
             hp = now;
@@ -502,10 +506,12 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
         last_meteor_seen, last_piece_seen, root_last_seen);
     require(root != 0);
     require(arena.ammo() + 1u == full);
-    require(most_resting >= 16 && most_resting <= 24);
+    require(most_resting >= 8 && most_resting <= 12);
     require(meteors.size() == most_resting);
-    // Scattered within 25 m of the aim.
-    require(farthest_mark <= 25.0f);
+    // Scattered within 9 m of the aim.
+    require(farthest_mark <= 9.0f);
+    // That tight, a grunt 1 m from the aim takes at least one.
+    require(hits >= 1);
     // Each falls for its fall_ticks, and they start a share of the spread
     // window apart: spread / count on average.
     const int fall = static_cast<int>(

@@ -853,6 +853,18 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
     const std::vector<Objective> altars = objectives();
     require(altars.size() == 3u);
+    // Found on the map (spawn_group.at): the ground altar on the ground, the
+    // canopy ones on the nearest layer 1 platforms -- where they were placed
+    // by hand before, relative to the first (the slot offset cancels).
+    {
+        const KernelVec3 was[3] = {{-45.0f, 15.73f, -30.0f}, {63.1f, 39.16f, 4.8f}, {10.9f, 39.75f, 80.6f}};
+        for (std::size_t i = 1; i < 3u; ++i) {
+            require(std::abs((altars[i].at.x - altars[0].at.x) - (was[i].x - was[0].x)) < 0.1f);
+            require(std::abs((altars[i].at.z - altars[0].at.z) - (was[i].z - was[0].z)) < 0.1f);
+            require(std::abs(altars[i].at.y - was[i].y) < 0.05f);
+        }
+        require(std::abs(altars[0].at.y - was[0].y) < 0.05f);
+    }
     std::uint64_t request = 1;
     for (const Objective& altar : altars) {
         require(phase() == GAME_SERVER_MISSION_PHASE_ALTARS);
@@ -906,9 +918,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         require(ticks > 1200 && ticks < 1450);
         require(out >= 2u && nearest < 6.0f);
         // Its staff lies beside it, and goes into the hand it was made for.
-        const std::uint32_t staff_weapon[] = {25u, 26u, 18u};
+        const std::uint32_t staff_weapon[] = {25u, 26u, 29u};
         world.settle(0.2);
-        const std::uint32_t staff_item[] = {3038u, 3039u, 3028u};
+        const std::uint32_t staff_item[] = {3038u, 3039u, 3044u};
         std::uint32_t staff = 0;
         for (KernelItemInstanceId id = 1; id < 5000u && staff == 0u; ++id) {
             KernelItemInstanceView item{};
@@ -948,7 +960,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         else require(o.done == 1u);
     }
     std::printf("demo: king %u at %.1f %.2f %.1f hp %u\n", king.net_id, king.at.x, king.at.y, king.at.z, king.hp);
-    require(king.net_id != 0u && king.hp == 12000u);
+    require(king.net_id != 0u && king.hp == 10000u);
     require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_COUNTDOWN; }, 5.0));
     const std::uint32_t countdown_ms = u32_at(host.mission.data() + 5);
@@ -991,7 +1003,8 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         if (home.ammo[slot] == 0u) continue;
         std::printf("demo: home with weapon %u\n", home.weapon_ids[slot]);
         lance_again = lance_again || home.weapon_ids[slot] == 0u;
-        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 28u);
+        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 28u ||
+                home.weapon_ids[slot] == 30u);
     }
     require(lance_again);
     std::printf("demo: home\n");

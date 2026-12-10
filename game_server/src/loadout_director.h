@@ -55,6 +55,7 @@ private:
                std::uint8_t pick_count, std::uint8_t weapon_pick_count = 0u) const;
     // A weapon item template's category, or KERNEL_WEAPON_CATEGORY_COUNT for
     // anything else.
+    std::uint32_t weapon_id_of(std::uint32_t item_template_id) const;
     std::uint8_t weapon_category_of(std::uint32_t item_template_id) const;
 
     KernelHandle* kernel_ = nullptr;

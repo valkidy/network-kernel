@@ -16,6 +16,7 @@
 
 #include "game_server/src/level_arrival.h"
 #include "game_server/src/scene_placement.h"
+#include "game_server/src/terrain/terrain_canopy_format.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
 #include "game_server/src/terrain_catalog.h"
 
@@ -406,6 +407,15 @@ void place_stamp_contents(
         const terrain::StampAsset& stamp = terrain.library.stamps[placement.stamp];
         const StampFrame frame = stamp_frame(recipe, placement, stamp);
         const std::uint32_t id = template_of(pick);
+        if (pick.site >= 0 && pick.option >= 0) {
+            const StampSiteOptionConfig& option = terrain.stamp_contents[placement.stamp]
+                .sites[static_cast<std::size_t>(pick.site)].options[static_cast<std::size_t>(pick.option)];
+            if (!option.tag.empty()) {
+                KernelVec3 at = on_map(frame, option.position);
+                if (option.grounded) at.y = terrain_ground_height(heights, at.x, at.z);
+                config->level_sites.push_back({option.tag, at});
+            }
+        }
         if (id == 0u) continue;
         if (pick.site < 0) {
             KernelVec3 at = frame.at_centre;
@@ -444,6 +454,85 @@ void place_stamp_contents(
     }
 }
 
+namespace {
+
+// spawn_group.at (game_rule_director.h): the first alternative this map has
+// becomes the spawn's position. Throws when none does.
+void place_game_rule_spawns(
+    GameServerGameplayConfig* config,
+    const terrain::HeightGrid& heights,
+    const terrain::TerrainRecipe& recipe) {
+    terrain::CanopyParams params;
+    terrain::CanopyStructures canopy;
+    bool has_canopy = false;
+    bool canopy_read = false;
+    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out) {
+        switch (anchor.kind) {
+            case GameRuleSpawnAnchor::Kind::kGround:
+                *out = KernelVec3{anchor.x, terrain_ground_height(heights, anchor.x, anchor.z), anchor.z};
+                return true;
+            case GameRuleSpawnAnchor::Kind::kSite: {
+                std::uint32_t seen = 0;
+                for (const GameServerGameplayConfig::LevelSite& site : config->level_sites) {
+                    if (site.tag != anchor.site) continue;
+                    if (seen++ == anchor.index) {
+                        *out = site.position;
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case GameRuleSpawnAnchor::Kind::kCanopy: {
+                if (!canopy_read) {
+                    std::string error;
+                    if (!terrain::recipe_canopy(recipe, &params, &canopy, &has_canopy, &error)) {
+                        throw std::runtime_error("game_rule at.canopy: " + error);
+                    }
+                    canopy_read = true;
+                }
+                if (!has_canopy) return false;
+                const terrain::CanopyNode* best = nullptr;
+                double best_d = 0.0;
+                for (const terrain::CanopyNode& node : canopy.nodes) {
+                    if (node.kind == terrain::CanopyNodeKind::kAnchor || node.layer != anchor.layer) continue;
+                    const double d = std::hypot(node.x_mm / 1000.0 - anchor.x, node.z_mm / 1000.0 - anchor.z);
+                    if (best == nullptr || d < best_d) best = &node, best_d = d;
+                }
+                if (best == nullptr) return false;
+                *out = KernelVec3{best->x_mm / 1000.0f, best->y_mm / 1000.0f, best->z_mm / 1000.0f};
+                return true;
+            }
+        }
+        return false;
+    };
+    for (GameRuleConfig& rule : config->game_rules) {
+        for (GameRuleNodeConfig& node : rule.nodes) {
+            if (node.spawn.at.empty()) continue;
+            bool found = false;
+            for (const GameRuleSpawnAnchor& anchor : node.spawn.at) {
+                if (find(anchor, &node.spawn.position)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                std::size_t layer1 = 0, layer2 = 0;
+                for (const terrain::CanopyNode& c : canopy.nodes) {
+                    if (c.kind != terrain::CanopyNodeKind::kAnchor) (c.layer == 1u ? layer1 : layer2) += 1u;
+                }
+                throw std::runtime_error("game_rule " + rule.name + " node " + std::to_string(node.node_id) +
+                    ": no place in spawn_group.at is on this map (" + std::to_string(config->level_sites.size()) +
+                    " tagged sites; canopy " + (has_canopy ? "" : "none ") + std::to_string(layer1) + " layer 1, " +
+                    std::to_string(layer2) + " layer 2 platforms)");
+            }
+            spdlog::info("game_rule {} node {}: spawn at ({:.1f}, {:.2f}, {:.1f})", rule.name, node.node_id,
+                node.spawn.position.x, node.spawn.position.y, node.spawn.position.z);
+        }
+    }
+}
+
+}  // namespace
+
 void place_level_content(
     GameServerGameplayConfig* config,
     const terrain::HeightGrid& heights,
@@ -456,8 +545,10 @@ void place_level_content(
     }
     LevelNestsConfig& nests = config->level_nests;
     nests.positions.clear();
+    config->level_sites.clear();
     std::optional<StampEntrance> entrance;
     place_stamp_contents(config, heights, recipe, &entrance);
+    place_game_rule_spawns(config, heights, recipe);
     // The arrival (level_arrival.h): on a server, which has the navmesh; an
     // authored arrival or spawn is the author's.
     const std::vector<std::uint8_t>& nav_bytes = config->navigation_mesh.artifact;
@@ -522,6 +613,14 @@ PreparedScene prepare_scene(
             out.terrain_recipe = std::move(prepared.recipe);
             out.terrain_features = std::move(prepared.features);
         } else {
+            for (const GameRuleConfig& rule : config.game_rules) {
+                for (const GameRuleNodeConfig& node : rule.nodes) {
+                    if (!node.spawn.at.empty()) {
+                        out.error = "scene template " + scene_template + ": spawn_group.at needs generated terrain";
+                        return out;
+                    }
+                }
+            }
             const std::string& scene = config.static_collision_scene.entry_path;
             const std::string& navmesh = config.navigation_mesh.entry_path;
             out.collision_artifact = from_bundle

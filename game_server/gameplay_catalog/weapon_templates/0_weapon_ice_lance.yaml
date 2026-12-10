@@ -3,7 +3,9 @@ name: Ice Lance
 # Weapon container slot 0-3 (wand, scepter, staff, tome / their gun twins).
 category: 0
 weapon_type: hitscan
-magazine_size: 600
+# 60 shots, 6 s of fire at 10 a second, then rifle_reload's 2 s: with the
+# demo's bottomless reserve, the reload is what paces it.
+magazine_size: 60
 reserve_magazines: 6
 fire_action_template: rifle_fire
 reload_action_template: rifle_reload

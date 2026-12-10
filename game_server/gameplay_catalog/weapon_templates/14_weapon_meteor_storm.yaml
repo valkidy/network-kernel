@@ -1,5 +1,5 @@
-# Released after a 180-tick charge, calls 16-24 meteors down within 25 m of the
-# aimed point over 12 s (360 ticks), 0.5-0.75 s apart, each falling for 15
+# Released after a 75-tick charge, calls 8-12 meteors down within 9 m of the
+# aimed point over 3 s (90 ticks), 0.25-0.4 s apart, each falling for 15
 # ticks onto a 4 m blast of 1000. Each blast hits friend and foe, the caster
 # included: the player has to get out from under it.
 id: 14
