@@ -2975,7 +2975,7 @@ bool decode_actor_teleport_batch_packet(
         if (!reader.read_u32(&record.net_id) ||
             !reader.read_u32(&record.portal_entity_template_id) ||
             !reader.read_u32(&record.portal_net_id) ||
-            record.net_id == 0u || record.portal_entity_template_id == 0u) {
+            record.net_id == 0u) {
             return false;
         }
         packet.records.push_back(record);

@@ -16,6 +16,20 @@ namespace network_example::movement_solver {
 
 glm::vec3 input_move_to_world(const KernelPlayerInput& input);
 
+// Where a blink (ABI 113) puts an actor: its movement capsule lifted up to a
+// metre, swept up to `distance` along the level part of `direction` against
+// the static world its walk collides with, stopping short of the first wall,
+// then dropped onto the ground within reach below -- or, with none, left in
+// the air. False, writing nothing, for an actor with no movement capsule or a
+// direction with no level part.
+bool blink_destination(
+    physics::PhysicsWorld& physics_world,
+    const World& world,
+    NetId net_id,
+    const glm::vec3& direction,
+    float distance,
+    glm::vec3* destination);
+
 // Stamina from authored tick counts (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2):
 // max = lcm(sprint_ticks, recover_ticks), drain = max / sprint_ticks, regen =
 // max / recover_ticks, starting full. False when either count is zero or the

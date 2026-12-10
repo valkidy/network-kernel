@@ -1002,6 +1002,15 @@ struct ActionTeleportDefinition {
     ActionConditionType condition = ActionConditionType::kAlways;
 };
 
+// A blink moving its target along the event's direction; see
+// KernelEntityTriggerActionType_Blink.
+struct ActionBlinkDefinition {
+    std::string target_parameter;
+    std::string direction_parameter;
+    float distance = 0.0f;
+    ActionConditionType condition = ActionConditionType::kAlways;
+};
+
 // A lock taken from the event and struck at once or by missiles; see
 // KernelEntityTriggerActionType_LockStrike. The volume and the shot are
 // catalog ids, fixed when the binding is compiled; the position and the
@@ -1138,7 +1147,8 @@ using ActionGraphAction = std::variant<
     ActionApplyUntargetableDefinition,
     ActionLockStrikeDefinition,
     ActionApplyHoverMovementDefinition,
-    ActionApplySlipDefinition>;
+    ActionApplySlipDefinition,
+    ActionBlinkDefinition>;
 
 struct ActionGraphTemplate {
     std::string id;

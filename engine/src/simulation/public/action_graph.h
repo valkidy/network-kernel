@@ -361,6 +361,21 @@ struct ActionApplyPullCommand {
     ActionExecutionProvenance provenance;
 };
 
+// The destination is found when the command commits, from where the target
+// stands then; `direction` is the event's, levelled there.
+struct ActionBlinkCommand {
+    NetId source = 0;
+    NetId target = 0;
+    glm::vec3 direction{0.0f};
+    float distance = 0.0f;
+    ActionExecutionProvenance provenance;
+};
+
+inline bool blink_is_authorable(float distance) {
+    return std::isfinite(distance) && distance > 0.0f &&
+        distance <= KERNEL_MAX_BLINK_DISTANCE;
+}
+
 // `source` is the building whose graph ran, `target` the actor it opens for.
 struct ActionOpenUiCommand {
     NetId source = 0;
@@ -481,7 +496,8 @@ using ActionGraphCommand = std::variant<
     ActionApplyUntargetableCommand,
     ActionLockStrikeCommand,
     ActionApplyHoverMovementCommand,
-    ActionApplySlipCommand>;
+    ActionApplySlipCommand,
+    ActionBlinkCommand>;
 
 struct ActionGraphQueuedTrigger {
     CompiledActionGraphBinding binding;

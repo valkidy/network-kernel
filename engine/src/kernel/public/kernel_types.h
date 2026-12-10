@@ -5,6 +5,16 @@
 #include <stdint.h>
 
 /*
+ * 113: blink (the Teleport staff). KernelEntityTriggerActionType gained
+ *     _Blink: its target -- an actor on the character controller -- moves at
+ *     once up to pull_distance metres (0 < d <= KERNEL_MAX_BLINK_DISTANCE)
+ *     along the level part of direction_source, stopping short of the first
+ *     wall its movement capsule meets a metre up; it then drops onto the
+ *     ground within reach below, or, with none (off a deck), is left in the
+ *     air to fall. Velocity is cleared. No new fields: it reads
+ *     target_source, direction_source and pull_distance. The move is sent as
+ *     KernelEventType_ActorTeleported with code (the portal template) zero,
+ *     which packet schema 35 now accepts, so interpolation cuts across it.
  * 112: slip (docs/SLIP_SPRINT_STAMINA_PLAN.md P2).
  *     KernelEntityTriggerActionType gained _ApplySlip, a status on_apply
  *     action: while the instance stands, its subject slips once it has run
@@ -443,7 +453,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 112u
+#define KERNEL_ABI_VERSION 113u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -1216,7 +1226,14 @@ typedef enum KernelEntityTriggerActionType {
      * at once when it sprints or charges (KERNEL_VISUAL_FLAG_SLIPPING).
      * Status on_apply graphs only, onto the status's own subject (ABI 112). */
     KernelEntityTriggerActionType_ApplySlip = 19,
+    /* Moves its target, an actor, at once up to pull_distance metres along
+     * the level part of direction_source, short of the first wall; see the
+     * ABI 113 note. Not a status lifecycle action (ABI 113). */
+    KernelEntityTriggerActionType_Blink = 20,
 } KernelEntityTriggerActionType;
+
+/* The farthest one blink moves its target, in metres. */
+#define KERNEL_MAX_BLINK_DISTANCE 32.0f
 
 /* How a lock_strike strikes what it locks (ABI 107). */
 typedef enum KernelLockStrikeMode {

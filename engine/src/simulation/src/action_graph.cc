@@ -737,6 +737,41 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
             }
             continue;
         }
+        if (action.action_type == KernelEntityTriggerActionType_Blink) {
+            // A heading from the event, and never a status's lifecycle: the
+            // subject of one is moved by the status's own movement rules.
+            if (event_type == TriggerEventType::kStatusApplied ||
+                event_type == TriggerEventType::kStatusTick ||
+                event_type == TriggerEventType::kStatusExpired ||
+                !blink_is_authorable(action.pull_distance) ||
+                action.target_source > KernelEntityRefSource_EventInstigator ||
+                (action.direction_source != KernelEventVec3Source_Direction &&
+                 action.direction_source !=
+                     KernelEventVec3Source_SubjectDirection)) {
+                return std::nullopt;
+            }
+            const std::string target_name = "target" + suffix;
+            const std::string direction_name = "direction" + suffix;
+            binding.graph.parameters.push_back({target_name, std::monostate{}});
+            binding.graph.parameters.push_back({direction_name, std::monostate{}});
+            binding.graph.actions.push_back(ActionBlinkDefinition{
+                target_name,
+                direction_name,
+                action.pull_distance,
+                *condition,
+            });
+            binding.parameters.push_back({
+                target_name,
+                EntityRefExpression{static_cast<EntityRefSource>(
+                    action.target_source)},
+            });
+            binding.parameters.push_back({
+                direction_name,
+                EventVec3Expression{event_vec3_source_from_kernel(
+                    action.direction_source)},
+            });
+            continue;
+        }
         if (action.action_type == KernelEntityTriggerActionType_Teleport) {
             // Only a portal's volume knows who walked in.
             if ((event_type != TriggerEventType::kEnter &&
@@ -1237,6 +1272,20 @@ bool validate_action_graph_binding(
             }
             continue;
         }
+        if (const auto* blink = std::get_if<ActionBlinkDefinition>(&action)) {
+            if (!blink_is_authorable(blink->distance)) {
+                return fail(error, "blink distance out of range");
+            }
+            if (!validate_action_parameter(
+                    binding, blink->target_parameter, ParameterType::kEntityId,
+                    error) ||
+                !validate_action_parameter(
+                    binding, blink->direction_parameter, ParameterType::kVec3,
+                    error)) {
+                return false;
+            }
+            continue;
+        }
         if (const auto* teleport = std::get_if<ActionTeleportDefinition>(&action)) {
             if (!validate_action_parameter(
                     binding, teleport->target_parameter, ParameterType::kEntityId,
@@ -1664,6 +1713,29 @@ bool evaluate_action_graph(
             continue;
         }
 
+        if (const auto* blink = std::get_if<ActionBlinkDefinition>(&action)) {
+            const ActionGraphParameterValue* target_value =
+                find_resolved_parameter(parameters, blink->target_parameter);
+            const ActionGraphParameterValue* direction_value =
+                find_resolved_parameter(parameters, blink->direction_parameter);
+            if (target_value == nullptr || direction_value == nullptr ||
+                !std::holds_alternative<EntityIdValue>(*target_value) ||
+                !std::holds_alternative<glm::vec3>(*direction_value)) {
+                return fail(error, "blink action input type mismatch");
+            }
+            const glm::vec3 direction = std::get<glm::vec3>(*direction_value);
+            if (!std::isfinite(direction.x) || !std::isfinite(direction.y) ||
+                !std::isfinite(direction.z)) {
+                return fail(error, "blink requires a finite direction");
+            }
+            const NetId target = std::get<EntityIdValue>(*target_value).value;
+            if (target == 0u) {
+                return fail(error, "blink target must not be null");
+            }
+            commands->push_back(ActionBlinkCommand{
+                self, target, direction, blink->distance, provenance});
+            continue;
+        }
         if (const auto* teleport = std::get_if<ActionTeleportDefinition>(&action)) {
             const ActionGraphParameterValue* target_value =
                 find_resolved_parameter(parameters, teleport->target_parameter);

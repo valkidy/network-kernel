@@ -710,6 +710,13 @@ bool execute_action_graph_commands(
             }
             continue;
         }
+        if (const auto* blink = std::get_if<ActionBlinkCommand>(&command)) {
+            if (!world.find_entity(blink->target).has_value() ||
+                !blink_is_authorable(blink->distance)) {
+                return false;
+            }
+            continue;
+        }
         if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
             const std::optional<entt::entity> source =
                 world.find_entity(teleport->source);
@@ -1589,6 +1596,11 @@ bool execute_action_graph_commands(
                 static_cast<std::uint16_t>(
                     weapon->reserve_magazines[weapon->active_weapon_slot] +
                     amount);
+            continue;
+        }
+        if (const auto* blink = std::get_if<ActionBlinkCommand>(&command)) {
+            EntityStateSystem{}.blink(
+                engine, blink->target, blink->direction, blink->distance);
             continue;
         }
         if (const auto* teleport = std::get_if<ActionTeleportCommand>(&command)) {
@@ -4234,6 +4246,41 @@ void EntityStateSystem::teleport_through_portal(
             registry.get_or_emplace<DamageImmunity>(*target, DamageImmunity{0u});
         immunity.until_tick =
             std::max(immunity.until_tick, now + link.arrival_immunity_ticks);
+    }
+}
+
+void EntityStateSystem::blink(
+    KernelEngine& engine,
+    NetId target_net_id,
+    const glm::vec3& direction,
+    float distance) const {
+    World& world = engine.world_;
+    entt::registry& registry = world.registry();
+    const std::optional<entt::entity> target = world.find_entity(target_net_id);
+    if (engine.physics_world_ == nullptr || !target.has_value() ||
+        !registry.all_of<EntityKind, Transform>(*target) ||
+        registry.get<EntityKind>(*target).type != EntityType::kActor ||
+        registry.all_of<Sheltered>(*target)) {
+        return;
+    }
+    const Health* health = registry.try_get<Health>(*target);
+    if (health != nullptr && health->max_hp != 0u && health->hp == 0u) {
+        return;
+    }
+    glm::vec3 destination{0.0f};
+    if (!movement_solver::blink_destination(
+            *engine.physics_world_, world, target_net_id, direction, distance,
+            &destination)) {
+        return;
+    }
+    const glm::quat& own = registry.get<Transform>(*target).rotation;
+    (void)set_transform(
+        engine, target_net_id, to_kernel_vec3(destination),
+        KernelQuat{own.x, own.y, own.z, own.w});
+    // Not a portal (template zero): clients cut interpolation, nothing more.
+    engine.queue_actor_teleport(target_net_id, 0u, 0u);
+    if (Velocity* velocity = registry.try_get<Velocity>(*target)) {
+        velocity->linear = glm::vec3{0.0f};
     }
 }
 
