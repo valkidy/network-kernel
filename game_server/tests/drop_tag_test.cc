@@ -2,9 +2,9 @@
 // with the shipped catalog.
 //
 // The scene puts a fire ball (a map weapon) and a quest relic near the spawn:
-// the shipped catalog with `scene_items:` added, in a temporary copy -- the
-// shipped one places none, since every entity placed moves the net ids that
-// order-sensitive tests key on.
+// the shipped catalog with them added to the initial camp's `scene_items:`, in
+// a temporary copy -- the shipped camp lays out only a Jump staff, since every
+// entity placed moves the net ids that order-sensitive tests key on.
 // Their tags are set where they are made -- the relic's by its template, the
 // rifle's because the map placed it -- and travel with them. Reapplying a
 // loadout (a camp pick, a respawn) clears only untagged things: the relic
@@ -57,27 +57,31 @@ std::filesystem::path catalog_root() {
 }
 
 // The shipped catalog with a fire ball and a quest relic laid near the spawn.
+// They go into the initial camp's own `scene_items:` -- the scene the root
+// starts on, whose list replaces any the root has -- after the Jump staff it
+// already lays out (2026-12-10).
 gs::GameServerGameplayConfig catalog_with_scene_items() {
     const char* tmp = std::getenv("TEST_TMPDIR");
     require(tmp != nullptr);
     const std::filesystem::path root = std::filesystem::path(tmp) / "catalog_scene_items";
     std::filesystem::remove_all(root);
     std::filesystem::copy(catalog_root(), root, std::filesystem::copy_options::recursive);
-    const std::filesystem::path catalog = root / "gameplay_catalog.yaml";
-    std::ifstream in(catalog);
+    const std::filesystem::path camp =
+        root / "scene_templates" / "0_scene_initial_camp.yaml";
+    std::ifstream in(camp);
     require(in.good());
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    const std::size_t player = text.find("\nplayer:");
-    require(player != std::string::npos);
-    text.insert(player + 1,
-                "scene_items:\n"
+    const std::string key = "\nscene_items:\n";
+    const std::size_t items = text.find(key);
+    require(items != std::string::npos);
+    text.insert(items + key.size(),
                 "  - item_template: stateful_weapon_fire_ball\n"
                 "    position: {x: -6.0, y: 0.1, z: 0.0}\n"
                 "  - item_template: stateful_quest_relic\n"
                 "    position: {x: -6.0, y: 0.1, z: 3.0}\n");
-    std::ofstream(catalog, std::ios::trunc) << text;
-    return gs::load_gameplay_config_from_catalog_file(catalog.string());
+    std::ofstream(camp, std::ios::trunc) << text;
+    return gs::load_gameplay_config_from_catalog_file((root / "gameplay_catalog.yaml").string());
 }
 
 std::vector<std::uint8_t> read_ground_scene() {
@@ -243,7 +247,8 @@ std::pair<KernelItemInstanceId, std::uint32_t> world_item(
 
 int main() {
     const gs::GameServerGameplayConfig config = catalog_with_scene_items();
-    require(config.scene_items.size() == 2u);
+    // Its two, after the camp's own Jump staff.
+    require(config.scene_items.size() == 3u);
     const std::uint32_t relic_item = item_id(config, "stateful_quest_relic");
     const std::uint32_t beam_item = item_id(config, "stateful_weapon_fire_ball");
     const std::uint32_t sky_item = item_id(config, "stateful_weapon_sky_laser");

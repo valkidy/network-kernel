@@ -304,10 +304,19 @@ bool has_line_of_sight(
     const std::optional<entt::entity> target =
         engine.simulation_world().find_entity(target_id);
     if (!actor.has_value() || !target.has_value()) return false;
+    // Both ends stand off the ground: an actor's and a resting prop's
+    // positions are at ground level, so a line between them grazed the ground
+    // in between, and any slope or bump refused a pickup from a few metres
+    // (aim + T, 2026-12-11). The actor sees from chest height -- where a shot
+    // leaves it -- and looks at a point just above the target's base.
+    constexpr float kSightOriginLift = 1.0f;
+    constexpr float kSightTargetLift = 0.5f;
     const glm::vec3 origin =
-        engine.simulation_world().registry().get<Transform>(*actor).position;
+        engine.simulation_world().registry().get<Transform>(*actor).position +
+        glm::vec3(0.0f, kSightOriginLift, 0.0f);
     const glm::vec3 destination =
-        engine.simulation_world().registry().get<Transform>(*target).position;
+        engine.simulation_world().registry().get<Transform>(*target).position +
+        glm::vec3(0.0f, kSightTargetLift, 0.0f);
     const glm::vec3 displacement = destination - origin;
     const float distance = glm::length(displacement);
     if (distance == 0.0f) return true;
