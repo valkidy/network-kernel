@@ -218,7 +218,7 @@ void bundle_templates() {
         require(player != demo.entity_templates.end());
         require(player->inventory_slots.size() == 1u);
         require(player->inventory_slots[0].item_template_id == 3043u);
-        require(player->inventory_slots[0].quantity == 5u);
+        require(player->inventory_slots[0].quantity == 4u);
         require(root.weapons.definitions[0].reserve_magazines != 65535u);
     }
 

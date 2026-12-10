@@ -1,9 +1,9 @@
 # The fire ball: a parabolic lob. 19.8 m/s under 9.81 m/s^2 lands a 45-degree
-# throw at 40 m (v^2 / g). 45 to an actor it strikes directly; wherever it
+# throw at 40 m (v^2 / g). 60 to an actor it strikes directly; wherever it
 # strikes, it bursts into fire_ball_explosion.
 id: 44
 name: fire_ball
-damage: 45
+damage: 60
 sync_mode: local_predicted_deterministic
 collider_template: projectile_aabb
 movement_model: parabolic

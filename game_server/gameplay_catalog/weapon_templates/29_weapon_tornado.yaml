@@ -1,0 +1,16 @@
+# Lobs a gust on an arc (like the Slip Flask); wherever it lands -- an
+# actor, the ground, a wall -- a tornado (29) rises and rides the ground on in
+# the direction it was flying, pulling everything hostile its column reaches
+# for ten seconds. No damage: the control staff, the tornado bottle's
+# tornado on a 12 s reload.
+id: 29
+name: Tornado
+# Weapon group / container slot 0-3: the crowd-control staffs' slot, with the
+# Slip Flask and the Water Bubble.
+category: 3
+weapon_type: projectile
+magazine_size: 1
+reserve_magazines: 3
+fire_action_template: tornado_cast
+reload_action_template: tornado_reload
+projectile_template: tornado_gust

@@ -102,6 +102,9 @@ int main() {
     mage["weapon_slots"].push_back(3);
     YAML::Node grenade = mage["ai"]["skills"][0];
     grenade["weight"] = 3;
+    // What is measured is the weighted choice between two ready weapons, not
+    // the shipped mage's pacing: the grenade waits on no skill cooldown here.
+    grenade.remove("cooldown_ticks");
     YAML::Node rocket;
     rocket["use"]["type"] = "weapon";
     rocket["use"]["value"] = 3;

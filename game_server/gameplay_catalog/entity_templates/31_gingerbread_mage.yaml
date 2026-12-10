@@ -113,5 +113,8 @@ ai:
   skills:
     # Deliberately outside resume_distance, so the mage is already firing while
     # it closes the last few metres rather than only once it has parked.
+    # 5 s between shells: the magazine's own 2.4 s left a player charging a
+    # staff no window between them.
     - use: {type: weapon, value: 134}
       when: {range_meters: {max: 22.0}}
+      cooldown_ticks: 150

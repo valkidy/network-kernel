@@ -906,9 +906,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         require(ticks > 1200 && ticks < 1450);
         require(out >= 2u && nearest < 6.0f);
         // Its staff lies beside it, and goes into the hand it was made for.
-        const std::uint32_t staff_weapon[] = {25u, 26u, 18u};
+        const std::uint32_t staff_weapon[] = {25u, 26u, 29u};
         world.settle(0.2);
-        const std::uint32_t staff_item[] = {3038u, 3039u, 3028u};
+        const std::uint32_t staff_item[] = {3038u, 3039u, 3044u};
         std::uint32_t staff = 0;
         for (KernelItemInstanceId id = 1; id < 5000u && staff == 0u; ++id) {
             KernelItemInstanceView item{};
@@ -948,7 +948,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         else require(o.done == 1u);
     }
     std::printf("demo: king %u at %.1f %.2f %.1f hp %u\n", king.net_id, king.at.x, king.at.y, king.at.z, king.hp);
-    require(king.net_id != 0u && king.hp == 12000u);
+    require(king.net_id != 0u && king.hp == 10000u);
     require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_COUNTDOWN; }, 5.0));
     const std::uint32_t countdown_ms = u32_at(host.mission.data() + 5);

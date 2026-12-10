@@ -27,7 +27,7 @@ game_rule:
   # player is within 14 m, and assault waves come at them all the while. Each
   # one held leaves the next of these staffs beside it. They are taken back
   # when the party goes home.
-  hold_rewards: [stateful_weapon_fire_ball, stateful_weapon_call_lightning, stateful_weapon_chain_lightning]
+  hold_rewards: [stateful_weapon_fire_ball, stateful_weapon_call_lightning, stateful_weapon_tornado]
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}
@@ -54,13 +54,16 @@ game_rule:
       condition: {type: group_activated, group: altar_east, hold_ticks: 1350, hold_radius: 14.0}
       assault:
         interval_ticks: 240
-        max_live: 5
+        max_live: 6
         ring: {min_meters: 20.0, max_meters: 28.0}
-        count: {min: 2, max: 3}
+        count: {min: 4, max: 6}
         seed: 102
+        # A lone player's patrol squad (patrol 8): the canopy is where they
+        # learn the warrior and the mage, mage shells and all.
         composition:
-          - {entity_template: gingerbread, min: 2, max: 3}
           - {entity_template: gingerbread_warrior, min: 0, max: 1}
+          - {entity_template: gingerbread_mage, min: 0, max: 1}
+          - {entity_template: gingerbread, min: 3, max: 4}
       next: [king]
     # On the canopy, 58 s from the gate.
     - id: altar_north
@@ -69,13 +72,16 @@ game_rule:
       condition: {type: group_activated, group: altar_north, hold_ticks: 1350, hold_radius: 14.0}
       assault:
         interval_ticks: 240
-        max_live: 5
+        max_live: 6
         ring: {min_meters: 20.0, max_meters: 28.0}
-        count: {min: 2, max: 3}
+        count: {min: 4, max: 6}
         seed: 103
+        # A lone player's patrol squad (patrol 8): the canopy is where they
+        # learn the warrior and the mage, mage shells and all.
         composition:
-          - {entity_template: gingerbread, min: 2, max: 3}
           - {entity_template: gingerbread_warrior, min: 0, max: 1}
+          - {entity_template: gingerbread_mage, min: 0, max: 1}
+          - {entity_template: gingerbread, min: 3, max: 4}
       next: [king]
     # Open ground, 18 m of it flat, 15 s from the gate.
     - id: king

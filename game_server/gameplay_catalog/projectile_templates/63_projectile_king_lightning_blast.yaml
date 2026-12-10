@@ -3,7 +3,7 @@
 id: 63
 name: king_lightning_blast
 type: area_effect
-collider_template: call_lightning_strike_blast_sphere
+collider_template: king_lightning_blast_sphere
 damage: 150
 lifetime_ticks: 2
 damage_behavior:

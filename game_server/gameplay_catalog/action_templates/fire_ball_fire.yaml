@@ -1,4 +1,4 @@
-# Fire Ball's cast: hold to charge, release to cast. Held for 60 ticks (2 s),
+# Fire Ball's cast: hold to charge, release to cast. Held for 24 ticks (0.8 s),
 # the release sends the ball; holding past full waits for the release. Letting
 # go before full, a weapon change, death, or held input that stops arriving for
 # 6 ticks (how the client cancels a full charge) all end it at no cost.
@@ -7,7 +7,7 @@ name: fire_ball_fire
 trigger_mode: charge
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1
-commit_offset_ticks: 60
+commit_offset_ticks: 24
 commit_interval_ticks: 30
 max_commit_count: 1
 recovery_ticks: 8

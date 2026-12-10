@@ -1,0 +1,9 @@
+# The blast volume of king_lightning_blast: Call Lightning's old 1.25 m, kept
+# for the king when the player's grew to 2 m.
+id: 78
+name: king_lightning_blast_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 1.25
+purpose: damage
+layer: area_effect

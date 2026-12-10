@@ -1,0 +1,27 @@
+# The Tornado staff's gust: a parabolic lob like the slip flask (19.8 m/s
+# under 9.81 m/s^2 lands a 45-degree throw at 40 m). No damage; wherever it
+# strikes -- an actor, the ground, a wall -- it raises a tornado heading the
+# way it flew, as a tornado bottle does where it breaks.
+id: 65
+name: tornado_gust
+damage: 0
+sync_mode: local_predicted_deterministic
+collider_template: projectile_aabb
+movement_model: parabolic
+hit_response: destroy
+damage_shape: none
+speed: 19.8
+lifetime_ticks: 180
+collision_mask: damageable | terrain | static_obstacle
+max_hit_count: 1
+gravity:
+  x: 0.0
+  y: -9.81
+  z: 0.0
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: tornado
+      position: event.position
+      direction: event.direction

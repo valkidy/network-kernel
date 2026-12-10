@@ -1,5 +1,5 @@
-# One storm per charge: hold to charge, release to cast. Held for 180 ticks
-# (6 s), the release calls the storm where the aim is then; holding past full
+# One storm per charge: hold to charge, release to cast. Held for 75 ticks
+# (2.5 s), the release calls the storm where the aim is then; holding past full
 # waits for the release. Letting go before full, a weapon change, death, or
 # held input that stops arriving for 6 ticks (how the client cancels a full
 # charge) all end it at no cost.
@@ -8,7 +8,7 @@ name: meteor_storm_cast
 trigger_mode: charge
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1
-commit_offset_ticks: 180
+commit_offset_ticks: 75
 commit_interval_ticks: 150
 max_commit_count: 1
 recovery_ticks: 15

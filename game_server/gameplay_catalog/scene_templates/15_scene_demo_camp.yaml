@@ -53,6 +53,6 @@ demo:
   # Ice Lance, Slip Flask.
   weapons: [0, 28]
   items:
-    - {item_template: fungible_demo_potion, quantity: 5}
+    - {item_template: fungible_demo_potion, quantity: 4}
   unlimited_reserve: true
   levels: [level_forest_boss]

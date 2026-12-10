@@ -7,7 +7,7 @@ name: Chain Lightning
 category: 0
 weapon_type: lock_instant
 # A multiple of the bolt's max_hit_count (6).
-magazine_size: 240
+magazine_size: 60
 reserve_magazines: 6
 fire_action_template: chain_lightning_fire
 reload_action_template: chain_lightning_reload
