@@ -1,8 +1,8 @@
-# The Teleport staff's blink: nothing anyone sees, gone the tick after it is
+# The Teleport staff's move: nothing anyone sees, gone the tick after it is
 # fired, and on going it moves whoever fired it 8 m along the way it flew (the
 # aim, levelled), short of any wall. Off a deck, they fall.
 id: 67
-name: teleport_blink
+name: teleport_move
 type: standard
 collider_template: projectile_aabb
 movement_model: linear
@@ -16,7 +16,7 @@ lifetime_ticks: 1
 gravity: {x: 0.0, y: 0.0, z: 0.0}
 triggers:
   on_expired:
-    action_graph: action_blink
+    action_graph: action_teleport
     parameters:
       target: event.instigator
       direction: event.subject_direction

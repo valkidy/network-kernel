@@ -1,4 +1,4 @@
-// The Teleport staff (weapon 31): one press blinks its holder 8 m along the
+// The Teleport staff (weapon 31): one press teleports its holder 8 m along the
 // aim, levelled (ABI 113). On open ground it lands 8 m on, on the ground; a
 // wall in the way stops it short, on the near side; past the edge of the
 // ground it is left in the air and falls. Two charges; a third press with
@@ -90,7 +90,7 @@ struct Arena {
     }
 
     // One press of the staff along `aim`; the position a few ticks later.
-    KernelVec3 blink(KernelVec3 aim) {
+    KernelVec3 teleport(KernelVec3 aim) {
         const std::uint32_t action = 5000u + next_action++;
         for (int index = 0; index < 2; ++index) {
             KernelPlayerInput input{};
@@ -169,7 +169,7 @@ int main() {
     // Open ground: 8 m along the aim, the aim's tilt ignored, back on the
     // ground.
     const KernelVec3 start = arena.state().position;
-    const KernelVec3 open = arena.blink({0.0f, 0.4f, 1.0f});
+    const KernelVec3 open = arena.teleport({0.0f, 0.4f, 1.0f});
     std::fprintf(stderr, "teleport: open (%.2f,%.2f,%.2f) -> (%.2f,%.2f,%.2f)\n",
                  start.x, start.y, start.z, open.x, open.y, open.z);
     require(std::fabs(horizontal(start, open) - 8.0f) < 0.1f);
@@ -190,7 +190,7 @@ int main() {
     require(Kernel_ServerCreateEntity(arena.kernel, &block, &block_id));
     arena.idle(2, {0.0f, 0.0f, 1.0f});
     const KernelVec3 before_wall = arena.state().position;
-    const KernelVec3 walled = arena.blink({0.0f, 0.0f, 1.0f});
+    const KernelVec3 walled = arena.teleport({0.0f, 0.0f, 1.0f});
     std::fprintf(stderr, "teleport: wall (%.2f,%.2f,%.2f) -> (%.2f,%.2f,%.2f)\n",
                  before_wall.x, before_wall.y, before_wall.z,
                  walled.x, walled.y, walled.z);
@@ -199,14 +199,14 @@ int main() {
     require(std::fabs(walled.y - ground_y) < 0.1f);
     // The magazine is empty now: a third press does nothing until reloaded.
     require(arena.state().ammo[0] == 0u);
-    const KernelVec3 dry = arena.blink({0.0f, 0.0f, -1.0f});
+    const KernelVec3 dry = arena.teleport({0.0f, 0.0f, -1.0f});
     require(horizontal(dry, walled) < 0.5f);
 
     // Off the edge of the 200 m plane (x = 100): over nothing, it falls.
     combat.ammo[0] = staff.magazine_size;
     require(Kernel_ServerSetEntityCombatState(arena.kernel, arena.player, &combat));
     arena.place({97.0f, 1.0f, 20.0f});
-    const KernelVec3 edge = arena.blink({1.0f, 0.0f, 0.0f});
+    const KernelVec3 edge = arena.teleport({1.0f, 0.0f, 0.0f});
     std::fprintf(stderr, "teleport: off the edge -> (%.2f,%.2f,%.2f)\n",
                  edge.x, edge.y, edge.z);
     require(edge.x > 104.5f);

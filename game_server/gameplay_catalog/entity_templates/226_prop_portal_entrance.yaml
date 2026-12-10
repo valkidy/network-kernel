@@ -44,6 +44,6 @@ triggers:
     collision_mask: player_side
     # Not the allied sentries, who are player_side too (D6).
     instigators: players
-    action_graph: action_teleport
+    action_graph: action_portal
     parameters:
       target: event.instigator

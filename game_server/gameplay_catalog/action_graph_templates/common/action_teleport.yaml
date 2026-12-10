@@ -1,0 +1,14 @@
+# The Teleport staff's move: `target` goes at once up to `distance` metres
+# along the level part of `direction`, short of the first wall (ABI 113).
+# Over ground it lands on it; past an edge it is left in the air and falls.
+# Not a portal (action_portal): a teleport has no destination of its own.
+id: action_teleport
+parameters:
+  target: null
+  direction: null
+  distance: null
+actions:
+  - type: teleport
+    target: params.target
+    direction: params.direction
+    distance: params.distance

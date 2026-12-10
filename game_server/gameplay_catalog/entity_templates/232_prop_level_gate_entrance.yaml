@@ -33,6 +33,6 @@ triggers:
     # Players only: no enemy follows the party into the camp, and no allied
     # sentry wanders into a level.
     instigators: players
-    action_graph: action_teleport
+    action_graph: action_portal
     parameters:
       target: event.instigator
