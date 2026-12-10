@@ -380,6 +380,51 @@ void reject(
     outcome->rejection_reason = static_cast<std::uint8_t>(reason);
 }
 
+// Whether the weapon container already holds a weapon of `weapon_id`. A
+// second one is refused: the input selects weapons by id, so it could never
+// be drawn, and taking it as a refill would reset the staff's cooldown.
+bool holds_weapon_id(
+    const ItemStore& items,
+    const InventoryContainerRecord& container,
+    std::uint32_t weapon_id) {
+    for (const KernelItemInstanceId id : container.slots) {
+        const ItemInstanceRecord* held = id == 0u ? nullptr : items.find_item(id);
+        const KernelItemTemplateDefinition* definition =
+            held == nullptr ? nullptr : items.find_template(held->item_template_id);
+        if (definition != nullptr && definition->is_weapon != 0u &&
+            definition->weapon_id == weapon_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The weapon a new one replaces: none while the container has an empty slot
+// (the new one goes there), else the one in the taker's hand, else the first.
+KernelItemInstanceId weapon_to_swap_out(
+    const InventoryContainerRecord& container,
+    const WeaponState* weapon) {
+    if (std::find(container.slots.begin(), container.slots.end(), 0u) !=
+        container.slots.end()) {
+        return 0u;
+    }
+    if (weapon != nullptr && weapon->active_weapon_slot < weapon->weapon_slot_count &&
+        weapon->active_weapon_slot < kWeaponSlotCount) {
+        const KernelItemInstanceId in_hand = weapon->item_ids[weapon->active_weapon_slot];
+        if (in_hand != 0u &&
+            std::find(container.slots.begin(), container.slots.end(), in_hand) !=
+                container.slots.end()) {
+            return in_hand;
+        }
+    }
+    return container.slots.empty() ? 0u : container.slots.front();
+}
+
+const WeaponState* weapon_state_of(World& world, NetId net_id) {
+    const std::optional<entt::entity> entity = world.find_entity(net_id);
+    return entity.has_value() ? world.registry().try_get<WeaponState>(*entity) : nullptr;
+}
+
 class ScopeTransferTransaction {
 public:
     ScopeTransferTransaction(
@@ -638,17 +683,23 @@ bool ItemGameplaySystem::submit_request(
                 reject(&outcome, KernelGameplayRequestRejection_InventoryFull);
                 goto record_outcome;
             }
-            // One weapon per category: the one held there goes down where
-            // the taker went in, which is where it comes out (D11).
-            if (weapon_item && definition->weapon_category < own->slots.size() &&
-                own->slots[definition->weapon_category] != 0u) {
+            // Four weapons, any kind, one of each: a full container gives up
+            // the one in hand, which goes down where the taker went in,
+            // which is where it comes out (D11).
+            if (weapon_item && holds_weapon_id(engine.item_store_, *own, definition->weapon_id)) {
+                reject(&outcome, KernelGameplayRequestRejection_InvalidContext);
+                goto record_outcome;
+            }
+            if (const KernelItemInstanceId out = weapon_item
+                    ? weapon_to_swap_out(*own, weapon_state_of(engine.world_, request.instigator_net_id))
+                    : 0u;
+                out != 0u) {
                 const KernelVec3 entry{
                     inside->entry_position.x,
                     inside->entry_position.y,
                     inside->entry_position.z};
                 std::uint32_t swapped_prop = 0;
-                if (!engine.server_drop_inventory_item(
-                        own->slots[definition->weapon_category], entry, &swapped_prop)) {
+                if (!engine.server_drop_inventory_item(out, entry, &swapped_prop)) {
                     reject(&outcome, KernelGameplayRequestRejection_InventoryFull);
                     goto record_outcome;
                 }
@@ -1020,7 +1071,7 @@ bool ItemGameplaySystem::submit_request(
         }
 
         if (action == KernelDomainAction_Pickup) {
-            // A weapon goes to the weapon container, at its category's slot,
+            // A weapon goes to the weapon container, into any empty slot,
             // and only a player picks one up (design D13).
             const bool weapon_item = item_template->is_weapon != 0u;
             if (weapon_item) {
@@ -1041,14 +1092,20 @@ bool ItemGameplaySystem::submit_request(
                 reject(&outcome, KernelGameplayRequestRejection_InventoryFull);
                 goto record_outcome;
             }
-            // One weapon per category: the one in that slot goes to the
-            // picker's feet (D11). Its magazine is written back to it when the
-            // loadout is rebuilt, after this request.
-            KernelItemInstanceId swapped_out = 0;
-            std::uint32_t swapped_prop = 0;
+            // Four weapons, any kind, one of each. A full container gives up
+            // the one in hand, to the picker's feet (D11). Its magazine is
+            // written back to it when the loadout is rebuilt, after this
+            // request.
             if (weapon_item &&
-                container->slots[item_template->weapon_category] != 0u) {
-                swapped_out = container->slots[item_template->weapon_category];
+                holds_weapon_id(engine.item_store_, *container, item_template->weapon_id)) {
+                reject(&outcome, KernelGameplayRequestRejection_InvalidContext);
+                goto record_outcome;
+            }
+            KernelItemInstanceId swapped_out = weapon_item
+                ? weapon_to_swap_out(*container, weapon_state_of(engine.world_, request.instigator_net_id))
+                : 0u;
+            std::uint32_t swapped_prop = 0;
+            if (swapped_out != 0u) {
                 const ItemInstanceRecord* held =
                     engine.item_store_.find_item(swapped_out);
                 const KernelItemTemplateDefinition* held_template = held == nullptr

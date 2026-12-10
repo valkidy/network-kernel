@@ -243,7 +243,7 @@ struct Harness {
         return select_raw(body);
     }
 
-    // The weapon ids in hand, in loadout (category) order.
+    // The weapon ids in hand, in weapon-slot order.
     std::vector<std::uint32_t> weapons() {
         const KernelServerEntityState me = state_of(player);
         return std::vector<std::uint32_t>(
@@ -346,7 +346,7 @@ int main() {
     require(camp != 0u);
 
     // The default loadout before any pick: the template's items, and its
-    // weapons as weapon items, packed in category order. The weapons are
+    // weapons as weapon items, in the template's order. The weapons are
     // tuning, so they come from the template rather than being restated.
     const std::map<std::uint32_t, std::uint32_t> defaults = harness.inventory();
     require(defaults.count(tornado) == 1u);
@@ -354,12 +354,6 @@ int main() {
     std::vector<std::uint32_t> expected_weapons(
         player_template->weapon_ids.begin(),
         player_template->weapon_ids.begin() + player_template->weapon_slot_count);
-    std::stable_sort(
-        expected_weapons.begin(),
-        expected_weapons.end(),
-        [&config](std::uint32_t left, std::uint32_t right) {
-            return config.weapons.categories[left] < config.weapons.categories[right];
-        });
     const std::vector<std::uint32_t> default_weapons = harness.weapons();
     require(default_weapons == expected_weapons);
 
@@ -412,7 +406,8 @@ int main() {
     require(result == GAME_SERVER_LOADOUT_RESULT_APPLIED);
     require(picked == 3u);
     require(harness.last_weapon_picks == 2u);
-    const std::vector<std::uint32_t> picked_weapons{0u, 26u};
+    // In pick order: any weapon takes the next empty slot.
+    const std::vector<std::uint32_t> picked_weapons{26u, 0u};
     require(harness.weapons() == picked_weapons);
     std::map<std::uint32_t, std::uint32_t> held = harness.inventory();
     require(held[potion] == 6u);
@@ -434,8 +429,8 @@ int main() {
         require(now == held);
         require(harness.weapons() == picked_weapons);
     };
-    // Two weapons of one category: one slot, so refused.
-    require(harness.select(camp, {0}, {pick_rifle, pick_shotgun}).first ==
+    // One of each: the same weapon twice is refused.
+    require(harness.select(camp, {0}, {pick_rifle, pick_rifle}).first ==
             GAME_SERVER_LOADOUT_RESULT_CATEGORY_TAKEN);
     unchanged();
     require(harness.select(camp, {0}, {99}).first == GAME_SERVER_LOADOUT_RESULT_BAD_OPTION);
@@ -508,8 +503,8 @@ int main() {
     require(harness.weapons() == picked_weapons);
     {
         const KernelServerEntityState me = harness.state_of(harness.player);
-        require(me.ammo[0] == config.weapons.definitions[0].magazine_size);
-        require(me.reserve_magazines[1] == config.weapons.definitions[26].reserve_magazines);
+        require(me.ammo[1] == config.weapons.definitions[0].magazine_size);
+        require(me.reserve_magazines[0] == config.weapons.definitions[26].reserve_magazines);
     }
 
     // A dead player cannot pick.

@@ -313,8 +313,9 @@ std::optional<std::uint16_t> ItemStore::find_empty_slot(
     const InventoryContainerRecord& container,
     const KernelItemTemplateDefinition& definition,
     std::optional<std::uint16_t> preferred_slot) const {
-    // Weapons and items never mix, and a weapon has exactly one place: the
-    // slot its category names. A camp's stock holds both, anywhere.
+    // Weapons and items never mix. A weapon container holds four weapons of
+    // any kind, one of each id (the input draws a weapon by id); a camp's
+    // stock holds both, anywhere.
     const bool weapon_container =
         container.kind == KernelInventoryContainerKind_Weapons;
     if (container.kind != KernelInventoryContainerKind_Stock &&
@@ -322,12 +323,15 @@ std::optional<std::uint16_t> ItemStore::find_empty_slot(
         return std::nullopt;
     }
     if (weapon_container) {
-        const std::uint16_t slot = definition.weapon_category;
-        if (slot >= container.slots.size() || container.slots[slot] != 0 ||
-            (preferred_slot.has_value() && *preferred_slot != slot)) {
-            return std::nullopt;
+        for (const KernelItemInstanceId id : container.slots) {
+            const ItemInstanceRecord* held = id == 0 ? nullptr : find_item(id);
+            const KernelItemTemplateDefinition* held_definition =
+                held == nullptr ? nullptr : find_template(held->item_template_id);
+            if (held_definition != nullptr && held_definition->is_weapon != 0u &&
+                held_definition->weapon_id == definition.weapon_id) {
+                return std::nullopt;
+            }
         }
-        return slot;
     }
     if (preferred_slot.has_value()) {
         if (*preferred_slot >= container.slots.size() ||
