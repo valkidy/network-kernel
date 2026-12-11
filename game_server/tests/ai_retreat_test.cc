@@ -275,6 +275,14 @@ Outcome run(const char* label, const std::string& unit, const gs::AgentRetreatTu
     config.world_rule_spawns.clear();
     config.patrols.clear();
     config.spawner_carriers.clear();
+    // The flat ground is an arena at the origin, where the start scene's camp
+    // props stand: an agent spawned there began inside the camp's collider,
+    // and the drone -- which collides with static obstacles and has no ground
+    // snap to shove it out -- never moved at all (red since 2026-11).
+    if (where == Scene::kFlatGround) {
+        config.scene_props.clear();
+        config.scene_items.clear();
+    }
     // The map's own navmesh, as a bundle load hands it over; the flat ground
     // has none, and the control run on the map leaves it out on purpose.
     gs::PatrolNavigation navigation;
@@ -699,7 +707,7 @@ int main() {
     // A: backs off to 19 m and holds there firing. Inside the hold band
     // (16-20 m) it does not close again.
     const Outcome a = run("A mage, player standing at 5 m", "gingerbread_mage", mage, 5.0f, 0.0f,
-                          420, 7972);
+                          600, 7972);
     require(a.retreats == 1u);
     require(a.last_second_min >= 18.5f && a.last_second_max <= 20.0f);
     require(a.shots_while_retreating > 0u);
@@ -748,10 +756,15 @@ int main() {
         require(false && "template missing");
         return gs::AgentRetreatTuning{};
     };
+    // The mage turns and sprints off for run_ticks since P4b (78b2a3e4)
+    // rather than backing to its 19 m hold, so it ends up past its trigger
+    // distance -- not in the hold band -- and fights from there, not on the run.
+    const gs::AgentRetreatTuning shipped_mage = shipped_retreat("gingerbread_mage");
     const Outcome f = run("F mage as shipped, player standing at 5 m", "gingerbread_mage",
-                          shipped_retreat("gingerbread_mage"), 5.0f, 0.0f, 420, 7970);
+                          shipped_mage, 5.0f, 0.0f, 600, 7970);
     require(f.retreats == 1u);
-    require(f.last_second_min >= 18.5f && f.last_second_max <= 20.0f);
+    require(f.last_second_min > shipped_mage.trigger_distance_meters);
+    require(f.shots_while_retreating == 0u && f.shots > 0u);
     const Outcome g = run("G drone as shipped, player standing at 3 m", "beam_drone",
                           shipped_retreat("beam_drone"), 3.0f, 0.0f, 240, 7999);
     require(g.retreats == 1u);
