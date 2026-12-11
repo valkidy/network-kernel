@@ -2943,7 +2943,9 @@ std::vector<std::uint8_t> encode_actor_teleport_batch_packet(
     payload.write_u32(packet.server_tick);
     payload.write_u16(static_cast<std::uint16_t>(packet.records.size()));
     for (const ActorTeleportRecord& record : packet.records) {
-        if (record.net_id == 0u || record.portal_entity_template_id == 0u) return {};
+        // A portal template of zero is a blink (packet schema 35): the decoder
+        // takes it, and refusing it here failed every blink's send.
+        if (record.net_id == 0u) return {};
         payload.write_u32(record.net_id);
         payload.write_u32(record.portal_entity_template_id);
         payload.write_u32(record.portal_net_id);

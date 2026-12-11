@@ -406,6 +406,12 @@ cc_test(
 )
 
 cc_test(
+    name = "actor_teleport_end_to_end_test",
+    srcs = ["actor_teleport_end_to_end_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)
+
+cc_test(
     name = "suspension_end_to_end_test",
     srcs = ["suspension_end_to_end_test.cc"],
     deps = ["//engine/src/kernel:kernel"],

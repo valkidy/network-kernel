@@ -149,11 +149,17 @@ public:
         KernelEngine& engine,
         NetId net_id,
         std::uint32_t actor_template_id) const;
+    // tell_clients: an actor it moves is announced as a teleport
+    // (KERNEL_ACTOR_TELEPORT_CODE_PLACED), so clients cut their blend and drop
+    // any knockback anchor. For the server's own placements -- the public
+    // setter and any command but the AI's re-aim. Movers that announce
+    // themselves (a blink, a portal) and spawn placement pass false.
     bool set_transform(
         KernelEngine& engine,
         NetId net_id,
         const KernelVec3& position,
-        const KernelQuat& rotation) const;
+        const KernelQuat& rotation,
+        bool tell_clients = false) const;
     bool set_velocity(
         KernelEngine& engine,
         NetId net_id,

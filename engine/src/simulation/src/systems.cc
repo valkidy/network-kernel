@@ -3813,7 +3813,8 @@ bool EntityStateSystem::set_transform(
     KernelEngine& engine,
     NetId net_id,
     const KernelVec3& position,
-    const KernelQuat& rotation) const {
+    const KernelQuat& rotation,
+    bool tell_clients) const {
     if (!engine.running_ || !is_server_mode(engine.config_.mode)) {
         return false;
     }
@@ -3837,6 +3838,14 @@ bool EntityStateSystem::set_transform(
         engine.world_.registry().all_of<MovementState>(*entity)) {
         engine.world_.registry().get<MovementState>(*entity)
             .has_controller_height = false;
+    }
+    // Clients otherwise blend across the jump -- a slide across the map for an
+    // interval -- and keep replaying a knockback anchor from before it.
+    if (tell_clients && transform.position != previous_position &&
+        engine.world_.registry().all_of<EntityKind>(*entity) &&
+        engine.world_.registry().get<EntityKind>(*entity).type ==
+            EntityType::kActor) {
+        engine.queue_actor_teleport(net_id, KERNEL_ACTOR_TELEPORT_CODE_PLACED, 0u);
     }
     // This entity's colliders, not every collider in the world. The AI enqueues
     // one of these per agent per tick to re-aim it, and the full sweep is

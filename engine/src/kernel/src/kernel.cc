@@ -7454,7 +7454,8 @@ bool KernelEngine::server_set_entity_transform(
     NetId net_id,
     const KernelVec3& position,
     const KernelQuat& rotation) {
-    return EntityStateSystem{}.set_transform(*this, net_id, position, rotation);
+    return EntityStateSystem{}.set_transform(
+        *this, net_id, position, rotation, /*tell_clients=*/true);
 }
 
 bool KernelEngine::server_set_entity_velocity(
@@ -13245,10 +13246,42 @@ void apply_knockback_anchor(
             // Released, and the snapshot already has it back.
             return;
         }
+        // A leap can end before the tick it was solved to land on: an arc
+        // cut short comes down early, and the authority hands the actor back
+        // the tick it lands. Nothing announces that, but every sample after
+        // it lacks the Leaping flag. Replaying such a sample would drop it
+        // under gravity and the ledge floor would lift it to the destination
+        // height at the start of every interval (issue_20261211_210213).
+        const std::uint32_t sample_flags = bracket.previous.entity->flags;
+        if (anchor.leap && (sample_flags & kVisualFlagLeaping) == 0u) {
+            return;
+        }
+        // A knockback (a pull, a suspension's drop) ends the same way: the
+        // authority releases it wherever it lands, while end_tick is where
+        // the flight would have come back down to the floor it was struck on.
+        // Landed on a ledge above that floor, the replay sank it through the
+        // ledge. A sample that stands on ground and is no longer knocked back
+        // -- landed, or getting up in its recovery -- is past the flight. A
+        // flat knockback slides grounded but keeps KnockedBack, and a hover
+        // is never Grounded, so both keep their replay.
+        if (!anchor.leap && (sample_flags & kVisualFlagGrounded) != 0u &&
+            (sample_flags & kVisualFlagKnockedBack) == 0u) {
+            return;
+        }
         base_position = bracket.previous.entity->position;
         base_velocity = bracket.previous.entity->velocity;
         base_us = bracket.previous.time_us;
     }
+    // A flight that a ceiling turned back early can come down past an edge,
+    // below the ground it was struck on, while still inside its flight. That
+    // floor is behind it then: flooring it there lifted it back up, and
+    // flooring it at the sample would hold it still while it falls. The next
+    // sample bends the replay onto whatever ground it does reach. A leap's
+    // floor is left alone -- its samples start below the ledge it lands on.
+    const float floor_y =
+        !anchor.leap && base_position.y < anchor.floor_y
+        ? -std::numeric_limits<float>::infinity()
+        : anchor.floor_y;
     const auto flight_at = [&](std::uint64_t time_us) {
         const float elapsed_seconds = static_cast<float>(
             static_cast<double>(std::min(time_us, end_us) - base_us) /
@@ -13264,7 +13297,7 @@ void apply_knockback_anchor(
         if (!anchor.leap ||
             knockback_flight_velocity_at(
                 base_velocity, anchor.gravity_y, elapsed_seconds).y < 0.0f) {
-            position.y = std::max(position.y, anchor.floor_y);
+            position.y = std::max(position.y, floor_y);
         }
         return position;
     };

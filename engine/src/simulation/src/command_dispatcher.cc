@@ -41,7 +41,10 @@ CommandResult Dispatcher::dispatch(
                     engine,
                     command.set_entity_transform.net_id,
                     command.set_entity_transform.position,
-                    command.set_entity_transform.rotation),
+                    command.set_entity_transform.rotation,
+                    // The AI writes back the position it read to re-aim
+                    // every agent every tick: never a jump to announce.
+                    command.source != CommandSource::kAi),
                 command.set_entity_transform.net_id};
         case CommandId::kSetEntityVelocity:
             return CommandResult{
