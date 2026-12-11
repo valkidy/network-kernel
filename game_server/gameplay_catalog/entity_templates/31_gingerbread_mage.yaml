@@ -99,6 +99,12 @@ ai:
       run_ticks: 45
       cooldown_ticks: 150
       sprint: true
+    # Every 1.5-3 s of walking at its target it stops for 0.3-0.75 s, still
+    # facing it, then comes on again (as the melee chasers do): a group
+    # closing to its firing distance no longer arrives as one.
+    pause:
+      every_ticks: {min: 90, max: 180}
+      for_ticks: {min: 20, max: 45}
   # Only read when this mage is in a squad; a lone one has no slot and none of
   # this applies to it.
   behaviors:
@@ -113,8 +119,9 @@ ai:
   skills:
     # Deliberately outside resume_distance, so the mage is already firing while
     # it closes the last few metres rather than only once it has parked.
-    # 5 s between shells: the magazine's own 2.4 s left a player charging a
-    # staff no window between them.
+    # 4-7 s between shells, drawn per shell: the magazine's own 2.4 s left a
+    # player charging a staff no window between them, and a fixed 5 s made
+    # every mage of a group lob in step.
     - use: {type: weapon, value: 134}
       when: {range_meters: {max: 22.0}}
-      cooldown_ticks: 150
+      cooldown_ticks: {min: 120, max: 210}

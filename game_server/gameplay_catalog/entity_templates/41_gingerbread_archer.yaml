@@ -78,6 +78,12 @@ ai:
       run_ticks: 45
       cooldown_ticks: 150
       sprint: true
+    # Every 1.5-3 s of walking at its target it stops for 0.3-0.75 s, still
+    # facing it, then comes on again (as the melee chasers do): a group
+    # closing to its firing distance no longer arrives as one.
+    pause:
+      every_ticks: {min: 90, max: 180}
+      for_ticks: {min: 20, max: 45}
   # Only read when this archer is in a squad.
   behaviors:
     squad:
@@ -86,5 +92,8 @@ ai:
       leash_meters: 34.0
       leash_resume_meters: 10.0
   skills:
+    # 1.5-4 s drawn after each volley: with none, the magazine alone paced
+    # it -- volley, volley, reload -- and several archers loosed in step.
     - use: {type: weapon, value: 139}
       when: {range_meters: {max: 25.0}}
+      cooldown_ticks: {min: 45, max: 120}
