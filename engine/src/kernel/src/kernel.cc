@@ -10528,6 +10528,7 @@ void KernelEngine::release_deferred_flight_despawns() {
         packet.net_id = held.net_id;
         packet.server_tick = held.server_tick;
         packet.reason = held.reason;
+        packet.instigator_net_id = held.instigator_net_id;
         handle_client_despawn(packet);
     }
 }
@@ -10549,17 +10550,27 @@ void KernelEngine::handle_client_despawn(const EntityDespawnPacket& packet) {
             [&packet](const ClientReplicatedEntity& entity) {
                 return entity.net_id == packet.net_id;
             });
+        // A prop someone else picked up from afar flies to their hand as they
+        // are drawn reaching for it, not an interpolation delay ahead of them.
+        // This client's own aimed pickup is already flying from its commit.
+        const bool others_aimed_pickup =
+            packet.reason == KernelDespawnReason_AimedPickup &&
+            packet.instigator_net_id != local_player_net_id_;
         // A prop this client threw ends on its timeline, where it is drawn.
-        const bool on_world_timeline = drawn != client_replicated_entities_.end() &&
+        const bool on_world_timeline = others_aimed_pickup ||
+            (drawn != client_replicated_entities_.end() &&
             !has_predicted_projectile_net_id(packet.net_id) &&
             !is_predicted_throw_net_id(packet.net_id) &&
             (is_prop_in_flight_on_client(*drawn) ||
              (drawn->type == EntityType::kProjectile && drawn->has_spawn_tick &&
               (local_client_peer_id_ == 0u ||
-               drawn->owner_peer != local_client_peer_id_)));
+               drawn->owner_peer != local_client_peer_id_))));
         if (on_world_timeline) {
-            deferred_flight_despawns_.push_back(
-                DeferredDespawn{packet.net_id, packet.server_tick, packet.reason});
+            deferred_flight_despawns_.push_back(DeferredDespawn{
+                packet.net_id,
+                packet.server_tick,
+                packet.reason,
+                packet.instigator_net_id});
             return;
         }
     }
@@ -10653,6 +10664,7 @@ void KernelEngine::handle_client_despawn(const EntityDespawnPacket& packet) {
         entity_type,
         actor_type,
         0,
+        packet.instigator_net_id,
     });
 }
 
@@ -17895,9 +17907,11 @@ bool KernelEngine::send_projectile_spawn_batch(
 bool KernelEngine::send_entity_despawn(
     PeerId peer,
     NetId net_id,
-    std::uint32_t reason) {
+    std::uint32_t reason,
+    NetId instigator_net_id) {
     const std::vector<std::uint8_t> packet = encode_entity_despawn_packet(
-        EntityDespawnPacket{net_id, tick_loop_.current_tick(), reason},
+        EntityDespawnPacket{
+            net_id, tick_loop_.current_tick(), reason, instigator_net_id},
         next_packet_sequence(peer));
     if (!transport_->Send(
             peer,

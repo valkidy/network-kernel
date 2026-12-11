@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <memory>
@@ -10,6 +11,7 @@
 
 #define private public
 #include "kernel/src/kernel.h"
+#include "protocol/public/network_packets.h"
 #undef private
 #include "simulation/public/action_graph.h"
 #include "simulation/public/simulation.h"
@@ -1084,6 +1086,102 @@ void clearing_a_container_terminates_its_items() {
     require(engine.server_create_inventory_item(10, 1, container, &refilled));
 }
 
+// ABI 114: a pickup flagged as aimed goes out as KernelDespawnReason_AimedPickup
+// naming the picker, on the server's lifecycle event and on the despawn packet
+// every client gets; one at the feet stays _Destroyed with no one named.
+void aimed_pickup_names_the_picker() {
+    KernelConfig config{};
+    config.mode = KernelMode_DedicatedServer;
+    config.tick.server_tick_rate = 30;
+    config.tick.snapshot_rate = 15;
+    network_example::KernelEngine engine(config);
+    engine.reset_runtime_state(KernelMode_DedicatedServer);
+    install_throw_trajectory(engine);
+    engine.entity_templates_.push_back(prop_template());
+    engine.item_templates_.push_back(item_template());
+    std::string error;
+    require(engine.item_store_.set_templates(engine.item_templates_, &error));
+
+    KernelServerEntityCreateInfo actor_info{};
+    actor_info.struct_size = sizeof(actor_info);
+    actor_info.entity_type = KernelEntityType_Actor;
+    actor_info.actor_type = KernelActorType_Player;
+    actor_info.owner_peer = 7;
+    actor_info.rotation = KernelQuat{0.0f, 0.0f, 0.0f, 1.0f};
+    std::uint32_t actor = 0;
+    require(engine.server_create_entity(actor_info, &actor));
+    KernelInventoryContainerId container = 0;
+    require(engine.server_create_inventory_container(actor, 4, &container));
+
+    KernelItemInstanceId aimed_item = 0;
+    std::uint32_t aimed_prop = 0;
+    require(engine.server_create_world_item(
+        10, 1, KernelVec3{1.0f, 0.0f, 0.0f}, &aimed_item, &aimed_prop));
+    KernelItemInstanceId feet_item = 0;
+    std::uint32_t feet_prop = 0;
+    require(engine.server_create_world_item(
+        10, 1, KernelVec3{-1.0f, 0.0f, 0.0f}, &feet_item, &feet_prop));
+    engine.lifecycle_events_.clear();
+
+    const auto despawn_of = [&engine](std::uint32_t net_id) {
+        const auto found = std::find_if(
+            engine.lifecycle_events_.begin(),
+            engine.lifecycle_events_.end(),
+            [net_id](const KernelEntityLifecycleEvent& event) {
+                return event.net_id == net_id;
+            });
+        require(found != engine.lifecycle_events_.end());
+        return *found;
+    };
+
+    KernelGameplayRequest aimed = request(700, actor, KernelDomainAction_Pickup);
+    aimed.target_net_id = aimed_prop;
+    aimed.flags = KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP;
+    require(engine.server_submit_gameplay_request(aimed));
+    KernelGameplayRequestOutcome outcome{};
+    require(engine.poll_gameplay_request_outcomes(&outcome, 1) == 1);
+    require(outcome.status == KernelGameplayRequestStatus_Committed);
+    require(!engine.world_.find_entity(aimed_prop).has_value());
+    const KernelEntityLifecycleEvent aimed_event = despawn_of(aimed_prop);
+    require(aimed_event.reason == KernelDespawnReason_AimedPickup);
+    require(aimed_event.instigator_net_id == actor);
+    // Not a death: no death presentation for it.
+    require(aimed_event.type == KernelEntityLifecycleEventType_Despawned);
+
+    KernelGameplayRequest feet = request(701, actor, KernelDomainAction_Pickup);
+    feet.target_net_id = feet_prop;
+    require(engine.server_submit_gameplay_request(feet));
+    require(engine.poll_gameplay_request_outcomes(&outcome, 1) == 1);
+    require(outcome.status == KernelGameplayRequestStatus_Committed);
+    const KernelEntityLifecycleEvent feet_event = despawn_of(feet_prop);
+    require(feet_event.reason == KernelDespawnReason_Destroyed);
+    require(feet_event.instigator_net_id == 0u);
+
+    // On the wire: the picker rides the despawn, and the flag the request.
+    const std::vector<std::uint8_t> despawn_bytes =
+        network_example::encode_entity_despawn_packet(
+            network_example::EntityDespawnPacket{
+                aimed_prop, 12u, KernelDespawnReason_AimedPickup, actor},
+            1u);
+    network_example::EntityDespawnPacket decoded_despawn{};
+    require(network_example::decode_entity_despawn_packet(
+        despawn_bytes.data(), despawn_bytes.size(), &decoded_despawn));
+    require(decoded_despawn.reason == KernelDespawnReason_AimedPickup);
+    require(decoded_despawn.instigator_net_id == actor);
+
+    const std::vector<std::uint8_t> request_bytes =
+        network_example::encode_gameplay_request_packet(aimed, 1u);
+    KernelGameplayRequest decoded_request{};
+    require(network_example::decode_gameplay_request_packet(
+        request_bytes.data(), request_bytes.size(), &decoded_request));
+    require(decoded_request.flags == KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP);
+    aimed.flags = 0x80u;
+    const std::vector<std::uint8_t> unknown_flag =
+        network_example::encode_gameplay_request_packet(aimed, 1u);
+    require(!network_example::decode_gameplay_request_packet(
+        unknown_flag.data(), unknown_flag.size(), &decoded_request));
+}
+
 int main() {
     semantic_requests_preserve_identity_and_dedupe();
     direct_actions_reject_invalid_contexts_and_capabilities();
@@ -1096,5 +1194,6 @@ int main() {
     impulse_on_uncarried_prop_does_not_touch_absent_carrier();
     a_dead_instigator_is_refused();
     clearing_a_container_terminates_its_items();
+    aimed_pickup_names_the_picker();
     return 0;
 }

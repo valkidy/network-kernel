@@ -40,6 +40,9 @@ struct EntityDespawnPacket {
     NetId net_id = 0;
     std::uint32_t server_tick = 0;
     std::uint32_t reason = 0;
+    // Who picked it up, for KernelDespawnReason_AimedPickup; 0 otherwise
+    // (packet schema 36).
+    NetId instigator_net_id = 0;
 };
 
 struct EntityTemplateUpdatePacket {

@@ -683,6 +683,7 @@ private:
         NetId net_id = 0;
         std::uint32_t server_tick = 0;
         std::uint32_t reason = 0;
+        NetId instigator_net_id = 0;
     };
 
     struct PendingPredictionInput {
@@ -1180,7 +1181,8 @@ private:
     bool send_entity_despawn(
         PeerId peer,
         NetId net_id,
-        std::uint32_t reason);
+        std::uint32_t reason,
+        NetId instigator_net_id = 0);
     void send_entity_template_update(
         PeerId peer,
         NetId net_id,

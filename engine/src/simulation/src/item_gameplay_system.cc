@@ -1183,10 +1183,18 @@ bool ItemGameplaySystem::submit_request(
                 reject(&outcome, KernelGameplayRequestRejection_InventoryFull);
                 goto record_outcome;
             }
-            EntityLifecycleSystem{}.destroy_entity(
-                engine,
-                request.target_net_id,
-                KernelDespawnReason_Destroyed);
+            // From afar it goes out as an aimed pickup naming the picker, so
+            // every client can fly it to their hand; at the feet it is simply
+            // gone, as before.
+            if ((request.flags & KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP) != 0u) {
+                EntityLifecycleSystem{}.destroy_aimed_pickup(
+                    engine, request.target_net_id, request.instigator_net_id);
+            } else {
+                EntityLifecycleSystem{}.destroy_entity(
+                    engine,
+                    request.target_net_id,
+                    KernelDespawnReason_Destroyed);
+            }
             outcome.status = KernelGameplayRequestStatus_Committed;
             outcome.item_instance_id = *inventory_item;
             outcome.committed_quantity = source_quantity;
