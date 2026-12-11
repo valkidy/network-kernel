@@ -631,6 +631,115 @@ void a_bubble_popped_early_drops_and_lands() {
     require(near(y_at(h.at(126.0), 47), 0.0f));
 }
 
+// A pull is a knockback whose floor is where the target stood, but whose
+// flight is solved to land somewhere else: on a ledge above, or below.
+// Samples are drawn from the same replay the anchor uses, so the drawn path
+// and the authority's agree but for what the samples' spacing hides.
+constexpr std::uint32_t kPullTick = 102;
+constexpr std::uint32_t kPullAirtime = 30;
+
+glm::vec3 pull_launch(const glm::vec3& from, const glm::vec3& to) {
+    const float t = static_cast<float>(kPullAirtime) * kTickSeconds;
+    return glm::vec3{
+        (to.x - from.x) / t,
+        (to.y - from.y - 0.5f * kGravity * t * t) / t,
+        (to.z - from.z) / t};
+}
+
+// Stores the authority's samples for a pull from `from` that lands at
+// `landing_y`, then grounded there; returns the tick it landed on.
+std::uint32_t store_pull(Harness* h, ne::NetId net_id, const glm::vec3& from,
+                         const glm::vec3& to, std::uint32_t last_sample_tick) {
+    const glm::vec3 launch = pull_launch(from, to);
+    ne::ActorImpulseBatchPacket packet;
+    packet.server_tick = kPullTick;
+    ne::ActorImpulseRecord record;
+    record.net_id = net_id;
+    record.position = from;
+    record.velocity = launch;
+    record.gravity_y = kGravity;
+    record.floor_y = from.y;
+    record.lockout_ticks = kPullAirtime + 2u;
+    packet.records.push_back(record);
+
+    ne::EntitySnapshot before = standing(net_id);
+    before.position = from;
+    h->store(100, {before});
+    std::uint32_t landed_tick = 0;
+    glm::vec3 landed_at = to;
+    for (std::uint32_t tick = kPullTick; tick <= 160; tick += 2) {
+        const float elapsed = static_cast<float>(tick - kPullTick) * kTickSeconds;
+        glm::vec3 at = ne::knockback_flight_position_at(
+            from, launch, kGravity, kTickSeconds, elapsed);
+        const glm::vec3 velocity = ne::knockback_flight_velocity_at(
+            launch, kGravity, elapsed);
+        ne::EntitySnapshot sample = actor(net_id, 0.0f);
+        if (landed_tick == 0u && velocity.y < 0.0f && at.y <= to.y) {
+            landed_tick = tick;
+            landed_at = glm::vec3{at.x, to.y, at.z};
+        }
+        if (landed_tick != 0u) {
+            sample = standing(net_id);
+            sample.position = landed_at;
+        } else {
+            sample.position = at;
+            sample.velocity = velocity;
+            sample.flags = ne::kVisualFlagKnockedBack | ne::kVisualFlagFalling;
+        }
+        if (tick <= last_sample_tick) {
+            h->store(tick, {sample});
+        } else {
+            h->store(tick, {});
+        }
+    }
+    h->engine.handle_client_actor_impulse_batch(packet);
+    require(landed_tick != 0u);
+    return landed_tick;
+}
+
+// Pulled up onto a ledge 2 m above. Once landed it stays on the ledge -- no
+// sinking through it -- even when the sample after the landing is the last
+// one for a while.
+void a_pull_up_onto_a_ledge_stays_on_it() {
+    Harness h;
+    const glm::vec3 from{0.0f, 0.0f, 0.0f};
+    const glm::vec3 to{6.0f, 2.0f, 0.0f};
+    // The landing sample is the last for a while: the send set starves it.
+    const std::uint32_t landed = store_pull(&h, 48, from, to, kPullTick + kPullAirtime);
+    for (double tick = landed; tick <= 158.0; tick += 0.25) {
+        const float y = y_at(h.at(tick), 48);
+        if (!near(y, 2.0f)) {
+            std::printf("pull up: tick=%.2f (landed %u) y=%.4f expected 2\n",
+                tick, landed, y);
+        }
+        require(near(y, 2.0f));
+    }
+}
+
+// Pulled down off a ledge onto ground 2 m below. Its floor is the ledge it
+// stood on, which the flight passes on the way down: it must keep going, not
+// be held at the ledge's height, and come to rest on the ground.
+void a_pull_down_off_a_ledge_is_not_held_at_it() {
+    Harness h;
+    const glm::vec3 from{0.0f, 2.0f, 0.0f};
+    const glm::vec3 to{6.0f, 0.0f, 0.0f};
+    const std::uint32_t landed = store_pull(&h, 49, from, to, 160);
+    const glm::vec3 launch = pull_launch(from, to);
+    float worst = 0.0f;
+    // Up to the last interval before it lands: across that one the drawn
+    // path is the chord to the landing sample, a few centimetres off the
+    // curve, and the ground is checked below.
+    for (double tick = kPullTick; tick < landed - 2.0; tick += 0.25) {
+        const float elapsed = static_cast<float>(tick - kPullTick) * kTickSeconds;
+        const float truth = ne::knockback_flight_position_at(
+            from, launch, kGravity, kTickSeconds, elapsed).y;
+        worst = std::max(worst, std::fabs(y_at(h.at(tick), 49) - truth));
+    }
+    std::printf("pull down: worst |drawn - flight| = %.4f m\n", worst);
+    require(worst < 0.05f);
+    require(near(y_at(h.at(landed + 6.0), 49), 0.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -650,6 +759,8 @@ int main() {
     a_struck_hover_that_fell_and_landed_is_released();
     a_rise_stopped_by_a_ceiling_holds_under_it();
     a_bubble_popped_early_drops_and_lands();
+    a_pull_up_onto_a_ledge_stays_on_it();
+    a_pull_down_off_a_ledge_is_not_held_at_it();
     std::printf("remote_actor_gap_bridging_test: PASS\n");
     return 0;
 }
