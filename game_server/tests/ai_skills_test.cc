@@ -96,6 +96,14 @@ void the_catalog_resolves(const gs::GameServerGameplayConfig& config) {
     require(warrior->chaser.charge.cooldown_ticks == 120u);
     require(warrior->chaser.charge.cooldown_max_ticks == 210u);
     require(warrior->chaser.pause.every_min_ticks == 90u);
+    // The ranged ones too: a drawn wait per shot, and pauses on the way in.
+    for (const std::uint32_t id : {31u, 41u}) {
+        const gs::ActorTemplateConfig* ranged = gs::find_actor_template(config, id);
+        require(ranged != nullptr && ranged->skills.size() == 1u);
+        require(ranged->skills[0].cooldown_max_ticks > ranged->skills[0].cooldown_ticks);
+        require(ranged->chaser.pause.every_min_ticks == 90u);
+        require(ranged->chaser.pause.for_max_ticks == 45u);
+    }
     const gs::ActorTemplateConfig* sentry = gs::find_actor_template(config, 2u);
     require(sentry != nullptr && sentry->sentry.weapon_id == 128u);
     require(sentry->chaser.attack_range_meters == 0.0f);
