@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- adds ABI 114 aimed pickup events that identify the picker for every client
+- updates snapshot delivery and interpolation delay sizing
+
+
+0.7.0 release notes:
+
 - adds the Teleport staff move in ABI 113 and distinguishes Portal from Teleport in managed bindings
 
 
