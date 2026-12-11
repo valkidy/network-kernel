@@ -324,6 +324,97 @@ void the_local_player_is_not_anchored() {
     require(!h.engine.client_knockback_anchors_.contains(32));
 }
 
+// ---------------------------------------------------------------------------
+// Leap anchors. A leap is floored at the ground it lands on, which may be
+// above where it took off, and that floor applies only on the way down.
+// ---------------------------------------------------------------------------
+
+constexpr float kLedgeY = 2.8f;
+const glm::vec3 kLeapVelocity{0.0f, 9.8f, 0.0f};
+
+void announce_leap(Harness* h, ne::NetId net_id, std::uint32_t tick) {
+    ne::ActorImpulseBatchPacket packet;
+    packet.server_tick = tick;
+    ne::ActorImpulseRecord record;
+    record.net_id = net_id;
+    record.position = glm::vec3{0.0f, 0.3f, 0.0f};
+    record.velocity = kLeapVelocity;
+    record.gravity_y = kGravity;
+    record.floor_y = kLedgeY;
+    // Solved to land 60 ticks (2 s) later.
+    record.lockout_ticks = 60;
+    record.flags = ne::kActorImpulseFlagLeap;
+    packet.records.push_back(record);
+    h->engine.handle_client_actor_impulse_batch(packet);
+}
+
+ne::EntitySnapshot standing(ne::NetId net_id) {
+    ne::EntitySnapshot entity = actor(net_id, 0.0f);
+    entity.position = glm::vec3{0.0f, 0.0f, 0.0f};
+    entity.velocity = glm::vec3{0.0f};
+    entity.flags = ne::kVisualFlagGrounded;
+    return entity;
+}
+
+float y_at(const ne::WorldSnapshot& snapshot, ne::NetId net_id) {
+    const ne::EntitySnapshot* entity = find(snapshot, net_id);
+    require(entity != nullptr);
+    return entity->position.y;
+}
+
+// issue_20261211_210213: the authority ends a leap early -- the arc is cut
+// short and it comes back down where it took off, a few ticks in -- and the
+// samples after that say so: grounded, still, no Leaping flag. The anchor
+// still claims the planned 60-tick flight. Replayed from each of those
+// samples with gravity it heads down at once, and the ledge floor put it
+// 2.8 m up at the start of every snapshot interval, eased back down by the
+// next: a gingerbread bouncing in place for two seconds.
+void a_leap_the_authority_ended_is_not_replayed() {
+    Harness h;
+    h.store(100, {standing(40)});
+    ne::EntitySnapshot rising = standing(40);
+    rising.position.y = 0.3f;
+    rising.velocity = kLeapVelocity;
+    rising.flags = ne::kVisualFlagLeaping | ne::kVisualFlagFalling;
+    h.store(102, {rising});
+    for (std::uint32_t tick = 104; tick <= 140; tick += 2) {
+        h.store(tick, {standing(40)});
+    }
+    announce_leap(&h, 40, 102);
+
+    for (double tick = 104.0; tick < 140.0; tick += 0.5) {
+        const float y = y_at(h.at(tick), 40);
+        if (std::fabs(y) > kEpsilon) {
+            std::printf("ended leap: tick=%.1f y=%.4f expected 0\n", tick, y);
+        }
+        require(near(y, 0.0f));
+    }
+}
+
+// A leap still under way keeps its replay: a newest sample that is still
+// leaping is carried on along the flight, and floored at the ledge once it
+// is coming down to it.
+void a_leap_still_under_way_is_replayed_to_the_ledge() {
+    Harness h;
+    h.store(100, {standing(41)});
+    ne::EntitySnapshot rising = standing(41);
+    rising.position.y = 0.3f;
+    rising.velocity = kLeapVelocity;
+    rising.flags = ne::kVisualFlagLeaping | ne::kVisualFlagFalling;
+    h.store(102, {rising});
+    ne::EntitySnapshot descending = rising;
+    descending.position.y = kLedgeY + 0.05f;
+    descending.velocity = glm::vec3{0.0f, -5.0f, 0.0f};
+    h.store(104, {descending});
+    announce_leap(&h, 41, 102);
+
+    // No newer sample: from 104 along the flight, which drops it below the
+    // ledge within a tick -- and the floor holds it there.
+    const float y = y_at(h.at(107.0), 41);
+    std::printf("leap under way: y=%.4f expected %.4f\n", y, kLedgeY);
+    require(near(y, kLedgeY));
+}
+
 }  // namespace
 
 int main() {
@@ -335,6 +426,8 @@ int main() {
     a_struck_actor_follows_the_announced_flight();
     an_in_flight_sample_is_bent_toward_not_snapped_to();
     the_local_player_is_not_anchored();
+    a_leap_the_authority_ended_is_not_replayed();
+    a_leap_still_under_way_is_replayed_to_the_ledge();
     std::printf("remote_actor_gap_bridging_test: PASS\n");
     return 0;
 }

@@ -13217,6 +13217,16 @@ void apply_knockback_anchor(
             // Released, and the snapshot already has it back.
             return;
         }
+        // A leap can end before the tick it was solved to land on: an arc
+        // cut short comes down early, and the authority hands the actor back
+        // the tick it lands. Nothing announces that, but every sample after
+        // it lacks the Leaping flag. Replaying such a sample would drop it
+        // under gravity and the ledge floor would lift it to the destination
+        // height at the start of every interval (issue_20261211_210213).
+        if (anchor.leap &&
+            (bracket.previous.entity->flags & kVisualFlagLeaping) == 0u) {
+            return;
+        }
         base_position = bracket.previous.entity->position;
         base_velocity = bracket.previous.entity->velocity;
         base_us = bracket.previous.time_us;
