@@ -1,6 +1,6 @@
 # 戰鬥事件合併成每 tick 一個封包：需求計劃書
 
-狀態：需求已立案（2026-10-11），預定下週（2026-10-12 那週）處理，尚未開工。§2 標「待確認」的項目要先定。
+狀態：需求已立案（2026-10-11）。**P0 已完成（2026-12-11，見 §9）**；P1 以後未開工，§2 標「待確認」的項目要先定。packet schema 現在是 35，§2、§3.1、§5 的 31 → 32 要改成以當時 `main` 為準。
 前置：`main`（`fc4e964`，ABI 102、packet schema 31、snapshot schema 29）。
 動機：`docs/LOCK_ON_WEAPONS_PLAN.md` §4.1 的流量比較（在 `claude/lock-on-weapons-plan`，尚未 merge）。
 
@@ -140,7 +140,59 @@ P1 的範圍下限是 4 個射手同一個 tick 開火（每秒 10 個封包）�
 
 ## 9. P0 驗證結果
 
-（尚未開始）
+2026-12-11，在 `main`（`adfd5829`，packet schema 35）上量測；P0 只讀，沒有改任何正式程式碼。
+
+### 9.1 listen server 的本機 session
+
+`broadcast_combat_events` 只跑 `peer_sessions_`，而 listen host 自己的玩家沒有
+`PeerSession`（`peer_sessions_` 只在 handshake 時加入）。host 直接從 `events_`
+讀戰鬥事件，從來不經過網路。**合併不會影響 host**；§3.2 的疑問到此結案。
+
+### 9.2 有沒有繞過 `broadcast_combat_events` 的送出點
+
+沒有。`send_reliable_event` 只有兩個呼叫者：`broadcast_combat_events`，以及
+`broadcast_reliable_event`；後者唯一的呼叫點送的是玩家離開時的
+`EntityDestroyed`。
+
+### 9.3 現在的流量
+
+`//game_server:combat_event_traffic_bench`（manual，`bazel run -c opt`）。shipping
+catalog，scene 100（`composed_mesh_test`）的玩家出生點；gingerbread、warrior、
+mage、archer 平均混編，每隻都用 `kLockTarget` 鎖定一位玩家（和 assault wave
+一樣），玩家每 tick 補滿血讓戰鬥持續。暖機 60 tick，取樣 300 tick（10 s）。
+**玩家自己不開火**：玩家武器的事件要另外加上（§1 的估計）。位元組是 kernel 封包
+大小（開頭 + payload），不含 GNS 自己的 framing。以下是被鎖定的那位玩家的
+session（4 個 session 時，其他 session 數字幾乎一樣）：
+
+| agent | session | 戰鬥事件/s（fire / hit / dmg） | 戰鬥 B/s | snapshot B/s | 戰鬥占比 | 有事件的 tick，平均幾筆 | 最多一 tick | P1 B/s | P2 B/s |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 | 1 | 7.4（3.2 / 2.1 / 2.1） | 459 | 7,273 | 5.3% | 1.8 | 9 | 403 | 270 |
+| 24 | 1 | 19.4（8.4 / 5.5 / 5.5） | 1,203 | 13,847 | 6.8% | 2.5 | 11 | 940 | 591 |
+| 48 | 1 | 20.0（13.4 / 3.3 / 3.3） | 1,240 | 22,475 | 4.5% | 3.8 | 19 | 871 | 511 |
+| 8 | 4 | 14.3（4.1 / 5.1 / 5.1） | 887 | 10,607 | 6.9% | 2.8 | 8 | 670 | 412 |
+| 24 | 4 | 33.9（11.5 / 11.2 / 11.2） | 2,102 | 18,577 | 8.7% | 2.9 | 25 | 1,567 | 956 |
+| 48 | 4 | 54.8（19.6 / 17.6 / 17.6） | 3,398 | 29,145 | 8.7% | 3.9 | 25 | 2,367 | 1,381 |
+
+`Explosion` 一筆都沒有（和 W2 的紀錄一致：沒有任何地方產生這種事件）。
+
+### 9.4 判讀
+
+- **AI 戰鬥的戰鬥事件只占下行的 4.5–8.7%，snapshot 才是大頭。** 48 隻打 4 位
+  玩家時每個 client 約 3.4 KB/s 戰鬥事件、29 KB/s snapshot。
+- **一個 tick 裡的事件不多。** 有事件的 tick 平均只有 1.8–3.9 筆，大部分 tick
+  （53–86%）完全沒有。所以合併攤掉的封包開頭有限：
+  - P1（只合併）：戰鬥事件少 12–30%，最好的一列省約 1.0 KB/s，是該 client 總下行的約 3%。
+  - P2（合併 + 精簡）：戰鬥事件少 41–59%，最好的一列省約 2.0 KB/s，約 6%。
+- **玩家開火會讓比例變高，但沒有量。** §1 估 4 位玩家用 Rifle、每發都命中時，
+  每個 client 約 7.4 KB/s。加上 AI 戰鬥，戰鬥事件可能到 snapshot 的三分之一左右；
+  這是 P1/P2 最有用的情境。要量的話，bench 需要讓玩家送輸入開火。
+- **GNS 的 Nagle 沒量。** reliable 訊息送出時沒有 `NoNagle`，同一個 tick 的幾則
+  reliable 訊息很可能已經被 GNS 併進同一個 UDP datagram。上面算的是 kernel 層
+  的位元組，合併省下的是我們自己 28 B 的開頭和 GNS 每則訊息的 framing；UDP/IP
+  開頭的節省可能早就有了。
+- **結論：** 以目前的 AI 戰鬥來看，合併的效益小（下行約 3–6%）。值不值得做取決於
+  玩家開火的量；建議先補量玩家開火的情境，再決定 D1–D6。
+
 
 ---
 
