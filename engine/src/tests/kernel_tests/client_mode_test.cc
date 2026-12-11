@@ -5972,7 +5972,46 @@ void server_weapon_state_reads_the_authoritative_world() {
 
 }  // namespace
 
+// ABI 114: someone else's aimed pickup reaches Unity when this client draws
+// the tick it happened on, naming the picker; this client's own goes at once.
+void aimed_pickup_despawn_names_the_picker_at_render_time() {
+    KernelConfig config{};
+    config.mode = KernelMode_Client;
+    config.tick.server_tick_rate = 30;
+    config.tick.snapshot_rate = 15;
+    network_example::KernelEngine client(config);
+    client.reset_runtime_state(KernelMode_Client);
+    client.local_player_net_id_ = 5;
+    client.has_client_render_time_ = true;
+    client.render_server_time_us_ = 0;
+
+    std::array<KernelEntityLifecycleEvent, 4> events{};
+    const auto poll = [&client, &events]() {
+        return client.poll_entity_lifecycle_events(
+            events.data(), static_cast<std::uint32_t>(events.size()));
+    };
+
+    client.handle_client_despawn(network_example::EntityDespawnPacket{
+        300, 30, KernelDespawnReason_AimedPickup, 9});
+    require(poll() == 0u);
+    client.render_server_time_us_ = 2000000;
+    client.release_deferred_flight_despawns();
+    require(poll() == 1u);
+    require(events[0].net_id == 300);
+    require(events[0].reason == KernelDespawnReason_AimedPickup);
+    require(events[0].instigator_net_id == 9u);
+    require(events[0].type == KernelEntityLifecycleEventType_Despawned);
+
+    client.render_server_time_us_ = 0;
+    client.handle_client_despawn(network_example::EntityDespawnPacket{
+        301, 30, KernelDespawnReason_AimedPickup, 5});
+    require(poll() == 1u);
+    require(events[0].net_id == 301);
+    require(events[0].instigator_net_id == 5u);
+}
+
 int main() {
+    aimed_pickup_despawn_names_the_picker_at_render_time();
     client_weapon_state_charges_unacknowledged_predicted_spends();
     server_weapon_state_reads_the_authoritative_world();
     client_query_collider_shapes_reports_render_colliders();

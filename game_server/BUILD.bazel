@@ -259,6 +259,22 @@ cc_test(
 
 # Reports timings, so it is a manual benchmark rather than a CI gate: a
 # wall-clock bound would be flaky and host-dependent.
+# P0 of docs/COMBAT_EVENT_BATCHING_PLAN.md: the combat events each session is
+# sent today, by type and per tick, next to its snapshot bytes. Reports, does
+# not assert; manual like the other benches.
+cc_test(
+    name = "combat_event_traffic_bench",
+    srcs = ["tests/combat_event_traffic_bench.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
 cc_test(
     name = "agent_cpu_bench",
     srcs = ["tests/agent_cpu_bench.cc"],

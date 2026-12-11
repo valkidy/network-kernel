@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <random>
 #include <unordered_map>
@@ -74,6 +75,21 @@ constexpr double kJumpMeters = 3.0 * kSpeed * kFrameSeconds;
 constexpr double kLatencyMs = 50.0;
 constexpr double kJitterMs = 25.0;
 constexpr double kLoss = 0.01;
+
+// The link, and how the client learns the server's clock. `real_sync` off is
+// how the tables above were measured: the client handed the true offset, so
+// the whole one-way latency counts against the interpolation delay. On, the
+// client learns it the kernel's way -- once a second, a ping's server send time
+// against its own receive time, smoothed -- which folds the mean one-way
+// latency into the estimate, so only the jitter around it is left.
+struct Network {
+    double latency_ms = kLatencyMs;
+    double jitter_ms = kJitterMs;
+    bool real_sync = false;
+    // The interpolation delay sized from how late the stream runs (the
+    // kernel's default) rather than held at two intervals.
+    bool dynamic_delay = false;
+};
 // As in snapshot_bandwidth_benchmark: the live budget, the relevance radius,
 // and the bands build_snapshot_send_set weights by.
 constexpr std::size_t kLiveBudgetBytes = 1200;
@@ -218,7 +234,8 @@ Result run(
     bool acting,
     double extra_delay_ms = 0.0,
     std::uint32_t snapshot_rate = 15,
-    std::size_t packets = 1) {
+    std::size_t packets = 1,
+    Network network = Network{}) {
     Result result;
     std::vector<Agent> agents(agent_count);
 
@@ -292,8 +309,8 @@ Result run(
             ++snapshots;
             for (ne::WorldSnapshot& piece :
                  ne::split_snapshot_for_packets(send, budget_bytes)) {
-                const double delay_ms =
-                    kLatencyMs + kJitterMs * (2.0 * unit(random) - 1.0);
+                const double delay_ms = network.latency_ms +
+                    network.jitter_ms * (2.0 * unit(random) - 1.0);
                 // What the client decodes, quantisation included.
                 const std::vector<std::uint8_t> packet =
                     ne::encode_snapshot_packet(piece, ++sequence);
@@ -323,9 +340,10 @@ Result run(
     config.tick.snapshot_rate = snapshot_rate;
     ne::KernelEngine client(config);
     client.reset_runtime_state(KernelMode_Client);
-    client.has_client_clock_sync_ = true;
+    client.has_client_clock_sync_ = !network.real_sync;
     client.client_clock_offset_us_ =
         -static_cast<std::int64_t>(extra_delay_ms * 1000.0);
+    client.dynamic_interpolation_delay_enabled_ = network.dynamic_delay;
     const std::uint64_t interval_us = 1000000u / snapshot_rate;
 
     std::unordered_map<ne::NetId, std::size_t> index_of;
@@ -335,10 +353,24 @@ Result run(
     std::vector<std::optional<glm::vec3>> previous_drawn(agent_count);
     std::vector<glm::vec3> previous_true(agent_count);
     std::size_t next = 0;
+    std::mt19937 ping_random(99u);
+    std::uniform_real_distribution<double> ping_unit(-1.0, 1.0);
+    double next_ping = 0.0;
     for (double now = 0.0; now < kRunSeconds - 0.5; now += kFrameSeconds) {
+        const std::uint64_t frame_us = static_cast<std::uint64_t>(now * 1000000.0);
+        if (network.real_sync && now >= next_ping) {
+            // Server send time minus client receive time; the true offset is 0.
+            const double one_way_ms =
+                network.latency_ms + network.jitter_ms * ping_unit(ping_random);
+            client.apply_client_clock_offset_sample(
+                -static_cast<std::int64_t>((one_way_ms + extra_delay_ms) * 1000.0));
+            next_ping += 1.0;
+        }
         while (next < arrivals.size() && arrivals[next].at_seconds <= now) {
             // Another packet of a tick already here is merged into it.
+            const std::uint32_t tick = arrivals[next].snapshot.header.server_tick;
             client.store_client_snapshot(std::move(arrivals[next].snapshot));
+            client.note_client_snapshot_arrival(tick, frame_us);
             ++next;
         }
         if (client.client_snapshot_buffer_.size() < 2u) continue;
@@ -450,7 +482,10 @@ int main() {
         "bands: near <= %.0f m, mid <= %.0f m, far beyond\n",
         kSpeed, kLatencyMs, kJitterMs, kLoss * 100.0, kRunSeconds,
         kNearBandMeters, kMidBandMeters);
+    // BENCH_SWEEP_ONLY=1 skips straight to the network sweep.
+    const bool sweep_only = std::getenv("BENCH_SWEEP_ONLY") != nullptr;
     for (const bool acting : {false, true}) {
+        if (sweep_only) break;
         std::printf("\n%s\n", acting ? "agents mid-action (52 B each)"
                                      : "agents idle (32 B each)");
         for (const std::size_t count : {40u, 80u, 200u}) {
@@ -461,6 +496,7 @@ int main() {
     }
     std::printf("\ninterpolation delay, at the live 1200 B budget\n");
     for (const bool acting : {false, true}) {
+        if (sweep_only) break;
         for (const std::size_t count : {80u, 200u}) {
             std::printf("%s\n", acting ? "agents mid-action" : "agents idle");
             for (const double extra_ms : {0.0, 67.0, 133.0, 267.0}) {
@@ -475,6 +511,7 @@ int main() {
     // interval, so 67 ms is added back to compare at the same 133 ms.
     std::printf("\n30 Hz snapshots of 1200 B, delay held at 133 ms\n");
     for (const bool acting : {false, true}) {
+        if (sweep_only) break;
         std::printf("%s\n", acting ? "agents mid-action" : "agents idle");
         for (const std::size_t count : {80u, 200u}) {
             print(count, "30 Hz", run(count, kLiveBudgetBytes, acting, 67.0, 30));
@@ -484,6 +521,7 @@ int main() {
     // snapshot, for the 200-agent fight.
     std::printf("\nB: independent 1200 B packets per snapshot\n");
     for (const bool acting : {true, false}) {
+        if (sweep_only) break;
         std::printf("%s\n", acting ? "agents mid-action" : "agents idle");
         for (const std::size_t count : {200u}) {
             for (const std::size_t packets : {1u, 2u, 3u, 4u, 5u}) {
@@ -491,6 +529,25 @@ int main() {
                 std::snprintf(label, sizeof(label), "%zu packets", packets);
                 print(count, label,
                       run(count, kLiveBudgetBytes, acting, 0.0, 15, packets));
+            }
+        }
+    }
+    // The link swept, the client clock learnt the kernel's way, at the live
+    // configuration (four 1200 B packets an interval).
+    std::printf("\nnetwork sweep, real clock sync, 4 packets\n");
+    const Network sweep[] = {
+        {20.0, 5.0, true}, {50.0, 25.0, true}, {100.0, 50.0, true},
+        {150.0, 75.0, true}, {100.0, 10.0, true}};
+    for (const std::size_t count : {80u, 200u}) {
+        std::printf("agents mid-action, %zu agents\n", count);
+        for (Network link : sweep) {
+            for (const bool dynamic : {false, true}) {
+                link.dynamic_delay = dynamic;
+                char label[32];
+                std::snprintf(label, sizeof(label), "%.0f+-%.0f %s",
+                    link.latency_ms, link.jitter_ms, dynamic ? "dyn" : "fixed");
+                print(count, label,
+                      run(count, kLiveBudgetBytes, true, 0.0, 15, 4, link));
             }
         }
     }

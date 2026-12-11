@@ -3121,6 +3121,14 @@ bool EntityLifecycleSystem::destroy_entity(
         engine, net_id, reason, 0u, 0u, nullptr);
 }
 
+bool EntityLifecycleSystem::destroy_aimed_pickup(
+    KernelEngine& engine,
+    NetId net_id,
+    NetId picker_net_id) const {
+    return destroy_entity_with_context(
+        engine, net_id, KernelDespawnReason_AimedPickup, picker_net_id, 0u, nullptr);
+}
+
 namespace {
 
 // Whether cleanup -- expiry or eviction -- runs a member's on_destroy_entity
@@ -3664,13 +3672,19 @@ bool EntityLifecycleSystem::destroy_entity_with_context(
     engine.pending_first_physics_actors_.erase(net_id);
     engine.vision_configs_.erase(net_id);
     engine.vision_states_.erase(net_id);
+    // Only an aimed pickup names who did it on the wire: every client flies
+    // the prop to that actor's hand.
+    const NetId despawn_instigator =
+        reason == KernelDespawnReason_AimedPickup ? instigator : 0u;
     if (engine.config_.mode == KernelMode_ListenServer &&
         engine.listen_server_transport_ != nullptr) {
-        engine.send_entity_despawn(kLocalListenPeerId, net_id, reason);
+        engine.send_entity_despawn(
+            kLocalListenPeerId, net_id, reason, despawn_instigator);
     }
     for (KernelEngine::PeerSession& session : engine.peer_sessions_) {
         if (session.relevant_entities.erase(net_id) > 0) {
-            engine.send_entity_despawn(session.peer, net_id, reason);
+            engine.send_entity_despawn(
+                session.peer, net_id, reason, despawn_instigator);
         }
     }
     engine.push_event(KernelEventType_EntityDestroyed, net_id, 0, reason);
@@ -3682,6 +3696,7 @@ bool EntityLifecycleSystem::destroy_entity_with_context(
         entity_type,
         actor_type,
         0,
+        despawn_instigator,
     });
     std::vector<ActionGraphCommandBatch> command_batches;
     if (dispatch_action_graph_triggers(

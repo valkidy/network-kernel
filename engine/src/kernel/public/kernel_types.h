@@ -5,6 +5,13 @@
 #include <stdint.h>
 
 /*
+ * 114: the aimed pickup is seen by everyone. KernelGameplayRequest's
+ *     reserved0 is now flags; KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP marks
+ *     a pickup sent from aim (the client's aim + T), which removes the prop
+ *     with the new KernelDespawnReason_AimedPickup rather than _Destroyed.
+ *     KernelEntityLifecycleEvent gains instigator_net_id (appended): for that
+ *     reason, the actor who picked it up; 0 otherwise. Packet schema 36
+ *     carries it in the despawn and accepts the flag in the request.
  * 113: teleport (the Teleport staff). Naming: "teleport" is the staff's
  *     move, "portal" is a portal's. KernelEntityTriggerActionType_Teleport
  *     (15, a portal's) is renamed _Portal, same value; _Teleport is now 20:
@@ -457,7 +464,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 113u
+#define KERNEL_ABI_VERSION 114u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -1038,6 +1045,12 @@ typedef enum KernelDespawnReason {
      * squad that finished its route, say. Not a kill: clients must not play
      * death presentation for it. */
     KernelDespawnReason_Retired = 5,
+    /* Picked up from a distance -- a pickup request flagged
+     * KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP (ABI 114). The lifecycle
+     * event's instigator_net_id is who took it, so every client can fly the
+     * prop to their hand. Not a kill: no death presentation. A pickup at the
+     * feet still goes out as _Destroyed. */
+    KernelDespawnReason_AimedPickup = 6,
 } KernelDespawnReason;
 
 /* The default kill floor; Kernel_ServerSetFallDeathHeight moves it. An actor
@@ -2284,13 +2297,17 @@ typedef struct KernelServerEntityActivateInfo {
     uint64_t request_id;
 } KernelServerEntityActivateInfo;
 
+/* KernelGameplayRequest.flags (ABI 114). Any other bit is refused. */
+#define KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP 0x01u
+
 typedef struct KernelGameplayRequest {
     uint32_t struct_size;
     uint32_t requester_peer;
     uint64_t request_id;
     uint32_t instigator_net_id;
     uint8_t domain_action;
-    uint8_t reserved0;
+    /* KERNEL_GAMEPLAY_REQUEST_FLAG_*; reserved0 until ABI 114. */
+    uint8_t flags;
     uint16_t reserved1;
     KernelItemInstanceId selected_item_instance_id;
     uint32_t target_net_id;
@@ -3602,6 +3619,9 @@ typedef struct KernelEntityLifecycleEvent {
     uint16_t entity_type;
     uint16_t actor_type;
     uint32_t owner_peer;
+    /* For KernelDespawnReason_AimedPickup, the actor who picked it up;
+     * 0 otherwise (ABI 114). */
+    uint32_t instigator_net_id;
 } KernelEntityLifecycleEvent;
 
 /* spdlog's levels, in its order. */

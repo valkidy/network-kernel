@@ -55,6 +55,13 @@ public:
         NetId net_id,
         std::uint32_t reason) const;
 
+    // An item prop picked up from afar (KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP):
+    // removed as KernelDespawnReason_AimedPickup, naming the picker to clients.
+    bool destroy_aimed_pickup(
+        KernelEngine& engine,
+        NetId net_id,
+        NetId picker_net_id) const;
+
     // Counts down every EntityLifetime and despawns what reaches zero.
     void update_entity_lifetimes(KernelEngine& engine) const;
 
