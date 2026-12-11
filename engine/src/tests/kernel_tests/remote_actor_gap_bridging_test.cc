@@ -415,6 +415,55 @@ void a_leap_still_under_way_is_replayed_to_the_ledge() {
     require(near(y, kLedgeY));
 }
 
+// A knockback's anchor ends where its flight comes back down to the floor it
+// was struck on. The authority ends it wherever it lands -- on a ledge above
+// that floor, long before -- and the sample after says so: grounded, no
+// KnockedBack. With no newer sample yet, replaying it from that sample under
+// gravity sank the actor through the ledge toward the old floor.
+void a_knockback_that_landed_early_is_not_replayed() {
+    Harness h;
+    ne::EntitySnapshot walking = actor(42, 0.0f);
+    walking.position.y = 0.0f;
+    walking.velocity = glm::vec3{1.0f, 0.0f, 0.0f};
+    h.store(100, {walking});
+    h.store(102, {});
+    h.store(104, {});
+    ne::EntitySnapshot on_ledge = standing(42);
+    on_ledge.position = glm::vec3{1.0f, 1.5f, 0.0f};
+    h.store(106, {on_ledge});
+    for (std::uint32_t tick = 108; tick <= 120; tick += 2) {
+        h.store(tick, {});
+    }
+    announce_knockback(&h, 42, 102);
+    require(h.engine.client_knockback_anchors_.at(42).end_tick > 124u);
+
+    const float y = y_at(h.at(120.0), 42);
+    std::printf("landed knockback: y=%.4f expected 1.5\n", y);
+    require(near(y, 1.5f));
+}
+
+// Still in the flight, but below the floor it was struck on: stopped by a
+// ceiling, it came down early and past an edge. The floor is no reason to
+// draw it above where the authority has it.
+void a_knockback_below_its_floor_is_not_lifted() {
+    Harness h;
+    h.store(100, {actor(43, 0.0f)});
+    h.store(102, {});
+    ne::EntitySnapshot falling = actor(43, 0.0f);
+    falling.position = glm::vec3{1.0f, -1.0f, 0.0f};
+    falling.velocity = glm::vec3{3.0f, -4.0f, 0.0f};
+    falling.flags = ne::kVisualFlagKnockedBack | ne::kVisualFlagFalling;
+    h.store(104, {falling});
+    for (std::uint32_t tick = 106; tick <= 110; tick += 2) {
+        h.store(tick, {});
+    }
+    announce_knockback(&h, 43, 102);
+
+    const float y = y_at(h.at(105.0), 43);
+    std::printf("knockback below floor: y=%.4f expected below -1\n", y);
+    require(y < -1.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -428,6 +477,8 @@ int main() {
     the_local_player_is_not_anchored();
     a_leap_the_authority_ended_is_not_replayed();
     a_leap_still_under_way_is_replayed_to_the_ledge();
+    a_knockback_that_landed_early_is_not_replayed();
+    a_knockback_below_its_floor_is_not_lifted();
     std::printf("remote_actor_gap_bridging_test: PASS\n");
     return 0;
 }
