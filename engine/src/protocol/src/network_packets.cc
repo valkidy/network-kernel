@@ -92,7 +92,7 @@ constexpr std::size_t kLocomotionStepBatchHeaderPayloadSize = 6;
 constexpr std::size_t kLocomotionStepRecordPayloadSize = 18;
 constexpr std::size_t kReliableEventPayloadSize = 34;
 constexpr std::size_t kEntitySpawnPayloadSize = 77;
-constexpr std::size_t kEntityDespawnPayloadSize = 12;
+constexpr std::size_t kEntityDespawnPayloadSize = 16;
 constexpr std::size_t kEntityTemplateUpdatePayloadSize = 12;
 constexpr std::size_t kProjectileSpawnBatchHeaderPayloadSize = 24;
 constexpr std::size_t kProjectileSpawnGroupHeaderPayloadSize = 8;
@@ -1708,6 +1708,7 @@ std::vector<std::uint8_t> encode_entity_despawn_packet(
     payload.write_u32(packet.net_id);
     payload.write_u32(packet.server_tick);
     payload.write_u32(packet.reason);
+    payload.write_u32(packet.instigator_net_id);
     return protocol_internal::wrap_packet(
         MessageType::kEntityDespawn,
         payload.bytes(),
@@ -1736,6 +1737,7 @@ bool decode_entity_despawn_packet(
     if (!reader.read_u32(&packet.net_id) ||
         !reader.read_u32(&packet.server_tick) ||
         !reader.read_u32(&packet.reason) ||
+        !reader.read_u32(&packet.instigator_net_id) ||
         !reader.done()) {
         return false;
     }
@@ -2335,7 +2337,7 @@ std::vector<std::uint8_t> encode_gameplay_request_packet(
     payload.write_u64(request.request_id);
     payload.write_u32(request.instigator_net_id);
     payload.write_u8(request.domain_action);
-    payload.write_u8(0u);
+    payload.write_u8(request.flags);
     payload.write_u16(0u);
     payload.write_u64(request.selected_item_instance_id);
     payload.write_u32(request.target_net_id);
@@ -2364,14 +2366,13 @@ bool decode_gameplay_request_packet(
     }
     KernelGameplayRequest request{};
     request.struct_size = sizeof(request);
-    std::uint8_t reserved0 = 0;
     std::uint16_t reserved1 = 0;
     protocol_internal::PacketReader reader(payload, payload_size);
     if (!reader.read_u32(&request.requester_peer) ||
         !reader.read_u64(&request.request_id) ||
         !reader.read_u32(&request.instigator_net_id) ||
         !reader.read_u8(&request.domain_action) ||
-        !reader.read_u8(&reserved0) ||
+        !reader.read_u8(&request.flags) ||
         !reader.read_u16(&reserved1) ||
         !reader.read_u64(&request.selected_item_instance_id) ||
         !reader.read_u32(&request.target_net_id) ||
@@ -2382,7 +2383,8 @@ bool decode_gameplay_request_packet(
         !reader.read_float(&request.throw_direction.x) ||
         !reader.read_float(&request.throw_direction.y) ||
         !reader.read_float(&request.throw_direction.z) ||
-        reserved0 != 0u || reserved1 != 0u || !reader.done()) {
+        (request.flags & ~KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP) != 0u ||
+        reserved1 != 0u || !reader.done()) {
         return false;
     }
     *out_request = request;
