@@ -382,6 +382,26 @@ constexpr float kRenderClockOverrunCapSeconds = kMaxRemoteActorExtrapolationSeco
 constexpr double kRenderClockCatchUpRate = 1.1;
 constexpr double kRenderClockSlowDownRate = 0.9;
 constexpr std::uint64_t kRenderClockHardResetUs = 1000000u;
+// The interpolation delay is two snapshot intervals -- room for the next sample
+// and for an entity left out of one send set -- plus how late the stream runs
+// against the clock-sync estimate: the 95th percentile over the packets of the
+// last kSnapshotLatenessWindowUs, so a jittery link keeps its slack and a
+// steady one -- or one past a burst of late packets -- gives it back. Never below the
+// two intervals, never more than kMaxInterpolationDelayExtraUs above them: past
+// that the stream is broken, not late, and the overrun cap is what covers it.
+constexpr std::uint64_t kSnapshotLatenessWindowUs = 2000000u;
+constexpr std::size_t kMaxSnapshotLatenessSamples = 512;
+constexpr double kSnapshotLatenessPercentile = 0.95;
+constexpr std::uint64_t kMaxInterpolationDelayExtraUs = 200000u;
+// Lateness at or under this is left to the two intervals: a steady link still
+// shows a frame of it -- arrivals are only seen once a frame, 33 ms on a 30 fps
+// host -- plus the packets queued behind the first of their interval, and
+// paying for that buys nothing (measured: 16.4 -> 14.0 far-band jumps a minute
+// at 20 +- 5 ms, for 13 ms more delay). And the delay only moves when the percentile has moved by more than
+// kInterpolationDelayHysteresisUs, so the window sliding by one packet does not
+// wobble the target the render clock is bending toward.
+constexpr std::int64_t kSnapshotLatenessDeadbandUs = 35000;
+constexpr std::uint64_t kInterpolationDelayHysteresisUs = 10000u;
 constexpr float kDefaultEntityRelevanceDistanceMeters = 40.0f;
 // The radius an entity has to pass to STOP being relevant, as opposed to the
 // one it has to pass to start. Leaving costs a reliable despawn and returning
@@ -8732,6 +8752,8 @@ void KernelEngine::reset_runtime_state(KernelMode mode) {
     has_client_clock_sync_ = false;
     has_client_render_time_ = false;
     render_clock_ = RenderClock{};
+    snapshot_lateness_us_.clear();
+    interpolation_delay_extra_us_ = 0;
     has_remote_presentation_sequence_ = false;
     running_ = true;
 }
@@ -10745,6 +10767,8 @@ void KernelEngine::clear_client_session() {
     has_client_clock_sync_ = false;
     has_client_render_time_ = false;
     render_clock_ = RenderClock{};
+    snapshot_lateness_us_.clear();
+    interpolation_delay_extra_us_ = 0;
     current_render_time_us_ = 0;
     render_states_.clear();
 }
@@ -11030,6 +11054,7 @@ void KernelEngine::handle_client_snapshot(WorldSnapshot snapshot) {
     // interpolation buffer and latest_client_snapshot_ are fed from here, and
     // interpolation needs every frame it blends to be resolved already.
     resolve_client_beam_geometry(&snapshot);
+    note_client_snapshot_arrival(snapshot.header.server_tick, client_local_action_time_us());
     if (has_client_snapshot_ &&
         snapshot.header.server_tick < latest_client_snapshot_.header.server_tick) {
         store_client_snapshot(std::move(snapshot));
@@ -12875,10 +12900,7 @@ bool KernelEngine::client_render_server_time_us(
 std::uint64_t KernelEngine::render_target_server_time_us(
     std::uint64_t client_render_time_us) const {
     const float fixed_delta_seconds = tick_loop_.fixed_delta_seconds();
-    const std::uint64_t interpolation_delay_us =
-        tick_time_us(
-            tick_loop_.snapshot_interval_ticks() * 2u,
-            fixed_delta_seconds);
+    const std::uint64_t interpolation_delay_us = this->interpolation_delay_us();
     // A listen server's client half shares the server's clock outright -- both
     // advance off the same update() -- so the server's present is read off the
     // tick loop itself rather than estimated. Not off the host's render time:
@@ -12925,6 +12947,64 @@ std::uint64_t KernelEngine::render_target_server_time_us(
 // packet handler triggers: those run off client_local_time_us_, which the host's
 // presentation clock is not guaranteed to match, and two time bases feeding one
 // clock would stall it or lurch it. Those rebuilds read the clock as it stands.
+std::uint64_t KernelEngine::interpolation_delay_us() const {
+    return tick_time_us(
+               tick_loop_.snapshot_interval_ticks() * 2u,
+               tick_loop_.fixed_delta_seconds()) +
+        interpolation_delay_extra_us_;
+}
+
+void KernelEngine::note_client_snapshot_arrival(
+    std::uint32_t server_tick,
+    std::uint64_t client_time_us) {
+    // A listen server draws off the server's own clock and its loopback is
+    // never late; without an estimate there is nothing to be late against.
+    if (!dynamic_interpolation_delay_enabled_ || !has_client_clock_sync_ ||
+        config_.mode == KernelMode_ListenServer) {
+        return;
+    }
+    const std::int64_t lateness_us =
+        static_cast<std::int64_t>(offset_time_us(client_time_us, client_clock_offset_us_)) -
+        static_cast<std::int64_t>(tick_time_us(server_tick, tick_loop_.fixed_delta_seconds()));
+    // Later than the delay may grow is a stream that stopped, not one that
+    // jitters -- a backlog arriving at once after an outage -- and the overrun
+    // cap is what carries the world through that. Counted, it would hold the
+    // delay up for the whole window after the stream has recovered.
+    if (lateness_us > static_cast<std::int64_t>(kMaxInterpolationDelayExtraUs)) {
+        return;
+    }
+    snapshot_lateness_us_.emplace_back(
+        client_time_us,
+        static_cast<std::int32_t>(std::max<std::int64_t>(
+            lateness_us, -static_cast<std::int64_t>(kRenderClockHardResetUs))));
+    while (snapshot_lateness_us_.size() > kMaxSnapshotLatenessSamples ||
+           (snapshot_lateness_us_.size() > 1u &&
+            client_time_us > snapshot_lateness_us_.front().first + kSnapshotLatenessWindowUs)) {
+        snapshot_lateness_us_.pop_front();
+    }
+    std::vector<std::int32_t> sorted;
+    sorted.reserve(snapshot_lateness_us_.size());
+    for (const auto& sample : snapshot_lateness_us_) {
+        sorted.push_back(sample.second);
+    }
+    const std::size_t rank = static_cast<std::size_t>(
+        kSnapshotLatenessPercentile * static_cast<double>(sorted.size() - 1));
+    std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(rank), sorted.end());
+    const std::int64_t late_us = sorted[rank];
+    const std::uint64_t wanted_us = late_us <= kSnapshotLatenessDeadbandUs
+        ? 0u
+        : std::min<std::uint64_t>(static_cast<std::uint64_t>(late_us), kMaxInterpolationDelayExtraUs);
+    const std::uint64_t change_us = wanted_us > interpolation_delay_extra_us_
+        ? wanted_us - interpolation_delay_extra_us_
+        : interpolation_delay_extra_us_ - wanted_us;
+    // The change reaches the drawn instant through the render clock, which
+    // bends toward its target no faster than 0.9x-1.1x real time.
+    if (change_us > kInterpolationDelayHysteresisUs ||
+        (wanted_us == 0u && interpolation_delay_extra_us_ != 0u)) {
+        interpolation_delay_extra_us_ = wanted_us;
+    }
+}
+
 void KernelEngine::advance_render_clock(
     std::uint64_t client_render_time_us,
     bool host_time) {
@@ -14547,8 +14627,8 @@ void KernelEngine::advance_predicted_projectiles(float fixed_delta_seconds) {
 // same interpolation delay render_target_server_time_us puts the actors behind.
 std::uint32_t KernelEngine::ground_follower_render_tick(
     std::uint32_t server_now_tick) const {
-    const std::uint32_t interpolation_delay_ticks =
-        tick_loop_.snapshot_interval_ticks() * 2u;
+    const std::uint32_t interpolation_delay_ticks = tick_for_time_us(
+        interpolation_delay_us(), tick_loop_.fixed_delta_seconds());
     return server_now_tick > interpolation_delay_ticks
         ? server_now_tick - interpolation_delay_ticks
         : 0u;

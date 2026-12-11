@@ -1105,6 +1105,12 @@ private:
     std::uint64_t render_target_server_time_us(
         std::uint64_t client_render_time_us) const;
     std::uint32_t ground_follower_render_tick(std::uint32_t server_now_tick) const;
+    // A snapshot for server_tick arrived at client_time_us (the clock that clock
+    // sync is learnt on). Sizes the interpolation delay.
+    void note_client_snapshot_arrival(std::uint32_t server_tick, std::uint64_t client_time_us);
+    // How far behind the clock-sync estimate of the server's present the world
+    // timeline is drawn.
+    std::uint64_t interpolation_delay_us() const;
     void advance_render_clock(
         std::uint64_t client_render_time_us,
         bool host_time = true);
@@ -1329,7 +1335,7 @@ private:
     void materialize_entity_collider(NetId net_id);
     void materialize_entity_movement_collider(NetId net_id);
     void materialize_entity_trigger_collider(NetId net_id);
-    // Registers (or refreshes) one collider per bone the rig declares, from the
+    // Registers (or refreshes) one collider per bone the rig ares, from the
     // pose the solve just produced. Best-effort by contract: an actor whose
     // skeleton, template or solve is unavailable simply contributes no limbs.
     void materialize_entity_limb_colliders(
@@ -1548,6 +1554,18 @@ private:
     // render_clock_bench turns it off, to measure one against the other on the
     // same stream.
     bool render_clock_enabled_ = true;
+    // How late snapshots arrive against the clock-sync estimate of the
+    // server's present, as (client arrival time, lateness), newest last, the
+    // last kSnapshotLatenessWindowUs of them; and the
+    // interpolation delay sized from them; see interpolation_delay_us. The
+    // estimate is learnt one way, server send to client receive, so it already
+    // runs the mean latency behind: what is left here is the jitter around it,
+    // a biased estimate, and packets queued behind others of their interval.
+    std::deque<std::pair<std::uint64_t, std::int32_t>> snapshot_lateness_us_;
+    std::uint64_t interpolation_delay_extra_us_ = 0;
+    // Off holds the delay at two snapshot intervals, as it was before it was
+    // sized from the stream. Only remote_actor_error_bench turns it off.
+    bool dynamic_interpolation_delay_enabled_ = true;
     std::vector<PendingPredictionInput> pending_prediction_inputs_;
     KernelPlayerInput latest_client_input_{};
     std::deque<KernelPlayerInput> pending_client_action_intents_;
