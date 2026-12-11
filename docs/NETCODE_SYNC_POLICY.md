@@ -345,8 +345,38 @@ where its destroy -- still waiting on the clock -- removes it.
 Measured (`render_clock_bench`, 100 +- 50 ms, 1% loss): the old clamped clock
 froze 39% of frames and jumped 289 times a minute; the render clock, never.
 
-Not done: the interpolation delay is still a fixed two snapshot intervals
-(`render_target_server_time_us`), not sized from the measured arrival jitter.
+### The interpolation delay
+
+The target sits `interpolation_delay_us` behind the clock-sync estimate
+(7143007f). The estimate is learnt one way -- a ping's server send time against
+the client's receive time, smoothed -- so it already runs the mean one-way
+latency behind the server: latency never eats the slack, jitter does.
+
+```text
+delay = 2 snapshot intervals                 room for the next sample and for
+                                             one send set an entity sat out
+      + p95 lateness of the last 2 s         each snapshot packet's arrival
+        of snapshot packets                  against the estimate
+```
+
+- Lateness up to 35 ms is ignored (a frame on a 30 fps host plus packets
+  queued behind the first of their interval), so a steady link pays nothing.
+- The extra is at most 200 ms; a packet later than that is an outage, which
+  the overrun cap carries, and is not counted.
+- It moves only on a change over 10 ms, and reaches the drawn instant through
+  the render clock's 0.9x-1.1x bend. A listen server, or a client without an
+  estimate, keeps the two intervals.
+
+Measured (`remote_actor_error_bench`, network sweep, clock learnt the kernel's
+way, 200 agents fighting, far band jumps a minute): unchanged on steady links
+(16.4 at 20 +- 5 ms, 16.3 at 100 +- 10 ms); 15.2 -> 13.5 at 50 +- 25 (+5 ms);
+13.6 -> 5.3 at 100 +- 50 (+39 ms); 13.8 -> 3.8 at 150 +- 75 (+63 ms); the mid
+band's 0.2-0.5 goes to 0. With 80 agents there are no jumps either way.
+
+The cost is that remote things are drawn that much later on a jittery link,
+and hitscan rewinds to the server's present at the fire instant (at most
+`kMaxCompensationWindowUs`, 100 ms), not to the drawn instant, so the gap
+between where a target is drawn and where it is judged widens with the delay.
 
 ### AI movement intent: not needed
 
