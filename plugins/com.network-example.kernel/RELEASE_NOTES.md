@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- fixes listen-host player prediction on supporting props
+- updates archer and mage attack rhythms
+
+
+0.7.0 release notes:
+
 - adds ABI 114 aimed pickup events that identify the picker for every client
 - updates snapshot delivery and interpolation delay sizing
 
