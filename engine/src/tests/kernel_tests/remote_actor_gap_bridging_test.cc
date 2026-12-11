@@ -740,6 +740,75 @@ void a_pull_down_off_a_ledge_is_not_held_at_it() {
     require(near(y_at(h.at(landed + 6.0), 49), 0.0f));
 }
 
+// Moved mid-knockback. A blink keeps its lockouts on the authority, which
+// carries the flight on from where it arrived; only a teleport the client is
+// told about drops the anchor. Both are drawn where the authority has them.
+const glm::vec3 kArrival{50.0f, -5.0f, 0.0f};
+
+void store_struck_then_moved(Harness* h, ne::NetId net_id) {
+    ne::EntitySnapshot walking = actor(net_id, 0.0f);
+    walking.position.y = 0.0f;
+    walking.velocity = glm::vec3{1.0f, 0.0f, 0.0f};
+    h->store(100, {walking});
+    h->store(102, {});
+    ne::EntitySnapshot flying = actor(net_id, 0.0f);
+    flying.position = flight(2);
+    flying.velocity = kLaunchVelocity + glm::vec3{0.0f, kGravity * 2.0f * kTickSeconds, 0.0f};
+    flying.flags = ne::kVisualFlagKnockedBack | ne::kVisualFlagFalling;
+    h->store(104, {flying});
+    ne::EntitySnapshot arrived = actor(net_id, 0.0f);
+    arrived.position = kArrival;
+    arrived.velocity = glm::vec3{0.0f};
+    arrived.flags = ne::kVisualFlagKnockedBack | ne::kVisualFlagFalling;
+    h->store(106, {arrived});
+    for (std::uint32_t tick = 108; tick <= 120; tick += 2) {
+        h->store(tick, {});
+    }
+}
+
+// A blink or a portal: the client is told, drops the anchor, and draws it at
+// the arrival -- not on the old flight, and not lifted to the old floor.
+void a_teleport_mid_knockback_is_drawn_at_the_arrival() {
+    Harness h;
+    store_struck_then_moved(&h, 50);
+    announce_knockback(&h, 50, 102);
+    ne::ActorTeleportBatchPacket teleport;
+    teleport.server_tick = 106;
+    teleport.records.push_back(ne::ActorTeleportRecord{50u, 0u, 0u});
+    h.engine.handle_client_actor_teleport_batch(teleport);
+    require(!h.engine.client_knockback_anchors_.contains(50));
+
+    for (double tick = 106.0; tick <= 116.0; tick += 0.5) {
+        const ne::WorldSnapshot snapshot = h.at(tick);
+        const ne::EntitySnapshot* entity = find(snapshot, 50);
+        require(entity != nullptr);
+        if (!near_vec(entity->position, kArrival)) {
+            std::printf("teleported: tick=%.1f at (%.3f, %.3f)\n",
+                tick, entity->position.x, entity->position.y);
+        }
+        require(near_vec(entity->position, kArrival));
+    }
+}
+
+// Kernel_ServerSetEntityTransform -- a respawn, the camp's return -- tells the
+// client nothing, so the anchor stays. Set down 5 m below the floor it was
+// struck on, still in its flight, it falls on from there; it is not lifted
+// back to that floor every interval.
+void a_moved_mid_knockback_below_its_floor_is_not_lifted() {
+    Harness h;
+    store_struck_then_moved(&h, 51);
+    announce_knockback(&h, 51, 102);
+
+    for (double tick = 106.5; tick <= 116.0; tick += 0.5) {
+        const float y = y_at(h.at(tick), 51);
+        if (y > kArrival.y + kEpsilon) {
+            std::printf("moved: tick=%.1f y=%.4f, above the arrival %.1f\n",
+                tick, y, kArrival.y);
+        }
+        require(y <= kArrival.y + kEpsilon);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -761,6 +830,8 @@ int main() {
     a_bubble_popped_early_drops_and_lands();
     a_pull_up_onto_a_ledge_stays_on_it();
     a_pull_down_off_a_ledge_is_not_held_at_it();
+    a_teleport_mid_knockback_is_drawn_at_the_arrival();
+    a_moved_mid_knockback_below_its_floor_is_not_lifted();
     std::printf("remote_actor_gap_bridging_test: PASS\n");
     return 0;
 }
