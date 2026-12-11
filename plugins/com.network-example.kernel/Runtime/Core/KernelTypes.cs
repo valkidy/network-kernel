@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 113;
+        public const uint AbiVersion = 114;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -42,6 +42,10 @@ namespace NetworkExample.Kernel
         public const float MaxSlipDistance = 20.0f;
         // ABI 113: the farthest one teleport moves its target, in metres.
         public const float MaxTeleportDistance = 32.0f;
+        // ABI 114: KernelGameplayRequest.flags -- a pickup sent from aim
+        // (aim + T). The prop then goes out as KernelDespawnReason.AimedPickup
+        // naming the picker, so every client can fly it to their hand.
+        public const byte GameplayRequestFlagAimedPickup = 0x01;
         public const uint MaxSlipTicks = 300U;
         public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
@@ -342,6 +346,11 @@ namespace NetworkExample.Kernel
         // Removed alive by the server (a patrol squad done with its route).
         // Not a kill: no death presentation.
         Retired = 5,
+        // ABI 114: picked up from a distance (a request flagged
+        // GameplayRequestFlagAimedPickup); the lifecycle event's
+        // instigator_net_id is the picker. Not a kill. A pickup at the feet
+        // still goes out as Destroyed.
+        AimedPickup = 6,
     }
 
     // What happens to an entity once damage empties its health.
@@ -1813,7 +1822,8 @@ namespace NetworkExample.Kernel
         public ulong request_id;
         public uint instigator_net_id;
         public byte domain_action;
-        public byte reserved0;
+        // KernelConstants.GameplayRequestFlag*; reserved0 until ABI 114.
+        public byte flags;
         public ushort reserved1;
         public ulong selected_item_instance_id;
         public uint target_net_id;
@@ -3077,6 +3087,9 @@ namespace NetworkExample.Kernel
         public KernelEntityType entity_type;
         public KernelActorType actor_type;
         public uint owner_peer;
+        // ABI 114: for KernelDespawnReason.AimedPickup, who picked it up;
+        // 0 otherwise.
+        public uint instigator_net_id;
     }
 
     /// <summary>

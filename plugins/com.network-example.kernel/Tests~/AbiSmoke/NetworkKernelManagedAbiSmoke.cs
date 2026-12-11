@@ -34,7 +34,7 @@ public static class NetworkKernelManagedAbiSmoke
         KernelBuildInfo buildInfo = KernelAbi.GetBuildInfo();
         GameServerAbiInfo gameServerInfo = GameServerAbi.GetInfo();
         RequireSkeletonBindingContract();
-        Require(KernelConstants.AbiVersion == 113, "Managed kernel ABI version was not v113.");
+        Require(KernelConstants.AbiVersion == 114, "Managed kernel ABI version was not v114.");
         Require(
             KernelPlayerBarrierBox.StructSize == 28 &&
             KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&
@@ -451,6 +451,8 @@ public static class NetworkKernelManagedAbiSmoke
             KernelConstants.MaxSlipTicks == 300U &&
             KernelConstants.MaxStamina == 65535U &&
             KernelEntityTriggerActionType.ApplySlip == (KernelEntityTriggerActionType)19 && KernelEntityTriggerActionType.Teleport == (KernelEntityTriggerActionType)20 && KernelConstants.MaxTeleportDistance == 32.0f &&
+                KernelDespawnReason.AimedPickup == (KernelDespawnReason)6 && KernelConstants.GameplayRequestFlagAimedPickup == 0x01 &&
+                System.Runtime.InteropServices.Marshal.SizeOf<KernelEntityLifecycleEvent>() == 28 &&
             KernelCombatStateDefinition.StructSize == 84 &&
             KernelEntityTemplateDefinition.StructSize == 12264 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&
