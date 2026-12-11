@@ -1031,9 +1031,18 @@ typedef enum KernelEventType {
      * which way it faces -- and `related_net_id` the portal, which the
      * client may no longer see. `tick` is the server tick whose snapshot
      * first has it there. A client's own player is drawn there already;
-     * this is what tells it to turn the camera and end any transition. */
+     * this is what tells it to turn the camera and end any transition.
+     * `code` zero is a blink, the Teleport staff's move (ABI 113), and
+     * KERNEL_ACTOR_TELEPORT_CODE_PLACED a move the server made through
+     * Kernel_ServerSetEntityTransform -- a respawn, a return to camp --
+     * (additive within ABI 114); neither has a portal. */
     KernelEventType_ActorTeleported = 18,
 } KernelEventType;
+
+/* KernelEventType_ActorTeleported's `code` for a server placement: no portal
+ * template is this, and it is not zero, so a client that plays the Teleport
+ * staff's shot on zero does not play it for a respawn. */
+#define KERNEL_ACTOR_TELEPORT_CODE_PLACED UINT32_C(0xFFFFFFFF)
 
 typedef enum KernelDespawnReason {
     KernelDespawnReason_Destroyed = 0,

@@ -7426,7 +7426,8 @@ bool KernelEngine::server_set_entity_transform(
     NetId net_id,
     const KernelVec3& position,
     const KernelQuat& rotation) {
-    return EntityStateSystem{}.set_transform(*this, net_id, position, rotation);
+    return EntityStateSystem{}.set_transform(
+        *this, net_id, position, rotation, /*tell_clients=*/true);
 }
 
 bool KernelEngine::server_set_entity_velocity(
