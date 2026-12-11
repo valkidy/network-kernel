@@ -1787,6 +1787,7 @@ private:
         glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
         bool enabled = false;
         std::uint32_t sweep = 0;
+        bool movement_passes_through = false;
     };
     std::unordered_map<std::uint32_t, PhysicsColliderState> physics_entity_colliders_;
     std::uint32_t physics_collider_sweep_ = 0;

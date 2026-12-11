@@ -5843,6 +5843,17 @@ bool KernelEngine::push_collider_into_physics(const ColliderInstance& collider) 
                 ? physics::CollisionLayer::kDamageable
                 : physics::CollisionLayer::kStaticObstacle;
     object.identity.gameplay_category = collider.layer_mask;
+    // An item lying in the world (a dropped weapon, a potion) is walked
+    // through: still hit, still in the way of a line of sight, but no wall.
+    // The client's prediction already leaves item props out of its world
+    // (sync_client_render_colliders), so this is also where the authority
+    // stops disagreeing with it. The ItemInstanceRef arrives after the prop's
+    // first collider sync, so the sweep below rewrites a held body's identity
+    // when the flag changes.
+    object.identity.movement_passes_through =
+        collider.entity_type == EntityType::kProp && entity.has_value() &&
+        world_.registry().all_of<ItemInstanceRef>(*entity) &&
+        world_.registry().get<ItemInstanceRef>(*entity).item_instance_id != 0u;
     object.shape.type = collider.shape_type == ColliderShapeType::kSphere
         ? physics::CollisionShapeType::kSphere
         : collider.shape_type == ColliderShapeType::kCapsule
@@ -5870,6 +5881,22 @@ bool KernelEngine::push_collider_into_physics(const ColliderInstance& collider) 
     if (const auto held = physics_entity_colliders_.find(collider.collider_id);
         held != physics_entity_colliders_.end()) {
         PhysicsColliderState& state = held->second;
+        if (state.movement_passes_through !=
+            object.identity.movement_passes_through) {
+            // Identity is query data: upsert refreshes it in place.
+            if (!physics_world_->upsert_object(object, &error)) {
+                spdlog::error(
+                    "failed to refresh collider_id={} in physics world: {}",
+                    collider.collider_id,
+                    error);
+                return false;
+            }
+            state.movement_passes_through =
+                object.identity.movement_passes_through;
+            state.position = object.position;
+            state.rotation = object.rotation;
+            state.enabled = object.enabled;
+        }
         // Compared exactly: a body written with the values it already holds
         // ends up as it was, so skipping the write changes nothing a query
         // can see.
@@ -5897,7 +5924,8 @@ bool KernelEngine::push_collider_into_physics(const ColliderInstance& collider) 
             object.position,
             object.rotation,
             object.enabled,
-            physics_collider_sweep_};
+            physics_collider_sweep_,
+            object.identity.movement_passes_through};
     } else {
         spdlog::error(
             "failed to materialize collider_id={} in physics world: {}",

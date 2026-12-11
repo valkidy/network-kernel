@@ -98,6 +98,12 @@ struct CollisionObjectIdentity {
     CollisionLayer layer = CollisionLayer::kNone;
     std::uint32_t scene_id = 0;
     std::uint32_t gameplay_category = 0;
+    // Something an actor walks through but everything else still meets: an
+    // item lying in the world (a dropped staff, a potion). It keeps its kind
+    // and layer, so projectiles, line of sight and placement see it as they
+    // always did; only a query that sets skip_movement_pass_through -- every
+    // movement query does -- leaves it out.
+    bool movement_passes_through = false;
 };
 
 struct CollisionObjectDescriptor {
@@ -114,6 +120,9 @@ struct CollisionQueryFilter {
     std::uint32_t ignored_collider_id = 0;
     std::uint32_t object_kind_mask = 0xffffffffu;
     std::uint32_t gameplay_category_mask = 0xffffffffu;
+    // Leaves out objects marked movement_passes_through. Set by movement
+    // queries (movement_filter) and nothing else.
+    bool skip_movement_pass_through = false;
 };
 
 struct CollisionHit {

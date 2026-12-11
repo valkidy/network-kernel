@@ -530,6 +530,8 @@ bool filter_accepts(
            (identity.gameplay_category == 0 ||
             filter.gameplay_category_mask == 0 ||
             (filter.gameplay_category_mask & identity.gameplay_category) != 0) &&
+           !(filter.skip_movement_pass_through &&
+             identity.movement_passes_through) &&
            (filter.ignored_entity_net_id == 0 ||
             filter.ignored_entity_net_id != identity.entity_net_id) &&
            (filter.ignored_collider_id == 0 ||
