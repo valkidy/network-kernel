@@ -12,8 +12,9 @@
 // transport. Per session it reports the combat events by type, their bytes
 // next to the snapshot channel's, and how many combat events share a tick --
 // which is what decides what merging them into one packet per tick (P1) or
-// also compacting each record (P2) saves. The players do not fire: their own
-// weapons' events come on top (the plan's §1 estimates them).
+// also compacting each record (P2) saves. The AI rows have the players stand
+// still; the fire rows have every player fire one weapon at the nearest unit,
+// the crowd healed too so the target never runs out.
 //
 // Bytes are kernel packet bytes (header + payload), before GameNetworkingSockets
 // adds its own framing; the transport's own coalescing is not measured here.
@@ -155,7 +156,18 @@ int combat_slot(KernelEventType type) {
     }
 }
 
+constexpr std::uint8_t kNoWeapon = 255;
+
+// A player weapon the players fire at the crowd: held down (hold) or pressed
+// and released every other tick (press).
+struct PlayerFire {
+    const char* name = "-";
+    std::uint8_t weapon = kNoWeapon;
+    bool press = false;
+};
+
 struct Row {
+    const char* weapon = "-";
     std::size_t agents = 0;
     std::size_t sessions = 0;
     std::vector<SessionTraffic> traffic;
@@ -163,7 +175,12 @@ struct Row {
     std::size_t agents_locked = 0;
 };
 
-Row measure(const Catalog& catalog, std::size_t agent_count, std::size_t session_count, std::uint16_t port) {
+Row measure(
+    const Catalog& catalog,
+    std::size_t agent_count,
+    std::size_t session_count,
+    const PlayerFire& fire,
+    std::uint16_t port) {
     KernelConfig config{};
     config.mode = KernelMode_DedicatedServer;
     config.tick.server_tick_rate = kServerTickRate;
@@ -208,9 +225,22 @@ Row measure(const Catalog& catalog, std::size_t agent_count, std::size_t session
             centre.y,
             centre.z + (index == 0 ? 0.0f : 2.0f * std::sin(angle))};
         create.rotation = KernelQuat{0.0f, 0.0f, 0.0f, 1.0f};
+        create.owner_peer = static_cast<std::uint32_t>(index + 1u);
         std::uint32_t net_id = 0;
         require(Kernel_ServerCreateEntity(kernel, &create, &net_id));
         require(Kernel_ServerSetEntityActorTemplate(kernel, net_id, create.actor_template_id));
+        if (fire.weapon != kNoWeapon) {
+            require(catalog.config.weapons.configured[fire.weapon]);
+            KernelWeaponMechanicsDefinition mechanics = catalog.config.weapons.definitions[fire.weapon];
+            KernelCombatStateDefinition combat = gs::make_player_combat_state(catalog.config);
+            combat.weapon_slot_count = 1;
+            combat.active_weapon_slot = 0;
+            combat.weapon_ids[0] = fire.weapon;
+            combat.ammo[0] = mechanics.magazine_size;
+            combat.reserve_magazines[0] = 65535;
+            require(Kernel_ServerSetEntityWeaponMechanics(kernel, net_id, &mechanics));
+            require(Kernel_ServerSetEntityCombatState(kernel, net_id, &combat));
+        }
         players.push_back(net_id);
         engine.peer_sessions_.push_back(ne::KernelEngine::PeerSession{
             static_cast<ne::PeerId>(index + 1u), net_id, 0, true, {}});
@@ -254,13 +284,23 @@ Row measure(const Catalog& catalog, std::size_t agent_count, std::size_t session
     std::vector<KernelEvent> polled(8192);
 
     Row row;
+    row.weapon = fire.name;
     row.agents = agent_count;
     row.sessions = session_count;
     row.traffic.resize(session_count);
     row.agents_locked = locked;
     std::vector<std::uint32_t> this_tick(session_count, 0u);
 
+    // Everyone is healed every tick: the players so the crowd keeps
+    // attacking, the crowd so the players keep a target.
     const auto heal = [&]() {
+        for (const std::uint32_t agent : agent_ids) {
+            KernelServerEntityState state{};
+            state.struct_size = sizeof(state);
+            if (Kernel_ServerGetEntityState(kernel, agent, &state) && state.max_hp > 0u && state.hp > 0u) {
+                Kernel_ServerSetEntityHealth(kernel, agent, state.max_hp);
+            }
+        }
         for (const std::uint32_t player : players) {
             KernelServerEntityState state{};
             state.struct_size = sizeof(state);
@@ -308,11 +348,88 @@ Row measure(const Catalog& catalog, std::size_t agent_count, std::size_t session
         }
     };
 
+    // Each player aims at the nearest crowd member, chest to chest.
+    std::vector<KernelServerEntityState> scan(4096);
+    for (KernelServerEntityState& state : scan) state.struct_size = sizeof(state);
+    std::uint32_t next_seq = 1;
+    std::uint64_t debug_player_fires = 0, debug_player_hits = 0, debug_all_fires = 0;
+    std::uint32_t next_instance = 1;
+    std::vector<std::uint32_t> instance(players.size(), 0u);
+    std::vector<std::uint32_t> started(players.size(), 0u);
+    const auto fire_inputs = [&](std::uint32_t tick) {
+        if (fire.weapon == kNoWeapon) return;
+        const std::uint32_t found = Kernel_ServerQueryEntities(
+            kernel, gs::kEntityTypeActor, scan.data(), static_cast<std::uint32_t>(scan.size()));
+        for (std::size_t index = 0; index < players.size(); ++index) {
+            KernelServerEntityState self{};
+            self.struct_size = sizeof(self);
+            self.action.struct_size = sizeof(self.action);
+            if (!Kernel_ServerGetEntityState(kernel, players[index], &self)) continue;
+            float best = 1e9f;
+            KernelVec3 aim{0.0f, 0.0f, 1.0f};
+            for (std::uint32_t at = 0; at < found; ++at) {
+                if (scan[at].actor_type != gs::kActorTypeAgent || scan[at].hp == 0u) continue;
+                const float dx = scan[at].position.x - self.position.x;
+                const float dy = scan[at].position.y - self.position.y;
+                const float dz = scan[at].position.z - self.position.z;
+                const float d = dx * dx + dy * dy + dz * dz;
+                if (d < best && d > 0.01f) {
+                    best = d;
+                    const float length = std::sqrt(d);
+                    aim = KernelVec3{dx / length, dy / length, dz / length};
+                }
+            }
+            KernelPlayerInput input{};
+            input.input_seq = next_seq++;
+            input.aim_dir = aim;
+            input.selected_weapon = fire.weapon;
+            const bool down = !fire.press || (tick % 2u) == 0u;
+            const bool idle = self.action.action_template_id == 0u && tick >= started[index] + 2u;
+            if (self.ammo[self.active_weapon_slot] == 0u) {
+                // Out: reload as a player does (the reserve never runs out).
+                if (idle) {
+                    started[index] = tick;
+                    instance[index] = next_instance++;
+                    input.action_intent = KernelActionIntent{
+                        instance[index], KernelActionBinding_Reload, 0u, 0u};
+                    input.action_input = KernelActionInput{instance[index], 1u, 0u, 0u};
+                }
+            } else if (down) {
+                // A hold ends on its own (a hold limit, a reload): press
+                // again once the action is gone.
+                if (instance[index] == 0u || fire.press || idle) {
+                    started[index] = tick;
+                    instance[index] = next_instance++;
+                    input.action_intent = KernelActionIntent{
+                        instance[index], KernelActionBinding_PrimaryFire, 0u, 0u};
+                }
+                input.action_input = KernelActionInput{instance[index], 1u, 0u, 0u};
+            } else if (instance[index] != 0u) {
+                input.action_input = KernelActionInput{instance[index], 0u, 0u, 0u};
+            }
+            const bool accepted = Kernel_ServerSubmitEntityInput(kernel, players[index], &input);
+            if (std::getenv("BENCH_DEBUG") != nullptr && index == 0 && tick % 30u == 0u) {
+                std::printf("  fire dbg tick %u accepted %d aim %.2f %.2f %.2f dist %.1f slots %u weapon %u ammo %u action tpl %u phase %u\n",
+                    tick, accepted ? 1 : 0, aim.x, aim.y, aim.z, std::sqrt(best), self.weapon_slot_count,
+                    self.weapon_ids[self.active_weapon_slot], self.ammo[self.active_weapon_slot],
+                    self.action.action_template_id, static_cast<unsigned>(self.action.phase));
+            }
+        }
+    };
+
     for (std::uint32_t tick = 0; tick < kWarmupTicks + kSampleTicks; ++tick) {
         heal();
+        fire_inputs(tick);
         manager.tick(kTickSeconds);
         Kernel_Update(kernel, kTickSeconds);
-        (void)Kernel_PollEvents(kernel, polled.data(), static_cast<std::uint32_t>(polled.size()));
+        const std::uint32_t polled_count =
+            Kernel_PollEvents(kernel, polled.data(), static_cast<std::uint32_t>(polled.size()));
+        for (std::uint32_t at = 0; at < polled_count; ++at) {
+            const bool by_player = std::find(players.begin(), players.end(), polled[at].net_id) != players.end();
+            if (polled[at].type == KernelEventType_FireConfirmed && by_player) ++debug_player_fires;
+            if (polled[at].type == KernelEventType_HitConfirmed && polled[at].peer_id != 0u) ++debug_player_hits;
+            if (polled[at].type == KernelEventType_FireConfirmed) ++debug_all_fires;
+        }
         drain(tick >= kWarmupTicks);
         if (std::getenv("BENCH_DEBUG") != nullptr && tick % 30u == 0u) {
             std::vector<KernelServerEntityState> probe(4096);
@@ -332,6 +449,11 @@ Row measure(const Catalog& catalog, std::size_t agent_count, std::size_t session
         }
     }
 
+    if (std::getenv("BENCH_DEBUG") != nullptr) {
+        std::printf("  server events: fires %llu, by players %llu, hits with a peer %llu\n",
+            static_cast<unsigned long long>(debug_all_fires), static_cast<unsigned long long>(debug_player_fires),
+            static_cast<unsigned long long>(debug_player_hits));
+    }
     std::vector<KernelServerEntityState> states(4096);
     for (KernelServerEntityState& state : states) state.struct_size = sizeof(state);
     const std::uint32_t live = Kernel_ServerQueryEntities(
@@ -357,8 +479,8 @@ void print_row(const Row& row) {
         const double total = combat + snapshot + static_cast<double>(t.other_reliable_event_bytes) +
             static_cast<double>(t.other_bytes);
         std::printf(
-            "%6zu %4zu %4zu %7.1f %6.1f %6.1f %6.1f %5.1f %9.0f %9.0f %6.1f%% %6.1f %4u %8.0f %8.0f\n",
-            row.agents, row.sessions, index + 1u,
+            "%-15s %6zu %4zu %4zu %7.1f %6.1f %6.1f %6.1f %5.1f %9.0f %9.0f %6.1f%% %6.1f %4u %8.0f %8.0f\n",
+            row.weapon, row.agents, row.sessions, index + 1u,
             events / kSampleSeconds,
             static_cast<double>(t.combat_count[0]) / kSampleSeconds,
             static_cast<double>(t.combat_count[1]) / kSampleSeconds,
@@ -376,7 +498,7 @@ void print_row(const Row& row) {
 
 void print_histogram(const Row& row) {
     const SessionTraffic& t = row.traffic[0];
-    std::printf("  agents %zu sessions %zu, session 1 combat events per tick:", row.agents, row.sessions);
+    std::printf("  %s agents %zu sessions %zu, session 1 combat events per tick:", row.weapon, row.agents, row.sessions);
     for (const auto& [n, ticks] : t.per_tick_histogram) {
         std::printf(" %u:%llu", n, static_cast<unsigned long long>(ticks));
     }
@@ -391,18 +513,33 @@ int main() {
         "COMBAT EVENT TRAFFIC per session, %u ticks sampled after %u warm-up, %u Hz; bytes are kernel packet bytes\n",
         kSampleTicks, kWarmupTicks, kServerTickRate);
     std::printf(
-        "%6s %4s %4s %7s %6s %6s %6s %5s %9s %9s %7s %6s %4s %8s %8s\n",
-        "agents", "sess", "peer", "ev/s", "fire", "hit", "dmg", "expl", "combatB/s", "snapB/s",
+        "%-15s %6s %4s %4s %7s %6s %6s %6s %5s %9s %9s %7s %6s %4s %8s %8s\n",
+        "player weapon", "agents", "sess", "peer", "ev/s", "fire", "hit", "dmg", "expl", "combatB/s", "snapB/s",
         "combat%", "ev/tk", "max", "P1 B/s", "P2 B/s");
     std::vector<Row> rows;
     std::uint16_t port = 31400;
-    for (const std::size_t sessions : {1u, 4u}) {
-        for (const std::size_t agents : {8u, 24u, 48u}) {
-            rows.push_back(measure(catalog, agents, sessions, port));
-            port = static_cast<std::uint16_t>(port + 2u);
-            print_row(rows.back());
-            std::fflush(stdout);
+    const auto run = [&](std::size_t agents, std::size_t sessions, const PlayerFire& fire) {
+        rows.push_back(measure(catalog, agents, sessions, fire, port));
+        port = static_cast<std::uint16_t>(port + 2u);
+        print_row(rows.back());
+        std::fflush(stdout);
+    };
+    const char* only = std::getenv("BENCH_ONLY");  // "ai" or "fire"
+    if (only == nullptr || std::string(only) == "ai") {
+        for (const std::size_t sessions : {1u, 4u}) {
+            for (const std::size_t agents : {8u, 24u, 48u}) run(agents, sessions, PlayerFire{});
         }
+    }
+    // Four players firing one weapon at a 24-unit crowd: ice_lance is the
+    // plan's rifle (rifle_fire), shotgunning sends pellets, chain_lightning
+    // and magic_missile are the lock-on pair §1 compared.
+    if (only == nullptr || std::string(only) == "fire") {
+        for (const PlayerFire& fire : {PlayerFire{"ice_lance", 0, false}, PlayerFire{"shotgunning", 1, true},
+                                       PlayerFire{"chain_lightning", 18, false},
+                                       PlayerFire{"magic_missile", 19, false}}) {
+            run(24, 4, fire);
+        }
+        run(24, 1, PlayerFire{"ice_lance", 0, false});
     }
     std::printf("\n");
     for (const Row& row : rows) print_histogram(row);
