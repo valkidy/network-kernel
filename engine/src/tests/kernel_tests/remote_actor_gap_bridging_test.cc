@@ -536,6 +536,101 @@ void a_struck_hover_that_fell_and_landed_is_released() {
     require(near(y, 0.5f));
 }
 
+// A suspension's rise: a weightless anchor floored at where the bubble took
+// it, running to the status's end tick. Two ways the authority's bubble ends
+// up somewhere else than that anchor says.
+constexpr float kRiseSpeed = 1.5f;
+
+void announce_rise(Harness* h, ne::NetId net_id, std::uint32_t tick) {
+    ne::ActorImpulseBatchPacket packet;
+    packet.server_tick = tick;
+    ne::ActorImpulseRecord record;
+    record.net_id = net_id;
+    record.position = glm::vec3{0.0f, 0.0f, 0.0f};
+    record.velocity = glm::vec3{0.0f, kRiseSpeed, 0.0f};
+    record.gravity_y = 0.0f;
+    record.floor_y = 0.0f;
+    record.lockout_ticks = 90;
+    packet.records.push_back(record);
+    h->engine.handle_client_actor_impulse_batch(packet);
+}
+
+ne::EntitySnapshot suspended_at(ne::NetId net_id, float y, float vy) {
+    ne::EntitySnapshot entity = actor(net_id, 0.0f);
+    entity.position = glm::vec3{0.0f, y, 0.0f};
+    entity.velocity = glm::vec3{0.0f, vy, 0.0f};
+    entity.flags = ne::kVisualFlagSuspended;
+    return entity;
+}
+
+// Something overhead stops the rise at 0.5 m. The authority replicates what
+// the move made good -- zero -- so the replay holds under the ceiling rather
+// than rising into it and being pulled back each interval.
+void a_rise_stopped_by_a_ceiling_holds_under_it() {
+    Harness h;
+    h.store(100, {standing(46)});
+    h.store(102, {suspended_at(46, 0.05f, kRiseSpeed)});
+    h.store(104, {suspended_at(46, 0.15f, kRiseSpeed)});
+    for (std::uint32_t tick = 106; tick <= 130; tick += 2) {
+        const float y = std::min(0.5f, 0.05f + kRiseSpeed * (tick - 102u) / 30.0f);
+        h.store(tick, {suspended_at(46, y, y < 0.5f ? kRiseSpeed : 0.0f)});
+    }
+    announce_rise(&h, 46, 102);
+
+    for (double tick = 116.0; tick <= 130.0; tick += 0.25) {
+        const float y = y_at(h.at(tick), 46);
+        if (!near(y, 0.5f)) {
+            std::printf("ceiling: tick=%.2f y=%.4f expected 0.5\n", tick, y);
+        }
+        require(near(y, 0.5f));
+    }
+}
+
+// Popped early: the authority arms the drop on the tick the status goes, and
+// its anchor replaces the rise's. Drawn falling from there and, once a
+// sample has it standing, where it stands -- not carried on up.
+void a_bubble_popped_early_drops_and_lands() {
+    Harness h;
+    h.store(100, {standing(47)});
+    h.store(102, {suspended_at(47, 0.05f, kRiseSpeed)});
+    h.store(104, {suspended_at(47, 0.15f, kRiseSpeed)});
+    h.store(106, {suspended_at(47, 0.25f, kRiseSpeed)});
+    announce_rise(&h, 47, 102);
+
+    // Popped at 106 at 0.25 m: straight down onto the floor at 0.
+    ne::ActorImpulseBatchPacket drop;
+    drop.server_tick = 106;
+    ne::ActorImpulseRecord record;
+    record.net_id = 47;
+    record.position = glm::vec3{0.0f, 0.25f, 0.0f};
+    record.gravity_y = kGravity;
+    record.floor_y = 0.0f;
+    record.lockout_ticks = 40;
+    drop.records.push_back(record);
+    h.engine.handle_client_actor_impulse_batch(drop);
+    ne::EntitySnapshot falling = actor(47, 0.0f);
+    falling.position = glm::vec3{0.0f, 0.2f, 0.0f};
+    falling.velocity = glm::vec3{0.0f, -1.3f, 0.0f};
+    falling.flags = ne::kVisualFlagFalling;
+    h.store(108, {falling});
+    h.store(110, {standing(47)});
+    for (std::uint32_t tick = 112; tick <= 130; tick += 2) {
+        h.store(tick, {});
+    }
+
+    float previous = 10.0f;
+    for (double tick = 106.0; tick <= 130.0; tick += 0.25) {
+        const float y = y_at(h.at(tick), 47);
+        if (y > previous + kEpsilon) {
+            std::printf("popped: tick=%.2f y=%.4f rose from %.4f\n",
+                tick, y, previous);
+        }
+        require(y <= previous + kEpsilon);
+        previous = y;
+    }
+    require(near(y_at(h.at(126.0), 47), 0.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -553,6 +648,8 @@ int main() {
     a_knockback_below_its_floor_is_not_lifted();
     a_struck_hover_over_lower_ground_is_not_lifted();
     a_struck_hover_that_fell_and_landed_is_released();
+    a_rise_stopped_by_a_ceiling_holds_under_it();
+    a_bubble_popped_early_drops_and_lands();
     std::printf("remote_actor_gap_bridging_test: PASS\n");
     return 0;
 }
