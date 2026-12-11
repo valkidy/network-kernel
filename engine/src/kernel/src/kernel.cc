@@ -6243,11 +6243,22 @@ void KernelEngine::sync_prediction_limb_proxies() {
 }
 
 void KernelEngine::sync_client_render_colliders() {
-    if (config_.mode != KernelMode_Client) {
+    // A listen server's registry is the authority's own, so only a client
+    // rebuilds it from what it draws. The host still predicts its own player on
+    // a world of its own, though, and that world needs the props the player can
+    // stand on: without them the prediction falls through a building every
+    // tick, each snapshot puts it back on top, and the drawn ground contact
+    // flips between grounded and falling at the tick rate.
+    const bool client = config_.mode == KernelMode_Client;
+    const bool listen_prediction = config_.mode == KernelMode_ListenServer &&
+        prediction_physics_world_ != nullptr;
+    if (!client && !listen_prediction) {
         return;
     }
 
-    world_.collider_registry().clear();
+    if (client) {
+        world_.collider_registry().clear();
+    }
     std::unordered_set<NetId> current_prediction_obstacles;
     for (const RenderEntityState& state : render_states_) {
         const EntityType entity_type =
@@ -6306,9 +6317,9 @@ void KernelEngine::sync_client_render_colliders() {
                 (collider.segment_start + collider.segment_end) * 0.5f;
         }
         collider.world_bounds = collider_world_bounds(collider);
-        if (state.net_id == 0) {
+        if (client && state.net_id == 0) {
             world_.collider_registry().add_ephemeral_collider(collider);
-        } else {
+        } else if (client) {
             world_.collider_registry().upsert_entity_collider(
                 state.net_id,
                 collider_template->template_id,
@@ -6321,7 +6332,7 @@ void KernelEngine::sync_client_render_colliders() {
         // what the authority rewinds to for the first stretch of the flight
         // (resolve_projectile_historical_hit). Never our own: the authority
         // ignores the shooter, and the local player is predicted anyway.
-        const bool prediction_actor_hitbox =
+        const bool prediction_actor_hitbox = client &&
             entity_type == EntityType::kActor &&
             state.net_id != local_player_net_id_ &&
             (state.visual_flags & kVisualFlagDead) == 0u &&
@@ -6397,7 +6408,9 @@ void KernelEngine::sync_client_render_colliders() {
     // per-bone colliders have no collider template and so are not reachable
     // from render_states_ at all. They are rebuilt from the follower solve
     // instead, which is the point -- nothing about them travels on the wire.
-    sync_client_follower_limb_colliders();
+    if (client) {
+        sync_client_follower_limb_colliders();
+    }
 
     // This runs once per rendered frame, so it is where the prediction world
     // accumulates broad phase churn. Jolt only reclaims broad phase nodes during
