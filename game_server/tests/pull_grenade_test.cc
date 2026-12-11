@@ -196,9 +196,13 @@ int main() {
     std::printf("blast at (%.2f, %.2f, %.2f)\n", centre.x, centre.y, centre.z);
     require(horizontal_distance(centre, player_at) > 3.0f);
 
-    // Three units on three sides of it, none on the player's line.
+    // Three units on three sides of it, none on the player's line. The 4 m
+    // one used to sit at 2.9 rad, under a metre off that line beside the
+    // thrower: the bottle cleared it only because leaving the hand shoved the
+    // thrower 0.1 m back -- an item prop was a wall then. Items are walked
+    // through now, and at 2.9 the bottle breaks on it as it leaves the hand.
     const std::array<float, 3> distances = {2.0f, 4.0f, 6.0f};
-    const std::array<float, 3> bearings = {1.2f, 2.9f, -1.5f};
+    const std::array<float, 3> bearings = {1.2f, 2.5f, -1.5f};
     std::array<std::uint32_t, 3> units{};
     for (std::size_t index = 0; index < units.size(); ++index) {
         KernelServerEntityCreateInfo create{};

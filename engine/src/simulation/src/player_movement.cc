@@ -118,6 +118,9 @@ physics::CollisionQueryFilter movement_filter(
         : collision_mask;
     filter.ignored_entity_net_id = net_id;
     filter.ignored_collider_id = collider_id;
+    // Items lying in the world are walked through, not stood on or bumped
+    // into; the client's prediction leaves them out of its world entirely.
+    filter.skip_movement_pass_through = true;
     return filter;
 }
 
