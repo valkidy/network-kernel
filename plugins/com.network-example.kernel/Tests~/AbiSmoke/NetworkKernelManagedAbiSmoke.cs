@@ -403,6 +403,7 @@ public static class NetworkKernelManagedAbiSmoke
             KernelConstants.LockStrikeFlagGraph == 1 &&
             KernelConstants.LockMissileFlagFromOrigin == 1 &&
             KernelEventType.ActorTeleported == (KernelEventType)18 &&
+            KernelConstants.ActorTeleportCodePlaced == 0xFFFFFFFFU &&
             KernelEntityTriggerActionType.Portal == (KernelEntityTriggerActionType)15 &&
             KernelWeaponFireMode.LockInstant == (KernelWeaponFireMode)5 &&
             KernelWeaponFireMode.LockMissile == (KernelWeaponFireMode)6 &&

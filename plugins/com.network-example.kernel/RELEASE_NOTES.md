@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- fixes blink and server-placement teleport delivery and exposes the placement code in C#
+- fixes remote movement anchor release and allows walking through world items
+
+
+0.7.0 release notes:
+
 - fixes listen-host player prediction on supporting props
 - updates archer and mage attack rhythms
 

@@ -46,6 +46,9 @@ namespace NetworkExample.Kernel
         // (aim + T). The prop then goes out as KernelDespawnReason.AimedPickup
         // naming the picker, so every client can fly it to their hand.
         public const byte GameplayRequestFlagAimedPickup = 0x01;
+        // ActorTeleported.code for server placements (respawn/return to camp).
+        // Zero is the Teleport staff; other codes identify portal templates.
+        public const uint ActorTeleportCodePlaced = 0xFFFFFFFFU;
         public const uint MaxSlipTicks = 300U;
         public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
