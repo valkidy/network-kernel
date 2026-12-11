@@ -464,6 +464,78 @@ void a_knockback_below_its_floor_is_not_lifted() {
     require(y < -1.0f);
 }
 
+// A hover struck: its anchor has no gravity, and its floor is the height it
+// was struck at. The authority's hover keeps its clearance over whatever is
+// beneath, so knocked out over lower ground it sinks below that height, at
+// its vertical speed, still inside the flight. Every such sample was lifted
+// back to the struck height and eased down to the next: the same sawtooth
+// as the leap's.
+void announce_hover_knockback(Harness* h, ne::NetId net_id, std::uint32_t tick) {
+    ne::ActorImpulseBatchPacket packet;
+    packet.server_tick = tick;
+    ne::ActorImpulseRecord record;
+    record.net_id = net_id;
+    record.position = glm::vec3{0.0f, 2.0f, 0.0f};
+    record.velocity = glm::vec3{6.0f, 0.0f, 0.0f};
+    record.gravity_y = 0.0f;
+    record.floor_y = 2.0f;
+    record.lockout_ticks = 30;
+    packet.records.push_back(record);
+    h->engine.handle_client_actor_impulse_batch(packet);
+}
+
+ne::EntitySnapshot hovering_at(ne::NetId net_id, float x, float y, float vy) {
+    ne::EntitySnapshot entity = actor(net_id, x);
+    entity.position = glm::vec3{x, y, 0.0f};
+    entity.velocity = glm::vec3{6.0f, vy, 0.0f};
+    entity.flags = ne::kVisualFlagHovering | ne::kVisualFlagKnockedBack |
+        ne::kVisualFlagMoving;
+    return entity;
+}
+
+void a_struck_hover_over_lower_ground_is_not_lifted() {
+    Harness h;
+    h.store(100, {hovering_at(44, 0.0f, 2.0f, 0.0f)});
+    // Sinking 3 m/s toward the clearance over ground 2 m lower.
+    for (std::uint32_t tick = 102; tick <= 124; tick += 2) {
+        const float t = static_cast<float>(tick - 102u) / 30.0f;
+        h.store(tick, {hovering_at(44, 6.0f * t, 1.9f - 3.0f * t, -3.0f)});
+    }
+    announce_hover_knockback(&h, 44, 102);
+
+    float previous = 10.0f;
+    for (double tick = 104.0; tick <= 120.0; tick += 0.25) {
+        const float y = y_at(h.at(tick), 44);
+        // Never back up: the authority only ever sinks here.
+        if (y > previous + kEpsilon) {
+            std::printf("struck hover: tick=%.2f y=%.4f rose from %.4f\n",
+                tick, y, previous);
+        }
+        require(y <= previous + kEpsilon);
+        previous = y;
+    }
+}
+
+// The hover ran out inside the flight: it fell, landed, and the lockout let
+// go on landing. Grounded without KnockedBack releases the anchor here too,
+// though a weightless one would otherwise have held it level.
+void a_struck_hover_that_fell_and_landed_is_released() {
+    Harness h;
+    h.store(100, {hovering_at(45, 0.0f, 2.0f, 0.0f)});
+    h.store(102, {hovering_at(45, 0.0f, 2.0f, 0.0f)});
+    ne::EntitySnapshot landed = standing(45);
+    landed.position = glm::vec3{1.0f, 0.5f, 0.0f};
+    h.store(106, {landed});
+    for (std::uint32_t tick = 108; tick <= 120; tick += 2) {
+        h.store(tick, {});
+    }
+    announce_hover_knockback(&h, 45, 102);
+
+    const float y = y_at(h.at(116.0), 45);
+    std::printf("landed hover: y=%.4f expected 0.5\n", y);
+    require(near(y, 0.5f));
+}
+
 }  // namespace
 
 int main() {
@@ -479,6 +551,8 @@ int main() {
     a_leap_still_under_way_is_replayed_to_the_ledge();
     a_knockback_that_landed_early_is_not_replayed();
     a_knockback_below_its_floor_is_not_lifted();
+    a_struck_hover_over_lower_ground_is_not_lifted();
+    a_struck_hover_that_fell_and_landed_is_released();
     std::printf("remote_actor_gap_bridging_test: PASS\n");
     return 0;
 }
