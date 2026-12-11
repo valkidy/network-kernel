@@ -386,8 +386,10 @@ where it is was gated on measurement. `remote_actor_error_bench` (G1, 40 / 80 /
 extrapolation snapping back after an agent missed a send set. Splitting a
 crowded snapshot into up to four independent packets (ca429152) with compact
 records made the near and mid bands as clean as an unlimited budget at 200
-fighting agents, about 580 kbit/s downstream. The far band still jumps about
-26 times a minute (p90 5 cm); a fifth packet is the next step if that matters.
+fighting agents, about 580 kbit/s downstream. A fifth packet (2026-12-11)
+takes the far band from 13-16 jumps a minute to under 1.3, at 729 kbit/s; it
+is only sent when a crowd that size is in view. Past ~300 agents in view the
+far band jumps again (14-15 a minute) whatever the packet count.
 
 Intent would need a new C API (ABI bump), `game_server` controller changes and
 a packet schema bump, so it stays off unless the target crowd grows past what

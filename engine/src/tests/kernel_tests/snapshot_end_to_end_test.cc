@@ -49,7 +49,7 @@ void require_impl(bool condition, const char* expression, int line) {
 
 // More than one 1200 B packet holds (about 44 idle agents), so every
 // snapshot of the crowd is split across packets and merged again on the client
-// (kSnapshotMaxPacketsPerInterval); four hold them all.
+// (kSnapshotMaxPacketsPerInterval); four of them hold them all.
 constexpr std::size_t kAgentCount = 150;
 // Comfortably more than the spawn quota needs to introduce the crowd at
 // sixteen a snapshot, and more than the send set needs to reach all of them.

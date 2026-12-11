@@ -308,14 +308,15 @@ constexpr std::size_t kSnapshotSendBudgetBytes = 1200;
 // of the same tick within kSnapshotSendBudgetBytes. The budget above bounds a
 // packet, not an interval: a crowd needs more agents per interval than one MTU
 // holds, and an agent left out of even one send set is extrapolated and then
-// snapped back. Measured with remote_actor_error_bench (plan doc section 10.6):
-// four packets keep the near and mid bands of 200 fighting agents as clean as
-// an unlimited budget, at about 580 kbit/s for that crowd. Only as many packets
-// as the send set fills are sent, so a quiet scene still costs one.
+// snapped back. Measured with remote_actor_error_bench (plan doc sections 10.6,
+// 10.7): four packets keep the near and mid bands of 200 fighting agents clean
+// (580 kbit/s); the fifth takes the far band from 13-16 jumps a minute to under
+// 1.3 (729 kbit/s), and a sixth buys 0.5 more for 143 kbit/s. Only as many
+// packets as the send set fills are sent, so a quiet scene still costs one.
 //
 // Independent, not fragments: each decodes on its own, so a lost one costs
 // only the agents in it, and the client merges whatever arrives for a tick.
-constexpr std::size_t kSnapshotMaxPacketsPerInterval = 4;
+constexpr std::size_t kSnapshotMaxPacketsPerInterval = 5;
 
 // The byte budget build_snapshot_send_set fills for `packet_count` packets:
 // every packet after the first spends its own header and section preamble.
