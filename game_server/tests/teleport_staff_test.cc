@@ -1,7 +1,7 @@
 // The Teleport staff (weapon 31): one press teleports its holder 8 m along the
 // aim, levelled (ABI 113). On open ground it lands 8 m on, on the ground; a
 // wall in the way stops it short, on the near side; past the edge of the
-// ground it is left in the air and falls. Two charges; a third press with
+// ground it is left in the air and falls. Three charges; a fourth press with
 // the magazine empty does nothing.
 
 #include <algorithm>
@@ -118,7 +118,7 @@ int main() {
     const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
         (catalog_root() / "gameplay_catalog.yaml").string());
     const KernelWeaponMechanicsDefinition& staff = config.weapons.definitions[kTeleport];
-    require(staff.magazine_size == 2u);
+    require(staff.magazine_size == 3u);
 
     const std::vector<std::uint8_t> plane =
         read_bytes(catalog_root() / "mesh_assets" / "jolt" / "plane_200x200.joltmesh");
@@ -197,10 +197,18 @@ int main() {
     require(walled.z > before_wall.z + 3.5f);
     require(walled.z < 25.0f);
     require(std::fabs(walled.y - ground_y) < 0.1f);
-    // The magazine is empty now: a third press does nothing until reloaded.
+    // The third charge, back the way it came, once the staff can cast again
+    // (20 ticks between casts).
+    require(arena.state().ammo[0] == 1u);
+    arena.idle(20, {0.0f, 0.0f, -1.0f});
+    const KernelVec3 last = arena.teleport({0.0f, 0.0f, -1.0f});
+    require(std::fabs(horizontal(last, walled) - 8.0f) < 0.1f);
+    // The magazine is empty now: a fourth press does nothing until reloaded,
+    // the wait between casts over or not.
     require(arena.state().ammo[0] == 0u);
+    arena.idle(20, {0.0f, 0.0f, -1.0f});
     const KernelVec3 dry = arena.teleport({0.0f, 0.0f, -1.0f});
-    require(horizontal(dry, walled) < 0.5f);
+    require(horizontal(dry, last) < 0.5f);
 
     // Off the edge of the 200 m plane (x = 100): over nothing, it falls.
     combat.ammo[0] = staff.magazine_size;
