@@ -1,4 +1,4 @@
-# The Teleport staff's reload: both charges back after 4 s.
+# The Teleport staff's reload: all charges back after 8 s (30 Hz).
 id: 4154
 name: teleport_reload
 trigger_mode: press

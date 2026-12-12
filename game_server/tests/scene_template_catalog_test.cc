@@ -257,6 +257,37 @@ void bundle_templates() {
     require(rule->nodes[1].has_spawn_effect);
     require(patrol.patrols.size() == 1u && patrol.patrols[0].id == 1u);
 
+    // The boss demo's patrols thicken over its 15 minutes, and its extraction
+    // -- nothing before it -- goes straight to the last stage.
+    const gs::GameServerGameplayConfig boss =
+        gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, "level_forest_boss");
+    require(boss.patrols.size() == 1u && boss.patrols[0].stages.size() == 4u);
+    const std::uint32_t minute = 60u * 30u;
+    const std::uint32_t wanted[4][3] = {
+        {0u, 45u * 30u, 1u},
+        {15u * minute / 4u, 40u * 30u, 1u},
+        {15u * minute / 2u, 30u * 30u, 2u},
+        {15u * minute * 3u / 4u, 20u * 30u, 3u}};
+    for (std::size_t i = 0; i < 4u; ++i) {
+        const gs::PatrolStageConfig& stage = boss.patrols[0].stages[i];
+        require(stage.from_ticks == wanted[i][0]);
+        require(stage.interval_ticks == wanted[i][1]);
+        require(stage.live_squads == wanted[i][2]);
+    }
+    // live_squads is the lone player's count only while these are 1.
+    require(boss.patrols[0].around_players.groups_per_member == 1.0f);
+    require(boss.patrols[0].around_players.groups_per_player == 1.0f);
+    const auto boss_rule = std::find_if(boss.game_rules.begin(), boss.game_rules.end(), [&](const gs::GameRuleConfig& r) {
+        return r.director_template_id == boss.preload_director_template_ids.at(0);
+    });
+    require(boss_rule != boss.game_rules.end());
+    std::size_t last_stage_nodes = 0;
+    for (const gs::GameRuleNodeConfig& node : boss_rule->nodes) {
+        require(node.patrols_last_stage == (node.condition_type == gs::GameRuleConditionType::kCountdown));
+        last_stage_nodes += node.patrols_last_stage ? 1u : 0u;
+    }
+    require(last_stage_nodes == 1u);
+
     // Patrol areas move with the slot.
     gs::GameServerGameplayConfig moved = patrol;
     moved.patrols[0].area.center = KernelVec3{5.0f, 1.0f, 7.0f};
@@ -367,6 +398,18 @@ void catalog_rules() {
     refused(yaml, with(seed2, replaced(level, "name: level_terrain_seed2\n", "name: other_name\n")), "must be named");
     refused(yaml, with(seed2, replaced(level, "id: 1\n", "id: 70000\n")), "0..65535");
     refused(yaml, with(seed2, level + "unknown_key: 1\n"), "unknown_key");
+    const std::string boss = "14_scene_level_forest_boss.yaml";
+    // A level's mission is read when the level is asked for.
+    std::string stage_why;
+    try {
+        (void)gs::load_scene_template_config_from_catalog_file(
+            write_catalog(yaml, with(boss,
+                replaced(levels.at(boss), "patrol_stage: last", "patrol_stage: first"))),
+            "level_forest_boss");
+    } catch (const std::exception& e) {
+        stage_why = e.what();
+    }
+    require(stage_why.find("patrol_stage must be last") != std::string::npos);
     LevelFiles duplicate = levels;
     duplicate["2_scene_level_terrain_seed2.yaml"] = replaced(level, "id: 1\n", "id: 2\n");
     refused(yaml, duplicate, "duplicate scene template");

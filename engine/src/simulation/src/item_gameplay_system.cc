@@ -1102,9 +1102,9 @@ bool ItemGameplaySystem::submit_request(
                 goto record_outcome;
             }
             // Four weapons, any kind, one of each. A full container gives up
-            // the one in hand, to the picker's feet (D11). Its magazine is
-            // written back to it when the loadout is rebuilt, after this
-            // request.
+            // the one in hand, to the picker's feet (D11) or, in the air, the
+            // ground below them. Its magazine is written back to it when the
+            // loadout is rebuilt, after this request.
             if (weapon_item &&
                 holds_weapon_id(engine.item_store_, *container, item_template->weapon_id)) {
                 reject(&outcome, KernelGameplayRequestRejection_InvalidContext);
@@ -1122,8 +1122,17 @@ bool ItemGameplaySystem::submit_request(
                     : engine.item_store_.find_template(held->item_template_id);
                 const std::optional<entt::entity> picker =
                     engine.world_.find_entity(request.instigator_net_id);
-                const glm::vec3 feet =
+                glm::vec3 feet =
                     engine.world_.registry().get<Transform>(*picker).position;
+                // Off the ground, to the ground below: a world prop does not
+                // fall, so at the feet it would hang there. Standing, the feet
+                // are where it goes, whatever is stood on.
+                if (const MovementState* movement =
+                        engine.world_.registry().try_get<MovementState>(*picker);
+                    movement != nullptr &&
+                    movement->ground_state == MovementState::GroundState::kAirborne) {
+                    feet = engine.grounded_drop_point(feet);
+                }
                 const auto prop = held_template == nullptr
                     ? std::optional<std::uint32_t>{}
                     : spawn_prop(

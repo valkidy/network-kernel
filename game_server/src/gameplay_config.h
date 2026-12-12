@@ -452,6 +452,7 @@ struct ActorTemplateConfig {
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
         GameRuleAssaultConfig assault;
+        bool patrols_last_stage = false;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };

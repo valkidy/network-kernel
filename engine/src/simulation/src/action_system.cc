@@ -186,22 +186,30 @@ void hold_selected_weapon(
     const std::size_t previous = weapon.active_weapon_slot;
     if (previous < weapon.weapon_slot_count && previous < kWeaponSlotCount) {
         weapon.holstered[previous] = true;
-        weapon.holstered_tick[previous] = current_tick;
+        weapon.holstered_tick[previous] =
+            current_tick - weapon.holstered_elapsed[previous];
     }
     weapon.active_weapon_slot = static_cast<std::uint8_t>(slot);
     if (!weapon.holstered[slot]) {
         return;
     }
     weapon.holstered[slot] = false;
+    weapon.holstered_elapsed[slot] = 0u;
     const WeaponMechanicsDefinition* definition =
         weapon_definition(world, entity, selected_weapon);
     const RuntimeActionTemplate* reload = definition == nullptr
         ? nullptr
         : world.find_action_template(definition->reload_action_template_id);
     if (reload == nullptr ||
-        current_tick - weapon.holstered_tick[slot] < reload->commit_offset_ticks ||
         weapon.ammo[slot] >= definition->magazine_size ||
         weapon.reserve_magazines[slot] == 0u) {
+        return;
+    }
+    const std::uint32_t waited = current_tick - weapon.holstered_tick[slot];
+    if (waited < reload->commit_offset_ticks) {
+        // Too soon: the wait goes on from here once it is put back, unless it
+        // is fired or reloaded in hand first.
+        weapon.holstered_elapsed[slot] = waited;
         return;
     }
     weapon.ammo[slot] = definition->magazine_size;

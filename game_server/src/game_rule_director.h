@@ -106,6 +106,9 @@ struct GameRuleNodeConfig {
     float hold_radius = 0.0f;
     KernelVec3 hold_offset{0.0f, 0.0f, 0.0f};
     GameRuleAssaultConfig assault;
+    // `patrol_stage: last`: from the moment this node opens, staged patrols
+    // are in their last stage whatever the time.
+    bool patrols_last_stage = false;
 };
 
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
@@ -148,6 +151,10 @@ public:
     // A player activated this prop; a group_activated node it belongs to
     // completes, or starts its hold, on its next update.
     void note_activated(std::uint32_t net_id);
+
+    // Whether a node marked `patrol_stage: last` has opened. It stays so once
+    // the node completes: patrols do not ease off when the way home opens.
+    bool patrols_at_last_stage() const;
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
     // through a command queue, so a group could not know when it was fully

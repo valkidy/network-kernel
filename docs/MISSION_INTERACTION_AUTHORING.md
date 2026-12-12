@@ -41,6 +41,9 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─►
    or countdown runs. Write it out in full, name one from `graph.assaults`
    (`assault: canopy_squad`), or name one and override some keys
    (`assault: {use: canopy_squad, seed: 103}`).
+   A node may also say `patrol_stage: last`: from the moment it opens, patrol
+   templates with `stages:` are in their last stage whatever the level time
+   (`patrol_templates/8_patrol_gingerbread_demo_squad.yaml` documents them).
 5. **The reward.** When a hold completes, the next item in
    `graph.hold_rewards` is put down beside the spawn position, in completion
    order. Then the node's `next` nodes open.

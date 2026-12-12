@@ -29,17 +29,19 @@ PatrolSquadShape squad_shape_for(
     const PatrolDefinitionConfig& definition,
     std::uint32_t members);
 
-// ceil(members * groups_per_member): how many live squads one group may have
-// near it.
+// ceil(members * groups_per_member * scale): how many live squads one group
+// may have near it. `scale` is the patrol stage's live_squads, 1 without one.
 std::uint32_t group_squad_cap(
     const PatrolAroundPlayersConfig& around,
-    std::uint32_t members);
+    std::uint32_t members,
+    std::uint32_t scale = 1);
 
-// ceil(players * groups_per_player): how many live squads the definition may
+// ceil(players * groups_per_player * scale): how many live squads the definition may
 // have at all. Zero players is zero squads.
 std::uint32_t definition_squad_cap(
     const PatrolAroundPlayersConfig& around,
-    std::uint32_t players);
+    std::uint32_t players,
+    std::uint32_t scale = 1);
 
 // One player group, as the allocator needs to see it.
 struct PatrolTargetCandidate {
@@ -60,6 +62,8 @@ struct PatrolAllocationState {
     // Agents that may still be spawned under every ceiling that applies:
     // patrol_budget and agent_budget, whichever is tighter.
     std::uint32_t agent_room = 0;
+    // Multiplies both squad caps: the patrol stage's live_squads.
+    std::uint32_t squad_scale = 1;
 };
 
 enum class PatrolTargetReason : std::uint8_t {

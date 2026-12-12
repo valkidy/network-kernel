@@ -80,6 +80,18 @@ struct PatrolSquadTier {
     std::vector<SpawnCompositionEntry> composition;
 };
 
+// One step of `stages:`: from this far into the level, squads come this often
+// and this many may be alive at once. A stage only decides what spawns next;
+// it never takes a living squad away.
+struct PatrolStageConfig {
+    // Level ticks, worked out at load from level_time_ticks and from_share.
+    std::uint64_t from_ticks = 0;
+    std::uint32_t interval_ticks = 0;
+    // For a lone player. Multiplies groups_per_member and groups_per_player,
+    // so larger parties scale as they do without stages.
+    std::uint32_t live_squads = 1;
+};
+
 // One authored kind of patrol. The catalog holds a list of these; each one
 // spawns squads on its own cadence, into its own area, out of its own mix.
 struct PatrolDefinitionConfig {
@@ -98,7 +110,11 @@ struct PatrolDefinitionConfig {
     std::uint32_t seed = 1;
 
     PatrolSpawnTrigger trigger = PatrolSpawnTrigger::kFixedInterval;
+    // With stages, the first stage's.
     std::uint32_t interval_ticks = 900;
+    // Empty is one interval and one ceiling for the whole level. Only under
+    // kAroundPlayers: a level's clock starts with its players.
+    std::vector<PatrolStageConfig> stages;
     // Squads alive at once. A squad that has walked its route out still counts
     // until something despawns it, which nothing does yet.
     std::uint32_t max_live_groups = 1;
@@ -156,6 +172,13 @@ struct PatrolBudgetConfig {
 // that does not load rather than a squad that quietly comes out the wrong size.
 std::string validate_patrol_definition(const PatrolDefinitionConfig& definition);
 
+// Which stage holds `level_ticks` into the level; the last one whatever the
+// time under `force_last`. Zero when the definition has none.
+std::size_t patrol_stage_at(
+    const PatrolDefinitionConfig& definition,
+    std::uint64_t level_ticks,
+    bool force_last);
+
 // Where each member of a squad of `count` stands, relative to the squad, in the
 // squad's own frame: +X is the direction of travel.
 std::vector<KernelVec3> formation_offsets(std::uint32_t count, float spacing);
@@ -187,12 +210,15 @@ public:
     // squads times entities for a rule that only ever needs the nearest player.
     // `agent_budget` is the server-wide ceiling, which may be null: a squad is
     // admitted only if its largest draw fits, and spends that much.
+    // `force_last_stage` puts every staged definition in its last stage,
+    // whatever the time (GameRuleDirector::patrols_at_last_stage).
     void tick(
         KernelHandle* kernel,
         PatrolGroupRuntime* groups,
         const PatrolNavigation* navigation,
         const ActorStateView& actors,
-        AgentBudget* agent_budget = nullptr);
+        AgentBudget* agent_budget = nullptr,
+        bool force_last_stage = false);
 
     const std::vector<PatrolDefinitionConfig>& definitions() const;
     // Squads spawned since the server started, across all definitions. The
@@ -210,6 +236,8 @@ public:
 private:
     struct DefinitionRuntime {
         std::uint32_t ticks_until_spawn = 0;
+        // Into the definition's stages.
+        std::size_t stage = 0;
         std::uint32_t spawn_ordinal = 0;
         // around_players only. Who has had a squad near them lately, measured
         // at this definition's own ring.
@@ -229,6 +257,12 @@ private:
         PatrolGroupRuntime* groups,
         const PatrolNavigation* navigation,
         const PatrolDefinitionConfig& definition,
+        DefinitionRuntime* runtime);
+
+    // Moves a staged definition to the stage the level is in now.
+    void update_stage(
+        const PatrolDefinitionConfig& definition,
+        bool force_last_stage,
         DefinitionRuntime* runtime);
 
     // One around_players definition's tick: record who is threatened, choose
@@ -264,6 +298,11 @@ private:
     // Director ticks since construction: the clock threat records are kept
     // in.
     std::uint64_t tick_ = 0;
+    // Ticks since the first living player was seen in this level: what stages
+    // go by. The director is built with its level, so playing the level again
+    // starts over, and time spent loaded but empty does not count.
+    std::uint64_t level_ticks_ = 0;
+    bool level_started_ = false;
     // Said once: an around_players squad with no bounds at all can start
     // off the map.
     bool warned_unbounded_ = false;

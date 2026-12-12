@@ -1,13 +1,13 @@
 # The Teleport staff (傳送法杖): teleports its holder 8 m along the aim (level),
-# stopping short of a wall; past an edge they fall. Two charges, both back
-# after a 4 s reload. The server moves them, so the teleport lands a round trip
+# stopping short of a wall; past an edge they fall. Three charges, all
+# back after an 8 s reload. The server moves them, so the teleport lands a round trip
 # after the press. Not a portal: nothing about it is a fixed destination.
 id: 31
 name: Teleport
 # Weapon group / container slot 0-3 (any slot holds any weapon).
 category: 3
 weapon_type: projectile
-magazine_size: 2
+magazine_size: 3
 reserve_magazines: 3
 fire_action_template: teleport_cast
 reload_action_template: teleport_reload

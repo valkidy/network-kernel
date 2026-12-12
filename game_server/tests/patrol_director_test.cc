@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "game_server/src/agent_runtime.h"
+#include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/patrol_group_runtime.h"
 #include "game_server/src/patrol_navigation.h"
 #include "kernel/public/kernel_api.h"
@@ -52,7 +53,8 @@ void tick_director(
     KernelHandle* kernel,
     network_example::game_server::PatrolGroupRuntime* groups,
     const network_example::game_server::PatrolNavigation* navigation,
-    std::uint32_t agent_ceiling = 0) {
+    std::uint32_t agent_ceiling = 0,
+    bool force_last_stage = false) {
     std::vector<KernelServerEntityState> actors(256);
     for (KernelServerEntityState& state : actors) {
         state.struct_size = sizeof(KernelServerEntityState);
@@ -75,7 +77,8 @@ void tick_director(
         groups,
         navigation,
         network_example::game_server::ActorStateView{actors.data(), count},
-        agent_ceiling == 0u ? nullptr : &budget);
+        agent_ceiling == 0u ? nullptr : &budget,
+        force_last_stage);
 }
 
 std::filesystem::path runfiles_root() {
@@ -1340,6 +1343,218 @@ void a_failed_ring_waits_before_retrying() {
     Kernel_Destroy(kernel);
 }
 
+// 20 ticks between squads, then 10, 5 with room for two, 3 with room for three.
+PatrolDefinitionConfig staged_definition() {
+    using network_example::game_server::PatrolStageConfig;
+    PatrolDefinitionConfig definition = around_definition();
+    definition.around_players.groups_per_player = 1.0f;
+    definition.around_players.floor_interval_ticks = 0;
+    definition.stages = {
+        PatrolStageConfig{0, 20, 1},
+        PatrolStageConfig{100, 10, 1},
+        PatrolStageConfig{200, 5, 2},
+        PatrolStageConfig{300, 3, 3},
+    };
+    definition.interval_ticks = 20;
+    return definition;
+}
+
+void stages_start_on_their_tick() {
+    using network_example::game_server::patrol_stage_at;
+    const PatrolDefinitionConfig definition = staged_definition();
+    require(network_example::game_server::validate_patrol_definition(definition).empty());
+    require(patrol_stage_at(definition, 0, false) == 0u);
+    require(patrol_stage_at(definition, 99, false) == 0u);
+    require(patrol_stage_at(definition, 100, false) == 1u);
+    require(patrol_stage_at(definition, 199, false) == 1u);
+    require(patrol_stage_at(definition, 200, false) == 2u);
+    require(patrol_stage_at(definition, 299, false) == 2u);
+    require(patrol_stage_at(definition, 300, false) == 3u);
+    require(patrol_stage_at(definition, 1000000, false) == 3u);
+    require(patrol_stage_at(definition, 0, true) == 3u);
+    require(patrol_stage_at(around_definition(), 1000000, true) == 0u);
+}
+
+// The ticks squads appeared on, each taken away at once so that only the
+// interval holds the next one back.
+std::vector<int> spawn_ticks(
+    KernelHandle* kernel,
+    const PatrolDefinitionConfig& definition,
+    int ticks,
+    int force_from) {
+    network_example::game_server::PatrolDirector director({definition});
+    network_example::game_server::PatrolGroupRuntime groups;
+    std::vector<int> spawned;
+    for (int tick = 0; tick < ticks; ++tick) {
+        tick_director(&director, kernel, &groups, nullptr, 0, tick >= force_from);
+        if (groups.groups().empty()) {
+            continue;
+        }
+        spawned.push_back(tick);
+        for (const std::uint32_t net_id : groups.groups()[0].member_net_ids) {
+            require(Kernel_ServerDestroyEntity(
+                kernel, net_id, KernelDespawnReason_Retired));
+        }
+        groups.remove_group(groups.groups()[0].group_id);
+    }
+    return spawned;
+}
+
+// The gap between two squads that both came within [from, to).
+void require_gap(const std::vector<int>& ticks, int from, int to, int gap) {
+    int checked = 0;
+    for (std::size_t index = 1; index < ticks.size(); ++index) {
+        if (ticks[index - 1] < from || ticks[index] >= to) {
+            continue;
+        }
+        if (ticks[index] - ticks[index - 1] != gap) {
+            std::fprintf(stderr, "squads at %d and %d, wanted %d apart\n",
+                ticks[index - 1], ticks[index], gap);
+        }
+        require(ticks[index] - ticks[index - 1] == gap);
+        ++checked;
+    }
+    require(checked >= 2);
+}
+
+// Each stage brings squads at its own interval. Without stages the interval
+// never changes, and the level being at its last stage means nothing.
+void each_stage_has_its_interval() {
+    const KernelConfig config = server_config();
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    require(Kernel_StartDedicatedServer(kernel, 7839));
+    load_catalog(kernel);
+    create_living_player(kernel, KernelVec3{0.0f, 0.0f, 0.0f});
+    constexpr int kNever = 1000000;
+
+    // An interval of N is N ticks of countdown and the squad on the next.
+    const PatrolDefinitionConfig staged = staged_definition();
+    const std::vector<int> by_time = spawn_ticks(kernel, staged, 400, kNever);
+    require(by_time.front() == 20);
+    require_gap(by_time, 0, 100, 21);
+    require_gap(by_time, 100, 200, 11);
+    require_gap(by_time, 200, 300, 6);
+    require_gap(by_time, 300, 400, 4);
+
+    // Forced at tick 45: straight to the last stage, and the wait since the
+    // squad at 41 counts, so the next is its interval after that one.
+    const std::vector<int> forced = spawn_ticks(kernel, staged, 100, 45);
+    require(forced[0] == 20 && forced[1] == 41 && forced[2] == 45);
+    require_gap(forced, 45, 100, 4);
+
+    PatrolDefinitionConfig plain = staged;
+    plain.stages.clear();
+    const std::vector<int> unstaged = spawn_ticks(kernel, plain, 400, kNever);
+    require(unstaged.front() == 20);
+    require_gap(unstaged, 0, 400, 21);
+    require(spawn_ticks(kernel, plain, 400, 0) == unstaged);
+
+    Kernel_Destroy(kernel);
+}
+
+// One squad at a time, then two, then three, each stage adding to the squads
+// already out; and the clock waits for the first player, however long the
+// level stood empty.
+void each_stage_has_its_ceiling() {
+    using network_example::game_server::PatrolDirector;
+    using network_example::game_server::PatrolGroupRuntime;
+    const KernelConfig config = server_config();
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    require(Kernel_StartDedicatedServer(kernel, 7840));
+    load_catalog(kernel);
+
+    PatrolDirector director({staged_definition()});
+    PatrolGroupRuntime groups;
+    for (int tick = 0; tick < 500; ++tick) {
+        tick_director(&director, kernel, &groups, nullptr);
+    }
+    require(groups.groups().empty());
+
+    create_living_player(kernel, KernelVec3{0.0f, 0.0f, 0.0f});
+    std::vector<std::size_t> live;
+    for (int tick = 0; tick < 400; ++tick) {
+        tick_director(&director, kernel, &groups, nullptr);
+        live.push_back(groups.groups().size());
+    }
+    require(live[0] == 1u && live[199] == 1u);
+    require(live[200] == 2u && live[299] == 2u);
+    require(live[300] == 3u && live[399] == 3u);
+
+    // Back from a forced last stage to the first: nobody is taken away.
+    PatrolDirector eased({staged_definition()});
+    PatrolGroupRuntime eased_groups;
+    for (int tick = 0; tick < 50; ++tick) {
+        tick_director(&eased, kernel, &eased_groups, nullptr, 0, true);
+    }
+    require(eased_groups.groups().size() == 3u);
+    for (int tick = 0; tick < 40; ++tick) {
+        tick_director(&eased, kernel, &eased_groups, nullptr);
+    }
+    require(eased_groups.groups().size() == 3u);
+    require(eased.retired_group_count() == 0u);
+
+    Kernel_Destroy(kernel);
+}
+
+// The whole way round: a mission node marked as the last stage opens in the
+// level's runtime and its patrols follow. The control's node is not marked.
+void an_open_mission_node_forces_the_last_stage() {
+    using network_example::game_server::AgentRuntimeManager;
+    using network_example::game_server::GameRuleConditionType;
+    using network_example::game_server::GameRuleConfig;
+    using network_example::game_server::GameRuleNodeConfig;
+    using network_example::game_server::GameServerGameplayConfig;
+    const KernelConfig config = server_config();
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    require(Kernel_StartDedicatedServer(kernel, 7844));
+    load_catalog(kernel);
+    create_living_player(kernel, KernelVec3{0.0f, 0.0f, 0.0f});
+
+    const auto squads_after = [&](bool marked) {
+        GameServerGameplayConfig gameplay;
+        gameplay.patrols = {staged_definition()};
+        GameRuleNodeConfig countdown;
+        countdown.node_id = 1;
+        countdown.condition_type = GameRuleConditionType::kCountdown;
+        countdown.condition_count = 1000;
+        countdown.patrols_last_stage = marked;
+        GameRuleConfig rule;
+        rule.director_template_id = 9001;
+        rule.nodes = {countdown};
+        gameplay.game_rules = {rule};
+        gameplay.preload_director_template_ids = {9001};
+        AgentRuntimeManager manager(kernel, gameplay);
+        for (int tick = 0; tick < 60; ++tick) {
+            manager.tick(1.0f / 30.0f);
+        }
+        return manager.patrol_director().spawned_group_count();
+    };
+    require(squads_after(false) == 1u);
+    require(squads_after(true) == 3u);
+
+    Kernel_Destroy(kernel);
+}
+
+void unusable_stages_are_rejected() {
+    using network_example::game_server::validate_patrol_definition;
+    const auto rejected = [](const PatrolDefinitionConfig& definition, const char* why) {
+        return validate_patrol_definition(definition).find(why) != std::string::npos;
+    };
+    PatrolDefinitionConfig late = staged_definition();
+    late.stages[0].from_ticks = 1;
+    require(rejected(late, "must start at from_share 0"));
+    PatrolDefinitionConfig level = staged_definition();
+    level.stages[2].from_ticks = level.stages[1].from_ticks;
+    require(rejected(level, "rising from_share order"));
+    PatrolDefinitionConfig area = mixed_definition();
+    require(validate_patrol_definition(area).empty());
+    area.stages = staged_definition().stages;
+    require(rejected(area, "patrol stages need where mode around_players"));
+}
+
 }  // namespace
 
 int main() {
@@ -1362,5 +1577,10 @@ int main() {
     ring_spawns_stay_inside_the_playable_bounds();
     a_ring_route_is_pathed_on_a_navmesh();
     a_failed_ring_waits_before_retrying();
+    stages_start_on_their_tick();
+    each_stage_has_its_interval();
+    each_stage_has_its_ceiling();
+    an_open_mission_node_forces_the_last_stage();
+    unusable_stages_are_rejected();
     return 0;
 }
