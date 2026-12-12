@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- fixes airborne staff swaps and preserves holstered reload delays
+- gives the Teleport staff three charges and increases patrol density over time
+
+
+0.7.0 release notes:
+
 - fixes blink and server-placement teleport delivery and exposes the placement code in C#
 - fixes remote movement anchor release and allows walking through world items
 
