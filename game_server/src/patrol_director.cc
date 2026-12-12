@@ -125,6 +125,23 @@ std::string validate_squad_tiers(const std::vector<PatrolSquadTier>& tiers) {
     return {};
 }
 
+std::string validate_stages(const std::vector<PatrolStageConfig>& stages) {
+    for (std::size_t index = 0; index < stages.size(); ++index) {
+        const PatrolStageConfig& stage = stages[index];
+        if (index == 0 && stage.from_ticks != 0) {
+            return "patrol stages must start at from_share 0";
+        }
+        if (index > 0 && stage.from_ticks <= stages[index - 1].from_ticks) {
+            return "patrol stages must be in rising from_share order";
+        }
+        if (stage.interval_ticks == 0 || stage.live_squads == 0) {
+            return "patrol stage interval_ticks and live_squads must be above "
+                   "zero";
+        }
+    }
+    return {};
+}
+
 }  // namespace
 
 std::string validate_patrol_definition(const PatrolDefinitionConfig& definition) {
@@ -150,13 +167,29 @@ std::string validate_patrol_definition(const PatrolDefinitionConfig& definition)
         if (!around_error.empty()) {
             return "patrol " + around_error;
         }
-        return {};
+        return validate_stages(definition.stages);
+    }
+    if (!definition.stages.empty()) {
+        return "patrol stages need where mode around_players";
     }
     const std::string area_error = validate_spawn_area(definition.area);
     if (!area_error.empty()) {
         return "patrol " + area_error;
     }
     return {};
+}
+
+std::size_t patrol_stage_at(
+    const PatrolDefinitionConfig& definition,
+    std::uint64_t level_ticks,
+    bool force_last) {
+    std::size_t stage = 0;
+    for (std::size_t index = 1; index < definition.stages.size(); ++index) {
+        if (force_last || level_ticks >= definition.stages[index].from_ticks) {
+            stage = index;
+        }
+    }
+    return stage;
 }
 
 std::vector<KernelVec3> formation_offsets(std::uint32_t count, float spacing) {
@@ -185,8 +218,41 @@ PatrolDirector::PatrolDirector(
         // Staggered by one interval rather than firing on tick zero, so that a
         // server which has just started does not put every patrol in the world
         // in the same instant.
-        runtimes_[index].ticks_until_spawn = definitions_[index].interval_ticks;
+        runtimes_[index].ticks_until_spawn = definitions_[index].stages.empty()
+            ? definitions_[index].interval_ticks
+            : definitions_[index].stages.front().interval_ticks;
     }
+}
+
+void PatrolDirector::update_stage(
+    const PatrolDefinitionConfig& definition,
+    bool force_last_stage,
+    DefinitionRuntime* runtime) {
+    const std::size_t stage =
+        patrol_stage_at(definition, level_ticks_, force_last_stage);
+    if (stage == runtime->stage) {
+        return;
+    }
+    const std::uint32_t before = definition.stages[runtime->stage].interval_ticks;
+    const std::uint32_t after = definition.stages[stage].interval_ticks;
+    // A shorter interval counts from the last squad, not from the next one:
+    // a minute's countdown would otherwise spend most of itself waiting out
+    // the old interval. A longer one starts with the next squad.
+    if (after < before) {
+        runtime->ticks_until_spawn -=
+            std::min(runtime->ticks_until_spawn, before - after);
+    }
+    runtime->stage = stage;
+    spdlog::info(
+        "patrol stage patrol={} stage={}/{} level_ticks={} interval_ticks={} "
+        "live_squads={} forced={}",
+        definition.name,
+        stage + 1,
+        definition.stages.size(),
+        level_ticks_,
+        after,
+        definition.stages[stage].live_squads,
+        force_last_stage);
 }
 
 void PatrolDirector::tick(
@@ -194,7 +260,8 @@ void PatrolDirector::tick(
     PatrolGroupRuntime* groups,
     const PatrolNavigation* navigation,
     const ActorStateView& actors,
-    AgentBudget* agent_budget) {
+    AgentBudget* agent_budget,
+    bool force_last_stage) {
     if (kernel == nullptr || groups == nullptr) {
         return;
     }
@@ -209,6 +276,11 @@ void PatrolDirector::tick(
         squad_cursors.push_back(group.cursor);
     }
     const std::vector<TargetPlayer> players = target_players_from(actors);
+    if (level_started_) {
+        ++level_ticks_;
+    } else {
+        level_started_ = !players.empty();
+    }
     for (std::size_t index = 0; index < definitions_.size(); ++index) {
         const PatrolDefinitionConfig& definition = definitions_[index];
         DefinitionRuntime& runtime = runtimes_[index];
@@ -216,6 +288,9 @@ void PatrolDirector::tick(
             continue;
         }
         if (definition.placement == PatrolPlacementMode::kAroundPlayers) {
+            if (!definition.stages.empty()) {
+                update_stage(definition, force_last_stage, &runtime);
+            }
             // The tighter of the two ceilings, under the same largest-draw
             // rule as below, but against the chosen tier's largest draw.
             std::uint32_t agent_room = agent_budget != nullptr
@@ -634,6 +709,9 @@ std::uint32_t PatrolDirector::tick_around_players(
     state.player_count = static_cast<std::uint32_t>(players.size());
     state.interval_elapsed = interval_elapsed;
     state.agent_room = agent_room;
+    if (!definition.stages.empty()) {
+        state.squad_scale = definition.stages[runtime->stage].live_squads;
+    }
     const std::optional<PatrolTargetChoice> choice =
         choose_patrol_target(definition, candidates, state);
     if (!choice.has_value()) {
@@ -689,7 +767,9 @@ std::uint32_t PatrolDirector::tick_around_players(
             route_start, std::move(waypoints), runtime)) {
         return 0;
     }
-    runtime->ticks_until_spawn = definition.interval_ticks;
+    runtime->ticks_until_spawn = definition.stages.empty()
+        ? definition.interval_ticks
+        : definition.stages[runtime->stage].interval_ticks;
     spdlog::info(
         "patrol aimed patrol={} reason={} target_members={} target_starved_ticks={}",
         definition.name,

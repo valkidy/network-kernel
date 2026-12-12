@@ -430,9 +430,44 @@ void a_hold_runs_only_with_someone_near() {
     Kernel_Destroy(kernel);
 }
 
+// `patrol_stage: last` counts from the node opening, not before, and goes on
+// once its countdown is up.
+void a_marked_node_puts_patrols_at_their_last_stage() {
+    KernelHandle* kernel = start_server(7860);
+    GameRuleNodeConfig gate = gate_node(1, 1);
+    gate.next_node_ids = {2};
+    GameRuleNodeConfig countdown;
+    countdown.node_id = 2;
+    countdown.condition_type = GameRuleConditionType::kCountdown;
+    countdown.condition_count = 20;
+    GameRuleDirector unmarked({rule_of({gate, countdown})});
+    countdown.patrols_last_stage = true;
+    GameRuleDirector director({rule_of({gate, countdown})});
+
+    require(!director.patrols_at_last_stage());
+    for (int tick = 0; tick < 5; ++tick) director.tick(kernel);
+    require(!director.patrols_at_last_stage());
+
+    create_player(kernel);
+    Kernel_Update(kernel, 1.0f / 30.0f);
+    for (int tick = 0; tick < 4; ++tick) {
+        director.tick(kernel);
+        unmarked.tick(kernel);
+    }
+    require(director.runtimes()[0].status == GameRuleStatus::kRunning);
+    require(director.patrols_at_last_stage());
+    require(!unmarked.patrols_at_last_stage());
+
+    for (int tick = 0; tick < 60; ++tick) director.tick(kernel);
+    require(director.runtimes()[0].status == GameRuleStatus::kCompleted);
+    require(director.patrols_at_last_stage());
+    Kernel_Destroy(kernel);
+}
+
 }  // namespace
 
 int main() {
+    a_marked_node_puts_patrols_at_their_last_stage();
     a_hold_runs_only_with_someone_near();
     a_wave_waits_for_its_player_gate();
     a_cleared_wave_opens_the_next();

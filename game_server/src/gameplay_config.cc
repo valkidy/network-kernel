@@ -628,6 +628,7 @@ void hash_actor_template(
         hash_scalar(hash, node.spawn_seed);
         hash_controller_spec(hash, node.spawn_controller);
         hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
+        hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
@@ -7216,7 +7217,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "assault", "next"},
+                {"id", "on_activate", "condition", "assault", "patrol_stage", "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7234,6 +7235,13 @@ EntityTemplateConfig entity_template_from_yaml(
             if (node_config.id.empty() ||
                 !node_ids.emplace(node_config.id, node_config.node_id).second) {
                 throw std::runtime_error("duplicate or empty game_rule node id");
+            }
+            if (authored["patrol_stage"]) {
+                if (authored["patrol_stage"].as<std::string>() != "last") {
+                    throw std::runtime_error(
+                        "game_rule patrol_stage must be last: " + node_config.id);
+                }
+                node_config.patrols_last_stage = true;
             }
             const YAML::Node condition = authored["condition"];
             reject_unknown_keys(
@@ -13855,6 +13863,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
                 node.assault = authored_node.assault;
+                node.patrols_last_stage = authored_node.patrols_last_stage;
                 game_rule.nodes.push_back(std::move(node));
             }
             for (const std::string& reward : entity_template->game_rule_hold_reward_refs) {
@@ -13889,6 +13898,56 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
     }
 }
 
+// `stages:`, each starting at a share of level_time_ticks. Whether they start
+// at 0 and rise is validate_patrol_definition's question.
+std::vector<PatrolStageConfig> patrol_stages_from_yaml(
+    const YAML::Node& node,
+    const YAML::Node& level_time,
+    const std::string& path,
+    std::uint32_t source_kind) {
+    // Read signed, so a negative is refused here rather than wrapped.
+    const auto positive = [&path](const YAML::Node& value, const char* key) {
+        const std::int64_t read = value.as<std::int64_t>();
+        if (read <= 0 || read > std::numeric_limits<std::uint32_t>::max()) {
+            throw std::runtime_error(
+                std::string("patrol ") + key + " must be above zero: " + path);
+        }
+        return static_cast<std::uint32_t>(read);
+    };
+    const std::uint32_t level_ticks = positive(level_time, "level_time_ticks");
+    if (!node.IsSequence() || node.size() == 0u) {
+        throw std::runtime_error(
+            "patrol stages must be a non-empty sequence: " + path);
+    }
+    std::vector<PatrolStageConfig> stages;
+    for (const YAML::Node& entry : node) {
+        reject_unknown_keys(
+            entry,
+            {"from_share", "interval_ticks", "live_squads"},
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+        if (!entry["from_share"] || !entry["interval_ticks"] ||
+            !entry["live_squads"]) {
+            throw std::runtime_error(
+                "patrol stage requires from_share, interval_ticks and "
+                "live_squads: " + path);
+        }
+        const double share = entry["from_share"].as<double>();
+        if (!(share >= 0.0 && share <= 1.0)) {
+            throw std::runtime_error(
+                "patrol stage from_share must be within 0..1: " + path);
+        }
+        PatrolStageConfig stage;
+        stage.from_ticks = static_cast<std::uint64_t>(
+            std::llround(share * static_cast<double>(level_ticks)));
+        stage.interval_ticks = positive(entry["interval_ticks"], "stage interval_ticks");
+        stage.live_squads = positive(entry["live_squads"], "stage live_squads");
+        stages.push_back(stage);
+    }
+    return stages;
+}
+
 // One patrol definition, from one file under patrol_template_dir.
 PatrolDefinitionConfig patrol_definition_from_yaml(
     const YAML::Node& node,
@@ -13905,6 +13964,8 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
             "squad_by_group_size",
             "seed",
             "interval_ticks",
+            "level_time_ticks",
+            "stages",
             "max_live_groups",
             "count",
             "composition",
@@ -13952,6 +14013,19 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
     }
     if (node["interval_ticks"]) {
         patrol.interval_ticks = node["interval_ticks"].as<std::uint32_t>();
+    }
+    if (node["stages"] || node["level_time_ticks"]) {
+        if (!node["stages"] || !node["level_time_ticks"]) {
+            throw std::runtime_error(
+                "patrol stages and level_time_ticks go together: " + path);
+        }
+        if (node["interval_ticks"]) {
+            throw std::runtime_error(
+                "patrol takes interval_ticks or stages, not both: " + path);
+        }
+        patrol.stages = patrol_stages_from_yaml(
+            node["stages"], node["level_time_ticks"], path, source_kind);
+        patrol.interval_ticks = patrol.stages.front().interval_ticks;
     }
     if (node["max_live_groups"]) {
         patrol.max_live_groups = node["max_live_groups"].as<std::uint32_t>();
@@ -14451,6 +14525,12 @@ std::uint64_t compute_gameplay_catalog_hash(
         hash_scalar(&hash, patrol.seed);
         hash_scalar(&hash, static_cast<std::uint32_t>(patrol.trigger));
         hash_scalar(&hash, patrol.interval_ticks);
+        hash_scalar(&hash, static_cast<std::uint32_t>(patrol.stages.size()));
+        for (const PatrolStageConfig& stage : patrol.stages) {
+            hash_scalar(&hash, stage.from_ticks);
+            hash_scalar(&hash, stage.interval_ticks);
+            hash_scalar(&hash, stage.live_squads);
+        }
         hash_scalar(&hash, patrol.max_live_groups);
         hash_scalar(&hash, static_cast<std::uint32_t>(patrol.composition_mode));
         hash_scalar(&hash, patrol.count_min);
@@ -14519,6 +14599,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, node.spawn.radius);
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
+            hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
         }
         for (const std::uint32_t reward : rule.hold_reward_item_ids) {
             hash_scalar(&hash, reward);
