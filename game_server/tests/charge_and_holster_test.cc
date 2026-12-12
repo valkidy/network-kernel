@@ -9,6 +9,7 @@
 // unfull magazine comes back reloaded -- full, one reserve spent -- if it was
 // away for its reload action's time, and unchanged if it was not. A full one
 // spends nothing.
+// Time away adds up over several times away, until it is fired.
 
 #include <cstdint>
 #include <cstdio>
@@ -245,6 +246,34 @@ int main() {
     arena.idle(kMeteorStaff, 2);
     require(staff_ammo(arena.me()) == full);
     require(staff_reserve(arena.me()) == reserve - 1u);
+
+    // Drawn and put back before its time: the wait goes on where it was, and
+    // the time in hand does not count.
+    arena.charge(kMeteorStaff, kChargeTicks + 2);
+    arena.idle(kMeteorStaff, 15);
+    require(staff_ammo(arena.me()) == full - 1u);
+    arena.idle(kRifle, kStaffReloadTicks / 2);
+    arena.idle(kMeteorStaff, kStaffReloadTicks);
+    require(staff_ammo(arena.me()) == full - 1u);
+    arena.idle(kRifle, kStaffReloadTicks / 4);
+    arena.idle(kMeteorStaff, 2);
+    require(staff_ammo(arena.me()) == full - 1u);
+    arena.idle(kRifle, kStaffReloadTicks / 4 + 5);
+    arena.idle(kMeteorStaff, 2);
+    require(staff_ammo(arena.me()) == full);
+    require(staff_reserve(arena.me()) == reserve - 2u);
+
+    // Fired while drawn: the wait starts over.
+    arena.charge(kMeteorStaff, kChargeTicks + 2);
+    arena.idle(kMeteorStaff, 15);
+    arena.idle(kRifle, kStaffReloadTicks - 10);
+    arena.charge(kMeteorStaff, kChargeTicks + 2);
+    arena.idle(kMeteorStaff, 15);
+    require(staff_ammo(arena.me()) == full - 2u);
+    arena.idle(kRifle, kStaffReloadTicks / 2);
+    arena.idle(kMeteorStaff, 2);
+    require(staff_ammo(arena.me()) == full - 2u);
+    require(staff_reserve(arena.me()) == reserve - 2u);
 
     std::puts("charge_and_holster_test passed");
     return 0;

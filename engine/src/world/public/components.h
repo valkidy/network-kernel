@@ -496,9 +496,12 @@ struct WeaponState {
     std::array<std::uint64_t, kWeaponSlotCount> item_ids{};
     // Holstered auto-reload (K8, D21): the tick each slot was put away, while
     // it is away. Taking it back out after its reload time refills it as a
-    // reload would have, one reserve for a full magazine.
+    // reload would have, one reserve for a full magazine. Taken out sooner,
+    // the ticks it had waited are kept in holstered_elapsed and count again
+    // once it is put back; firing it or reloading it in hand clears them.
     std::array<std::uint32_t, kWeaponSlotCount> holstered_tick{};
     std::array<bool, kWeaponSlotCount> holstered{};
+    std::array<std::uint32_t, kWeaponSlotCount> holstered_elapsed{};
     NetId active_effect_net_id = 0;
     bool is_reloading = false;
 };
