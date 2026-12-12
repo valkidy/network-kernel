@@ -403,6 +403,46 @@ int main() {
     require(outcome.rejection_reason == KernelGameplayRequestRejection_NotAuthorized);
     require(arena.item(rifle).residency == KernelItemResidency_World);
 
+    // Full again, and swapped in the air: the one in hand goes to the ground
+    // below, not to the picker's feet, where it would hang.
+    {
+        KernelItemInstanceId filler = 0;
+        require(Kernel_ServerCreateInventoryItem(arena.kernel, meteor_item, 1, weapons, &filler));
+        const float standing_y = arena.state(arena.player).position.y;
+        const KernelVec3 up{20.0f, standing_y + 8.0f, 20.0f};
+        const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+        require(Kernel_ServerSetEntityTransform(arena.kernel, arena.player, &up, &facing));
+        arena.tick(2);
+        auto [taken, taken_prop] = arena.drop_in_world(rifle_item);
+        me = arena.state(arena.player);
+        require(me.weapon_slot_count == 4u);
+        require(me.position.y > standing_y + 5.0f);
+        const std::uint32_t in_hand = me.weapon_ids[me.active_weapon_slot];
+        KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
+        for (auto& view : held) view.struct_size = sizeof(view);
+        require(Kernel_CopyInventorySlots(
+                    arena.kernel, weapons, held, KERNEL_WEAPON_CATEGORY_COUNT) == 4u);
+        KernelItemInstanceId in_hand_item = 0;
+        for (const auto& view : held) {
+            for (const gs::ItemTemplateConfig& candidate : config.item_templates) {
+                if (candidate.definition.item_template_id == view.item_template_id &&
+                    candidate.definition.weapon_id == in_hand) {
+                    in_hand_item = view.item_instance_id;
+                }
+            }
+        }
+        require(in_hand_item != 0u);
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, taken, taken_prop)
+                    .status == KernelGameplayRequestStatus_Committed);
+        const KernelItemInstanceView lying = arena.item(in_hand_item);
+        require(lying.residency == KernelItemResidency_World);
+        const KernelServerEntityState prop = arena.state(lying.prop_entity_id);
+        require(std::fabs(prop.position.x - me.position.x) < 0.5f);
+        require(std::fabs(prop.position.z - me.position.z) < 0.5f);
+        require(prop.position.y < standing_y + 0.5f);
+        require(prop.position.y > standing_y - 1.5f);
+    }
+
     // Clearing the weapon container leaves the player unarmed.
     require(Kernel_ServerClearInventoryContainer(arena.kernel, weapons));
     require(arena.state(arena.player).weapon_slot_count == 0u);

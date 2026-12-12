@@ -6805,6 +6805,7 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
                     before.next_primary_commit_tick[old];
                 rebuilt.holstered[slot] = before.holstered[old];
                 rebuilt.holstered_tick[slot] = before.holstered_tick[old];
+                rebuilt.holstered_elapsed[slot] = before.holstered_elapsed[old];
             }
         }
         if (had_active && definition->weapon_id == active_id) {

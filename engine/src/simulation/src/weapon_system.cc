@@ -1009,6 +1009,7 @@ void simulate_weapons(
                 }
                 weapon.ammo[slot] = definition->magazine_size;
                 --weapon.reserve_magazines[slot];
+                weapon.holstered_elapsed[slot] = 0u;
                 weapon.is_reloading = false;
                 push_action_outcome(
                     commit,
@@ -1142,6 +1143,10 @@ void simulate_weapons(
                 missile_lock.has_value() && missile_lock->locked.empty();
             weapon.ammo[slot] = static_cast<std::uint16_t>(
                 weapon.ammo[slot] - (locked_nothing ? 0u : ammo_cost));
+            if (!locked_nothing && ammo_cost > 0u) {
+                // The holstered reload starts over from the shot.
+                weapon.holstered_elapsed[slot] = 0u;
+            }
             weapon.next_primary_commit_tick[slot] =
                 commit.authoritative_tick +
                 (legacy_button_commit
