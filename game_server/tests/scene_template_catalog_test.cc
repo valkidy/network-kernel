@@ -257,7 +257,7 @@ void bundle_templates() {
     require(rule->nodes[1].has_spawn_effect);
     require(patrol.patrols.size() == 1u && patrol.patrols[0].id == 1u);
 
-    // The boss demo's patrols thicken over its 25 minutes, and its extraction
+    // The boss demo's patrols thicken over its 15 minutes, and its extraction
     // -- nothing before it -- goes straight to the last stage.
     const gs::GameServerGameplayConfig boss =
         gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, "level_forest_boss");
@@ -265,9 +265,9 @@ void bundle_templates() {
     const std::uint32_t minute = 60u * 30u;
     const std::uint32_t wanted[4][3] = {
         {0u, 45u * 30u, 1u},
-        {25u * minute / 4u, 40u * 30u, 1u},
-        {25u * minute / 2u, 30u * 30u, 2u},
-        {25u * minute * 3u / 4u, 20u * 30u, 3u}};
+        {15u * minute / 4u, 40u * 30u, 1u},
+        {15u * minute / 2u, 30u * 30u, 2u},
+        {15u * minute * 3u / 4u, 20u * 30u, 3u}};
     for (std::size_t i = 0; i < 4u; ++i) {
         const gs::PatrolStageConfig& stage = boss.patrols[0].stages[i];
         require(stage.from_ticks == wanted[i][0]);

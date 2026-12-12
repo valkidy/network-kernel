@@ -24,9 +24,10 @@ where:
   # squad, ceiling or not.
   floor_interval_ticks: 1800
 seed: 7741
-# 25 minutes at 30 Hz, from when the first player is in the level. Nothing
-# fails when it is up; the last stage just goes on.
-level_time_ticks: 45000
+# 15 minutes at 30 Hz, from when the first player is in the level. Nothing
+# fails when it is up; the last stage just goes on. Provisional (2026-12-12,
+# was 25): runs should take 10-15 minutes, to be tuned after a playtest.
+level_time_ticks: 27000
 # from_share is of level_time_ticks. live_squads is for a lone player: it
 # multiplies groups_per_member and groups_per_player above, so each further
 # player brings as many again. interval_ticks is one squad for the whole party
@@ -35,9 +36,9 @@ level_time_ticks: 45000
 # extraction countdown) goes straight to the last one.
 stages:
   - {from_share: 0.0, interval_ticks: 1350, live_squads: 1}   # 45 s
-  - {from_share: 0.25, interval_ticks: 1200, live_squads: 1}  # 40 s, from 6:15
-  - {from_share: 0.5, interval_ticks: 900, live_squads: 2}    # 30 s, from 12:30
-  - {from_share: 0.75, interval_ticks: 600, live_squads: 3}   # 20 s, from 18:45
+  - {from_share: 0.25, interval_ticks: 1200, live_squads: 1}  # 40 s, from 3:45
+  - {from_share: 0.5, interval_ticks: 900, live_squads: 2}    # 30 s, from 7:30
+  - {from_share: 0.75, interval_ticks: 600, live_squads: 3}   # 20 s, from 11:15
 # By the size of the group a squad is aimed at. Floors plus capacity within
 # each tier, as before: the floors have to fit the tier's smallest squad and
 # the ceilings fill its largest, or the catalog refuses to load. A loner's
