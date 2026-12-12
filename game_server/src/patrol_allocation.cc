@@ -37,14 +37,16 @@ PatrolSquadShape squad_shape_for(
 
 std::uint32_t group_squad_cap(
     const PatrolAroundPlayersConfig& around,
-    std::uint32_t members) {
-    return ceil_product(members, around.groups_per_member);
+    std::uint32_t members,
+    std::uint32_t scale) {
+    return ceil_product(members, around.groups_per_member * static_cast<float>(scale));
 }
 
 std::uint32_t definition_squad_cap(
     const PatrolAroundPlayersConfig& around,
-    std::uint32_t players) {
-    return ceil_product(players, around.groups_per_player);
+    std::uint32_t players,
+    std::uint32_t scale) {
+    return ceil_product(players, around.groups_per_player * static_cast<float>(scale));
 }
 
 std::optional<PatrolTargetChoice> choose_patrol_target(
@@ -58,7 +60,8 @@ std::optional<PatrolTargetChoice> choose_patrol_target(
         return floor_ticks != 0 && candidate.starved_ticks >= floor_ticks;
     };
     const auto under_group_cap = [&](const PatrolTargetCandidate& candidate) {
-        return candidate.squads_near < group_squad_cap(around, candidate.members);
+        return candidate.squads_near <
+            group_squad_cap(around, candidate.members, state.squad_scale);
     };
     // The first candidate in `order` that fits the budget.
     const auto first_that_fits =
@@ -88,7 +91,8 @@ std::optional<PatrolTargetChoice> choose_patrol_target(
     }
 
     if (!state.interval_elapsed ||
-        state.live_groups >= definition_squad_cap(around, state.player_count)) {
+        state.live_groups >=
+            definition_squad_cap(around, state.player_count, state.squad_scale)) {
         return std::nullopt;
     }
 

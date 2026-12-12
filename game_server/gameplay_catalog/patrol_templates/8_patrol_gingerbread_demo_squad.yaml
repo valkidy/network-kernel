@@ -1,5 +1,6 @@
-# The boss demo's patrol (level_forest_boss): one squad at a time, 4-6 strong
-# for a lone player. gingerbread_warband's otherwise.
+# The boss demo's patrol (level_forest_boss): squads 4-6 strong for a lone
+# player, coming more often the longer the level runs. gingerbread_warband's
+# otherwise.
 id: 8
 name: gingerbread_demo_squad
 # Aimed at players rather than at the map: a squad starts 50-60 m from a
@@ -15,15 +16,28 @@ where:
   exit_spread_degrees: 30.0
   # The squad leash: players closer than this are one target.
   group_radius_meters: 18.0
-  # One squad near each player, one per player across the server.
+  # One squad near each player, one per player across the server, times the
+  # stage's live_squads.
   groups_per_member: 1.0
   groups_per_player: 1.0
   # A minute with nothing near a group puts it ahead of everyone's second
   # squad, ceiling or not.
   floor_interval_ticks: 1800
 seed: 7741
-# Every 45 s at 30 Hz. A finished squad retires and gives its place back.
-interval_ticks: 1350
+# 25 minutes at 30 Hz, from when the first player is in the level. Nothing
+# fails when it is up; the last stage just goes on.
+level_time_ticks: 45000
+# from_share is of level_time_ticks. live_squads is for a lone player: it
+# multiplies groups_per_member and groups_per_player above, so each further
+# player brings as many again. interval_ticks is one squad for the whole party
+# however large, as ever. A new stage changes what spawns next and leaves the
+# squads that are out alone. A mission node with `patrol_stage: last` (the
+# extraction countdown) goes straight to the last one.
+stages:
+  - {from_share: 0.0, interval_ticks: 1350, live_squads: 1}   # 45 s
+  - {from_share: 0.25, interval_ticks: 1200, live_squads: 1}  # 40 s, from 6:15
+  - {from_share: 0.5, interval_ticks: 900, live_squads: 2}    # 30 s, from 12:30
+  - {from_share: 0.75, interval_ticks: 600, live_squads: 3}   # 20 s, from 18:45
 # By the size of the group a squad is aimed at. Floors plus capacity within
 # each tier, as before: the floors have to fit the tier's smallest squad and
 # the ceilings fill its largest, or the catalog refuses to load. A loner's

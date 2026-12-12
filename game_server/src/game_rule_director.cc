@@ -476,6 +476,20 @@ void GameRuleDirector::tick(
     }
 }
 
+bool GameRuleDirector::patrols_at_last_stage() const {
+    for (std::size_t rule = 0; rule < runtimes_.size(); ++rule) {
+        // Empty until the rule's first update.
+        const std::vector<GameRuleNodeState>& states = runtimes_[rule].node_states;
+        for (std::size_t node = 0; node < states.size(); ++node) {
+            if (rules_[rule].nodes[node].patrols_last_stage &&
+                states[node] != GameRuleNodeState::kInactive) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const std::vector<GameRuleConfig>& GameRuleDirector::rules() const {
     return rules_;
 }

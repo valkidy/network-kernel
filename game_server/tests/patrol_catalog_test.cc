@@ -386,6 +386,64 @@ void around_players_misauthoring_is_refused() {
         "squad_by_group_size needs where mode around_players"));
 }
 
+constexpr const char* kStages =
+    "level_time_ticks: 1000\n"
+    "stages:\n"
+    "  - {from_share: 0.0, interval_ticks: 90, live_squads: 1}\n"
+    "  - {from_share: 0.25, interval_ticks: 60, live_squads: 2}\n"
+    "  - {from_share: 1.0, interval_ticks: 30, live_squads: 3}\n";
+
+void stages_load_and_misauthoring_is_refused() {
+    CatalogCopy catalog;
+    // No stages authored, none loaded, and the interval is the file's.
+    write_file(catalog.root() / kTargetedFile, targeted_definition());
+    const GameServerGameplayConfig plain = catalog.load_with_ids(kTargetedIds);
+    require(plain.patrols[0].stages.empty());
+    require(plain.patrols[0].interval_ticks == 900u);
+
+    const std::string good =
+        replace(targeted_definition(), "interval_ticks: 900\n", kStages);
+    write_file(catalog.root() / kTargetedFile, good);
+    const GameServerGameplayConfig config = catalog.load_with_ids(kTargetedIds);
+    const auto& patrol = config.patrols[0];
+    require(patrol.interval_ticks == 90u);
+    require(patrol.stages.size() == 3u);
+    require(patrol.stages[0].from_ticks == 0u && patrol.stages[0].interval_ticks == 90u &&
+        patrol.stages[0].live_squads == 1u);
+    require(patrol.stages[1].from_ticks == 250u && patrol.stages[1].interval_ticks == 60u &&
+        patrol.stages[1].live_squads == 2u);
+    require(patrol.stages[2].from_ticks == 1000u);
+    // A client with other stages is a client with another catalog.
+    require(config.weapons.catalog_hash != plain.weapons.catalog_hash);
+
+    const auto refused = [&](const char* from, const char* to, const char* why) {
+        const std::string message = targeted_rejection(&catalog, replace(good, from, to));
+        if (!contains(message, why)) {
+            std::fprintf(stderr, "wanted \"%s\", got \"%s\"\n", why, message.c_str());
+        }
+        require(contains(message, why));
+    };
+    refused("from_share: 0.0,", "from_share: 0.1,", "must start at from_share 0");
+    refused("from_share: 0.25", "from_share: 0.0", "rising from_share order");
+    refused("from_share: 1.0", "from_share: 0.2", "rising from_share order");
+    refused("from_share: 0.25", "from_share: 25", "from_share must be within 0..1");
+    refused("from_share: 0.25", "from_share: -0.25", "from_share must be within 0..1");
+    refused("from_share: 0.25", "from_share: .nan", "from_share must be within 0..1");
+    refused("interval_ticks: 60", "interval_ticks: 0", "stage interval_ticks must be above zero");
+    refused("interval_ticks: 60", "interval_ticks: -60", "stage interval_ticks must be above zero");
+    refused("live_squads: 2", "live_squads: 0", "stage live_squads must be above zero");
+    refused("level_time_ticks: 1000", "level_time_ticks: 0", "level_time_ticks must be above zero");
+    refused(", live_squads: 2", "", "stage requires from_share, interval_ticks and live_squads");
+    refused("live_squads: 2", "live_squads: 2, max_live_groups: 2", "max_live_groups");
+    refused("level_time_ticks: 1000\n", "", "stages and level_time_ticks go together");
+    refused("level_time_ticks: 1000\n", "level_time_ticks: 1000\ninterval_ticks: 900\n",
+        "interval_ticks or stages, not both");
+    refused(kStages, "level_time_ticks: 1000\nstages: []\n", "must be a non-empty sequence");
+    require(contains(
+        targeted_rejection(
+            &catalog, replace(good, "seed: 11\n", "seed: 11\nstage: last\n")), "stage"));
+}
+
 void map_playable_bounds() {
     CatalogCopy catalog;
     // Shipping leaves the bounds to the map: a terrain fills them in from
@@ -457,6 +515,7 @@ int main() {
     every_file_is_validated_listed_or_not();
     around_players_definition_loads();
     around_players_misauthoring_is_refused();
+    stages_load_and_misauthoring_is_refused();
     map_playable_bounds();
     std::printf("patrol_catalog_test passed\n");
     return 0;

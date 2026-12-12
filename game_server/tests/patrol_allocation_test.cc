@@ -221,6 +221,28 @@ void only_the_floor_runs_between_intervals() {
     require(choose_patrol_target(definition, candidates, state).has_value());
 }
 
+// A stage's live_squads multiplies both caps, so it takes neither a loner nor a
+// trio past its own share, and 1 is the caps as they were.
+void a_stage_scales_both_caps() {
+    PatrolAroundPlayersConfig around;
+    around.groups_per_member = 1.0f;
+    around.groups_per_player = 1.5f;
+    require(group_squad_cap(around, 1, 3) == 3u);
+    require(group_squad_cap(around, 3, 2) == 6u);
+    require(definition_squad_cap(around, 1, 1) == definition_squad_cap(around, 1));
+    require(definition_squad_cap(around, 3, 2) == 9u);
+
+    PatrolDefinitionConfig definition = targeted();
+    definition.around_players.groups_per_member = 1.0f;
+    definition.around_players.groups_per_player = 1.0f;
+    PatrolAllocationState state = ready(2, 1);
+    const std::vector<PatrolTargetCandidate> candidates = {{1, 2, 0}};
+    state.squad_scale = 2;
+    require(!choose_patrol_target(definition, candidates, state).has_value());
+    state.squad_scale = 3;
+    require(choose_patrol_target(definition, candidates, state).has_value());
+}
+
 void nobody_is_nothing() {
     require(!choose_patrol_target(targeted(), {}, ready(0, 0)).has_value());
 }
@@ -237,6 +259,7 @@ int main() {
     a_tight_budget_serves_a_smaller_squad();
     equal_sizes_go_to_the_longer_starved();
     only_the_floor_runs_between_intervals();
+    a_stage_scales_both_caps();
     nobody_is_nothing();
     std::printf("patrol_allocation_test passed\n");
     return 0;

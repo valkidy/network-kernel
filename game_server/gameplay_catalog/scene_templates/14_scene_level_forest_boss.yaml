@@ -89,6 +89,8 @@ game_rule:
     # the players until it does.
     - id: extraction
       condition: {type: countdown, ticks: 1800}
+      # Patrols at their densest (patrol 8's last stage) from here on.
+      patrol_stage: last
       assault:
         interval_ticks: 180
         max_live: 8
