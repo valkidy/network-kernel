@@ -415,7 +415,7 @@ void catalog_rules(const std::vector<std::uint8_t>& bundle) {
     require(!root_why("\nstatic_collision_scene:\n", "\nmap:\n  playable_bounds: {min: {x: -120.0, z: -100.0}, max: {x: 100.0, z: 100.0}}\nstatic_collision_scene:\n"));
     require(why.find("outside the terrain") != std::string::npos);
     require(root_why("\nstatic_collision_scene:\n", "\nmap:\n  playable_bounds: {min: {x: -90.0, z: -100.0}, max: {x: 100.0, z: 100.0}}\nstatic_collision_scene:\n"));
-    require(!map_why("stamps: {count: 12, min_count: 10}", "stamps: {count: 12, pool: [9]}"));
+    require(!map_why("stamps: {count: 12, min_count: 10, pool: [1, 2, 3, 4]}", "stamps: {count: 12, pool: [9]}"));
     require(why.find("no template") != std::string::npos);
     std::printf("catalog rules: all refused as expected\n");
 }
