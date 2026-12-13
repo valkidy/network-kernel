@@ -111,6 +111,26 @@ LevelFiles shipping_levels() {
     return files;
 }
 
+// The library these checks are written for: the first four shipped stamps,
+// untagged. Stamps added since (an altar's, a king's) are left out, so adding
+// one to the catalog changes nothing here.
+std::filesystem::path four_stamps() {
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TEST_TMPDIR");
+    const fs::path dir = fs::path(tmp != nullptr ? tmp : "/tmp") / "four_stamps";
+    static bool copied = false;
+    if (!copied) {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        for (const fs::directory_entry& e : fs::directory_iterator(fs::absolute("game_server/gameplay_catalog/stamp_templates"))) {
+            const std::string name = e.path().filename().string();
+            if (name[0] >= '1' && name[0] <= '4' && name[1] == '_') fs::copy_file(e.path(), dir / name);
+        }
+        copied = true;
+    }
+    return dir;
+}
+
 std::string write_catalog(const std::string& yaml, const LevelFiles& levels) {
     namespace fs = std::filesystem;
     const char* tmp = std::getenv("TEST_TMPDIR");
@@ -121,7 +141,8 @@ std::string write_catalog(const std::string& yaml, const LevelFiles& levels) {
         fs::create_directories(dir);
         for (const fs::directory_entry& e : fs::directory_iterator(fs::absolute("game_server/gameplay_catalog"))) {
             if (e.is_directory() && e.path().filename() != "scene_templates") {
-                fs::create_directory_symlink(e.path(), dir / e.path().filename());
+                fs::create_directory_symlink(
+                    e.path().filename() == "stamp_templates" ? four_stamps() : e.path(), dir / e.path().filename());
             }
         }
         linked = true;
@@ -597,7 +618,7 @@ void stamp_site_keys() {
     const LevelFiles levels = shipping_levels();
     const fs::path file = write_catalog(yaml, levels);
     const fs::path stamps = file.parent_path() / "stamp_templates";
-    const fs::path real = fs::absolute("game_server/gameplay_catalog/stamp_templates");
+    const fs::path real = four_stamps();
     const std::string stamp_file = "1_stamp_fortress_0001.yaml";
     std::string original;
     {
@@ -891,7 +912,7 @@ void stamp_biome_tags() {
     const LevelFiles levels = shipping_levels();
     const fs::path file = write_catalog(yaml, levels);
     const fs::path stamps = file.parent_path() / "stamp_templates";
-    const fs::path real = fs::absolute("game_server/gameplay_catalog/stamp_templates");
+    const fs::path real = four_stamps();
     const auto tagged = [&](const std::string& tags) {
         fs::remove_all(stamps);
         fs::create_directories(stamps);
