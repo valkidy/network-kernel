@@ -12,6 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include "game_server/src/game_server.h"
+#include "game_server/src/level_arrival.h"
 #include "game_server/src/spawner_director.h"
 
 namespace network_example::game_server {
@@ -24,7 +25,7 @@ constexpr float kReadyTimeoutSeconds = 60.0f;
 // so a party does not land in one spot.
 constexpr float kArrivalSpacing = 1.5f;
 // The portal a level gate is (docs/PORTAL_PLAN.md 6.7).
-constexpr const char* kLevelGateTemplate = "level_gate_entrance";
+constexpr const char* kLevelGateTemplate = kLevelGateEntranceTemplate;
 constexpr std::size_t kMaxTemplateName = 32u;
 // A gate nobody has walked through closes after this long.
 constexpr float kGateUnusedTimeoutSeconds = 300.0f;
