@@ -417,7 +417,7 @@ void place_stamp_contents(
             if (!option.tag.empty()) {
                 KernelVec3 at = on_map(frame, option.position);
                 if (option.grounded) at.y = terrain_ground_height(heights, at.x, at.z);
-                config->level_sites.push_back({option.tag, at});
+                config->level_sites.push_back({option.tag, at, option.hold_radius});
             }
         }
         if (id == 0u) continue;
@@ -483,7 +483,7 @@ void place_game_rule_spawns(
     terrain::CanopyStructures canopy;
     bool has_canopy = false;
     bool canopy_read = false;
-    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out) {
+    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out, float* hold_radius) {
         switch (anchor.kind) {
             case GameRuleSpawnAnchor::Kind::kGround:
                 *out = KernelVec3{anchor.x, terrain_ground_height(heights, anchor.x, anchor.z), anchor.z};
@@ -494,6 +494,7 @@ void place_game_rule_spawns(
                     if (site.tag != anchor.site) continue;
                     if (seen++ == anchor.index) {
                         *out = site.position;
+                        if (site.hold_radius > 0.0f) *hold_radius = site.hold_radius;
                         return true;
                     }
                 }
@@ -527,7 +528,7 @@ void place_game_rule_spawns(
             if (node.spawn.at.empty()) continue;
             bool found = false;
             for (const GameRuleSpawnAnchor& anchor : node.spawn.at) {
-                if (find(anchor, &node.spawn.position)) {
+                if (find(anchor, &node.spawn.position, &node.hold_radius)) {
                     found = true;
                     break;
                 }

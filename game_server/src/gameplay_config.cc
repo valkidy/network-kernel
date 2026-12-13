@@ -11008,7 +11008,7 @@ StampContentConfig stamp_content_from_yaml(
             std::uint64_t total = 0;
             for (const YAML::Node& option : options) {
                 reject_unknown_keys(option,
-                    {"weight", "entity_template", "tag", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
+                    {"weight", "entity_template", "tag", "hold_radius", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
                     file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
                 StampSiteOptionConfig o;
                 o.weight = option["weight"] ? option["weight"].as<std::uint32_t>() : 1u;
@@ -11018,6 +11018,12 @@ StampContentConfig stamp_content_from_yaml(
                 if (option["tag"]) {
                     o.tag = option["tag"].as<std::string>();
                     if (o.tag.empty()) throw std::runtime_error(what + " option tag is empty: " + file);
+                }
+                if (option["hold_radius"]) {
+                    o.hold_radius = option["hold_radius"].as<float>();
+                    if (o.tag.empty() || !std::isfinite(o.hold_radius) || o.hold_radius <= 0.0f) {
+                        throw std::runtime_error(what + " option hold_radius must be positive and goes with a tag: " + file);
+                    }
                 }
                 const bool marks = !o.entity_template.empty() || !o.tag.empty();
                 if (option["position"]) {

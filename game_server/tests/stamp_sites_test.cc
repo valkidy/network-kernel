@@ -267,8 +267,28 @@ int main() {
             option.position = KernelVec3{c, 0.0f, c};
             option.rotation = yaw(90.0f);
             way_back.options = {option};
+            // A tagged place: a game_rule spawn stands there, its hold sized by
+            // the stamp where the option says so.
+            gs::StampSiteDefinition altar;
+            altar.name = "altar";
+            gs::StampSiteOptionConfig mark;
+            mark.tag = "test_altar";
+            mark.hold_radius = 9.0f;
+            mark.position = KernelVec3{c, 0.0f, c - 3.0f};
+            altar.options = {mark};
+            gs::GameRuleConfig rule;
+            rule.name = "test";
+            gs::GameRuleNodeConfig node;
+            node.hold_ticks = 30u;
+            node.hold_radius = 14.0f;
+            gs::GameRuleSpawnAnchor anchor;
+            anchor.kind = gs::GameRuleSpawnAnchor::Kind::kSite;
+            anchor.site = "test_altar";
+            node.spawn.at = {anchor};
+            rule.nodes = {node};
+            with_gate.game_rules = {rule};
             with_gate.terrain.stamp_contents[p.stamp].has_sites = true;
-            with_gate.terrain.stamp_contents[p.stamp].sites = {way_back};
+            with_gate.terrain.stamp_contents[p.stamp].sites = {way_back, altar};
 
             gs::GameServerGameplayConfig placed = with_gate;
             gs::place_stamp_contents(&placed, heights, recipe);
@@ -299,6 +319,9 @@ int main() {
             full.level_gate.arrival = gs::SceneGatePose{};
             full.player.has_spawn_position = false;
             gs::place_level_content(&full, heights, recipe);
+            require(full.game_rules[0].nodes[0].hold_radius == 9.0f);
+            require(full.level_sites.size() >= 1u &&
+                full.game_rules[0].nodes[0].spawn.position.x == full.level_sites[0].position.x);
             if (full.level_gate.entrance.authored) {
                 require(full.level_gate.entrance.position.x == gate.position.x && full.level_gate.entrance.position.z == gate.position.z);
                 ++ways_back;
