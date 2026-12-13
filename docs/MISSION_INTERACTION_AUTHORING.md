@@ -86,8 +86,10 @@ sites:
 ```
 
 The site draw is unchanged: an option is drawn by weight, so a site whose only
-option is the tag always records it. Give the tagged stamp `per_map_limits` or
-a biome tag so the map gets the number of them the game rule asks for. Scene 14
+option is the tag always records it. `per_map_limits` counts entity templates,
+not tags, and the layout draws stamps with repeats, so nothing guarantees one of
+each tagged stamp: pick a seed that has them and keep a fallback place.
+`docs/BOSS_DEMO_STAMP_SPEC.md` has the boss demo's two stamps. Scene 14
 lists its stamp tags first (`altar_ground`, `altar_canopy` 0 and 1,
 `king_arena`) with the old coordinates as fallbacks. No forest stamp carries
 these tags yet, so the fallbacks are used.
