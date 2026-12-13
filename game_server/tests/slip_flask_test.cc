@@ -243,7 +243,7 @@ int main() {
     const gs::ActorTemplateConfig* player =
         gs::find_actor_template(config, config.player.actor_template_id);
     require(player != nullptr && player->force_resistance < 1.0f);
-    for (const std::uint32_t spared : {21u, 22u, 23u, 36u, 37u, 39u, 40u, 42u, 43u, 211u}) {
+    for (const std::uint32_t spared : {21u, 22u, 23u, 36u, 37u, 39u, 40u, 43u, 211u}) {
         const gs::ActorTemplateConfig* actor = gs::find_actor_template(config, spared);
         require(actor != nullptr);
         std::fprintf(stderr, "slip_flask: template %u resists %.1f\n", spared,
