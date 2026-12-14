@@ -8,6 +8,7 @@
 // same content in memory and calls place_stamp_contents on the real composed
 // map.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -22,6 +23,8 @@
 
 #include "game_server/src/scene_placement.h"
 #include "game_server/src/scene_table.h"
+#include "game_server/src/terrain/terrain_canopy_format.h"
+#include "game_server/src/terrain_catalog.h"
 
 namespace {
 
@@ -145,9 +148,85 @@ bool same(const Drawn& a, const Drawn& b) {
 
 }  // namespace
 
+// stamps.require on the boss demo: whatever the seed, the map holds its
+// entrance, exit, king arena and three altars, up to two of them on the
+// canopy's big platforms, as far apart as asked; and no way up to the canopy winds over 1.5 turns.
+void required_stamps(const std::vector<std::uint8_t>& bundle) {
+    int drawn[3] = {};
+    for (int seed = 1; seed <= 10; ++seed) {
+        gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_bundle_memory(
+            bundle.data(), static_cast<std::uint32_t>(bundle.size()), kEntry, "level_forest_boss");
+        config.terrain.seed = seed;
+        gs::PreparedTerrain map;
+        std::string error;
+        require(gs::prepare_catalog_terrain(&config, {}, gs::TerrainRole::kServer, &map, &error));
+        const gs::terrain::TerrainRecipe& recipe = map.recipe.recipe;
+        struct Standing { double x, z, apart; };
+        std::vector<Standing> standing;
+        std::map<std::uint32_t, int> counts;
+        for (const gs::terrain::TerrainPlacement& p : recipe.placements) {
+            const double half = config.terrain.library.stamps[p.stamp].cells_x * 0.15;
+            double apart = -1.0;
+            for (const gs::terrain::RequiredStamp& q : config.terrain.layout.required)
+                if (q.stamp == p.stamp) apart = q.apart_m;
+            require(apart >= 40.0);
+            for (const Standing& o : standing)
+                require(std::hypot(o.x - p.x_cells * 0.3 - half, o.z - p.z_cells * 0.3 - half) >= std::max(o.apart, apart) - 0.01);
+            standing.push_back({p.x_cells * 0.3 + half, p.z_cells * 0.3 + half, apart});
+            ++counts[config.terrain.stamp_template_ids[p.stamp]];
+        }
+        const int on_ground = counts[5u];
+        require(counts[6u] == 1 && counts[7u] == 1 && counts[8u] == 1 && counts.size() == 4u);
+
+        gs::place_level_content(&config, map.heights, recipe);
+        require(config.level_gate.arrival_kind == gs::SceneArrivalKind::kStamp);
+        require(config.level_gate.entrance.authored && config.level_gate.entrance.grounded);
+        gs::terrain::CanopyParams params;
+        gs::terrain::CanopyStructures canopy;
+        bool has = false;
+        require(gs::terrain::recipe_canopy(recipe, &params, &canopy, &has, &error) && has);
+        int spawns = 0, up = 0;
+        std::vector<KernelVec3> altars;
+        for (const gs::GameRuleConfig& rule : config.game_rules)
+            for (const gs::GameRuleNodeConfig& node : rule.nodes) {
+                if (node.spawn.at.empty()) continue;
+                ++spawns;
+                bool on_a_site = false;
+                for (const gs::GameServerGameplayConfig::LevelSite& site : config.level_sites)
+                    on_a_site = on_a_site || (site.position.x == node.spawn.position.x && site.position.z == node.spawn.position.z);
+                require(on_a_site);
+                if (node.hold_ticks == 0u) continue;
+                for (const KernelVec3& o : altars)
+                    require(std::hypot(o.x - node.spawn.position.x, o.z - node.spawn.position.z) >= 49.9f);
+                altars.push_back(node.spawn.position);
+                bool wide = false;
+                for (const gs::terrain::CanopyNode& n : canopy.nodes)
+                    wide = wide || (n.kind == gs::terrain::CanopyNodeKind::kDisc && n.x_mm / 1000.0f == node.spawn.position.x &&
+                        n.z_mm / 1000.0f == node.spawn.position.z && n.y_mm / 1000.0f == node.spawn.position.y);
+                up += wide ? 1 : 0;
+            }
+        require(spawns == 4 && altars.size() == 3u);
+        require(up <= 2 && on_ground == 3 - up);
+        ++drawn[up];
+
+        const float rise_per_turn = params.spiral_grade_q16 / 65536.0f * 6.2831853f *
+            (params.trunk_radius_mm + params.ring_band_mm / 2) / 1000.0f;
+        float most = 0.0f;
+        for (const gs::terrain::CanopyNode& n : canopy.nodes) {
+            if (n.kind != gs::terrain::CanopyNodeKind::kAnchor) continue;
+            const float foot = gs::terrain_ground_height(map.heights, n.x_mm / 1000.0f, n.z_mm / 1000.0f);
+            most = std::max(most, (n.y_mm / 1000.0f - foot) / rise_per_turn);
+        }
+        std::printf("boss demo seed %d: %d altars on the canopy, spirals %.2f turns at most\n", seed, up, most);
+        require(most > 0.5f && most <= 1.5f);
+    }
+    require(drawn[0] > 0 && drawn[1] > 0 && drawn[2] > 0);
+}
+
 int main() {
     auto bundle = std::make_shared<const std::vector<std::uint8_t>>(read_bundle());
-    int towers = 0, gates = 0, nests = 0, empties = 0, facings = 0, mirrored = 0;
+    required_stamps(*bundle);
+    int towers = 0, gates = 0, nests = 0, empties = 0, facings = 0, mirrored = 0, ways_back = 0;
     for (int seed = 1; seed <= kSeeds; ++seed) {
         gs::SceneCatalogSource source;
         source.bundle = bundle;
@@ -249,6 +328,91 @@ int main() {
             require(std::fabs(std::fabs(lx * rx + lz * rz) - 1.0f) < 1e-3f);
         }
 
+        // A site of the level gate's own template is the way back, not a prop:
+        // with its stamp's heading, unless the scene authors one; and off the
+        // reachable ground it falls back to beside the spawn.
+        {
+            gs::GameServerGameplayConfig with_gate = scene.config;
+            with_gate.scene_props.clear();
+            with_gate.level_gate.entrance = gs::SceneGatePose{};
+            const gs::terrain::TerrainPlacement& p = recipe.placements.front();
+            const gs::terrain::StampAsset& stamp = config.terrain.library.stamps[p.stamp];
+            const float c = static_cast<float>(stamp.cells_x) * 0.15f;
+            for (gs::StampContentConfig& other : with_gate.terrain.stamp_contents) other = gs::StampContentConfig{};
+            gs::StampSiteDefinition way_back;
+            way_back.name = "way_back";
+            gs::StampSiteOptionConfig option;
+            option.entity_template_id = template_id(config, "level_gate_entrance");
+            option.position = KernelVec3{c, 0.0f, c};
+            option.rotation = yaw(90.0f);
+            way_back.options = {option};
+            // A tagged place: a game_rule spawn stands there, its hold sized by
+            // the stamp where the option says so.
+            gs::StampSiteDefinition altar;
+            altar.name = "altar";
+            gs::StampSiteOptionConfig mark;
+            mark.tag = "test_altar";
+            mark.hold_radius = 9.0f;
+            mark.position = KernelVec3{c, 0.0f, c - 3.0f};
+            altar.options = {mark};
+            gs::GameRuleConfig rule;
+            rule.name = "test";
+            gs::GameRuleNodeConfig node;
+            node.hold_ticks = 30u;
+            node.hold_radius = 14.0f;
+            gs::GameRuleSpawnAnchor anchor;
+            anchor.kind = gs::GameRuleSpawnAnchor::Kind::kSite;
+            anchor.site = "test_altar";
+            node.spawn.at = {anchor};
+            rule.nodes = {node};
+            with_gate.game_rules = {rule};
+            with_gate.terrain.stamp_contents[p.stamp].has_sites = true;
+            with_gate.terrain.stamp_contents[p.stamp].sites = {way_back, altar};
+
+            gs::GameServerGameplayConfig placed = with_gate;
+            gs::place_stamp_contents(&placed, heights, recipe);
+            const gs::SceneGatePose& gate = placed.level_gate.entrance;
+            require(gate.authored && placed.scene_props.empty());
+            // The first drawn, at whichever of the map's copies of this stamp.
+            int at_copies = 0;
+            for (const gs::terrain::TerrainPlacement& q : recipe.placements) {
+                if (q.stamp != p.stamp) continue;
+                const KernelVec3 at_c = gs::stamp_site_on_map(recipe, q, stamp, gs::StampSiteConfig{c, c});
+                if (std::fabs(gate.position.x - at_c.x) > 0.01f || std::fabs(gate.position.z - at_c.z) > 0.01f) continue;
+                const KernelVec3 right = gs::stamp_site_on_map(recipe, q, stamp, gs::StampSiteConfig{c + 3.0f, c});
+                require(std::fabs(gate.forward.x - (right.x - at_c.x) / 3.0f) < 1e-3f && gate.forward.y == 0.0f &&
+                    std::fabs(gate.forward.z - (right.z - at_c.z) / 3.0f) < 1e-3f);
+                ++at_copies;
+            }
+            require(at_copies == 1);
+
+            gs::GameServerGameplayConfig authored = with_gate;
+            authored.level_gate.entrance.authored = true;
+            authored.level_gate.entrance.position = KernelVec3{1.0f, 2.0f, 3.0f};
+            gs::place_stamp_contents(&authored, heights, recipe);
+            require(authored.level_gate.entrance.position.x == 1.0f && authored.scene_props.empty());
+
+            // Through the level's own placement, with the navmesh: kept where it
+            // can be walked to (or the default when the stamp's middle cannot).
+            gs::GameServerGameplayConfig full = with_gate;
+            full.level_gate.arrival = gs::SceneGatePose{};
+            full.player.has_spawn_position = false;
+            gs::place_level_content(&full, heights, recipe);
+            require(full.game_rules[0].nodes[0].hold_radius == 9.0f);
+            require(full.level_sites.size() >= 1u &&
+                full.game_rules[0].nodes[0].spawn.position.x == full.level_sites[0].position.x);
+            if (full.level_gate.entrance.authored) {
+                require(full.level_gate.entrance.position.x == gate.position.x && full.level_gate.entrance.position.z == gate.position.z);
+                ++ways_back;
+            }
+            full = with_gate;
+            full.level_gate.arrival = gs::SceneGatePose{};
+            full.player.has_spawn_position = false;
+            full.terrain.stamp_contents[p.stamp].sites[0].options[0].position = KernelVec3{-5000.0f, 0.0f, -5000.0f};
+            gs::place_level_content(&full, heights, recipe);
+            require(!full.level_gate.entrance.authored && full.scene_props.empty());
+        }
+
         // Grounded picks stand on the ground once the scene is finished.
         gs::GameServerGameplayConfig finished = config;
         finished.scene_props = drawn.props;
@@ -290,6 +454,8 @@ int main() {
     // The draw is not stuck on one answer: every outcome happened somewhere.
     require(towers > 0 && gates > 0 && nests > 0 && empties > 0);
     require(facings > 0 && mirrored > 0);
+    std::printf("%d of %d stamp gates kept as the way back\n", ways_back, kSeeds);
+    require(ways_back > 0);
     std::printf("stamp_sites_test passed\n");
     return 0;
 }

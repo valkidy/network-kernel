@@ -1,6 +1,6 @@
 # The gingerbread king as the forest demo's boss: a mage of ordinary
-# navigation size, not the legged giant gingerbread_king_cape (42) is. Client
-# body: gingerbread-king-cape-0.1x at scale 2.7.
+# navigation size, not a legged giant. Client body:
+# gingerbread-king-cape-0.1x at scale 2.7.
 id: 44
 name: gingerbread_king
 entity_type: actor

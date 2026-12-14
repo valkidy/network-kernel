@@ -1,4 +1,9 @@
-# Exported from unity-terrain-example (StampExporter, claude/stamp-export) as 24x24_L_concave_0001.
+# Written by Tools > Terrain Stamp > Export Stamps (StampExporter.cs). Do not edit by hand.
 id: 3
 name: l_concave_0001
 heights: 3_stamp_l_concave_0001.hf
+# source: Assets/LevelEditor/Content/Stamps/24x24_L_concave_0001.asset (TerrainData 24x24_L_concave_0001), resolution 513, height range 20 m
+# format nkhf/1; size 24 x 24 m; spacing 0.3 m; samples 81 x 81
+# datum 10 m subtracted: the border sits on 0; height -399..60 cm; border off by at most 0 m
+# narrowest flat band inside each edge (null: flat across): S 1.2, E 2.1, N 2.7, W 0.6 m
+# share of a 3 m band inside each edge at border height: S 0.795, E 0.154, N 0.41, W 0.59

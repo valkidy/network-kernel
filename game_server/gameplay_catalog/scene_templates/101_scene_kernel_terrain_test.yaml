@@ -16,7 +16,7 @@ terrain:
   # ground_0001 as terrace levels on the 0.3 m grid (NKGL), cooked from
   # its 16-bit export by //game_server:terrain_ground_levels.
   ground_maps: [terrain_assets/ground_0001.nkgl]
-  stamps: {count: 12, min_count: 10}
+  stamps: {count: 12, min_count: 10, pool: [1, 2, 3, 4]}
   terrace: {levels: 19, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.4, wavelength: 12.0}
   layout: {base_step: 1.5, ring_slope_degrees: 30.0, min_ring: 4.0, max_ring: 24.0}

@@ -3,7 +3,8 @@
 // P2.1). A port of TerrainMapLayers.Layout (unity-terrain-example fe57fb3) for
 // the painted-map ground:
 //
-//   - pick stamp_count stamps from the pool (repeats allowed), biggest first;
+//   - the stamps the map must hold (`required`), biggest first, then
+//     stamp_count more from the pool (repeats allowed), biggest first;
 //   - for each, try every site on the 12 m grid that keeps the footprint one
 //     grid cell in from the map edge: base = midway between the lowest and
 //     highest ground 8 m out, rounded to base_step (and high enough that the
@@ -30,8 +31,17 @@
 
 namespace network_example::game_server::terrain {
 
+// `count` of a stamp on every map, each at least apart_m (centre to centre)
+// from every other required stamp; between two, the larger apart holds.
+struct RequiredStamp {
+    std::uint32_t stamp = 0;                 // index into the library
+    std::int32_t count = 1;
+    double apart_m = 0.0;
+};
+
 struct LayoutParams {
-    std::int32_t stamp_count = 12;
+    std::int32_t stamp_count = 12;           // drawn at random, besides the required ones
+    std::vector<RequiredStamp> required;
     std::vector<std::uint32_t> stamp_pool;   // indices into the library; empty = all
     double base_step_m = 1.5;
     double ring_slope_deg = 30.0;
@@ -55,6 +65,9 @@ struct LayoutReport {
     std::int32_t rejected_overlap = 0;
     std::int32_t rejected_cliff = 0;         // a cliff, or a ground program's no_stamp sample
     std::int32_t rejected_zone = 0;          // stamp_allowed said no
+    std::int32_t rejected_apart = 0;         // too near another required stamp
+    std::int32_t required = 0;               // of picked: those the map must hold ...
+    std::int32_t required_placed = 0;        // ... and of placed
     std::vector<std::string> unplaced;       // stamp names that found no site
 };
 

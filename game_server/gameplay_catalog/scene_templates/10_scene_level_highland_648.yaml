@@ -11,7 +11,7 @@ terrain:
   seed: -1
   biome:
     pick: [{type: highland, weight: 1}]
-  stamps: {density: 35000.0, min: 2, max: 24}
+  stamps: {density: 35000.0, min: 2, max: 24, pool: [1, 2, 3, 4]}
   grounds: {max: 4, stamp_retries: 3}
   terrace: {levels: 44, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.4, wavelength: 12.0}

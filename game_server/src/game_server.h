@@ -31,6 +31,13 @@ enum class SceneSlotState : std::uint8_t {
     kReady = 2,
 };
 
+// The most players' weapons left lying in one scene. A weapon a loadout gave
+// is made again by every respawn, so one dropped each life would pile up for
+// good; past this many the longest-lying goes. Tagged ones (map weapons, hold
+// rewards) neither count nor go. Four players' four each: a whole party can
+// lay everything down to trade.
+constexpr std::size_t kMaxGroundWeaponsPerScene = 16;
+
 class GameServer {
 public:
     explicit GameServer(
@@ -145,6 +152,10 @@ private:
     // container it owns, one slot per camp.stock entry. Anything else
     // spawned is left alone.
     void stock_camp(std::uint32_t net_id) const;
+    // A prop just appeared: if it is a weapon lying on the ground, it joins
+    // ground_weapons_, and its scene is brought back to
+    // kMaxGroundWeaponsPerScene.
+    void note_ground_weapon(std::uint32_t net_id);
     // Puts the catalog's scene_props in the world, once the kernel takes
     // them; tried every tick until it has.
     void place_scene_props();
@@ -226,6 +237,13 @@ private:
     // items, in loadout order. Otherwise players keep the template loadout.
     bool weapons_are_items_ = false;
     std::vector<std::uint32_t> default_weapon_items_;
+    // Weapons lying on the ground, in the order they landed. Ones since picked
+    // up or removed are dropped from it when the next one lands.
+    struct GroundWeapon {
+        std::uint32_t prop = 0;
+        KernelItemInstanceId item = 0;
+    };
+    std::vector<GroundWeapon> ground_weapons_;
 
     struct SceneSlot {
         SceneSlotState state = SceneSlotState::kEmpty;

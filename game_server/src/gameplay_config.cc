@@ -11008,7 +11008,7 @@ StampContentConfig stamp_content_from_yaml(
             std::uint64_t total = 0;
             for (const YAML::Node& option : options) {
                 reject_unknown_keys(option,
-                    {"weight", "entity_template", "tag", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
+                    {"weight", "entity_template", "tag", "hold_radius", "position", "yaw_degrees", "rotation", "rotation_degrees", "grounded"},
                     file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
                 StampSiteOptionConfig o;
                 o.weight = option["weight"] ? option["weight"].as<std::uint32_t>() : 1u;
@@ -11018,6 +11018,12 @@ StampContentConfig stamp_content_from_yaml(
                 if (option["tag"]) {
                     o.tag = option["tag"].as<std::string>();
                     if (o.tag.empty()) throw std::runtime_error(what + " option tag is empty: " + file);
+                }
+                if (option["hold_radius"]) {
+                    o.hold_radius = option["hold_radius"].as<float>();
+                    if (o.tag.empty() || !std::isfinite(o.hold_radius) || o.hold_radius <= 0.0f) {
+                        throw std::runtime_error(what + " option hold_radius must be positive and goes with a tag: " + file);
+                    }
                 }
                 const bool marks = !o.entity_template.empty() || !o.tag.empty();
                 if (option["position"]) {
@@ -11625,13 +11631,55 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         c.layout.stamp_count = static_cast<std::int32_t>(c.fixed_placements->size());
     }
     const YAML::Node st = placed ? YAML::Node(YAML::NodeType::Map) : t["stamps"];
-    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share"});
+    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share", "require"});
     const bool by_area = static_cast<bool>(st["density"]);
     if (!placed && by_area && (st["count"] || st["min_count"])) {
         return fail("stamps takes count / min_count or density (with min, max, min_share), not both");
     }
     if (!by_area && (st["min"] || st["max"] || st["min_share"])) return fail("stamps min, max and min_share go with density");
-    if (!placed && !st["count"] && !by_area) return fail("stamps requires count or density");
+    if (!placed && !st["count"] && !by_area && !st["require"]) return fail("stamps requires count, density or require");
+    // What every map holds (catalog id, how many, how far from each other
+    // required stamp); count / density draw more from the pool on top.
+    if (const YAML::Node list = st["require"]) {
+        if (!list.IsSequence() || list.size() == 0u) return fail("stamps require must be a non-empty sequence");
+        std::int64_t total = 0;
+        for (const YAML::Node& n : list) {
+            keys(n, {"id", "count", "apart", "canopy"});
+            if (!n["id"]) return fail("stamps require needs a stamp id");
+            const std::uint32_t id = n["id"].as<std::uint32_t>();
+            const auto it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), id);
+            if (it == c.stamp_template_ids.end()) return fail("stamps require names stamp " + std::to_string(id) + ", which has no template");
+            terrain::RequiredStamp q;
+            q.stamp = static_cast<std::uint32_t>(it - c.stamp_template_ids.begin());
+            if (n["count"]) q.count = n["count"].as<std::int32_t>();
+            if (n["apart"]) q.apart_m = n["apart"].as<double>();
+            total += q.count;
+            if (q.count < 1 || total > 64 || !std::isfinite(q.apart_m) || q.apart_m < 0.0) {
+                return fail("stamps require needs counts of 1 or more (64 in all) and apart of 0 or more");
+            }
+            for (const terrain::RequiredStamp& o : c.layout.required)
+                if (o.stamp == q.stamp) return fail("stamps require lists stamp " + std::to_string(id) + " twice");
+            c.layout.required.push_back(q);
+            if (const YAML::Node up = n["canopy"]) {
+                keys(up, {"min", "max", "layer", "min_radius", "apart", "tag"});
+                TerrainCatalogConfig::RequiredOnCanopy o;
+                o.stamp = q.stamp;
+                o.count = q.count;
+                if (up["min"]) o.min = up["min"].as<std::int32_t>();
+                o.max = up["max"] ? up["max"].as<std::int32_t>() : q.count;
+                const std::uint32_t layer = up["layer"] ? up["layer"].as<std::uint32_t>() : 1u;
+                if (up["min_radius"]) o.min_radius = up["min_radius"].as<float>();
+                if (up["apart"]) o.apart_m = up["apart"].as<float>();
+                if (up["tag"]) o.tag = up["tag"].as<std::string>();
+                if (o.min < 0 || o.max < 1 || o.min > o.max || o.max > q.count || (layer != 1u && layer != 2u) || o.tag.empty() ||
+                    !std::isfinite(o.min_radius) || o.min_radius < 0.0f || !std::isfinite(o.apart_m) || o.apart_m < 0.0f) {
+                    return fail("stamps require canopy needs 0 <= min <= max <= count, layer 1 or 2, a tag, and min_radius and apart of 0 or more");
+                }
+                o.layer = static_cast<std::uint8_t>(layer);
+                c.required_on_canopy.push_back(std::move(o));
+            }
+        }
+    }
     if (!placed) {
     if (by_area) {
         // Counts by usable area (docs/BIOME_FRAMEWORK_SPEC.md §8.2): m2 per stamp.
@@ -11647,7 +11695,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         // What layout gets before a ground's count is known: the upper bound.
         c.layout.stamp_count = c.stamp_count_max > 0 ? c.stamp_count_max : 12;
     } else {
-    c.layout.stamp_count = st["count"].as<std::int32_t>();
+    c.layout.stamp_count = st["count"] ? st["count"].as<std::int32_t>() : 0;
     if (st["min_count"]) c.min_stamp_count = st["min_count"].as<std::int32_t>();
     if (c.layout.stamp_count < 0 || c.min_stamp_count < 0 || c.min_stamp_count > c.layout.stamp_count) {
         return fail("stamps count / min_count out of range");

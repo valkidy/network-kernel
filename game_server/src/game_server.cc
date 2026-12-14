@@ -1,5 +1,6 @@
 #include "game_server/src/game_server.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -97,6 +98,7 @@ void GameServer::handle_event(const KernelEvent& event) {
         respawn_.on_player_left(event.net_id);
     } else if (event.type == KernelEventType_EntitySpawned) {
         stock_camp(event.net_id);
+        note_ground_weapon(event.net_id);
     } else if (event.type == KernelEventType_EntityDied &&
                players_.find(event.net_id) != players_.end()) {
         drop_tagged_items(event.net_id);
@@ -324,6 +326,64 @@ void GameServer::stock_camp(std::uint32_t net_id) const {
                 "camp stock item not made camp={} item_template={}",
                 net_id, entry.item_template_id);
         }
+    }
+}
+
+void GameServer::note_ground_weapon(std::uint32_t net_id) {
+    if (kernel_ == nullptr || net_id == 0u) {
+        return;
+    }
+    const auto state_of = [this](std::uint32_t prop, KernelServerEntityState* state) {
+        *state = KernelServerEntityState{};
+        state->struct_size = sizeof(*state);
+        return Kernel_ServerGetEntityState(kernel_, prop, state);
+    };
+    KernelServerEntityState landed{};
+    if (!state_of(net_id, &landed) || landed.entity_type != KernelEntityType_Prop ||
+        landed.item_instance_id == 0u ||
+        std::none_of(
+            config_.item_templates.begin(), config_.item_templates.end(),
+            [&](const ItemTemplateConfig& item) {
+                return item.definition.is_weapon != 0u &&
+                    item.definition.item_template_id == landed.item_template_id;
+            })) {
+        return;
+    }
+    // A listen host hears of a spawn twice (the server's and its own client's
+    // copy), the second whenever it comes into range: it keeps its place.
+    if (std::any_of(
+            ground_weapons_.begin(), ground_weapons_.end(),
+            [&](const GroundWeapon& weapon) {
+                return weapon.prop == net_id && weapon.item == landed.item_instance_id;
+            })) {
+        return;
+    }
+    ground_weapons_.push_back(GroundWeapon{net_id, landed.item_instance_id});
+
+    const std::uint32_t scene = scene_slot_of(landed.position.x);
+    std::vector<GroundWeapon> still_lying;
+    std::vector<GroundWeapon> counted;
+    for (const GroundWeapon& weapon : ground_weapons_) {
+        KernelServerEntityState state{};
+        if (!state_of(weapon.prop, &state) || state.item_instance_id != weapon.item) {
+            continue;
+        }
+        still_lying.push_back(weapon);
+        KernelItemInstanceView item{};
+        item.struct_size = sizeof(item);
+        // The tag is read now, not when it landed: the map's and the rewards'
+        // are set just after they are made.
+        if (scene_slot_of(state.position.x) == scene &&
+            Kernel_GetItemInstance(kernel_, weapon.item, &item) &&
+            item.drop_tag == KERNEL_DROP_TAG_NONE) {
+            counted.push_back(weapon);
+        }
+    }
+    ground_weapons_ = std::move(still_lying);
+    for (std::size_t index = 0; index + kMaxGroundWeaponsPerScene < counted.size(); ++index) {
+        // Retired: it is simply gone, with nothing played for it. The prop
+        // takes its item with it.
+        Kernel_ServerDestroyEntity(kernel_, counted[index].prop, KernelDespawnReason_Retired);
     }
 }
 

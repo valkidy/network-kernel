@@ -722,6 +722,9 @@ struct StampSiteOptionConfig {
     // where a game_rule spawn_group `at: {site: ...}` finds it. With no
     // entity_template the option is a bare named place.
     std::string tag;
+    // Above 0, with a tag only: the radius of a hold that stands on this place,
+    // instead of the game_rule's own hold_radius. Sized with the stamp it is in.
+    float hold_radius = 0.0f;
 };
 
 // A site draws one of its options per placed stamp.
@@ -787,6 +790,21 @@ struct TerrainCatalogConfig {
     std::vector<std::uint32_t> stamp_template_ids;   // per library stamp, ascending
     std::vector<StampContentConfig> stamp_contents;  // per library stamp
     std::vector<std::uint8_t> fallback_recipe;       // NKTR, optional
+    // `stamps.require[].canopy`: min to max of a required stamp's count stand
+    // on canopy platforms instead, as bare places tagged `tag`. The layout
+    // seed draws how many, once for all its tries, so a hard map is drawn
+    // again rather than quietly given fewer; the recipe holds the stamps that
+    // are left, and the rest of count is what went up.
+    struct RequiredOnCanopy {
+        std::uint32_t stamp = 0;                     // index into the library
+        std::int32_t count = 0;                      // of the stamp, ground and canopy
+        std::int32_t min = 0, max = 0;
+        std::uint8_t layer = 1;
+        float min_radius = 0.0f;                     // metres
+        float apart_m = 0.0f;                        // in plan, to the others of this stamp
+        std::string tag;
+    };
+    std::vector<RequiredOnCanopy> required_on_canopy;
     // `placements:` (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): a hand-placed map,
     // composed from exactly these instead of the layout.
     std::optional<std::vector<terrain::FixedPlacement>> fixed_placements;
@@ -1048,6 +1066,7 @@ struct GameServerGameplayConfig {
     struct LevelSite {
         std::string tag;
         KernelVec3 position{};
+        float hold_radius = 0.0f;  // 0: the game_rule's own
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

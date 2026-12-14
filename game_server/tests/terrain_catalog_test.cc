@@ -98,8 +98,10 @@ gs::PreparedTerrain config_and_prepare(const std::vector<std::uint8_t>& bundle) 
     gs::GameServerGameplayConfig config = load(bundle);
     const gs::TerrainCatalogConfig& t = config.terrain;
     require(t.enabled && t.recipe_entry_path == kRecipe);
-    require(t.library.stamps.size() == 4 && t.library.ground_maps.size() == 1);
-    require(t.stamp_template_ids == (std::vector<std::uint32_t>{1, 2, 3, 4}));
+    require(t.library.stamps.size() >= 4 && t.library.ground_maps.size() == 1);
+    // The four this map draws from; the library may hold more.
+    const std::vector<std::uint32_t> first{1, 2, 3, 4};
+    require(std::equal(first.begin(), first.end(), t.stamp_template_ids.begin()));
     require(t.base.cells_x == 720 && t.base.cells_z == 720);
     require(config.static_collision_scene.entry_path.empty() && config.static_collision_scene.scene_id == 1);
     require(config.navigation_mesh.entry_path.empty() && config.navigation_mesh.artifact.empty());
@@ -415,7 +417,7 @@ void catalog_rules(const std::vector<std::uint8_t>& bundle) {
     require(!root_why("\nstatic_collision_scene:\n", "\nmap:\n  playable_bounds: {min: {x: -120.0, z: -100.0}, max: {x: 100.0, z: 100.0}}\nstatic_collision_scene:\n"));
     require(why.find("outside the terrain") != std::string::npos);
     require(root_why("\nstatic_collision_scene:\n", "\nmap:\n  playable_bounds: {min: {x: -90.0, z: -100.0}, max: {x: 100.0, z: 100.0}}\nstatic_collision_scene:\n"));
-    require(!map_why("stamps: {count: 12, min_count: 10}", "stamps: {count: 12, pool: [9]}"));
+    require(!map_why("stamps: {count: 12, min_count: 10, pool: [1, 2, 3, 4]}", "stamps: {count: 12, pool: [9]}"));
     require(why.find("no template") != std::string::npos);
     std::printf("catalog rules: all refused as expected\n");
 }
