@@ -645,9 +645,11 @@ PreparedScene prepare_scene(
             std::string error;
             if (!prepare_catalog_terrain(&config, std::span<const std::uint8_t>(recipe),
                     role, &prepared, &error)) {
+                out.terrain_report = std::move(prepared.report);
                 out.error = "scene template " + scene_template + " terrain: " + error;
                 return out;
             }
+            out.terrain_report = std::move(prepared.report);
             out.collision_artifact = std::move(prepared.collision_artifact);
             if (prepared.generated) {
                 out.recipe_bytes = terrain::write_recipe(prepared.recipe);

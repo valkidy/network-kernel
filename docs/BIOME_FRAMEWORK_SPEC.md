@@ -327,6 +327,7 @@ terrain:
 > - 規則：
 >   - 有 `biome` 時不能有 `ground_maps` 和 `placements`，terrace 至少 32 層；
 >   - `density` 和 `count` / `min_count` 只能擇一；
+>   - `require: [{id, count, apart}]` 指定每張地圖一定要有的 stamp（2026-12-14），可以單獨用，也可以再加 `density` 或 `count` 隨機補；放不齊就重抽（`MISSION_INTERACTION_AUTHORING.md`）；
 >   - `grounds` 只能跟 `biome` 一起用。
 > - 生態和第一張地面的 `ground_seed` 都由 layout 的 `seed` 推導，所以同一個 seed 會得到同一張地圖，cook 出來的和隨機的都一樣。
 > - 新的 scene：`8_scene_level_biome_648`，沙漠和高地各半，stamp 的數字是暫定值。

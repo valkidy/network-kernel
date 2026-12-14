@@ -816,6 +816,19 @@ cc_test(
 )
 
 cc_test(
+    name = "level_route_report",
+    srcs = ["tests/level_route_report.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
     name = "canopy_walk_report",
     srcs = ["tests/canopy_walk_report.cc"],
     data = [

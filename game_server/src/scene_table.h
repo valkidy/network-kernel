@@ -111,6 +111,8 @@ struct PreparedScene {
     // The NKTR recipe when this map was generated here rather than read from
     // the bundle: what clients must be sent. Empty otherwise.
     std::vector<std::uint8_t> recipe_bytes;
+    // One line per generation attempt, also when it failed.
+    std::vector<std::string> terrain_report;
 };
 
 // Loads `scene_template` for `slot`: the template's config, its map (a

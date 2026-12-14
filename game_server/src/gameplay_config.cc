@@ -11631,13 +11631,37 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         c.layout.stamp_count = static_cast<std::int32_t>(c.fixed_placements->size());
     }
     const YAML::Node st = placed ? YAML::Node(YAML::NodeType::Map) : t["stamps"];
-    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share"});
+    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share", "require"});
     const bool by_area = static_cast<bool>(st["density"]);
     if (!placed && by_area && (st["count"] || st["min_count"])) {
         return fail("stamps takes count / min_count or density (with min, max, min_share), not both");
     }
     if (!by_area && (st["min"] || st["max"] || st["min_share"])) return fail("stamps min, max and min_share go with density");
-    if (!placed && !st["count"] && !by_area) return fail("stamps requires count or density");
+    if (!placed && !st["count"] && !by_area && !st["require"]) return fail("stamps requires count, density or require");
+    // What every map holds (catalog id, how many, how far from each other
+    // required stamp); count / density draw more from the pool on top.
+    if (const YAML::Node list = st["require"]) {
+        if (!list.IsSequence() || list.size() == 0u) return fail("stamps require must be a non-empty sequence");
+        std::int64_t total = 0;
+        for (const YAML::Node& n : list) {
+            keys(n, {"id", "count", "apart"});
+            if (!n["id"]) return fail("stamps require needs a stamp id");
+            const std::uint32_t id = n["id"].as<std::uint32_t>();
+            const auto it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), id);
+            if (it == c.stamp_template_ids.end()) return fail("stamps require names stamp " + std::to_string(id) + ", which has no template");
+            terrain::RequiredStamp q;
+            q.stamp = static_cast<std::uint32_t>(it - c.stamp_template_ids.begin());
+            if (n["count"]) q.count = n["count"].as<std::int32_t>();
+            if (n["apart"]) q.apart_m = n["apart"].as<double>();
+            total += q.count;
+            if (q.count < 1 || total > 64 || !std::isfinite(q.apart_m) || q.apart_m < 0.0) {
+                return fail("stamps require needs counts of 1 or more (64 in all) and apart of 0 or more");
+            }
+            for (const terrain::RequiredStamp& o : c.layout.required)
+                if (o.stamp == q.stamp) return fail("stamps require lists stamp " + std::to_string(id) + " twice");
+            c.layout.required.push_back(q);
+        }
+    }
     if (!placed) {
     if (by_area) {
         // Counts by usable area (docs/BIOME_FRAMEWORK_SPEC.md §8.2): m2 per stamp.
@@ -11653,7 +11677,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         // What layout gets before a ground's count is known: the upper bound.
         c.layout.stamp_count = c.stamp_count_max > 0 ? c.stamp_count_max : 12;
     } else {
-    c.layout.stamp_count = st["count"].as<std::int32_t>();
+    c.layout.stamp_count = st["count"] ? st["count"].as<std::int32_t>() : 0;
     if (st["min_count"]) c.min_stamp_count = st["min_count"].as<std::int32_t>();
     if (c.layout.stamp_count < 0 || c.min_stamp_count < 0 || c.min_stamp_count > c.layout.stamp_count) {
         return fail("stamps count / min_count out of range");

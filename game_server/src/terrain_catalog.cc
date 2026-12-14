@@ -125,6 +125,12 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
                     biome_pool.push_back(k);
             }
             if (!biome_pool.empty()) req.layout.stamp_pool = biome_pool;
+            for (const terrain::RequiredStamp& q : t.layout.required)
+                if (!names_biome(t.stamp_contents[q.stamp])) {
+                    *error = "terrain biome " + biome->name + " takes only stamps tagged for it, and the scene requires stamp " +
+                        t.library.stamps[q.stamp].name + ", which is not";
+                    return false;
+                }
         }
         if (tagged_only && biome_pool.empty()) {
             const bool by_area = t.stamp_density_m2 > 0.0;
@@ -132,7 +138,7 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
                 *error = "terrain biome " + biome->name + " takes only stamps tagged for it and no stamp (in the pool) is; its scene needs stamps min 0";
                 return false;
             }
-            out->report.push_back("biome " + biome->name + ": no stamp is tagged for it, no stamps");
+            out->report.push_back("biome " + biome->name + ": no stamp is tagged for it, none drawn");
             req.stamp_density_m2 = 0.0;
             req.layout.stamp_count = 0;
             req.min_stamp_count = 0;
