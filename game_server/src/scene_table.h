@@ -96,6 +96,16 @@ void place_stamp_contents(
 // short minimum is retried instead of failing the load after the map passed.
 std::string check_stamp_contents(const GameServerGameplayConfig& config, const terrain::TerrainRecipe& recipe);
 
+// The places of `stamps.require[].canopy` on this map: for every one of such a
+// stamp that the recipe does not hold, a wide enough platform, apart from the
+// rest, the nearest by the walk up from the ground first. *why is set when the
+// map has no such set of platforms; generation then draws another layout.
+std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
+    const TerrainCatalogConfig& terrain,
+    const terrain::HeightGrid& heights,
+    const terrain::TerrainRecipe& recipe,
+    std::string* why);
+
 // A level ready to commit: its config, already moved to its slot (navmesh
 // artifact included), and the collision artifact the kernel slot takes.
 struct PreparedScene {
@@ -111,6 +121,8 @@ struct PreparedScene {
     // The NKTR recipe when this map was generated here rather than read from
     // the bundle: what clients must be sent. Empty otherwise.
     std::vector<std::uint8_t> recipe_bytes;
+    // One line per generation attempt, also when it failed.
+    std::vector<std::string> terrain_report;
 };
 
 // Loads `scene_template` for `slot`: the template's config, its map (a

@@ -790,6 +790,21 @@ struct TerrainCatalogConfig {
     std::vector<std::uint32_t> stamp_template_ids;   // per library stamp, ascending
     std::vector<StampContentConfig> stamp_contents;  // per library stamp
     std::vector<std::uint8_t> fallback_recipe;       // NKTR, optional
+    // `stamps.require[].canopy`: min to max of a required stamp's count stand
+    // on canopy platforms instead, as bare places tagged `tag`. The layout
+    // seed draws how many, once for all its tries, so a hard map is drawn
+    // again rather than quietly given fewer; the recipe holds the stamps that
+    // are left, and the rest of count is what went up.
+    struct RequiredOnCanopy {
+        std::uint32_t stamp = 0;                     // index into the library
+        std::int32_t count = 0;                      // of the stamp, ground and canopy
+        std::int32_t min = 0, max = 0;
+        std::uint8_t layer = 1;
+        float min_radius = 0.0f;                     // metres
+        float apart_m = 0.0f;                        // in plan, to the others of this stamp
+        std::string tag;
+    };
+    std::vector<RequiredOnCanopy> required_on_canopy;
     // `placements:` (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): a hand-placed map,
     // composed from exactly these instead of the layout.
     std::optional<std::vector<terrain::FixedPlacement>> fixed_placements;

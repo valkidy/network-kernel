@@ -25,7 +25,9 @@ double ms_since(Clock::time_point t0) {
 std::string turned_down(const NavCheck& c, const LayoutReport& l, const AcceptRules& rules, std::int32_t asked) {
     std::ostringstream why;
     const std::int32_t need = rules.min_placed > 0 ? rules.min_placed : asked;
-    if (l.placed < need) why << "placed " << l.placed << "/" << asked << " (need " << need << "); ";
+    if (l.required_placed < l.required) why << "required stamps " << l.required_placed << "/" << l.required << "; ";
+    const std::int32_t placed = l.placed - l.required_placed;   // the drawn ones
+    if (placed < need) why << "placed " << placed << "/" << asked << " (need " << need << "); ";
     if (c.reach_fraction() < rules.min_reach_fraction) why << "reach " << c.probes_reached << "/" << c.probes_on_mesh << "; ";
     if (c.unreachable_area_m2 > rules.max_unreachable_m2) why << "unreachable " << c.unreachable_area_m2 << " m2; ";
     if (c.seams_failed > rules.max_seam_failures) why << "seam breaks " << c.seams_failed << "; ";
@@ -289,6 +291,12 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
                 const auto t0 = Clock::now();
                 if (!layout_stamps(&r, glib, lp, &a.layout, error, bare_fields)) return false;
                 a.layout_ms = ms_since(t0);
+                if (a.layout.required_placed < a.layout.required) {
+                    // No compose or bake for a map that is already turned down.
+                    a.reason = "required stamps " + std::to_string(a.layout.required_placed) + "/" + std::to_string(a.layout.required) + "; ";
+                    out->attempts.push_back(a);
+                    continue;
+                }
                 const BiomeFields* afields = gfields;
                 BiomeFields carved_store;
                 if (carve) {
@@ -391,7 +399,9 @@ std::string format_attempt(const AttemptReport& a, const TerrainLibrary& lib) {
         s << ")";
     }
     s << ", sites refused ring " << a.layout.rejected_ring << " / overlap " << a.layout.rejected_overlap << " / cliff "
-      << a.layout.rejected_cliff << "; islands " << a.check.islands << ", reach " << a.check.probes_reached << "/"
+      << a.layout.rejected_cliff;
+    if (a.layout.required > 0) s << " / apart " << a.layout.rejected_apart << ", required " << a.layout.required_placed << "/" << a.layout.required;
+    s << "; islands " << a.check.islands << ", reach " << a.check.probes_reached << "/"
       << a.check.probes_on_mesh << " (" << a.check.unreachable_clusters << " clusters, " << a.check.unreachable_area_m2
       << " m2), seams " << (a.check.seams_tested - a.check.seams_no_mesh - a.check.seams_failed) << "/"
       << (a.check.seams_tested - a.check.seams_no_mesh) << " (" << a.check.seams_no_mesh << " no mesh, "

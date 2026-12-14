@@ -70,6 +70,14 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
     req.base = t.base;
     req.seed = t.seed;
     req.layout = t.layout;
+    for (const auto& up : t.required_on_canopy) {
+        const std::int32_t high = up.min + static_cast<std::int32_t>(
+            terrain::program_rng_seed(t.seed, 0, 0xCA200000u + t.stamp_template_ids[up.stamp]) % static_cast<std::uint64_t>(up.max - up.min + 1));
+        for (terrain::RequiredStamp& q : req.layout.required)
+            if (q.stamp == up.stamp) q.count = up.count - high;
+        out->report.push_back("stamp " + t.library.stamps[up.stamp].name + ": " + std::to_string(high) + " of " +
+            std::to_string(up.count) + " on the canopy");
+    }
     req.min_stamp_count = t.min_stamp_count;
     req.max_retries = t.max_retries;
     req.accept = t.accept;
@@ -125,6 +133,12 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
                     biome_pool.push_back(k);
             }
             if (!biome_pool.empty()) req.layout.stamp_pool = biome_pool;
+            for (const terrain::RequiredStamp& q : t.layout.required)
+                if (!names_biome(t.stamp_contents[q.stamp])) {
+                    *error = "terrain biome " + biome->name + " takes only stamps tagged for it, and the scene requires stamp " +
+                        t.library.stamps[q.stamp].name + ", which is not";
+                    return false;
+                }
         }
         if (tagged_only && biome_pool.empty()) {
             const bool by_area = t.stamp_density_m2 > 0.0;
@@ -132,7 +146,7 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
                 *error = "terrain biome " + biome->name + " takes only stamps tagged for it and no stamp (in the pool) is; its scene needs stamps min 0";
                 return false;
             }
-            out->report.push_back("biome " + biome->name + ": no stamp is tagged for it, no stamps");
+            out->report.push_back("biome " + biome->name + ": no stamp is tagged for it, none drawn");
             req.stamp_density_m2 = 0.0;
             req.layout.stamp_count = 0;
             req.min_stamp_count = 0;
@@ -220,8 +234,10 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         *error = "the bundle has no cooked terrain recipe at " + t.recipe_entry_path;
         return false;
     } else if (!generate_catalog_terrain(t, out, &nav, error,
-                   [config](const terrain::TerrainRecipe& r, const terrain::HeightGrid&) {
-                       return check_stamp_contents(*config, r);
+                   [config](const terrain::TerrainRecipe& r, const terrain::HeightGrid& h) {
+                       std::string why = check_stamp_contents(*config, r);
+                       if (why.empty()) place_on_canopy(config->terrain, h, r, &why);
+                       return why;
                    })) {
         return false;
     } else if (out->recipe.recipe.program.active()) {

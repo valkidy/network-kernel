@@ -39,8 +39,8 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─►
      it stands, for example an altar at the edge of its platform.
 4. **The assault** (node `assault:`) sends waves at the players while the hold
    or countdown runs. Write it out in full, name one from `graph.assaults`
-   (`assault: canopy_squad`), or name one and override some keys
-   (`assault: {use: canopy_squad, seed: 103}`).
+   (`assault: altar_squad`), or name one and override some keys
+   (`assault: {use: altar_squad, seed: 103}`).
    A node may also say `patrol_stage: last`: from the moment it opens, patrol
    templates with `stages:` are in their last stage whatever the level time
    (`patrol_templates/8_patrol_gingerbread_demo_squad.yaml` documents them).
@@ -95,11 +95,36 @@ players arrive, and `level_gate_entrance` is the gate back to the camp
 off the reachable ground). See `level_arrival.h`.
 
 The site draw is unchanged: an option is drawn by weight, so a site whose only
-option is the tag always records it. Give the tagged stamp `per_map_limits` or
-a biome tag so the map gets the number of them the game rule asks for. Scene 14
-lists its stamp tags first (`altar_ground`, `altar_canopy` 0 and 1,
-`king_arena`) with the old coordinates as fallbacks. No forest stamp carries
-these tags yet, so the fallbacks are used.
+option is the tag always records it. The scene says how many of the tagged
+stamps every map holds, and how far apart, with `terrain.stamps.require`:
+
+```yaml
+stamps:
+  require:
+    - {id: 6, apart: 60.0}            # king arena
+    - {id: 5, count: 3, apart: 70.0,  # altars, none to two of them on the canopy
+       canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}
+```
+
+`apart` is metres between centres to every other required stamp; of two, the
+larger counts. Required stamps are placed first, and a layout without room for
+all of them is drawn again, never played short. `count` or `density` may stand
+beside `require` and draw more stamps from the `pool`. In a `tagged_only` biome
+a required stamp must name that biome. Run `//game_server:level_route_report`
+to see how often a rule fits and how long the mission's walk is. Scene 14 is
+built this way: its game rule takes `altar_ground` 0-2 and `king_arena` 0, with
+no coordinates.
+
+`canopy` puts `min` to `max` of the `count` on canopy platforms instead of
+stamps. The seed draws how many, evenly; a layout without platforms for them is
+drawn again with the same number. A platform must be `min_radius` metres wide
+and `apart` metres (in plan) from the others of this stamp; the nearest by the
+walk up from the ground comes first. Each is recorded under `tag` after the
+stamps' own places, so the game rule need not know which are up there; it has
+no prop or hold radius of its own (the node's is used). `layer` is 1 by
+default. Set `max` below `count` to keep one on the ground, and look at the
+biome's `canopy.disc_gap`: at 110 m only a third of `forest_demo`'s maps had
+two big platforms.
 
 ## Adding a new kind of interaction
 
