@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -473,6 +474,50 @@ void place_stamp_contents(
 
 namespace {
 
+// Metres walked from the ground to each canopy node: a ramp, or the spiral of a
+// trunk that starts down there, then roads, links and the spirals between
+// layers. Infinite for one nothing leads to.
+std::vector<double> canopy_walk_up(
+    const terrain::CanopyStructures& canopy, const terrain::CanopyParams& params, const terrain::HeightGrid& heights) {
+    const double grade = std::max(params.spiral_grade_q16 / 65536.0, 0.01);
+    std::vector<double> walk(canopy.nodes.size(), std::numeric_limits<double>::infinity());
+    struct Way { std::size_t a, b; double metres; };
+    std::vector<Way> ways;
+    for (std::size_t i = 0; i < canopy.nodes.size(); ++i) {
+        const terrain::CanopyNode& n = canopy.nodes[i];
+        if (n.kind != terrain::CanopyNodeKind::kAnchor) continue;
+        if (canopy.anchors[n.anchor].low == 0u && n.layer == 1u) {
+            const double foot = terrain_ground_height(heights, n.x_mm / 1000.0f, n.z_mm / 1000.0f);
+            walk[i] = std::max(n.y_mm / 1000.0 - foot, 0.0) / grade;
+        }
+        for (std::size_t j = 0; j < i; ++j) {
+            const terrain::CanopyNode& o = canopy.nodes[j];
+            if (o.kind == n.kind && o.anchor == n.anchor)
+                ways.push_back({j, i, std::abs(n.y_mm - o.y_mm) / 1000.0 / grade});
+        }
+    }
+    for (const terrain::CanopyRoad& road : canopy.roads) {
+        double metres = 0.0, px = 0.0, pz = 0.0;
+        for (int i = 0; i <= 32; ++i) {
+            double x = 0.0, z = 0.0;
+            terrain::canopy_road_point(road, i / 32.0, &x, &z);
+            if (i != 0) metres += std::hypot(x - px, z - pz) / 1000.0;
+            px = x, pz = z;
+        }
+        if (road.to < 0) walk[road.from] = std::min(walk[road.from], metres);
+        else ways.push_back({static_cast<std::size_t>(road.from), static_cast<std::size_t>(road.to), metres});
+    }
+    for (bool shorter = true; shorter;) {
+        shorter = false;
+        for (const Way& w : ways) {
+            for (const auto& [from, to] : {std::pair{w.a, w.b}, std::pair{w.b, w.a}}) {
+                if (walk[from] + w.metres < walk[to] - 1e-6) walk[to] = walk[from] + w.metres, shorter = true;
+            }
+        }
+    }
+    return walk;
+}
+
 // spawn_group.at (game_rule_director.h): the first alternative this map has
 // becomes the spawn's position. Throws when none does.
 void place_game_rule_spawns(
@@ -509,6 +554,20 @@ void place_game_rule_spawns(
                     canopy_read = true;
                 }
                 if (!has_canopy) return false;
+                if (anchor.by_walk) {
+                    const std::vector<double> walk = canopy_walk_up(canopy, params, heights);
+                    std::vector<std::size_t> fits;
+                    for (std::size_t i = 0; i < canopy.nodes.size(); ++i) {
+                        const terrain::CanopyNode& n = canopy.nodes[i];
+                        if (n.kind != terrain::CanopyNodeKind::kAnchor && n.layer == anchor.layer && std::isfinite(walk[i]) &&
+                            terrain::canopy_platform_radius_mm(n, params) / 1000.0f >= anchor.min_radius) fits.push_back(i);
+                    }
+                    if (fits.size() <= anchor.index) return false;
+                    std::stable_sort(fits.begin(), fits.end(), [&](std::size_t a, std::size_t b) { return walk[a] < walk[b]; });
+                    const terrain::CanopyNode& n = canopy.nodes[fits[anchor.index]];
+                    *out = KernelVec3{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f};
+                    return true;
+                }
                 const terrain::CanopyNode* best = nullptr;
                 double best_d = 0.0;
                 for (const terrain::CanopyNode& node : canopy.nodes) {

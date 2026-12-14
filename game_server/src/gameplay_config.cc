@@ -623,6 +623,8 @@ void hash_actor_template(
             hash_scalar(hash, static_cast<std::uint32_t>(anchor.layer));
             hash_float(hash, anchor.x);
             hash_float(hash, anchor.z);
+            hash_scalar(hash, anchor.by_walk);
+            hash_float(hash, anchor.min_radius);
         }
         hash_float(hash, node.spawn_radius);
         hash_scalar(hash, node.spawn_seed);
@@ -6455,6 +6457,9 @@ std::uint32_t projectile_template_id_from_ref(
 // spawn_group.at: one place, or a sequence of them tried in order --
 //   {site: <tag>, index: <n>}      the n-th place stamp sites tagged so (0)
 //   {canopy: {layer: <1|2>, near: {x, z}}}  the platform nearest, on its deck
+//   {canopy: {layer: <1|2>, min_radius: <m>, index: <n>}}  the n-th platform
+//       (0) by the walk up from the ground, of those that wide (any); for a map
+//       nobody has seen, where `near` is for one that is fixed
 //   {ground: {x, z}}               the ground there
 std::vector<GameRuleSpawnAnchor> game_rule_spawn_anchors_from_yaml(
     const YAML::Node& node, const std::string& what) {
@@ -6481,15 +6486,27 @@ std::vector<GameRuleSpawnAnchor> game_rule_spawn_anchors_from_yaml(
             if (anchor.site.empty()) throw std::runtime_error(what + " at.site is empty");
         } else if (entry["canopy"]) {
             const YAML::Node canopy = entry["canopy"];
-            if (entry.size() != 1u || !canopy.IsMap() || !canopy["layer"] || !canopy["near"] ||
-                canopy.size() != 2u) {
-                throw std::runtime_error(what + " at.canopy takes layer and near");
+            const std::string takes = what + " at.canopy takes layer and either near or min_radius and index";
+            if (entry.size() != 1u || !canopy.IsMap() || !canopy["layer"]) throw std::runtime_error(takes);
+            for (const auto& key : canopy) {
+                const std::string name = key.first.as<std::string>();
+                if (name != "layer" && name != "near" && name != "min_radius" && name != "index")
+                    throw std::runtime_error(takes);
             }
+            if (canopy["near"] && canopy.size() != 2u) throw std::runtime_error(takes);
             const std::uint32_t layer = canopy["layer"].as<std::uint32_t>();
             if (layer != 1u && layer != 2u) throw std::runtime_error(what + " at.canopy layer is 1 or 2");
             anchor.kind = GameRuleSpawnAnchor::Kind::kCanopy;
             anchor.layer = static_cast<std::uint8_t>(layer);
-            xz(canopy["near"], &anchor.x, &anchor.z);
+            if (canopy["near"]) {
+                xz(canopy["near"], &anchor.x, &anchor.z);
+            } else {
+                anchor.by_walk = true;
+                anchor.index = canopy["index"] ? canopy["index"].as<std::uint32_t>() : 0u;
+                anchor.min_radius = canopy["min_radius"] ? canopy["min_radius"].as<float>() : 0.0f;
+                if (!std::isfinite(anchor.min_radius) || anchor.min_radius < 0.0f)
+                    throw std::runtime_error(what + " at.canopy min_radius must be 0 or more");
+            }
         } else if (entry["ground"]) {
             if (entry.size() != 1u) throw std::runtime_error(what + " at.ground stands alone");
             anchor.kind = GameRuleSpawnAnchor::Kind::kGround;
