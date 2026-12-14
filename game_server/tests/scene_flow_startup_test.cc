@@ -853,7 +853,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
     const std::vector<Objective> altars = objectives();
     require(altars.size() == 3u);
-    // Each on its own altar stamp, as far apart as stamps.require asks.
+    // Two on the ground on their stamps, the third on the canopy over them.
+    require(std::abs(altars[0].at.y - altars[1].at.y) < 8.0f);
+    require(altars[2].at.y > altars[0].at.y + 15.0f);
     for (std::size_t i = 0; i < 3u; ++i) {
         for (std::size_t j = 0; j < i; ++j) {
             require(std::hypot(altars[i].at.x - altars[j].at.x, altars[i].at.z - altars[j].at.z) >= 69.9f);

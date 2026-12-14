@@ -149,8 +149,8 @@ bool same(const Drawn& a, const Drawn& b) {
 }  // namespace
 
 // stamps.require on the boss demo: whatever the seed, the map holds its
-// entrance, exit, king arena and three altars, as far apart as asked; the
-// mission stands on them; and no way up to the canopy winds over 1.5 turns.
+// entrance, exit, king arena and two altars, as far apart as asked; the
+// mission stands on them and on one wide canopy platform; and no way up to the canopy winds over 1.5 turns.
 void required_stamps(const std::vector<std::uint8_t>& bundle) {
     for (int seed = 1; seed <= 6; ++seed) {
         gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_bundle_memory(
@@ -174,12 +174,16 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
             standing.push_back({p.x_cells * 0.3 + half, p.z_cells * 0.3 + half, apart});
             ++counts[config.terrain.stamp_template_ids[p.stamp]];
         }
-        require((counts == std::map<std::uint32_t, int>{{5u, 3}, {6u, 1}, {7u, 1}, {8u, 1}}));
+        require((counts == std::map<std::uint32_t, int>{{5u, 2}, {6u, 1}, {7u, 1}, {8u, 1}}));
 
         gs::place_level_content(&config, map.heights, recipe);
         require(config.level_gate.arrival_kind == gs::SceneArrivalKind::kStamp);
         require(config.level_gate.entrance.authored && config.level_gate.entrance.grounded);
-        int spawns = 0;
+        gs::terrain::CanopyParams params;
+        gs::terrain::CanopyStructures canopy;
+        bool has = false;
+        require(gs::terrain::recipe_canopy(recipe, &params, &canopy, &has, &error) && has);
+        int spawns = 0, on_canopy = 0;
         for (const gs::GameRuleConfig& rule : config.game_rules)
             for (const gs::GameRuleNodeConfig& node : rule.nodes) {
                 if (node.spawn.at.empty()) continue;
@@ -187,14 +191,16 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                 bool on_a_stamp = false;
                 for (const gs::GameServerGameplayConfig::LevelSite& site : config.level_sites)
                     on_a_stamp = on_a_stamp || (site.position.x == node.spawn.position.x && site.position.z == node.spawn.position.z);
-                require(on_a_stamp);
+                if (on_a_stamp) continue;
+                ++on_canopy;
+                bool wide = false;
+                for (const gs::terrain::CanopyNode& n : canopy.nodes)
+                    wide = wide || (n.kind == gs::terrain::CanopyNodeKind::kDisc && n.x_mm / 1000.0f == node.spawn.position.x &&
+                        n.z_mm / 1000.0f == node.spawn.position.z && n.y_mm / 1000.0f == node.spawn.position.y);
+                require(wide);
             }
-        require(spawns == 4);
+        require(spawns == 4 && on_canopy == 1);
 
-        gs::terrain::CanopyParams params;
-        gs::terrain::CanopyStructures canopy;
-        bool has = false;
-        require(gs::terrain::recipe_canopy(recipe, &params, &canopy, &has, &error) && has);
         const float rise_per_turn = params.spiral_grade_q16 / 65536.0f * 6.2831853f *
             (params.trunk_radius_mm + params.ring_band_mm / 2) / 1000.0f;
         float most = 0.0f;

@@ -421,9 +421,9 @@ void catalog_rules() {
     refused(yaml, with(seed2, level + "unknown_key: 1\n"), "unknown_key");
     const std::string boss = "14_scene_level_forest_boss.yaml";
     // It requires stamps 5-8; this library has 1-4 (four_stamps).
-    const std::string altars = "{id: 4, count: 3, apart: 70.0}";
+    const std::string altars = "{id: 4, count: 2, apart: 70.0}";
     const std::string boss_yaml = replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
-        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 3, apart: 70.0}", altars);
+        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 2, apart: 70.0}", altars);
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
@@ -450,6 +450,18 @@ void catalog_rules() {
             require_why = e.what();
         }
         require(require_why.find(expected) != std::string::npos);
+    }
+    // spawn_group.at.canopy: near a place, or by the walk up; not both.
+    for (const char* wrong : {"layer: 1, near: {x: 0.0, z: 0.0}, min_radius: 14.0", "layer: 1, radius: 14.0",
+                              "layer: 1, min_radius: -1.0", "min_radius: 14.0"}) {
+        std::string at_why;
+        try {
+            (void)gs::load_scene_template_config_from_catalog_file(
+                write_catalog(yaml, with(boss, replaced(boss_yaml, "layer: 1, min_radius: 14.0", wrong))), "level_forest_boss");
+        } catch (const std::exception& e) {
+            at_why = e.what();
+        }
+        require(at_why.find("at.canopy") != std::string::npos);
     }
     LevelFiles duplicate = levels;
     duplicate["2_scene_level_terrain_seed2.yaml"] = replaced(level, "id: 1\n", "id: 2\n");
