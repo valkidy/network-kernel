@@ -518,6 +518,72 @@ std::vector<double> canopy_walk_up(
     return walk;
 }
 
+}  // namespace
+
+std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
+    const TerrainCatalogConfig& terrain,
+    const terrain::HeightGrid& heights,
+    const terrain::TerrainRecipe& recipe,
+    std::string* why) {
+    std::vector<GameServerGameplayConfig::LevelSite> sites;
+    terrain::CanopyParams params;
+    terrain::CanopyStructures canopy;
+    bool has_canopy = false;
+    std::vector<double> walk;
+    for (const TerrainCatalogConfig::RequiredOnCanopy& up : terrain.required_on_canopy) {
+        struct Place { float x, y, z; };
+        std::vector<Place> standing;         // the ones on the ground, then those picked
+        for (const terrain::TerrainPlacement& placement : recipe.placements) {
+            if (placement.stamp != up.stamp) continue;
+            const KernelVec3 at = stamp_frame(recipe, placement, terrain.library.stamps[placement.stamp]).at_centre;
+            standing.push_back({at.x, at.y, at.z});
+        }
+        const std::size_t ground = standing.size();
+        const std::size_t all = static_cast<std::size_t>(up.count);
+        if (ground >= all) continue;
+        if (walk.empty()) {
+            std::string error;
+            if (!terrain::recipe_canopy(recipe, &params, &canopy, &has_canopy, &error)) {
+                *why = "stamps require canopy: " + error;
+                return {};
+            }
+            walk = canopy_walk_up(canopy, params, heights);
+        }
+        std::vector<std::size_t> fits;
+        for (std::size_t i = 0; i < canopy.nodes.size(); ++i) {
+            const terrain::CanopyNode& n = canopy.nodes[i];
+            if (n.kind != terrain::CanopyNodeKind::kAnchor && n.layer == up.layer && std::isfinite(walk[i]) &&
+                terrain::canopy_platform_radius_mm(n, params) / 1000.0f >= up.min_radius) fits.push_back(i);
+        }
+        std::stable_sort(fits.begin(), fits.end(), [&](std::size_t a, std::size_t b) { return walk[a] < walk[b]; });
+        // The first set that fits, trying nearer platforms first.
+        const auto pick = [&](const auto& self, std::size_t from) -> bool {
+            if (standing.size() == all) return true;
+            for (std::size_t f = from; f < fits.size(); ++f) {
+                const terrain::CanopyNode& n = canopy.nodes[fits[f]];
+                const Place p{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f};
+                if (std::any_of(standing.begin(), standing.end(), [&](const Place& o) {
+                        return std::hypot(o.x - p.x, o.z - p.z) < up.apart_m;
+                    })) continue;
+                standing.push_back(p);
+                if (self(self, f + 1u)) return true;
+                standing.pop_back();
+            }
+            return false;
+        };
+        if (!pick(pick, 0u)) {
+            *why = std::to_string(all - ground) + " of " + terrain.library.stamps[up.stamp].name +
+                " on the canopy, which has " + std::to_string(fits.size()) + " platforms wide enough and not enough apart";
+            return {};
+        }
+        for (std::size_t i = ground; i < all; ++i)
+            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f});
+    }
+    return sites;
+}
+
+namespace {
+
 // spawn_group.at (game_rule_director.h): the first alternative this map has
 // becomes the spawn's position. Throws when none does.
 void place_game_rule_spawns(
@@ -554,20 +620,6 @@ void place_game_rule_spawns(
                     canopy_read = true;
                 }
                 if (!has_canopy) return false;
-                if (anchor.by_walk) {
-                    const std::vector<double> walk = canopy_walk_up(canopy, params, heights);
-                    std::vector<std::size_t> fits;
-                    for (std::size_t i = 0; i < canopy.nodes.size(); ++i) {
-                        const terrain::CanopyNode& n = canopy.nodes[i];
-                        if (n.kind != terrain::CanopyNodeKind::kAnchor && n.layer == anchor.layer && std::isfinite(walk[i]) &&
-                            terrain::canopy_platform_radius_mm(n, params) / 1000.0f >= anchor.min_radius) fits.push_back(i);
-                    }
-                    if (fits.size() <= anchor.index) return false;
-                    std::stable_sort(fits.begin(), fits.end(), [&](std::size_t a, std::size_t b) { return walk[a] < walk[b]; });
-                    const terrain::CanopyNode& n = canopy.nodes[fits[anchor.index]];
-                    *out = KernelVec3{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f};
-                    return true;
-                }
                 const terrain::CanopyNode* best = nullptr;
                 double best_d = 0.0;
                 for (const terrain::CanopyNode& node : canopy.nodes) {
@@ -626,6 +678,12 @@ void place_level_content(
     std::optional<StampEntrance> entrance;
     const bool way_back_authored = config->level_gate.entrance.authored;
     place_stamp_contents(config, heights, recipe, &entrance);
+    {
+        std::string why;
+        for (GameServerGameplayConfig::LevelSite& site : place_on_canopy(config->terrain, heights, recipe, &why))
+            config->level_sites.push_back(std::move(site));
+        if (!why.empty()) throw std::runtime_error(why);
+    }
     place_game_rule_spawns(config, heights, recipe);
     // The arrival (level_arrival.h): on a server, which has the navmesh; an
     // authored arrival or spawn is the author's.

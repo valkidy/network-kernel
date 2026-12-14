@@ -70,6 +70,14 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
     req.base = t.base;
     req.seed = t.seed;
     req.layout = t.layout;
+    for (const auto& up : t.required_on_canopy) {
+        const std::int32_t high = up.min + static_cast<std::int32_t>(
+            terrain::program_rng_seed(t.seed, 0, 0xCA200000u + t.stamp_template_ids[up.stamp]) % static_cast<std::uint64_t>(up.max - up.min + 1));
+        for (terrain::RequiredStamp& q : req.layout.required)
+            if (q.stamp == up.stamp) q.count = up.count - high;
+        out->report.push_back("stamp " + t.library.stamps[up.stamp].name + ": " + std::to_string(high) + " of " +
+            std::to_string(up.count) + " on the canopy");
+    }
     req.min_stamp_count = t.min_stamp_count;
     req.max_retries = t.max_retries;
     req.accept = t.accept;
@@ -226,8 +234,10 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         *error = "the bundle has no cooked terrain recipe at " + t.recipe_entry_path;
         return false;
     } else if (!generate_catalog_terrain(t, out, &nav, error,
-                   [config](const terrain::TerrainRecipe& r, const terrain::HeightGrid&) {
-                       return check_stamp_contents(*config, r);
+                   [config](const terrain::TerrainRecipe& r, const terrain::HeightGrid& h) {
+                       std::string why = check_stamp_contents(*config, r);
+                       if (why.empty()) place_on_canopy(config->terrain, h, r, &why);
+                       return why;
                    })) {
         return false;
     } else if (out->recipe.recipe.program.active()) {

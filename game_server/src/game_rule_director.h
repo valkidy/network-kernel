@@ -46,9 +46,7 @@ struct GameRuleSpawnAnchor {
         // The index-th place a stamp site option tagged `site` put on the
         // map, in the order the stamps were placed.
         kSite,
-        // A canopy platform of `layer`, on its deck: the one nearest (x, z),
-        // or (by_walk) the index-th by the walk up from the ground, of those
-        // with min_radius or more.
+        // The canopy platform of `layer` nearest (x, z), on its deck.
         kCanopy,
         // The ground at (x, z).
         kGround,
@@ -59,8 +57,6 @@ struct GameRuleSpawnAnchor {
     std::uint8_t layer = 1;
     float x = 0.0f;
     float z = 0.0f;
-    bool by_walk = false;
-    float min_radius = 0.0f;
 };
 
 struct GameRuleSpawnEffectConfig {
