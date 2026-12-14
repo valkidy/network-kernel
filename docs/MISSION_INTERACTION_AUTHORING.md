@@ -95,7 +95,8 @@ players arrive, and `level_gate_entrance` is the gate back to the camp
 off the reachable ground). See `level_arrival.h`.
 
 The site draw is unchanged: an option is drawn by weight, so a site whose only
-option is the tag always records it. The scene says how many of the tagged
+option is the tag always records it. `per_map_limits` counts entity templates,
+not tags (`BOSS_DEMO_STAMP_SPEC.md` has the boss demo's stamps). The scene says how many of the tagged
 stamps every map holds, and how far apart, with `terrain.stamps.require`:
 
 ```yaml
