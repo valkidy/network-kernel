@@ -149,10 +149,11 @@ bool same(const Drawn& a, const Drawn& b) {
 }  // namespace
 
 // stamps.require on the boss demo: whatever the seed, the map holds its
-// entrance, exit, king arena and two altars, as far apart as asked; the
-// mission stands on them and on one wide canopy platform; and no way up to the canopy winds over 1.5 turns.
+// entrance, exit, king arena and three altars, up to two of them on the
+// canopy's big platforms, as far apart as asked; and no way up to the canopy winds over 1.5 turns.
 void required_stamps(const std::vector<std::uint8_t>& bundle) {
-    for (int seed = 1; seed <= 6; ++seed) {
+    int drawn[3] = {};
+    for (int seed = 1; seed <= 10; ++seed) {
         gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_bundle_memory(
             bundle.data(), static_cast<std::uint32_t>(bundle.size()), kEntry, "level_forest_boss");
         config.terrain.seed = seed;
@@ -174,7 +175,8 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
             standing.push_back({p.x_cells * 0.3 + half, p.z_cells * 0.3 + half, apart});
             ++counts[config.terrain.stamp_template_ids[p.stamp]];
         }
-        require((counts == std::map<std::uint32_t, int>{{5u, 2}, {6u, 1}, {7u, 1}, {8u, 1}}));
+        const int on_ground = counts[5u];
+        require(counts[6u] == 1 && counts[7u] == 1 && counts[8u] == 1 && counts.size() == 4u);
 
         gs::place_level_content(&config, map.heights, recipe);
         require(config.level_gate.arrival_kind == gs::SceneArrivalKind::kStamp);
@@ -183,23 +185,29 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
         gs::terrain::CanopyStructures canopy;
         bool has = false;
         require(gs::terrain::recipe_canopy(recipe, &params, &canopy, &has, &error) && has);
-        int spawns = 0, on_canopy = 0;
+        int spawns = 0, up = 0;
+        std::vector<KernelVec3> altars;
         for (const gs::GameRuleConfig& rule : config.game_rules)
             for (const gs::GameRuleNodeConfig& node : rule.nodes) {
                 if (node.spawn.at.empty()) continue;
                 ++spawns;
-                bool on_a_stamp = false;
+                bool on_a_site = false;
                 for (const gs::GameServerGameplayConfig::LevelSite& site : config.level_sites)
-                    on_a_stamp = on_a_stamp || (site.position.x == node.spawn.position.x && site.position.z == node.spawn.position.z);
-                if (on_a_stamp) continue;
-                ++on_canopy;
+                    on_a_site = on_a_site || (site.position.x == node.spawn.position.x && site.position.z == node.spawn.position.z);
+                require(on_a_site);
+                if (node.hold_ticks == 0u) continue;
+                for (const KernelVec3& o : altars)
+                    require(std::hypot(o.x - node.spawn.position.x, o.z - node.spawn.position.z) >= 49.9f);
+                altars.push_back(node.spawn.position);
                 bool wide = false;
                 for (const gs::terrain::CanopyNode& n : canopy.nodes)
                     wide = wide || (n.kind == gs::terrain::CanopyNodeKind::kDisc && n.x_mm / 1000.0f == node.spawn.position.x &&
                         n.z_mm / 1000.0f == node.spawn.position.z && n.y_mm / 1000.0f == node.spawn.position.y);
-                require(wide);
+                up += wide ? 1 : 0;
             }
-        require(spawns == 4 && on_canopy == 1);
+        require(spawns == 4 && altars.size() == 3u);
+        require(up <= 2 && on_ground == 3 - up);
+        ++drawn[up];
 
         const float rise_per_turn = params.spiral_grade_q16 / 65536.0f * 6.2831853f *
             (params.trunk_radius_mm + params.ring_band_mm / 2) / 1000.0f;
@@ -209,9 +217,10 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
             const float foot = gs::terrain_ground_height(map.heights, n.x_mm / 1000.0f, n.z_mm / 1000.0f);
             most = std::max(most, (n.y_mm / 1000.0f - foot) / rise_per_turn);
         }
-        std::printf("boss demo seed %d: %zu layouts, spirals %.2f turns at most\n", seed, map.report.size() - 1u, most);
+        std::printf("boss demo seed %d: %d altars on the canopy, spirals %.2f turns at most\n", seed, up, most);
         require(most > 0.5f && most <= 1.5f);
     }
+    require(drawn[0] > 0 && drawn[1] > 0 && drawn[2] > 0);
 }
 
 int main() {

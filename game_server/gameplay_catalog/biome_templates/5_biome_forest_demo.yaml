@@ -3,7 +3,8 @@
 # of road instead of 540-890. The deck keeps its 24 m: lowering it to 14 m saved
 # only ~10 s of the walk up (tests/canopy_walk_report.cc). Spirals climb at 30%
 # instead of 20%: 1.0-1.1 turns to the deck where they took 1.4-1.6 (a spiral
-# is never under one turn, so steeper gains nothing).
+# is never under one turn, so steeper gains nothing). Big platforms stand 60 m
+# apart, not 110, so most maps have two: scene 14 may put two altars up there.
 id: 5
 name: forest_demo
 base_level: 3
@@ -30,3 +31,4 @@ forest:
     spiral_grade_percent: 30
     extra_edge_percent: 5
     dead_end_percent: 8
+    disc_gap: 60

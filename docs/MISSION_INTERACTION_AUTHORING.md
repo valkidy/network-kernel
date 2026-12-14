@@ -61,7 +61,6 @@ the first one this map has wins. If none matches, the level fails to load.
 | --- | --- |
 | `{site: <tag>, index: <n>}` | The n-th place (default 0) that a stamp site option tagged `<tag>` put on this map, in stamp placement order. Grounded unless the option says `grounded: false`. |
 | `{canopy: {layer: 1\|2, near: {x, z}}}` | The canopy platform of that layer nearest (x, z), at its walking surface. |
-| `{canopy: {layer: 1\|2, min_radius: <m>, index: <n>}}` | The n-th platform (default 0) of that layer by the walk up from the ground, counting only those that wide (default any). Use this on a level whose seed is not fixed. In `forest_demo` every map has one of 14 m or more; only a third have two. |
 | `{ground: {x, z}}` | The terrain height at (x, z). |
 
 All positions are in the map's own frame; the scene slot offset is added
@@ -103,7 +102,8 @@ stamps every map holds, and how far apart, with `terrain.stamps.require`:
 stamps:
   require:
     - {id: 6, apart: 60.0}            # king arena
-    - {id: 5, count: 2, apart: 70.0}  # altars
+    - {id: 5, count: 3, apart: 70.0,  # altars, none to two of them on the canopy
+       canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}
 ```
 
 `apart` is metres between centres to every other required stamp; of two, the
@@ -112,8 +112,19 @@ all of them is drawn again, never played short. `count` or `density` may stand
 beside `require` and draw more stamps from the `pool`. In a `tagged_only` biome
 a required stamp must name that biome. Run `//game_server:level_route_report`
 to see how often a rule fits and how long the mission's walk is. Scene 14 is
-built this way: its game rule takes `altar_ground` 0 and 1, the nearest wide
-canopy platform and `king_arena` 0, with no coordinates.
+built this way: its game rule takes `altar_ground` 0-2 and `king_arena` 0, with
+no coordinates.
+
+`canopy` puts `min` to `max` of the `count` on canopy platforms instead of
+stamps. The seed draws how many, evenly; a layout without platforms for them is
+drawn again with the same number. A platform must be `min_radius` metres wide
+and `apart` metres (in plan) from the others of this stamp; the nearest by the
+walk up from the ground comes first. Each is recorded under `tag` after the
+stamps' own places, so the game rule need not know which are up there; it has
+no prop or hold radius of its own (the node's is used). `layer` is 1 by
+default. Set `max` below `count` to keep one on the ground, and look at the
+biome's `canopy.disc_gap`: at 110 m only a third of `forest_demo`'s maps had
+two big platforms.
 
 ## Adding a new kind of interaction
 
