@@ -147,7 +147,7 @@ bool same(const Drawn& a, const Drawn& b) {
 
 int main() {
     auto bundle = std::make_shared<const std::vector<std::uint8_t>>(read_bundle());
-    int towers = 0, gates = 0, nests = 0, empties = 0, facings = 0, mirrored = 0;
+    int towers = 0, gates = 0, nests = 0, empties = 0, facings = 0, mirrored = 0, ways_back = 0;
     for (int seed = 1; seed <= kSeeds; ++seed) {
         gs::SceneCatalogSource source;
         source.bundle = bundle;
@@ -249,6 +249,91 @@ int main() {
             require(std::fabs(std::fabs(lx * rx + lz * rz) - 1.0f) < 1e-3f);
         }
 
+        // A site of the level gate's own template is the way back, not a prop:
+        // with its stamp's heading, unless the scene authors one; and off the
+        // reachable ground it falls back to beside the spawn.
+        {
+            gs::GameServerGameplayConfig with_gate = scene.config;
+            with_gate.scene_props.clear();
+            with_gate.level_gate.entrance = gs::SceneGatePose{};
+            const gs::terrain::TerrainPlacement& p = recipe.placements.front();
+            const gs::terrain::StampAsset& stamp = config.terrain.library.stamps[p.stamp];
+            const float c = static_cast<float>(stamp.cells_x) * 0.15f;
+            for (gs::StampContentConfig& other : with_gate.terrain.stamp_contents) other = gs::StampContentConfig{};
+            gs::StampSiteDefinition way_back;
+            way_back.name = "way_back";
+            gs::StampSiteOptionConfig option;
+            option.entity_template_id = template_id(config, "level_gate_entrance");
+            option.position = KernelVec3{c, 0.0f, c};
+            option.rotation = yaw(90.0f);
+            way_back.options = {option};
+            // A tagged place: a game_rule spawn stands there, its hold sized by
+            // the stamp where the option says so.
+            gs::StampSiteDefinition altar;
+            altar.name = "altar";
+            gs::StampSiteOptionConfig mark;
+            mark.tag = "test_altar";
+            mark.hold_radius = 9.0f;
+            mark.position = KernelVec3{c, 0.0f, c - 3.0f};
+            altar.options = {mark};
+            gs::GameRuleConfig rule;
+            rule.name = "test";
+            gs::GameRuleNodeConfig node;
+            node.hold_ticks = 30u;
+            node.hold_radius = 14.0f;
+            gs::GameRuleSpawnAnchor anchor;
+            anchor.kind = gs::GameRuleSpawnAnchor::Kind::kSite;
+            anchor.site = "test_altar";
+            node.spawn.at = {anchor};
+            rule.nodes = {node};
+            with_gate.game_rules = {rule};
+            with_gate.terrain.stamp_contents[p.stamp].has_sites = true;
+            with_gate.terrain.stamp_contents[p.stamp].sites = {way_back, altar};
+
+            gs::GameServerGameplayConfig placed = with_gate;
+            gs::place_stamp_contents(&placed, heights, recipe);
+            const gs::SceneGatePose& gate = placed.level_gate.entrance;
+            require(gate.authored && placed.scene_props.empty());
+            // The first drawn, at whichever of the map's copies of this stamp.
+            int at_copies = 0;
+            for (const gs::terrain::TerrainPlacement& q : recipe.placements) {
+                if (q.stamp != p.stamp) continue;
+                const KernelVec3 at_c = gs::stamp_site_on_map(recipe, q, stamp, gs::StampSiteConfig{c, c});
+                if (std::fabs(gate.position.x - at_c.x) > 0.01f || std::fabs(gate.position.z - at_c.z) > 0.01f) continue;
+                const KernelVec3 right = gs::stamp_site_on_map(recipe, q, stamp, gs::StampSiteConfig{c + 3.0f, c});
+                require(std::fabs(gate.forward.x - (right.x - at_c.x) / 3.0f) < 1e-3f && gate.forward.y == 0.0f &&
+                    std::fabs(gate.forward.z - (right.z - at_c.z) / 3.0f) < 1e-3f);
+                ++at_copies;
+            }
+            require(at_copies == 1);
+
+            gs::GameServerGameplayConfig authored = with_gate;
+            authored.level_gate.entrance.authored = true;
+            authored.level_gate.entrance.position = KernelVec3{1.0f, 2.0f, 3.0f};
+            gs::place_stamp_contents(&authored, heights, recipe);
+            require(authored.level_gate.entrance.position.x == 1.0f && authored.scene_props.empty());
+
+            // Through the level's own placement, with the navmesh: kept where it
+            // can be walked to (or the default when the stamp's middle cannot).
+            gs::GameServerGameplayConfig full = with_gate;
+            full.level_gate.arrival = gs::SceneGatePose{};
+            full.player.has_spawn_position = false;
+            gs::place_level_content(&full, heights, recipe);
+            require(full.game_rules[0].nodes[0].hold_radius == 9.0f);
+            require(full.level_sites.size() >= 1u &&
+                full.game_rules[0].nodes[0].spawn.position.x == full.level_sites[0].position.x);
+            if (full.level_gate.entrance.authored) {
+                require(full.level_gate.entrance.position.x == gate.position.x && full.level_gate.entrance.position.z == gate.position.z);
+                ++ways_back;
+            }
+            full = with_gate;
+            full.level_gate.arrival = gs::SceneGatePose{};
+            full.player.has_spawn_position = false;
+            full.terrain.stamp_contents[p.stamp].sites[0].options[0].position = KernelVec3{-5000.0f, 0.0f, -5000.0f};
+            gs::place_level_content(&full, heights, recipe);
+            require(!full.level_gate.entrance.authored && full.scene_props.empty());
+        }
+
         // Grounded picks stand on the ground once the scene is finished.
         gs::GameServerGameplayConfig finished = config;
         finished.scene_props = drawn.props;
@@ -290,6 +375,8 @@ int main() {
     // The draw is not stuck on one answer: every outcome happened somewhere.
     require(towers > 0 && gates > 0 && nests > 0 && empties > 0);
     require(facings > 0 && mirrored > 0);
+    std::printf("%d of %d stamp gates kept as the way back\n", ways_back, kSeeds);
+    require(ways_back > 0);
     std::printf("stamp_sites_test passed\n");
     return 0;
 }

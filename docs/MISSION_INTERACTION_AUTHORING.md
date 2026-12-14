@@ -32,7 +32,7 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─►
    `condition: {type: group_activated, group: <its group>}`. The condition can
    add a hold:
    - `hold_ticks`, `hold_radius`: the countdown runs only while a living
-     player is within `hold_radius` horizontally and 3 m vertically of the
+     player is within `hold_radius` horizontally and 8 m vertically of the
      hold centre.
    - `hold_offset: {x, y, z}` (optional): the hold centre is the spawn
      position plus this offset. Use it when the building's middle is not where
@@ -84,6 +84,15 @@ sites:
     options:
       - {entity_template: rock_pile, position: {x: 4.0, y: 0.0, z: 2.0}}
 ```
+
+`hold_radius: <metres>` beside a tag sizes the hold that stands on that place,
+instead of the game rule's `hold_radius`, so the circle is authored with the
+ground it covers. The fallback places keep the game rule's.
+
+Two templates are never props in a stamp: `level_gate_exit` is where the level's
+players arrive, and `level_gate_entrance` is the gate back to the camp
+(`level_gate.entrance`; beside the arrival when no stamp has one, or when it is
+off the reachable ground). See `level_arrival.h`.
 
 The site draw is unchanged: an option is drawn by weight, so a site whose only
 option is the tag always records it. Give the tagged stamp `per_map_limits` or

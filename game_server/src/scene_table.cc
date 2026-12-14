@@ -382,7 +382,9 @@ std::string check_stamp_contents(const GameServerGameplayConfig& config, const t
 
 // A site option of the level gate's exit template is the map's entrance: it
 // goes to *entrance (the first one drawn) instead of scene_props, since the
-// kernel spawns that exit with its gate.
+// kernel spawns that exit with its gate. One of the gate itself is the way
+// back, level_gate.entrance: game_server stands that portal up when the level
+// is ready, so it is no scene prop either.
 void place_stamp_contents(
     GameServerGameplayConfig* config,
     const terrain::HeightGrid& heights,
@@ -391,8 +393,10 @@ void place_stamp_contents(
     std::optional<StampEntrance> dropped;
     if (entrance == nullptr) entrance = &dropped;
     std::uint32_t gate_exit = 0u;
+    std::uint32_t gate_entrance = 0u;
     for (const EntityTemplateConfig& t : config->entity_templates) {
         if (t.name == kLevelGateExitTemplate) gate_exit = t.actor_template_id;
+        if (t.name == kLevelGateEntranceTemplate) gate_entrance = t.actor_template_id;
     }
     const TerrainCatalogConfig& terrain = config->terrain;
     LevelNestsConfig& nests = config->level_nests;
@@ -413,7 +417,7 @@ void place_stamp_contents(
             if (!option.tag.empty()) {
                 KernelVec3 at = on_map(frame, option.position);
                 if (option.grounded) at.y = terrain_ground_height(heights, at.x, at.z);
-                config->level_sites.push_back({option.tag, at});
+                config->level_sites.push_back({option.tag, at, option.hold_radius});
             }
         }
         if (id == 0u) continue;
@@ -433,6 +437,19 @@ void place_stamp_contents(
         }
         if (id == gate_exit) {
             if (!entrance->has_value()) *entrance = StampEntrance{at, on_map(frame, option.rotation), option.grounded};
+            continue;
+        }
+        if (id == gate_entrance) {
+            SceneGatePose& way_back = config->level_gate.entrance;
+            if (way_back.authored) continue;
+            // The gate stands upright: only the heading counts.
+            bool drop = false;
+            KernelVec3 forward = arrival_forward(on_map(frame, option.rotation), &drop);
+            const float length = std::hypot(forward.x, forward.z);
+            way_back.authored = true;
+            way_back.position = at;
+            way_back.forward = KernelVec3{forward.x / length, 0.0f, forward.z / length};
+            way_back.grounded = option.grounded;
             continue;
         }
         ScenePropConfig prop;
@@ -466,7 +483,7 @@ void place_game_rule_spawns(
     terrain::CanopyStructures canopy;
     bool has_canopy = false;
     bool canopy_read = false;
-    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out) {
+    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out, float* hold_radius) {
         switch (anchor.kind) {
             case GameRuleSpawnAnchor::Kind::kGround:
                 *out = KernelVec3{anchor.x, terrain_ground_height(heights, anchor.x, anchor.z), anchor.z};
@@ -477,6 +494,7 @@ void place_game_rule_spawns(
                     if (site.tag != anchor.site) continue;
                     if (seen++ == anchor.index) {
                         *out = site.position;
+                        if (site.hold_radius > 0.0f) *hold_radius = site.hold_radius;
                         return true;
                     }
                 }
@@ -510,7 +528,7 @@ void place_game_rule_spawns(
             if (node.spawn.at.empty()) continue;
             bool found = false;
             for (const GameRuleSpawnAnchor& anchor : node.spawn.at) {
-                if (find(anchor, &node.spawn.position)) {
+                if (find(anchor, &node.spawn.position, &node.hold_radius)) {
                     found = true;
                     break;
                 }
@@ -547,15 +565,41 @@ void place_level_content(
     nests.positions.clear();
     config->level_sites.clear();
     std::optional<StampEntrance> entrance;
+    const bool way_back_authored = config->level_gate.entrance.authored;
     place_stamp_contents(config, heights, recipe, &entrance);
     place_game_rule_spawns(config, heights, recipe);
     // The arrival (level_arrival.h): on a server, which has the navmesh; an
     // authored arrival or spawn is the author's.
     const std::vector<std::uint8_t>& nav_bytes = config->navigation_mesh.artifact;
-    if (config->level_gate.arrival.authored || spawn_authored || !terrain::is_navmesh_tiles(nav_bytes)) return;
+    const bool stamp_way_back = !way_back_authored && config->level_gate.entrance.authored;
+    const bool choose = !config->level_gate.arrival.authored && !spawn_authored;
+    if ((!choose && !stamp_way_back) || !terrain::is_navmesh_tiles(nav_bytes)) return;
     std::string error;
     dtNavMesh* nav = terrain::read_navmesh_tiles(nav_bytes, &error);
     if (nav == nullptr) throw std::runtime_error("level arrival: the navmesh does not read: " + error);
+    if (stamp_way_back) {
+        // A way back nobody can walk to would strand the party: the default
+        // beside the spawn then.
+        SceneGatePose& way_back = config->level_gate.entrance;
+        terrain::ReachPoint at;
+        if (!terrain::nearest_main_reach(*nav, heights, way_back.position.x, way_back.position.z,
+                config->level_gate.arrival_choice.stamp_reach_radius_meters, &at, &error)) {
+            if (!error.empty()) {
+                dtFreeNavMesh(nav);
+                throw std::runtime_error("level way back: " + error);
+            }
+            spdlog::warn("level way back: the stamp's gate at ({:.1f}, {:.1f}) is off the reachable ground; beside the spawn instead",
+                way_back.position.x, way_back.position.z);
+            way_back = SceneGatePose{};
+        } else {
+            spdlog::info("level way back: stamp gate at ({:.1f}, {:.1f}, {:.1f})", way_back.position.x, way_back.position.y,
+                way_back.position.z);
+        }
+    }
+    if (!choose) {
+        dtFreeNavMesh(nav);
+        return;
+    }
     LevelArrival arrival;
     const bool chosen = choose_level_arrival(heights, nav, entrance, config->level_gate.arrival_choice, &arrival, &error);
     dtFreeNavMesh(nav);

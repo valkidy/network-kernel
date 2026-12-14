@@ -722,6 +722,9 @@ struct StampSiteOptionConfig {
     // where a game_rule spawn_group `at: {site: ...}` finds it. With no
     // entity_template the option is a bare named place.
     std::string tag;
+    // Above 0, with a tag only: the radius of a hold that stands on this place,
+    // instead of the game_rule's own hold_radius. Sized with the stamp it is in.
+    float hold_radius = 0.0f;
 };
 
 // A site draws one of its options per placed stamp.
@@ -1048,6 +1051,7 @@ struct GameServerGameplayConfig {
     struct LevelSite {
         std::string tag;
         KernelVec3 position{};
+        float hold_radius = 0.0f;  // 0: the game_rule's own
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

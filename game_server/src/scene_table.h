@@ -80,7 +80,9 @@ void place_level_content(
 // into level_nests, other picks into scene_props, barriers into
 // player_barriers, all in the map's frame. A pick of the level gate's exit
 // template is the map's entrance: into *entrance (the first one; dropped when
-// entrance is null), not scene_props. Throws when a per-map minimum cannot be
+// entrance is null), not scene_props. A pick of the level gate's own template
+// is the way back: into level_gate.entrance (the first one, and only when the
+// scene authors none), not scene_props. Throws when a per-map minimum cannot be
 // met.
 void place_stamp_contents(
     GameServerGameplayConfig* config,
