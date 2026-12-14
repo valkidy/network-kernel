@@ -1,0 +1,16 @@
+# Written by Tools > Terrain Stamp > Export Stamps (StampExporter.cs). Do not edit by hand.
+id: 5
+name: altar_ground_0001
+heights: 5_stamp_altar_ground_0001.hf
+# source: Assets/LevelEditor/Content/Stamps/12x12_Altar_ground_0001.asset (TerrainData 12x12_Altar_ground_0001), resolution 513, height range 20 m
+# format nkhf/1; size 12 x 12 m; spacing 0.3 m; samples 41 x 41
+# datum 10 m subtracted: the border sits on 0; height 0..50 cm; border off by at most 0 m
+# narrowest flat band inside each edge (null: flat across): S 3.9, E 3.9, N 3.9, W 3.9 m
+# share of a 3 m band inside each edge at border height: S 1, E 1, N 1, W 1
+# Sites: each draws one option per placed stamp (stamp frame, metres; y from the border).
+sites:
+  - name: "altar"
+    options:
+      - {weight: 1, tag: altar_ground, position: {x: 6, y: 0, z: 6}, hold_radius: 13}
+# Where it may stand: biome, and which of its features.
+biomes: {forest_demo: [plain]}

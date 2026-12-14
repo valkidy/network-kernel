@@ -1,7 +1,14 @@
 # The boss demo: three altars to light and hold, the gingerbread king, a minute
-# under attack, the way home. One map for every run (seed 11), so the places below are that map's:
-# rerun tests/canopy_walk_report.cc with CANOPY_WALK_SITES=1 before changing the
-# seed or the biome. Opened from demo_camp (15) or the ordinary level list.
+# under attack, the way home. Opened from demo_camp (15) or the ordinary level
+# list.
+#
+# The level is made of stamps by rule: `stamps.require` below. No place here is
+# a map's own, so any seed plays: 200 of 200 made a map, 199 of them at the
+# first layout (tests/level_route_report.cc, 2026-12-14; altars 110 m apart
+# instead of 70 took 9 tries on the worst). The seed only fixes which one this
+# demo shows: a round of the map, 502 m from the arrival over the altars and
+# the king to the gate. Rerun that report after changing a stamp, the biome or
+# a distance.
 id: 14
 name: level_forest_boss
 level:
@@ -9,11 +16,18 @@ level:
   description: Light and hold the three altars, take their staffs, kill the Gingerbread King, hold out for a minute and leave through the gate.
 terrain:
   map_size: {x: 216.0, z: 216.0}
-  seed: 11
+  seed: 200
   recipe: terrain/level_forest_boss.nktr
   biome:
     pick: [{type: forest_demo, weight: 1}]
-  stamps: {density: 35000.0, min: 0, max: 4}
+  stamps:
+    # What every map holds; apart: metres to every other one of these, centre to
+    # centre (of two, the larger). A layout without room for all is drawn again.
+    require:
+      - {id: 7, apart: 40.0}            # level entrance
+      - {id: 8, apart: 40.0}            # level exit, the way back
+      - {id: 6, apart: 60.0}            # king arena
+      - {id: 5, count: 3, apart: 70.0}  # altars
   grounds: {max: 4, stamp_retries: 3}
   terrace: {levels: 32, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.4, wavelength: 12.0}
@@ -24,19 +38,16 @@ stamp_template_dir: stamp_templates
 preload_directors: []
 game_rule:
   # An altar is lit, then held for 45 s: the time runs only while a living
-  # player is within 14 m, and assault waves come at them all the while. Each
+  # player is within the altar stamp's hold_radius (13 m), and assault waves come at them all the while. Each
   # one held leaves the next of these staffs beside it. They are taken back
   # when the party goes home.
   hold_rewards: [stateful_weapon_fire_ball, stateful_weapon_call_lightning, stateful_weapon_tornado]
-  # Where each spawn_group stands comes from the map (spawn_group.at, tried in
-  # order): a place a stamp site option tagged so put down, else the canopy
-  # platform or the ground named after it. No forest stamp carries these tags
-  # yet, so today the second one is used. A node's hold is centred on its
-  # spawn, moved by hold_offset when the building's middle is elsewhere.
+  # Where each spawn_group stands comes from the map (spawn_group.at): the
+  # place the required stamps carry that tag.
   assaults:
-    # A lone player's patrol squad (patrol 8): the canopy is where they learn
+    # A lone player's patrol squad (patrol 8): these altars are where they learn
     # the warrior and the mage, mage shells and all.
-    canopy_squad:
+    altar_squad:
       interval_ticks: 240
       max_live: 6
       ring: {min_meters: 20.0, max_meters: 28.0}
@@ -49,12 +60,11 @@ game_rule:
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}
-      next: [altar_ground, altar_east, altar_north]
-    # 14 s from the arrival gate, on the ground.
-    - id: altar_ground
+      next: [altar_1, altar_2, altar_3]
+    - id: altar_1
       on_activate:
-        - {type: spawn_group, group: altar_ground, count: 1, entity_template: mission_altar, at: [{site: altar_ground}, {ground: {x: -45.0, z: -30.0}}]}
-      condition: {type: group_activated, group: altar_ground, hold_ticks: 1350, hold_radius: 14.0}
+        - {type: spawn_group, group: altar_1, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 0}]}
+      condition: {type: group_activated, group: altar_1, hold_ticks: 1350, hold_radius: 14.0}
       assault:
         interval_ticks: 240
         max_live: 5
@@ -65,27 +75,24 @@ game_rule:
           - {entity_template: gingerbread, min: 2, max: 3}
           - {entity_template: gingerbread_warrior, min: 0, max: 1}
       next: [king]
-    # On the canopy, 44 s from the gate.
-    - id: altar_east
+    - id: altar_2
       on_activate:
-        - {type: spawn_group, group: altar_east, count: 1, entity_template: mission_altar, at: [{site: altar_canopy, index: 0}, {canopy: {layer: 1, near: {x: 63.1, z: 4.8}}}]}
-      condition: {type: group_activated, group: altar_east, hold_ticks: 1350, hold_radius: 14.0}
-      assault: canopy_squad
+        - {type: spawn_group, group: altar_2, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 1}]}
+      condition: {type: group_activated, group: altar_2, hold_ticks: 1350, hold_radius: 14.0}
+      assault: altar_squad
       next: [king]
-    # On the canopy, 58 s from the gate.
-    - id: altar_north
+    - id: altar_3
       on_activate:
-        - {type: spawn_group, group: altar_north, count: 1, entity_template: mission_altar, at: [{site: altar_canopy, index: 1}, {canopy: {layer: 1, near: {x: 10.9, z: 80.6}}}]}
-      condition: {type: group_activated, group: altar_north, hold_ticks: 1350, hold_radius: 14.0}
-      assault: {use: canopy_squad, seed: 103}
+        - {type: spawn_group, group: altar_3, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 2}]}
+      condition: {type: group_activated, group: altar_3, hold_ticks: 1350, hold_radius: 14.0}
+      assault: {use: altar_squad, seed: 103}
       next: [king]
-    # Open ground, 18 m of it flat, 15 s from the gate.
     - id: king
       on_activate:
-        - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, at: [{site: king_arena}, {ground: {x: 15.0, z: -60.0}}]}
+        - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, at: [{site: king_arena}]}
       condition: {type: group_eliminated, group: king}
       next: [extraction]
-    # 60 s, then the return gate opens beside the arrival point. Waves charge
+    # 60 s, then the return gate opens on the exit stamp. Waves charge
     # the players until it does.
     - id: extraction
       condition: {type: countdown, ticks: 1800}

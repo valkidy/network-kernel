@@ -420,17 +420,37 @@ void catalog_rules() {
     refused(yaml, with(seed2, replaced(level, "id: 1\n", "id: 70000\n")), "0..65535");
     refused(yaml, with(seed2, level + "unknown_key: 1\n"), "unknown_key");
     const std::string boss = "14_scene_level_forest_boss.yaml";
+    // It requires stamps 5-8; this library has 1-4 (four_stamps).
+    const std::string altars = "{id: 4, count: 3, apart: 70.0}";
+    const std::string boss_yaml = replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
+        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 3, apart: 70.0}", altars);
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
         (void)gs::load_scene_template_config_from_catalog_file(
             write_catalog(yaml, with(boss,
-                replaced(levels.at(boss), "patrol_stage: last", "patrol_stage: first"))),
+                replaced(boss_yaml, "patrol_stage: last", "patrol_stage: first"))),
             "level_forest_boss");
     } catch (const std::exception& e) {
         stage_why = e.what();
     }
     require(stage_why.find("patrol_stage must be last") != std::string::npos);
+    // stamps.require: catalog stamps, each once, sane counts.
+    for (const auto& [with_what, expected] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"{id: 99}", "stamp 99, which has no template"},
+             {"{count: 3}", "needs a stamp id"},
+             {"{id: 4, count: 0}", "counts of 1 or more"},
+             {"{id: 4, apart: -1}", "counts of 1 or more"},
+             {"{id: 3}", "lists stamp 3 twice"}}) {
+        std::string require_why;
+        try {
+            (void)gs::load_scene_template_config_from_catalog_file(
+                write_catalog(yaml, with(boss, replaced(boss_yaml, altars, with_what))), "level_forest_boss");
+        } catch (const std::exception& e) {
+            require_why = e.what();
+        }
+        require(require_why.find(expected) != std::string::npos);
+    }
     LevelFiles duplicate = levels;
     duplicate["2_scene_level_terrain_seed2.yaml"] = replaced(level, "id: 1\n", "id: 2\n");
     refused(yaml, duplicate, "duplicate scene template");
