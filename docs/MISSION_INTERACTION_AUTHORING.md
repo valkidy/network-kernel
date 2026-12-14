@@ -32,15 +32,15 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─►
    `condition: {type: group_activated, group: <its group>}`. The condition can
    add a hold:
    - `hold_ticks`, `hold_radius`: the countdown runs only while a living
-     player is within `hold_radius` horizontally and 3 m vertically of the
+     player is within `hold_radius` horizontally and 8 m vertically of the
      hold centre.
    - `hold_offset: {x, y, z}` (optional): the hold centre is the spawn
      position plus this offset. Use it when the building's middle is not where
      it stands, for example an altar at the edge of its platform.
 4. **The assault** (node `assault:`) sends waves at the players while the hold
    or countdown runs. Write it out in full, name one from `graph.assaults`
-   (`assault: canopy_squad`), or name one and override some keys
-   (`assault: {use: canopy_squad, seed: 103}`).
+   (`assault: altar_squad`), or name one and override some keys
+   (`assault: {use: altar_squad, seed: 103}`).
    A node may also say `patrol_stage: last`: from the moment it opens, patrol
    templates with `stages:` are in their last stage whatever the level time
    (`patrol_templates/8_patrol_gingerbread_demo_squad.yaml` documents them).
@@ -85,12 +85,47 @@ sites:
       - {entity_template: rock_pile, position: {x: 4.0, y: 0.0, z: 2.0}}
 ```
 
+`hold_radius: <metres>` beside a tag sizes the hold that stands on that place,
+instead of the game rule's `hold_radius`, so the circle is authored with the
+ground it covers. The fallback places keep the game rule's.
+
+Two templates are never props in a stamp: `level_gate_exit` is where the level's
+players arrive, and `level_gate_entrance` is the gate back to the camp
+(`level_gate.entrance`; beside the arrival when no stamp has one, or when it is
+off the reachable ground). See `level_arrival.h`.
+
 The site draw is unchanged: an option is drawn by weight, so a site whose only
-option is the tag always records it. Give the tagged stamp `per_map_limits` or
-a biome tag so the map gets the number of them the game rule asks for. Scene 14
-lists its stamp tags first (`altar_ground`, `altar_canopy` 0 and 1,
-`king_arena`) with the old coordinates as fallbacks. No forest stamp carries
-these tags yet, so the fallbacks are used.
+option is the tag always records it. `per_map_limits` counts entity templates,
+not tags (`BOSS_DEMO_STAMP_SPEC.md` has the boss demo's stamps). The scene says how many of the tagged
+stamps every map holds, and how far apart, with `terrain.stamps.require`:
+
+```yaml
+stamps:
+  require:
+    - {id: 6, apart: 60.0}            # king arena
+    - {id: 5, count: 3, apart: 70.0,  # altars, none to two of them on the canopy
+       canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}
+```
+
+`apart` is metres between centres to every other required stamp; of two, the
+larger counts. Required stamps are placed first, and a layout without room for
+all of them is drawn again, never played short. `count` or `density` may stand
+beside `require` and draw more stamps from the `pool`. In a `tagged_only` biome
+a required stamp must name that biome. Run `//game_server:level_route_report`
+to see how often a rule fits and how long the mission's walk is. Scene 14 is
+built this way: its game rule takes `altar_ground` 0-2 and `king_arena` 0, with
+no coordinates.
+
+`canopy` puts `min` to `max` of the `count` on canopy platforms instead of
+stamps. The seed draws how many, evenly; a layout without platforms for them is
+drawn again with the same number. A platform must be `min_radius` metres wide
+and `apart` metres (in plan) from the others of this stamp; the nearest by the
+walk up from the ground comes first. Each is recorded under `tag` after the
+stamps' own places, so the game rule need not know which are up there; it has
+no prop or hold radius of its own (the node's is used). `layer` is 1 by
+default. Set `max` below `count` to keep one on the ground, and look at the
+biome's `canopy.disc_gap`: at 110 m only a third of `forest_demo`'s maps had
+two big platforms.
 
 ## Adding a new kind of interaction
 

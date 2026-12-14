@@ -111,6 +111,26 @@ LevelFiles shipping_levels() {
     return files;
 }
 
+// The library these checks are written for: the first four shipped stamps,
+// untagged. Stamps added since (an altar's, a king's) are left out, so adding
+// one to the catalog changes nothing here.
+std::filesystem::path four_stamps() {
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TEST_TMPDIR");
+    const fs::path dir = fs::path(tmp != nullptr ? tmp : "/tmp") / "four_stamps";
+    static bool copied = false;
+    if (!copied) {
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        for (const fs::directory_entry& e : fs::directory_iterator(fs::absolute("game_server/gameplay_catalog/stamp_templates"))) {
+            const std::string name = e.path().filename().string();
+            if (name[0] >= '1' && name[0] <= '4' && name[1] == '_') fs::copy_file(e.path(), dir / name);
+        }
+        copied = true;
+    }
+    return dir;
+}
+
 std::string write_catalog(const std::string& yaml, const LevelFiles& levels) {
     namespace fs = std::filesystem;
     const char* tmp = std::getenv("TEST_TMPDIR");
@@ -121,7 +141,8 @@ std::string write_catalog(const std::string& yaml, const LevelFiles& levels) {
         fs::create_directories(dir);
         for (const fs::directory_entry& e : fs::directory_iterator(fs::absolute("game_server/gameplay_catalog"))) {
             if (e.is_directory() && e.path().filename() != "scene_templates") {
-                fs::create_directory_symlink(e.path(), dir / e.path().filename());
+                fs::create_directory_symlink(
+                    e.path().filename() == "stamp_templates" ? four_stamps() : e.path(), dir / e.path().filename());
             }
         }
         linked = true;
@@ -399,17 +420,41 @@ void catalog_rules() {
     refused(yaml, with(seed2, replaced(level, "id: 1\n", "id: 70000\n")), "0..65535");
     refused(yaml, with(seed2, level + "unknown_key: 1\n"), "unknown_key");
     const std::string boss = "14_scene_level_forest_boss.yaml";
+    // It requires stamps 5-8; this library has 1-4 (four_stamps).
+    const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}";
+    const std::string boss_yaml = replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
+        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}", altars);
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
         (void)gs::load_scene_template_config_from_catalog_file(
             write_catalog(yaml, with(boss,
-                replaced(levels.at(boss), "patrol_stage: last", "patrol_stage: first"))),
+                replaced(boss_yaml, "patrol_stage: last", "patrol_stage: first"))),
             "level_forest_boss");
     } catch (const std::exception& e) {
         stage_why = e.what();
     }
     require(stage_why.find("patrol_stage must be last") != std::string::npos);
+    // stamps.require: catalog stamps, each once, sane counts.
+    for (const auto& [with_what, expected] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"{id: 99}", "stamp 99, which has no template"},
+             {"{count: 3}", "needs a stamp id"},
+             {"{id: 4, count: 0}", "counts of 1 or more"},
+             {"{id: 4, apart: -1}", "counts of 1 or more"},
+             {"{id: 4, count: 2, canopy: {max: 3, tag: a}}", "require canopy needs"},
+             {"{id: 4, count: 2, canopy: {min: 2, max: 1, tag: a}}", "require canopy needs"},
+             {"{id: 4, count: 2, canopy: {max: 2}}", "require canopy needs"},
+             {"{id: 4, count: 2, canopy: {tag: a, near: 1}}", "near"},
+             {"{id: 3}", "lists stamp 3 twice"}}) {
+        std::string require_why;
+        try {
+            (void)gs::load_scene_template_config_from_catalog_file(
+                write_catalog(yaml, with(boss, replaced(boss_yaml, altars, with_what))), "level_forest_boss");
+        } catch (const std::exception& e) {
+            require_why = e.what();
+        }
+        require(require_why.find(expected) != std::string::npos);
+    }
     LevelFiles duplicate = levels;
     duplicate["2_scene_level_terrain_seed2.yaml"] = replaced(level, "id: 1\n", "id: 2\n");
     refused(yaml, duplicate, "duplicate scene template");
@@ -597,7 +642,7 @@ void stamp_site_keys() {
     const LevelFiles levels = shipping_levels();
     const fs::path file = write_catalog(yaml, levels);
     const fs::path stamps = file.parent_path() / "stamp_templates";
-    const fs::path real = fs::absolute("game_server/gameplay_catalog/stamp_templates");
+    const fs::path real = four_stamps();
     const std::string stamp_file = "1_stamp_fortress_0001.yaml";
     std::string original;
     {
@@ -674,6 +719,7 @@ void stamp_site_keys() {
     require(!config.terrain.stamp_contents.back().has_sites);
     std::printf("stamp sites: options, defaults, limits and barriers load\n");
 
+    refused_stamp(original + replaced(sites, "{weight: 10}", "{weight: 10, hold_radius: 14.0}"), "goes with a tag");
     refused_stamp(original + "nest_sites:\n  - {x: 12, z: 12}\n", "nest_sites");
     refused_stamp(original + replaced(sites, "entity_template: initial_camp", "entity_template: no_such_thing"),
         "unknown entity_template name");
@@ -800,9 +846,9 @@ void biome_scene_keys() {
     refused("{type: desert, weight: 1}", "{type: desert, weight: 0}", "weight");
     // Highland stands 12 levels up with ridges up to 16 more.
     refused_in("10_scene_level_highland_648.yaml", "level_highland_648", highland, "levels: 44", "levels: 19", "terrace levels must be more");
-    refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, count: 12}", "not both");
-    refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {count: 12, max: 24}", "go with density");
-    refused("stamps: {density: 35000.0, min: 2, max: 24}", "stamps: {density: 35000.0, min: 30, max: 24}", "min <= max");
+    refused("stamps: {density: 35000.0, min: 2, max: 24, pool: [1, 2, 3, 4]}", "stamps: {density: 35000.0, count: 12}", "not both");
+    refused("stamps: {density: 35000.0, min: 2, max: 24, pool: [1, 2, 3, 4]}", "stamps: {count: 12, max: 24}", "go with density");
+    refused("stamps: {density: 35000.0, min: 2, max: 24, pool: [1, 2, 3, 4]}", "stamps: {density: 35000.0, min: 30, max: 24}", "min <= max");
     refused("grounds: {max: 4, stamp_retries: 3}", "grounds: {max: 0}", "grounds needs");
     refused("  seed: -1\n", "  seed: -1\n  ground_maps: [terrain_assets/ground_0001.nkgl]\n", "ground_maps and placements do not apply");
     std::printf("biome scene keys: the four biome levels load (pick, density bounds, grounds); nine misuses refused\n");
@@ -890,7 +936,7 @@ void stamp_biome_tags() {
     const LevelFiles levels = shipping_levels();
     const fs::path file = write_catalog(yaml, levels);
     const fs::path stamps = file.parent_path() / "stamp_templates";
-    const fs::path real = fs::absolute("game_server/gameplay_catalog/stamp_templates");
+    const fs::path real = four_stamps();
     const auto tagged = [&](const std::string& tags) {
         fs::remove_all(stamps);
         fs::create_directories(stamps);

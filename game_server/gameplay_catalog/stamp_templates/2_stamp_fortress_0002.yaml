@@ -1,4 +1,9 @@
-# Exported from unity-terrain-example (StampExporter, claude/stamp-export) as 24x24_Fortress_0002.
+# Written by Tools > Terrain Stamp > Export Stamps (StampExporter.cs). Do not edit by hand.
 id: 2
 name: fortress_0002
 heights: 2_stamp_fortress_0002.hf
+# source: Assets/LevelEditor/Content/Stamps/24x24_Fortress_0002.asset (TerrainData 24x24_Fortress_0002), resolution 513, height range 20 m
+# format nkhf/1; size 24 x 24 m; spacing 0.3 m; samples 81 x 81
+# datum 10 m subtracted: the border sits on 0; height 0..800 cm; border off by at most 0 m
+# narrowest flat band inside each edge (null: flat across): S 2.1, E 3, N 2.1, W 2.4 m
+# share of a 3 m band inside each edge at border height: S 0.487, E 0.872, N 0.538, W 0.282

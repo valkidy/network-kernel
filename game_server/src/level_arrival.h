@@ -33,7 +33,10 @@ namespace network_example::game_server {
 
 // The entity template a stamp site names to be the map's entrance.
 inline constexpr const char* kLevelGateExitTemplate = "level_gate_exit";
-
+// The level gate itself: the template a stamp site names to be the map's way
+// back to the camp (level_gate.entrance), standing at the option's place with
+// its stamp's heading. The scene's own level_gate.entrance wins over it.
+inline constexpr const char* kLevelGateEntranceTemplate = "level_gate_entrance";
 
 // The way arrivals face out of an exit prop turned by `rotation`: its front
 // (+z) laid level; when the front points steeply up or down, the way its top

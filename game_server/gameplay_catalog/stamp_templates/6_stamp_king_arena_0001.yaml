@@ -1,0 +1,16 @@
+# Written by Tools > Terrain Stamp > Export Stamps (StampExporter.cs). Do not edit by hand.
+id: 6
+name: king_arena_0001
+heights: 6_stamp_king_arena_0001.hf
+# source: Assets/LevelEditor/Content/Stamps/48x48_King_arena_0001.asset (TerrainData 48x48_King_arena_0001), resolution 513, height range 20 m
+# format nkhf/1; size 48 x 48 m; spacing 0.3 m; samples 161 x 161
+# datum 10 m subtracted: the border sits on 0; height 0..0 cm; border off by at most 0 m
+# narrowest flat band inside each edge (null: flat across): S null, E null, N null, W null m
+# share of a 3 m band inside each edge at border height: S 1, E 1, N 1, W 1
+# Sites: each draws one option per placed stamp (stamp frame, metres; y from the border).
+sites:
+  - name: "king"
+    options:
+      - {weight: 1, tag: king_arena, position: {x: 24, y: 0, z: 24}}
+# Where it may stand: biome, and which of its features.
+biomes: {forest_demo: [plain]}

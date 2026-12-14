@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -382,7 +383,9 @@ std::string check_stamp_contents(const GameServerGameplayConfig& config, const t
 
 // A site option of the level gate's exit template is the map's entrance: it
 // goes to *entrance (the first one drawn) instead of scene_props, since the
-// kernel spawns that exit with its gate.
+// kernel spawns that exit with its gate. One of the gate itself is the way
+// back, level_gate.entrance: game_server stands that portal up when the level
+// is ready, so it is no scene prop either.
 void place_stamp_contents(
     GameServerGameplayConfig* config,
     const terrain::HeightGrid& heights,
@@ -391,8 +394,10 @@ void place_stamp_contents(
     std::optional<StampEntrance> dropped;
     if (entrance == nullptr) entrance = &dropped;
     std::uint32_t gate_exit = 0u;
+    std::uint32_t gate_entrance = 0u;
     for (const EntityTemplateConfig& t : config->entity_templates) {
         if (t.name == kLevelGateExitTemplate) gate_exit = t.actor_template_id;
+        if (t.name == kLevelGateEntranceTemplate) gate_entrance = t.actor_template_id;
     }
     const TerrainCatalogConfig& terrain = config->terrain;
     LevelNestsConfig& nests = config->level_nests;
@@ -413,7 +418,7 @@ void place_stamp_contents(
             if (!option.tag.empty()) {
                 KernelVec3 at = on_map(frame, option.position);
                 if (option.grounded) at.y = terrain_ground_height(heights, at.x, at.z);
-                config->level_sites.push_back({option.tag, at});
+                config->level_sites.push_back({option.tag, at, option.hold_radius});
             }
         }
         if (id == 0u) continue;
@@ -433,6 +438,19 @@ void place_stamp_contents(
         }
         if (id == gate_exit) {
             if (!entrance->has_value()) *entrance = StampEntrance{at, on_map(frame, option.rotation), option.grounded};
+            continue;
+        }
+        if (id == gate_entrance) {
+            SceneGatePose& way_back = config->level_gate.entrance;
+            if (way_back.authored) continue;
+            // The gate stands upright: only the heading counts.
+            bool drop = false;
+            KernelVec3 forward = arrival_forward(on_map(frame, option.rotation), &drop);
+            const float length = std::hypot(forward.x, forward.z);
+            way_back.authored = true;
+            way_back.position = at;
+            way_back.forward = KernelVec3{forward.x / length, 0.0f, forward.z / length};
+            way_back.grounded = option.grounded;
             continue;
         }
         ScenePropConfig prop;
@@ -456,6 +474,116 @@ void place_stamp_contents(
 
 namespace {
 
+// Metres walked from the ground to each canopy node: a ramp, or the spiral of a
+// trunk that starts down there, then roads, links and the spirals between
+// layers. Infinite for one nothing leads to.
+std::vector<double> canopy_walk_up(
+    const terrain::CanopyStructures& canopy, const terrain::CanopyParams& params, const terrain::HeightGrid& heights) {
+    const double grade = std::max(params.spiral_grade_q16 / 65536.0, 0.01);
+    std::vector<double> walk(canopy.nodes.size(), std::numeric_limits<double>::infinity());
+    struct Way { std::size_t a, b; double metres; };
+    std::vector<Way> ways;
+    for (std::size_t i = 0; i < canopy.nodes.size(); ++i) {
+        const terrain::CanopyNode& n = canopy.nodes[i];
+        if (n.kind != terrain::CanopyNodeKind::kAnchor) continue;
+        if (canopy.anchors[n.anchor].low == 0u && n.layer == 1u) {
+            const double foot = terrain_ground_height(heights, n.x_mm / 1000.0f, n.z_mm / 1000.0f);
+            walk[i] = std::max(n.y_mm / 1000.0 - foot, 0.0) / grade;
+        }
+        for (std::size_t j = 0; j < i; ++j) {
+            const terrain::CanopyNode& o = canopy.nodes[j];
+            if (o.kind == n.kind && o.anchor == n.anchor)
+                ways.push_back({j, i, std::abs(n.y_mm - o.y_mm) / 1000.0 / grade});
+        }
+    }
+    for (const terrain::CanopyRoad& road : canopy.roads) {
+        double metres = 0.0, px = 0.0, pz = 0.0;
+        for (int i = 0; i <= 32; ++i) {
+            double x = 0.0, z = 0.0;
+            terrain::canopy_road_point(road, i / 32.0, &x, &z);
+            if (i != 0) metres += std::hypot(x - px, z - pz) / 1000.0;
+            px = x, pz = z;
+        }
+        if (road.to < 0) walk[road.from] = std::min(walk[road.from], metres);
+        else ways.push_back({static_cast<std::size_t>(road.from), static_cast<std::size_t>(road.to), metres});
+    }
+    for (bool shorter = true; shorter;) {
+        shorter = false;
+        for (const Way& w : ways) {
+            for (const auto& [from, to] : {std::pair{w.a, w.b}, std::pair{w.b, w.a}}) {
+                if (walk[from] + w.metres < walk[to] - 1e-6) walk[to] = walk[from] + w.metres, shorter = true;
+            }
+        }
+    }
+    return walk;
+}
+
+}  // namespace
+
+std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
+    const TerrainCatalogConfig& terrain,
+    const terrain::HeightGrid& heights,
+    const terrain::TerrainRecipe& recipe,
+    std::string* why) {
+    std::vector<GameServerGameplayConfig::LevelSite> sites;
+    terrain::CanopyParams params;
+    terrain::CanopyStructures canopy;
+    bool has_canopy = false;
+    std::vector<double> walk;
+    for (const TerrainCatalogConfig::RequiredOnCanopy& up : terrain.required_on_canopy) {
+        struct Place { float x, y, z; };
+        std::vector<Place> standing;         // the ones on the ground, then those picked
+        for (const terrain::TerrainPlacement& placement : recipe.placements) {
+            if (placement.stamp != up.stamp) continue;
+            const KernelVec3 at = stamp_frame(recipe, placement, terrain.library.stamps[placement.stamp]).at_centre;
+            standing.push_back({at.x, at.y, at.z});
+        }
+        const std::size_t ground = standing.size();
+        const std::size_t all = static_cast<std::size_t>(up.count);
+        if (ground >= all) continue;
+        if (walk.empty()) {
+            std::string error;
+            if (!terrain::recipe_canopy(recipe, &params, &canopy, &has_canopy, &error)) {
+                *why = "stamps require canopy: " + error;
+                return {};
+            }
+            walk = canopy_walk_up(canopy, params, heights);
+        }
+        std::vector<std::size_t> fits;
+        for (std::size_t i = 0; i < canopy.nodes.size(); ++i) {
+            const terrain::CanopyNode& n = canopy.nodes[i];
+            if (n.kind != terrain::CanopyNodeKind::kAnchor && n.layer == up.layer && std::isfinite(walk[i]) &&
+                terrain::canopy_platform_radius_mm(n, params) / 1000.0f >= up.min_radius) fits.push_back(i);
+        }
+        std::stable_sort(fits.begin(), fits.end(), [&](std::size_t a, std::size_t b) { return walk[a] < walk[b]; });
+        // The first set that fits, trying nearer platforms first.
+        const auto pick = [&](const auto& self, std::size_t from) -> bool {
+            if (standing.size() == all) return true;
+            for (std::size_t f = from; f < fits.size(); ++f) {
+                const terrain::CanopyNode& n = canopy.nodes[fits[f]];
+                const Place p{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f};
+                if (std::any_of(standing.begin(), standing.end(), [&](const Place& o) {
+                        return std::hypot(o.x - p.x, o.z - p.z) < up.apart_m;
+                    })) continue;
+                standing.push_back(p);
+                if (self(self, f + 1u)) return true;
+                standing.pop_back();
+            }
+            return false;
+        };
+        if (!pick(pick, 0u)) {
+            *why = std::to_string(all - ground) + " of " + terrain.library.stamps[up.stamp].name +
+                " on the canopy, which has " + std::to_string(fits.size()) + " platforms wide enough and not enough apart";
+            return {};
+        }
+        for (std::size_t i = ground; i < all; ++i)
+            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f});
+    }
+    return sites;
+}
+
+namespace {
+
 // spawn_group.at (game_rule_director.h): the first alternative this map has
 // becomes the spawn's position. Throws when none does.
 void place_game_rule_spawns(
@@ -466,7 +594,7 @@ void place_game_rule_spawns(
     terrain::CanopyStructures canopy;
     bool has_canopy = false;
     bool canopy_read = false;
-    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out) {
+    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out, float* hold_radius) {
         switch (anchor.kind) {
             case GameRuleSpawnAnchor::Kind::kGround:
                 *out = KernelVec3{anchor.x, terrain_ground_height(heights, anchor.x, anchor.z), anchor.z};
@@ -477,6 +605,7 @@ void place_game_rule_spawns(
                     if (site.tag != anchor.site) continue;
                     if (seen++ == anchor.index) {
                         *out = site.position;
+                        if (site.hold_radius > 0.0f) *hold_radius = site.hold_radius;
                         return true;
                     }
                 }
@@ -510,7 +639,7 @@ void place_game_rule_spawns(
             if (node.spawn.at.empty()) continue;
             bool found = false;
             for (const GameRuleSpawnAnchor& anchor : node.spawn.at) {
-                if (find(anchor, &node.spawn.position)) {
+                if (find(anchor, &node.spawn.position, &node.hold_radius)) {
                     found = true;
                     break;
                 }
@@ -547,15 +676,47 @@ void place_level_content(
     nests.positions.clear();
     config->level_sites.clear();
     std::optional<StampEntrance> entrance;
+    const bool way_back_authored = config->level_gate.entrance.authored;
     place_stamp_contents(config, heights, recipe, &entrance);
+    {
+        std::string why;
+        for (GameServerGameplayConfig::LevelSite& site : place_on_canopy(config->terrain, heights, recipe, &why))
+            config->level_sites.push_back(std::move(site));
+        if (!why.empty()) throw std::runtime_error(why);
+    }
     place_game_rule_spawns(config, heights, recipe);
     // The arrival (level_arrival.h): on a server, which has the navmesh; an
     // authored arrival or spawn is the author's.
     const std::vector<std::uint8_t>& nav_bytes = config->navigation_mesh.artifact;
-    if (config->level_gate.arrival.authored || spawn_authored || !terrain::is_navmesh_tiles(nav_bytes)) return;
+    const bool stamp_way_back = !way_back_authored && config->level_gate.entrance.authored;
+    const bool choose = !config->level_gate.arrival.authored && !spawn_authored;
+    if ((!choose && !stamp_way_back) || !terrain::is_navmesh_tiles(nav_bytes)) return;
     std::string error;
     dtNavMesh* nav = terrain::read_navmesh_tiles(nav_bytes, &error);
     if (nav == nullptr) throw std::runtime_error("level arrival: the navmesh does not read: " + error);
+    if (stamp_way_back) {
+        // A way back nobody can walk to would strand the party: the default
+        // beside the spawn then.
+        SceneGatePose& way_back = config->level_gate.entrance;
+        terrain::ReachPoint at;
+        if (!terrain::nearest_main_reach(*nav, heights, way_back.position.x, way_back.position.z,
+                config->level_gate.arrival_choice.stamp_reach_radius_meters, &at, &error)) {
+            if (!error.empty()) {
+                dtFreeNavMesh(nav);
+                throw std::runtime_error("level way back: " + error);
+            }
+            spdlog::warn("level way back: the stamp's gate at ({:.1f}, {:.1f}) is off the reachable ground; beside the spawn instead",
+                way_back.position.x, way_back.position.z);
+            way_back = SceneGatePose{};
+        } else {
+            spdlog::info("level way back: stamp gate at ({:.1f}, {:.1f}, {:.1f})", way_back.position.x, way_back.position.y,
+                way_back.position.z);
+        }
+    }
+    if (!choose) {
+        dtFreeNavMesh(nav);
+        return;
+    }
     LevelArrival arrival;
     const bool chosen = choose_level_arrival(heights, nav, entrance, config->level_gate.arrival_choice, &arrival, &error);
     dtFreeNavMesh(nav);
@@ -601,9 +762,11 @@ PreparedScene prepare_scene(
             std::string error;
             if (!prepare_catalog_terrain(&config, std::span<const std::uint8_t>(recipe),
                     role, &prepared, &error)) {
+                out.terrain_report = std::move(prepared.report);
                 out.error = "scene template " + scene_template + " terrain: " + error;
                 return out;
             }
+            out.terrain_report = std::move(prepared.report);
             out.collision_artifact = std::move(prepared.collision_artifact);
             if (prepared.generated) {
                 out.recipe_bytes = terrain::write_recipe(prepared.recipe);

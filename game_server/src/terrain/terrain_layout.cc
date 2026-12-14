@@ -258,17 +258,31 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
             return false;
         }
     }
+    for (const RequiredStamp& q : p.required) {
+        if (q.stamp >= lib.stamps.size() || lib.stamps[q.stamp].cells_x != lib.stamps[q.stamp].cells_z) {
+            *error = "layout requires a missing or non-square stamp";
+            return false;
+        }
+    }
     if (pool.empty()) {
         return true;
     }
     LayoutRng rng(static_cast<std::uint64_t>(static_cast<std::uint32_t>(r->seed)) * 0x100000001b3ull + 0x5eedull);
-    std::vector<std::uint32_t> picks;
-    for (std::int32_t k = 0; k < p.stamp_count; ++k) picks.push_back(pool[rng.next_below(static_cast<std::uint32_t>(pool.size()))]);
-    std::stable_sort(picks.begin(), picks.end(), [&](std::uint32_t a, std::uint32_t b) {
-        if (lib.stamps[a].cells_x != lib.stamps[b].cells_x) return lib.stamps[a].cells_x > lib.stamps[b].cells_x;
-        return lib.stamps[a].name < lib.stamps[b].name;
+    struct Pick { std::uint32_t stamp; double apart_m; bool required; };
+    std::vector<Pick> picks;
+    for (const RequiredStamp& q : p.required)
+        for (std::int32_t k = 0; k < q.count; ++k) picks.push_back({q.stamp, q.apart_m, true});
+    report->required = static_cast<std::int32_t>(picks.size());
+    for (std::int32_t k = 0; k < p.stamp_count; ++k)
+        picks.push_back({pool[rng.next_below(static_cast<std::uint32_t>(pool.size()))], 0.0, false});
+    std::stable_sort(picks.begin(), picks.end(), [&](const Pick& a, const Pick& b) {
+        if (a.required != b.required) return a.required;
+        if (lib.stamps[a.stamp].cells_x != lib.stamps[b.stamp].cells_x) return lib.stamps[a.stamp].cells_x > lib.stamps[b.stamp].cells_x;
+        return lib.stamps[a.stamp].name < lib.stamps[b.stamp].name;
     });
     report->picked = static_cast<std::int32_t>(picks.size());
+    struct Standing { double x, z, apart_m; };
+    std::vector<Standing> standing;          // the required ones placed so far, by centre
 
     ClaimGrid reserved;
     reserved.init(size_x, size_z);
@@ -281,7 +295,8 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
     lattice.build(g, size_x, size_z);
     CliffLattice cliffs;
     cliffs.build(g, size_x, size_z, p, fields);
-    for (const std::uint32_t m : picks) {
+    for (const Pick& pick : picks) {
+        const std::uint32_t m = pick.stamp;
         const StampAsset& s = lib.stamps[m];
         const double e = s.cells_x * kCellM;
         double lowest = 0;
@@ -293,6 +308,12 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         for (double x = grid; x + e <= size_x - grid + 1e-9; x += grid) {
             for (double z = grid; z + e <= size_z - grid + 1e-9; z += grid) {
                 if (!zone_allows(m, x, z, e)) { ++report->rejected_zone; continue; }
+                if (pick.required && std::any_of(standing.begin(), standing.end(), [&](const Standing& o) {
+                        return std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z) < std::max(o.apart_m, pick.apart_m);
+                    })) {
+                    ++report->rejected_apart;
+                    continue;
+                }
                 // A claim is at least footprint + min_ring: if that already
                 // overlaps an earlier one, no ring this site could need is free.
                 // (Same choice as testing after the ring; it just skips the probes.)
@@ -373,6 +394,10 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         tp.mirror = mirror;
         r->placements.push_back(tp);
         reserved.add(Rect{bx - bring, bz - bring, bx + e + bring, bz + e + bring});
+        if (pick.required) {
+            standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.apart_m});
+            ++report->required_placed;
+        }
     }
     report->placed = static_cast<std::int32_t>(r->placements.size());
     return true;
