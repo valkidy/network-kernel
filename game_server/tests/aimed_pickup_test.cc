@@ -163,7 +163,7 @@ int main() {
     require(staff != 0 && staff_prop != 0);
     const KernelVec3 at = harness.state_of(staff_prop).position;
     require(config.player.has_spawn_position);
-    // It lies on the camp's high ground, which runs on along +x.
+    // It lies on a 4 m mound; along +x is the camp's open ground below it.
     const KernelVec3 along{at.x + 10.0f, at.y, at.z};
 
     // 12 m: past the item's 10 m reach.
@@ -171,7 +171,7 @@ int main() {
     require(harness.pickup(staff, staff_prop).rejection_reason ==
             KernelGameplayRequestRejection_OutOfRange);
 
-    // 7 m across the camp's ground: in reach and in sight.
+    // 7 m off, from the foot of the mound: in reach and in sight.
     harness.stand_off(at, along, 7.0f);
     const KernelServerEntityState me = harness.state_of(harness.player);
     std::fprintf(stderr, "player (%.2f, %.2f, %.2f) staff (%.2f, %.2f, %.2f)\n",

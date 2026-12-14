@@ -10,8 +10,8 @@ scene_props:
     grounded: true
 player_barriers:
   # 24 walls along the terrain's outline (outlineBarrier)
-  - {center: {x: -15.0, y: 1.5, z: -17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}}
-  - {center: {x: -9.0, y: 1.5, z: -17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}}
+  - {center: {x: -15.0, y: 3.5, z: -17.5}, half_extents: {x: 4.0, y: 4.5, z: 0.5}}
+  - {center: {x: -9.0, y: 2.4, z: -17.5}, half_extents: {x: 4.0, y: 3.4, z: 0.5}}
   - {center: {x: -3.0, y: 3.5, z: -17.5}, half_extents: {x: 4.0, y: 4.5, z: 0.5}}
   - {center: {x: 3.0, y: 5.496, z: -17.5}, half_extents: {x: 4.0, y: 2.504, z: 0.5}}
   - {center: {x: 9.0, y: 5.5, z: -17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}}
@@ -33,7 +33,7 @@ player_barriers:
   - {center: {x: -17.5, y: 1.5, z: 3.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
   - {center: {x: -17.5, y: 1.5, z: -3.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
   - {center: {x: -17.5, y: 1.5, z: -9.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
-  - {center: {x: -17.5, y: 1.5, z: -15.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
+  - {center: {x: -17.5, y: 3.158, z: -15.0}, half_extents: {x: 4.0, y: 4.158, z: 0.5}, yaw_degrees: 90.0}
 navigation_mesh:
   entry_path: mesh_assets/recast/initial_camp_collision.navmesh
 static_collision_scene:
@@ -42,9 +42,10 @@ preload_directors: []
 patrols: []
 player:
   spawn_position: {x: 7.07, y: 0.8, z: -3.0}
+# forward: the way one walks, out of the arrival and into the entrance, whose
+# back is solid.
 level_gate:
   arrival: {position: {x: 15.0, y: 0.0, z: 12.55}, forward: {x: -1.0, y: 0.0, z: 0.0}}
-  # forward: the way one walks into the gate, whose back is solid.
   entrance: {position: {x: 2.35, y: 0.0, z: 16.15}, forward: {x: 0.0, y: 0.0, z: 1.0}}
 demo:
   # Ice Lance, Slip Flask, Jump: one slot left for the first altar's staff;
