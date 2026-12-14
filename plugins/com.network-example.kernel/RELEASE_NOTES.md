@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- updates required mission stamps and canopy altar placement in the boss demo
+- updates the initial camp ground, mound and staff placement
+
+
+0.7.0 release notes:
+
 - fixes airborne staff swaps and preserves holstered reload delays
 - gives the Teleport staff three charges and increases patrol density over time
 
