@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- aligns ABI 115 eight-slot actor weapon layouts while retaining four player weapon categories
+- adds server status apply/remove bindings and damage-taken status support
+
+
+0.7.0 release notes:
+
 - updates required mission stamps and canopy altar placement in the boss demo
 - updates the initial camp ground, mound and staff placement
 
