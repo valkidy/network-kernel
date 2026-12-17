@@ -460,8 +460,9 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
                 ++count;
                 put_u8(&objectives, altar ? GAME_SERVER_MISSION_OBJECTIVE_ALTAR
                                           : GAME_SERVER_MISSION_OBJECTIVE_KILL);
-                const bool holding = altar && active && runtime.hold_started[n] != 0u;
-                put_u8(&objectives, !active ? GAME_SERVER_MISSION_OBJECTIVE_DONE
+                const bool charged = runtime.hold_done[n] != 0u;
+                const bool holding = altar && active && runtime.hold_started[n] != 0u && !charged;
+                put_u8(&objectives, !active || charged ? GAME_SERVER_MISSION_OBJECTIVE_DONE
                     : !holding ? GAME_SERVER_MISSION_OBJECTIVE_OPEN
                     : runtime.hold_paused[n] != 0u ? GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED
                                                    : GAME_SERVER_MISSION_OBJECTIVE_HOLDING);
@@ -478,6 +479,32 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
                 put_u16(&objectives, holding ? tenths(node.hold_ticks)
                     : alive && !altar ? state.max_hp : 0u);
             }
+        }
+        // A boss node's boss (the king altar, R3): a kill objective of its
+        // own once it is out, beside its altar's.
+        for (const GameRuleDirector::BossFight& fight : director.boss_fights()) {
+            if (fight.state == GameRuleDirector::BossState::kNone || count == 0xffu) continue;
+            const bool fighting = fight.in_progress();
+            if (fighting) phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_BOSS);
+            KernelServerEntityState state{};
+            state.struct_size = sizeof(state);
+            const bool alive = fighting &&
+                Kernel_ServerGetEntityState(kernel_, fight.net_id, &state) && state.valid != 0u;
+            const GameRuleNodeConfig* node = nullptr;
+            for (const GameRuleNodeConfig& candidate : director.rules()[fight.rule].nodes) {
+                if (candidate.node_id == fight.node_id) node = &candidate;
+            }
+            const KernelVec3 position = alive ? state.position
+                : node != nullptr ? node->spawn.position : KernelVec3{};
+            ++count;
+            put_u8(&objectives, GAME_SERVER_MISSION_OBJECTIVE_KILL);
+            put_u8(&objectives, fighting ? GAME_SERVER_MISSION_OBJECTIVE_OPEN : GAME_SERVER_MISSION_OBJECTIVE_DONE);
+            put_u32(&objectives, alive ? fight.net_id : 0u);
+            put_f32(&objectives, position.x);
+            put_f32(&objectives, position.y);
+            put_f32(&objectives, position.z);
+            put_u16(&objectives, alive ? state.hp : 0u);
+            put_u16(&objectives, alive ? state.max_hp : 0u);
         }
         if (flow_ == GAME_SERVER_SCENE_FLOW_RETURN_OPEN) phase = GAME_SERVER_MISSION_PHASE_EXTRACT;
     }

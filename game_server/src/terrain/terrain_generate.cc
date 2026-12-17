@@ -404,7 +404,7 @@ std::string format_attempt(const AttemptReport& a, const TerrainLibrary& lib) {
     }
     s << ", sites refused ring " << a.layout.rejected_ring << " / overlap " << a.layout.rejected_overlap << " / cliff "
       << a.layout.rejected_cliff;
-    if (a.layout.required > 0) s << " / apart " << a.layout.rejected_apart << ", required " << a.layout.required_placed << "/" << a.layout.required;
+    if (a.layout.required > 0) s << " / apart " << a.layout.rejected_apart << " / near " << a.layout.rejected_near << ", required " << a.layout.required_placed << "/" << a.layout.required;
     s << "; islands " << a.check.islands << ", reach " << a.check.probes_reached << "/"
       << a.check.probes_on_mesh << " (" << a.check.unreachable_clusters << " clusters, " << a.check.unreachable_area_m2
       << " m2), seams " << (a.check.seams_tested - a.check.seams_no_mesh - a.check.seams_failed) << "/"

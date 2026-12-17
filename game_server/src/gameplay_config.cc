@@ -637,6 +637,10 @@ void hash_actor_template(
         hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
         hash_string(hash, node.hold_reward_ref);
+        hash_string(hash, node.boss_entity_template_ref);
+        hash_float(hash, node.boss.distance_meters);
+        hash_scalar(hash, node.boss.time_limit_ticks);
+        hash_float(hash, node.boss.combat_radius);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
@@ -7243,7 +7247,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "next"},
+                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7312,6 +7316,38 @@ EntityTemplateConfig entity_template_from_yaml(
                 if (node_config.patrol_combat && node_config.hold_ticks == 0u) {
                     throw std::runtime_error(
                         "game_rule patrol_combat needs a hold: " + node_config.id);
+                }
+            }
+            if (const YAML::Node boss = authored["boss"]) {
+                // The king altar (R3): the fight runs beside a hold.
+                if (node_config.hold_ticks == 0u) {
+                    throw std::runtime_error("game_rule boss needs a hold: " + node_config.id);
+                }
+                reject_unknown_keys(
+                    boss,
+                    {"entity_template", "distance", "time_limit_ticks", "combat_radius"},
+                    path,
+                    source_kind,
+                    KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
+                    entity_template.actor_template_id);
+                if (!boss["entity_template"] || !boss["time_limit_ticks"]) {
+                    throw std::runtime_error(
+                        "game_rule boss needs entity_template and time_limit_ticks: " + node_config.id);
+                }
+                node_config.boss_entity_template_ref = boss["entity_template"].as<std::string>();
+                node_config.boss.time_limit_ticks = boss["time_limit_ticks"].as<std::uint32_t>();
+                node_config.boss.distance_meters = boss["distance"] ? boss["distance"].as<float>() : 0.0f;
+                node_config.boss.combat_radius =
+                    boss["combat_radius"] ? boss["combat_radius"].as<float>() : 0.0f;
+                if (node_config.boss_entity_template_ref.empty() ||
+                    node_config.boss.time_limit_ticks == 0u ||
+                    !std::isfinite(node_config.boss.distance_meters) ||
+                    node_config.boss.distance_meters < 0.0f ||
+                    !std::isfinite(node_config.boss.combat_radius) ||
+                    node_config.boss.combat_radius < 0.0f) {
+                    throw std::runtime_error(
+                        "game_rule boss needs a template, positive time_limit_ticks, and distance and combat_radius of 0 or more: " +
+                        node_config.id);
                 }
             }
             if (authored["assault"]) {
@@ -7788,6 +7824,22 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
             if (!node.assault.portal_ref.empty()) {
                 node.assault.portal_template_id = entity_template_ref_from_yaml(
                     YAML::Node(node.assault.portal_ref), entity_templates);
+            }
+            if (!node.boss_entity_template_ref.empty()) {
+                node.boss.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(node.boss_entity_template_ref), entity_templates);
+                const auto boss = std::find_if(
+                    entity_templates.begin(), entity_templates.end(),
+                    [&](const EntityTemplateConfig& candidate) {
+                        return candidate.actor_template_id == node.boss.entity_template_id;
+                    });
+                // Killed to win: it must have health, and be an agent.
+                if (boss == entity_templates.end() || boss->health.max_hp == 0u ||
+                    boss->entity_type != KernelEntityType_Actor ||
+                    boss->actor_type != KernelActorType_Agent) {
+                    throw std::runtime_error(
+                        "game_rule boss must be an agent with health: " + node.boss_entity_template_ref);
+                }
             }
             if (!node.has_spawn_effect) {
                 continue;
@@ -11693,7 +11745,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         if (!list.IsSequence() || list.size() == 0u) return fail("stamps require must be a non-empty sequence");
         std::int64_t total = 0;
         for (const YAML::Node& n : list) {
-            keys(n, {"id", "count", "apart", "canopy"});
+            keys(n, {"id", "count", "apart", "near", "canopy"});
             if (!n["id"]) return fail("stamps require needs a stamp id");
             const std::uint32_t id = n["id"].as<std::uint32_t>();
             const auto it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), id);
@@ -11708,6 +11760,24 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
             }
             for (const terrain::RequiredStamp& o : c.layout.required)
                 if (o.stamp == q.stamp) return fail("stamps require lists stamp " + std::to_string(id) + " twice");
+            // `near: {id, min, max}`: metres, centre to centre, from a placed
+            // one of another required stamp (issue 5: the exit by the king).
+            if (const YAML::Node nr = n["near"]) {
+                keys(nr, {"id", "min", "max"});
+                if (!nr["id"] || !nr["max"]) return fail("stamps require near needs an id and a max");
+                const std::uint32_t near_id = nr["id"].as<std::uint32_t>();
+                const auto near_it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), near_id);
+                if (near_it == c.stamp_template_ids.end() || near_id == id) {
+                    return fail("stamps require near names stamp " + std::to_string(near_id) + ", which has no template or is its own");
+                }
+                q.near_stamp = near_it - c.stamp_template_ids.begin();
+                if (nr["min"]) q.near_min_m = nr["min"].as<double>();
+                q.near_max_m = nr["max"].as<double>();
+                if (!std::isfinite(q.near_min_m) || !std::isfinite(q.near_max_m) || q.near_min_m < 0.0 ||
+                    q.near_max_m <= q.near_min_m) {
+                    return fail("stamps require near needs 0 <= min < max");
+                }
+            }
             c.layout.required.push_back(q);
             if (const YAML::Node up = n["canopy"]) {
                 keys(up, {"min", "max", "layer", "min_radius", "apart", "tag"});
@@ -11726,6 +11796,17 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
                 }
                 o.layer = static_cast<std::uint8_t>(layer);
                 c.required_on_canopy.push_back(std::move(o));
+            }
+        }
+        for (const terrain::RequiredStamp& q : c.layout.required) {
+            if (q.near_stamp < 0) continue;
+            const auto measured = std::find_if(c.layout.required.begin(), c.layout.required.end(),
+                [&](const terrain::RequiredStamp& o) { return static_cast<std::int64_t>(o.stamp) == q.near_stamp; });
+            // Measured from one that stands on the ground, placed before it.
+            const bool up = std::any_of(c.required_on_canopy.begin(), c.required_on_canopy.end(),
+                [&](const TerrainCatalogConfig::RequiredOnCanopy& o) { return static_cast<std::int64_t>(o.stamp) == q.near_stamp; });
+            if (measured == c.layout.required.end() || measured->near_stamp >= 0 || up) {
+                return fail("stamps require near must name another required stamp, without a near or a canopy share");
             }
         }
     }
@@ -14021,6 +14102,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
                 node.patrol_combat = authored_node.patrol_combat;
+                node.boss = authored_node.boss;
                 game_rule.nodes.push_back(std::move(node));
             }
             if (!entity_template->game_rule_hold_drop_ref.empty()) {
@@ -14958,6 +15040,10 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
             hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
             hash_scalar(&hash, node.hold_reward_item_id);
+            hash_scalar(&hash, node.boss.entity_template_id);
+            hash_float(&hash, node.boss.distance_meters);
+            hash_scalar(&hash, node.boss.time_limit_ticks);
+            hash_float(&hash, node.boss.combat_radius);
         }
         hash_scalar(&hash, rule.hold_drop_item_id);
         hash_scalar(&hash, rule.hold_drop_count);
