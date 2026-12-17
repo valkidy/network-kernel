@@ -59,8 +59,9 @@ struct PatrolPointBudgetConfig {
     float transfer_cap = 2.0f;
     // Points one player may hold unspent. A group holds its members' sum.
     float bank_points = 0.0f;
-    // Live points across every group this definition serves. Zero is
-    // unbounded. A group past its floor interval is not held to it.
+    // Live points across every group this definition serves, over the sum
+    // of the groups' own ceilings (which always applies). Zero is no further
+    // bound. A group past its floor interval is held to neither.
     float max_live_points = 0.0f;
     // A group in combat earns this share of its income; the rest goes to the
     // groups that are not, evenly, and what none of them has room for is
