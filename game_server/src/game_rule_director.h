@@ -224,6 +224,9 @@ public:
         std::uint32_t ticks_left = 0;
         bool in_progress() const { return state == BossState::kFighting; }
     };
+    // A fight's MISSION_STATE objective state: OPEN while it is on, DONE once
+    // the boss is killed, TIMED_OUT once its time limit came first.
+    static std::uint8_t mission_objective_state(const BossFight& fight);
     // Every boss node of every rule that has opened, in node order.
     std::vector<BossFight> boss_fights() const;
 

@@ -419,6 +419,10 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
     const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
     std::uint8_t phase = GAME_SERVER_MISSION_PHASE_NONE;
     std::uint32_t countdown_ticks = 0;
+    bool countdown_active = false;
+    // The longest time limit left of a boss fight on: countdown_ms in BOSS
+    // while no countdown node runs.
+    std::uint32_t boss_ticks_left = 0;
     std::uint8_t count = 0;
     std::vector<std::uint8_t> objectives;
     if (level_entered_ && level_ai != nullptr) {
@@ -434,6 +438,7 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
                     if (active) {
                         phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_COUNTDOWN);
                         countdown_ticks = runtime.countdown_ticks[n];
+                        countdown_active = true;
                     }
                     continue;
                 }
@@ -485,7 +490,10 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
         for (const GameRuleDirector::BossFight& fight : director.boss_fights()) {
             if (fight.state == GameRuleDirector::BossState::kNone || count == 0xffu) continue;
             const bool fighting = fight.in_progress();
-            if (fighting) phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_BOSS);
+            if (fighting) {
+                phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_BOSS);
+                boss_ticks_left = std::max(boss_ticks_left, fight.ticks_left);
+            }
             KernelServerEntityState state{};
             state.struct_size = sizeof(state);
             const bool alive = fighting &&
@@ -498,7 +506,7 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
                 : node != nullptr ? node->spawn.position : KernelVec3{};
             ++count;
             put_u8(&objectives, GAME_SERVER_MISSION_OBJECTIVE_KILL);
-            put_u8(&objectives, fighting ? GAME_SERVER_MISSION_OBJECTIVE_OPEN : GAME_SERVER_MISSION_OBJECTIVE_DONE);
+            put_u8(&objectives, GameRuleDirector::mission_objective_state(fight));
             put_u32(&objectives, alive ? fight.net_id : 0u);
             put_f32(&objectives, position.x);
             put_f32(&objectives, position.y);
@@ -506,6 +514,7 @@ std::vector<std::uint8_t> GameServer::encode_mission_state() const {
             put_u16(&objectives, alive ? state.hp : 0u);
             put_u16(&objectives, alive ? state.max_hp : 0u);
         }
+        if (!countdown_active) countdown_ticks = boss_ticks_left;
         if (flow_ == GAME_SERVER_SCENE_FLOW_RETURN_OPEN) phase = GAME_SERVER_MISSION_PHASE_EXTRACT;
     }
     put_u8(&out, phase);

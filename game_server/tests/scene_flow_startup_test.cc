@@ -1026,10 +1026,22 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     std::printf("demo: king %u at %.1f %.2f %.1f hp %u, %.1f m from its altar\n",
         king.net_id, king.at.x, king.at.y, king.at.z, king.hp, king_from_altar);
     require(king.net_id != 0u && king.hp == 15000u);
+    require(king.done == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
     require(king_from_altar > 8.0f && king_from_altar < 20.0f);
+    // In BOSS, countdown_ms is the fight's 5 min time limit left, and runs down.
+    const auto countdown_ms = [&] { return u32_at(host.mission.data() + 5); };
+    const std::uint32_t limit_left = countdown_ms();
+    std::printf("demo: king fight %u ms left\n", limit_left);
+    require(limit_left > 290000u && limit_left <= 300000u);
+    require(world.until([&] { return countdown_ms() < limit_left; }, 2.0));
+    require(phase() == GAME_SERVER_MISSION_PHASE_BOSS && countdown_ms() + 2000u >= limit_left);
     require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
-    // The king down, the hold still runs: no gate yet.
+    // The king down, the hold still runs: no gate yet, and no time limit.
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 2.0));
+    require(countdown_ms() == 0u);
+    for (const Objective& o : objectives()) {
+        if (o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL) require(o.done == GAME_SERVER_MISSION_OBJECTIVE_DONE);
+    }
     require(host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN);
     const gs::SceneBounds slot = gs::scene_slot_bounds(1u);
     std::size_t most = 0;
