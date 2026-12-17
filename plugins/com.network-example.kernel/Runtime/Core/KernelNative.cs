@@ -376,6 +376,21 @@ namespace NetworkExample.Kernel
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool Kernel_ServerApplyStatusEffect(
+            IntPtr kernel,
+            uint netId,
+            uint statusEffectId,
+            uint durationTicks);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool Kernel_ServerRemoveStatusEffect(
+            IntPtr kernel,
+            uint netId,
+            uint statusEffectId);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal static extern bool Kernel_ServerCreateInventoryContainer(
             IntPtr kernel,
             uint ownerEntityId,
