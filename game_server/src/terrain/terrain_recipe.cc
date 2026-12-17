@@ -54,6 +54,19 @@ std::uint64_t terrain_library_hash(const TerrainLibrary& lib) {
         h.u32(static_cast<std::uint32_t>(s.cells_x));
         h.u32(static_cast<std::uint32_t>(s.cells_z));
         for (const std::int16_t v : s.cm) h.i16(v);
+        // Only stamps that carry them hash these, so a library without holes
+        // or meshes keeps the hash its cooked recipes recorded.
+        if (s.has_holes()) {
+            h.bytes("hole", 4);
+            h.bytes(s.hole.data(), s.hole.size());
+        }
+        if (!s.mesh.empty()) {
+            h.bytes("mesh", 4);
+            h.u32(static_cast<std::uint32_t>(s.mesh.vertices_mm.size()));
+            for (const std::int32_t v : s.mesh.vertices_mm) h.u32(static_cast<std::uint32_t>(v));
+            h.u32(static_cast<std::uint32_t>(s.mesh.indices.size()));
+            for (const std::uint32_t i : s.mesh.indices) h.u32(i);
+        }
     }
     h.u32(static_cast<std::uint32_t>(lib.ground_maps.size()));
     for (const GroundMapAsset& g : lib.ground_maps) {

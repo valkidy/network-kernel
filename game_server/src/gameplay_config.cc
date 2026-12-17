@@ -11562,7 +11562,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
     std::vector<Loaded> stamps;
     for (const std::string& file : source.list_yaml_files(dir)) {
         const YAML::Node st = source.load_yaml(file);
-        reject_unknown_keys(st, {"id", "name", "heights", "sites", "per_map_limits", "player_barriers", "biomes"}, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+        reject_unknown_keys(st, {"id", "name", "heights", "mesh", "sites", "per_map_limits", "player_barriers", "biomes"}, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
         if (!st["id"] || !st["name"] || !st["heights"]) {
             throw std::runtime_error("stamp template requires id, name and heights: " + file);
         }
@@ -11580,6 +11580,13 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         std::string error;
         if (!terrain::parse_stamp(source.load_bytes(heights), name, &l.stamp, &error)) {
             throw std::runtime_error("stamp " + heights + ": " + error);
+        }
+        // Optional: its collision mesh (NKSM), joining the static scene and navmesh.
+        if (st["mesh"]) {
+            const std::string mesh = source.resolve_path(source.parent_path(file), st["mesh"]);
+            if (!terrain::parse_stamp_mesh(source.load_bytes(mesh), l.stamp.cells_x, l.stamp.cells_z, &l.stamp.mesh, &error)) {
+                throw std::runtime_error("stamp mesh " + mesh + ": " + error);
+            }
         }
         l.content = stamp_content_from_yaml(st, l.stamp, file, kind);
         stamps.push_back(std::move(l));

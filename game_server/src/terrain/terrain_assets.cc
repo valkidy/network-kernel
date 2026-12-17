@@ -36,8 +36,6 @@ struct Header {
     std::uint32_t level_count = 0;   // NKGL only
 };
 
-bool read_header(std::span<const std::uint8_t> bytes, const char* magic, Header* h, std::string* error);
-
 // NKGL keeps level_count where the others keep a reserved 0.
 bool read_header_levels(std::span<const std::uint8_t> bytes, Header* h, std::string* error) {
     if (bytes.size() < kHeaderSize || std::memcmp(bytes.data(), "NKGL", 4) != 0) {
@@ -104,16 +102,19 @@ bool decode_levels(std::span<const std::uint8_t> bytes, const Header& h, std::st
     return true;
 }
 
-bool read_header(std::span<const std::uint8_t> bytes, const char* magic, Header* h, std::string* error) {
+bool read_header(std::span<const std::uint8_t> bytes, const char* magic, Header* h, std::string* error,
+    std::uint16_t max_version = 1, std::uint16_t* version = nullptr) {
     if (bytes.size() < kHeaderSize || std::memcmp(bytes.data(), magic, 4) != 0) {
         *error = std::string("not an ") + magic + " file";
         return false;
     }
     const std::uint8_t* p = bytes.data();
-    if (le16(p + 4) != 1) {
-        *error = std::string(magic) + " version is not 1";
+    const std::uint16_t v = le16(p + 4);
+    if (v < 1 || v > max_version) {
+        *error = std::string(magic) + " version " + std::to_string(v) + " is not supported";
         return false;
     }
+    if (version != nullptr) *version = v;
     h->flags = le16(p + 6);
     h->a = le32(p + 8);
     h->b = le32(p + 12);
@@ -125,11 +126,16 @@ bool read_header(std::span<const std::uint8_t> bytes, const char* magic, Header*
     return true;
 }
 
-}  // namespace
+constexpr std::uint16_t kNkhfStamp = 1u;
+constexpr std::uint16_t kNkhfHoles = 2u;
 
-bool parse_height_grid(std::span<const std::uint8_t> bytes, HeightGrid* out, std::string* error) {
+// NKHF v1 or v2: heights, flags and (flags bit 1) the hole mask, one byte per
+// sample.
+bool parse_nkhf(std::span<const std::uint8_t> bytes, HeightGrid* out, std::uint16_t* flags, std::vector<std::uint8_t>* hole,
+    std::string* error) {
     Header h;
-    if (!read_header(bytes, "NKHF", &h, error)) {
+    std::uint16_t version = 0;
+    if (!read_header(bytes, "NKHF", &h, error, 2, &version)) {
         return false;
     }
     if (h.spacing_mm != static_cast<std::uint32_t>(kCellMm)) {
@@ -140,26 +146,68 @@ bool parse_height_grid(std::span<const std::uint8_t> bytes, HeightGrid* out, std
         *error = "NKHF size out of range";
         return false;
     }
-    const std::uint64_t nx = h.a + 1u, nz = h.b + 1u;
-    if (bytes.size() != kHeaderSize + 2u * nx * nz) {
+    if ((h.flags & ~(kNkhfStamp | kNkhfHoles)) != 0) {
+        *error = "NKHF has unknown flags";
+        return false;
+    }
+    const bool holes = (h.flags & kNkhfHoles) != 0;
+    if (holes && (version < 2 || (h.flags & kNkhfStamp) == 0)) {
+        *error = "NKHF hole mask needs version 2 and a stamp";
+        return false;
+    }
+    const std::uint64_t nx = h.a + 1u, nz = h.b + 1u, n = nx * nz;
+    const std::uint64_t mask_bytes = holes ? (n + 7u) / 8u : 0u;
+    if (bytes.size() != kHeaderSize + 2u * n + mask_bytes) {
         *error = "NKHF size does not match its header";
         return false;
     }
     out->samples_x = static_cast<std::int32_t>(nx);
     out->samples_z = static_cast<std::int32_t>(nz);
-    out->cm.resize(static_cast<std::size_t>(nx * nz));
+    out->cm.resize(static_cast<std::size_t>(n));
     for (std::size_t k = 0; k < out->cm.size(); ++k) {
         out->cm[k] = static_cast<std::int16_t>(le16(bytes.data() + kHeaderSize + 2 * k));
+    }
+    *flags = h.flags;
+    hole->clear();
+    if (holes) {
+        const std::uint8_t* m = bytes.data() + kHeaderSize + 2u * n;
+        hole->resize(static_cast<std::size_t>(n));
+        for (std::size_t k = 0; k < hole->size(); ++k) {
+            (*hole)[k] = static_cast<std::uint8_t>((m[k / 8] >> (k % 8)) & 1u);
+        }
+        for (std::uint64_t k = n; k < mask_bytes * 8u; ++k) {
+            if (((m[k / 8] >> (k % 8)) & 1u) != 0) {
+                *error = "NKHF hole mask padding is not 0";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+bool parse_height_grid(std::span<const std::uint8_t> bytes, HeightGrid* out, std::string* error) {
+    std::uint16_t flags = 0;
+    std::vector<std::uint8_t> hole;
+    if (!parse_nkhf(bytes, out, &flags, &hole, error)) {
+        return false;
+    }
+    if (!hole.empty()) {
+        *error = "NKHF has a hole mask: read it as a stamp";
+        return false;
     }
     return true;
 }
 
 bool parse_stamp(std::span<const std::uint8_t> bytes, std::string name, StampAsset* out, std::string* error) {
     HeightGrid grid;
-    if (!parse_height_grid(bytes, &grid, error)) {
+    std::uint16_t flags = 0;
+    std::vector<std::uint8_t> hole;
+    if (!parse_nkhf(bytes, &grid, &flags, &hole, error)) {
         return false;
     }
-    if ((le16(bytes.data() + 6) & 1u) == 0) {
+    if ((flags & kNkhfStamp) == 0) {
         *error = "NKHF is not a stamp (flags bit 0 clear)";
         return false;
     }
@@ -168,19 +216,134 @@ bool parse_stamp(std::span<const std::uint8_t> bytes, std::string name, StampAss
         *error = "stamp edges are not a multiple of 6 m";
         return false;
     }
+    const auto is_hole = [&](std::int32_t i, std::int32_t j) {
+        return !hole.empty() && hole[static_cast<std::size_t>(j) * static_cast<std::size_t>(grid.samples_x) + static_cast<std::size_t>(i)] != 0;
+    };
+    bool any_solid = false;
     for (std::int32_t j = 0; j <= cz; ++j) {
         for (std::int32_t i = 0; i <= cx; ++i) {
-            if ((i == 0 || j == 0 || i == cx || j == cz) && grid.at(i, j) != 0) {
-                *error = "stamp border sample is not on the water line";
+            if (is_hole(i, j)) continue;
+            any_solid = true;
+            bool edge = i == 0 || j == 0 || i == cx || j == cz;
+            for (std::int32_t dj = -1; dj <= 1 && !edge && !hole.empty(); ++dj) {
+                for (std::int32_t di = -1; di <= 1 && !edge; ++di) {
+                    edge = is_hole(i + di, j + dj);
+                }
+            }
+            if (edge && grid.at(i, j) != 0) {
+                *error = hole.empty() ? "stamp border sample is not on the water line"
+                                      : "stamp sample (" + std::to_string(i) + ", " + std::to_string(j) +
+                        ") on the border or next to a hole is not on the water line";
                 return false;
             }
         }
     }
+    if (!any_solid) {
+        *error = "stamp is all holes";
+        return false;
+    }
+    bool any_hole = false;
+    for (const std::uint8_t b : hole) any_hole = any_hole || b != 0;
     out->name = std::move(name);
     out->cells_x = cx;
     out->cells_z = cz;
     out->cm = std::move(grid.cm);
+    // A mask without a hole is no mask: the stamp composes as a v1 one.
+    out->hole = any_hole ? std::move(hole) : std::vector<std::uint8_t>{};
+    out->mesh = StampMesh{};
     return true;
+}
+
+std::vector<std::uint8_t> write_stamp_nkhf(const StampAsset& stamp) {
+    HeightGrid grid;
+    grid.samples_x = stamp.cells_x + 1;
+    grid.samples_z = stamp.cells_z + 1;
+    grid.cm = stamp.cm;
+    if (!stamp.has_holes()) return write_nkhf(grid, kNkhfStamp);
+    std::vector<std::uint8_t> b = write_nkhf(grid, kNkhfStamp | kNkhfHoles);
+    b[4] = 2;
+    const std::size_t base = b.size();
+    b.resize(base + (stamp.hole.size() + 7) / 8, 0);
+    for (std::size_t k = 0; k < stamp.hole.size(); ++k) {
+        if (stamp.hole[k] != 0) b[base + k / 8] = static_cast<std::uint8_t>(b[base + k / 8] | (1u << (k % 8)));
+    }
+    return b;
+}
+
+namespace {
+constexpr std::uint32_t kMaxMeshVertices = 262144;
+constexpr std::uint32_t kMaxMeshTriangles = 524288;
+constexpr std::int32_t kMaxMeshHeightMm = 100000;
+}  // namespace
+
+bool parse_stamp_mesh(std::span<const std::uint8_t> bytes, std::int32_t cells_x, std::int32_t cells_z, StampMesh* out,
+    std::string* error) {
+    if (bytes.size() < kHeaderSize || std::memcmp(bytes.data(), "NKSM", 4) != 0) {
+        *error = "not an NKSM file";
+        return false;
+    }
+    const std::uint8_t* p = bytes.data();
+    if (le16(p + 4) != 1) {
+        *error = "NKSM version " + std::to_string(le16(p + 4)) + " is not supported";
+        return false;
+    }
+    if (le16(p + 6) != 0 || le32(p + 16) != 0 || le32(p + 20) != 0) {
+        *error = "NKSM flags or reserved fields are not 0";
+        return false;
+    }
+    const std::uint32_t nv = le32(p + 8), nt = le32(p + 12);
+    if (nv == 0 || nt == 0 || nv > kMaxMeshVertices || nt > kMaxMeshTriangles) {
+        *error = "NKSM vertex or triangle count out of range";
+        return false;
+    }
+    if (bytes.size() != kHeaderSize + 12u * static_cast<std::uint64_t>(nv) + 12u * static_cast<std::uint64_t>(nt)) {
+        *error = "NKSM size does not match its header";
+        return false;
+    }
+    StampMesh m;
+    m.vertices_mm.resize(3u * static_cast<std::size_t>(nv));
+    const std::int64_t ex = static_cast<std::int64_t>(cells_x) * kCellMm, ez = static_cast<std::int64_t>(cells_z) * kCellMm;
+    for (std::size_t k = 0; k < m.vertices_mm.size(); ++k) {
+        m.vertices_mm[k] = static_cast<std::int32_t>(le32(p + kHeaderSize + 4 * k));
+    }
+    for (std::uint32_t v = 0; v < nv; ++v) {
+        const std::int64_t x = m.vertices_mm[3 * v], y = m.vertices_mm[3 * v + 1], z = m.vertices_mm[3 * v + 2];
+        if (x < 0 || x > ex || z < 0 || z > ez || y < -kMaxMeshHeightMm || y > kMaxMeshHeightMm) {
+            *error = "NKSM vertex " + std::to_string(v) + " lies outside the stamp's footprint or 100 m height";
+            return false;
+        }
+    }
+    const std::uint8_t* ip = p + kHeaderSize + 12u * static_cast<std::size_t>(nv);
+    m.indices.resize(3u * static_cast<std::size_t>(nt));
+    for (std::size_t k = 0; k < m.indices.size(); ++k) {
+        m.indices[k] = le32(ip + 4 * k);
+        if (m.indices[k] >= nv) {
+            *error = "NKSM index " + std::to_string(m.indices[k]) + " past " + std::to_string(nv) + " vertices";
+            return false;
+        }
+    }
+    for (std::size_t t = 0; t < m.indices.size(); t += 3) {
+        if (m.indices[t] == m.indices[t + 1] || m.indices[t + 1] == m.indices[t + 2] || m.indices[t] == m.indices[t + 2]) {
+            *error = "NKSM triangle " + std::to_string(t / 3) + " repeats a vertex";
+            return false;
+        }
+    }
+    *out = std::move(m);
+    return true;
+}
+
+std::vector<std::uint8_t> write_nksm(const StampMesh& mesh) {
+    std::vector<std::uint8_t> b;
+    b.insert(b.end(), {'N', 'K', 'S', 'M'});
+    put16(b, 1);
+    put16(b, 0);
+    put32(b, static_cast<std::uint32_t>(mesh.vertices_mm.size() / 3));
+    put32(b, static_cast<std::uint32_t>(mesh.indices.size() / 3));
+    put32(b, 0);
+    put32(b, 0);
+    for (const std::int32_t v : mesh.vertices_mm) put32(b, static_cast<std::uint32_t>(v));
+    for (const std::uint32_t i : mesh.indices) put32(b, i);
+    return b;
 }
 
 std::vector<std::uint8_t> write_nkhf(const HeightGrid& grid, std::uint16_t flags) {

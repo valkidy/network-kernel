@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <limits>
 #include <thread>
 
 namespace network_example::game_server::terrain {
@@ -149,6 +150,76 @@ void parallel_for(std::int32_t n, Fn fn) {
 
 // Rows [0, nz) in blocks, for parallel_for.
 constexpr std::int32_t kRowBlock = 32;
+
+// The distance compose measures a placement's ring and detail fade with, from
+// map sample (i, j): to its footprint's square for a stamp without holes, to
+// the nearest solid sample for one with (NKHF v2). On the 0.3 m grid the
+// nearest point of the square is itself a sample, so the second is the first
+// whenever nothing is a hole; stamps without holes keep the cheap formula.
+struct PlacementDistance {
+    std::int64_t x0 = 0, z0 = 0, e = 0;   // footprint, mm
+    Box box{0, 0, -1, -1};                 // where mm is filled
+    std::vector<std::int32_t> mm;          // empty: the square
+
+    std::int64_t at(std::int32_t i, std::int32_t j) const {
+        if (mm.empty()) {
+            return dist_to_rect_mm(static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm, x0, z0, e);
+        }
+        return mm[static_cast<std::size_t>(j - box.j0) * static_cast<std::size_t>(box.i1 - box.i0 + 1) +
+            static_cast<std::size_t>(i - box.i0)];
+    }
+};
+
+// reach: how far past the footprint the callers look (mm).
+PlacementDistance placement_distance(const TerrainPlacement& p, const StampAsset& s, std::int64_t reach, std::int32_t nx,
+    std::int32_t nz) {
+    PlacementDistance d;
+    const std::int32_t e = s.cells_x;
+    d.x0 = static_cast<std::int64_t>(p.x_cells) * kCellMm;
+    d.z0 = static_cast<std::int64_t>(p.z_cells) * kCellMm;
+    d.e = static_cast<std::int64_t>(e) * kCellMm;
+    if (!s.has_holes()) return d;
+    d.box = clip_box(d.x0 - reach, d.z0 - reach, d.x0 + d.e + reach, d.z0 + d.e + reach, nx, nz);
+    const Box& b = d.box;
+    const std::int32_t w = b.i1 - b.i0 + 1, h = b.j1 - b.j0 + 1;
+    // Per stamp row v: horizontal cells from each box column to that row's
+    // nearest solid sample (kNone: a row of holes).
+    constexpr std::int32_t kNone = std::numeric_limits<std::int32_t>::max();
+    std::vector<std::int32_t> g(static_cast<std::size_t>(e + 1) * static_cast<std::size_t>(w), kNone);
+    for (std::int32_t v = 0; v <= e; ++v) {
+        std::int32_t* row = g.data() + static_cast<std::size_t>(v) * static_cast<std::size_t>(w);
+        for (std::int32_t u = 0; u <= e; ++u) {
+            std::int32_t lx = 0, lz = 0;
+            turn_source(u, v, e, p.turns, p.mirror, &lx, &lz);
+            if (s.solid(lx, lz)) row[p.x_cells + u - b.i0] = 0;
+        }
+        for (std::int32_t c = 1; c < w; ++c) {
+            if (row[c - 1] != kNone) row[c] = std::min(row[c], row[c - 1] + 1);
+        }
+        for (std::int32_t c = w - 2; c >= 0; --c) {
+            if (row[c + 1] != kNone) row[c] = std::min(row[c], row[c + 1] + 1);
+        }
+    }
+    d.mm.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
+    parallel_for((h + kRowBlock - 1) / kRowBlock, [&](std::int32_t block) {
+        for (std::int32_t r = block * kRowBlock; r < std::min(h, (block + 1) * kRowBlock); ++r) {
+            const std::int64_t j = b.j0 + r;
+            for (std::int32_t c = 0; c < w; ++c) {
+                std::int64_t best = std::numeric_limits<std::int64_t>::max();
+                for (std::int32_t v = 0; v <= e; ++v) {
+                    const std::int32_t gx = g[static_cast<std::size_t>(v) * static_cast<std::size_t>(w) + static_cast<std::size_t>(c)];
+                    if (gx == kNone) continue;
+                    const std::int64_t dz = j - (p.z_cells + v);
+                    best = std::min(best, static_cast<std::int64_t>(gx) * gx + dz * dz);
+                }
+                // Same arithmetic as dist_to_rect_mm: the root of the mm squares.
+                d.mm[static_cast<std::size_t>(r) * static_cast<std::size_t>(w) + static_cast<std::size_t>(c)] =
+                    static_cast<std::int32_t>(isqrt64(static_cast<std::uint64_t>(best) * static_cast<std::uint64_t>(kCellMm) * kCellMm));
+            }
+        }
+    });
+    return d;
+}
 
 // Two-pass chamfer over a w x h window: distance in mm from each cell to the
 // nearest source cell, measured to the source's edge (half a cell less), >= 0,
@@ -430,14 +501,21 @@ void apply_detail_and_cones(const TerrainRecipe& r, const TerrainLibrary& lib, s
     std::vector<std::int32_t>& h = *mm;
     // Detail weight: 0 inside a ring, fading in over 4 m past it.
     std::vector<std::int32_t> weight(h.size(), static_cast<std::int32_t>(kQ16));
+    const std::int64_t cone_reach = floor_div(kConeReachMm * kQ16 + r.ring_tan_q16 - 1, r.ring_tan_q16);
+    std::vector<PlacementDistance> dist;
+    dist.reserve(r.placements.size());
     for (const TerrainPlacement& p : r.placements) {
+        dist.push_back(placement_distance(p, lib.stamps[p.stamp], std::max<std::int64_t>(cone_reach, p.ring_mm + kDetailFadeMm), nx, nz));
+    }
+    for (std::size_t k = 0; k < r.placements.size(); ++k) {
+        const TerrainPlacement& p = r.placements[k];
         const std::int64_t e = static_cast<std::int64_t>(lib.stamps[p.stamp].cells_x) * kCellMm;
         const std::int64_t x0 = static_cast<std::int64_t>(p.x_cells) * kCellMm, z0 = static_cast<std::int64_t>(p.z_cells) * kCellMm;
         const std::int64_t reach = p.ring_mm + kDetailFadeMm;
         const Box b = clip_box(x0 - reach, z0 - reach, x0 + e + reach, z0 + e + reach, nx, nz);
         for (std::int32_t j = b.j0; j <= b.j1; ++j) {
             for (std::int32_t i = b.i0; i <= b.i1; ++i) {
-                const std::int64_t d = dist_to_rect_mm(static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm, x0, z0, e);
+                const std::int64_t d = dist[k].at(i, j);
                 const std::int64_t w = clamp64(floor_div((d - p.ring_mm) * kQ16, kDetailFadeMm), 0, kQ16);
                 std::int32_t& slot = weight[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)];
                 slot = std::min(slot, static_cast<std::int32_t>(w));
@@ -454,17 +532,18 @@ void apply_detail_and_cones(const TerrainRecipe& r, const TerrainLibrary& lib, s
     }
     });
     // Cones, in placement order (each sample sees the stamps in recipe order).
-    const std::int64_t reach = floor_div(kConeReachMm * kQ16 + r.ring_tan_q16 - 1, r.ring_tan_q16);
+    const std::int64_t reach = cone_reach;
     parallel_for((nz + kRowBlock - 1) / kRowBlock, [&](std::int32_t block) {
     const std::int32_t row0 = block * kRowBlock, row1 = std::min(nz, (block + 1) * kRowBlock) - 1;
-    for (const TerrainPlacement& p : r.placements) {
+    for (std::size_t k = 0; k < r.placements.size(); ++k) {
+        const TerrainPlacement& p = r.placements[k];
         const std::int64_t e = static_cast<std::int64_t>(lib.stamps[p.stamp].cells_x) * kCellMm;
         const std::int64_t x0 = static_cast<std::int64_t>(p.x_cells) * kCellMm, z0 = static_cast<std::int64_t>(p.z_cells) * kCellMm;
         const std::int64_t base = static_cast<std::int64_t>(p.base_cm) * 10;
         const Box b = clip_box(x0 - reach, z0 - reach, x0 + e + reach, z0 + e + reach, nx, nz);
         for (std::int32_t j = std::max(b.j0, row0); j <= std::min(b.j1, row1); ++j) {
             for (std::int32_t i = b.i0; i <= b.i1; ++i) {
-                const std::int64_t d = dist_to_rect_mm(static_cast<std::int64_t>(i) * kCellMm, static_cast<std::int64_t>(j) * kCellMm, x0, z0, e);
+                const std::int64_t d = dist[k].at(i, j);
                 const std::int64_t a = floor_div(d * r.ring_tan_q16, kQ16);
                 if (a >= kConeReachMm) continue;
                 std::int32_t& v = h[static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i)];
@@ -498,6 +577,7 @@ bool write_stamps(const TerrainRecipe& r, const TerrainLibrary& lib, HeightGrid*
             for (std::int32_t u = 0; u <= e; ++u) {
                 std::int32_t lx = 0, lz = 0;
                 turn_source(u, v, e, p.turns, p.mirror, &lx, &lz);
+                if (!s.solid(lx, lz)) continue;   // a hole keeps the ground under it
                 grid->cm[static_cast<std::size_t>(p.z_cells + v) * static_cast<std::size_t>(grid->samples_x) + static_cast<std::size_t>(p.x_cells + u)] =
                     static_cast<std::int16_t>(clamp64(static_cast<std::int64_t>(p.base_cm) + s.at(lx, lz), -32768, 32767));
             }
