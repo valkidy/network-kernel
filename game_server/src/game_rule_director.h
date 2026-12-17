@@ -97,6 +97,25 @@ struct GameRuleAssaultConfig {
     std::uint32_t portal_template_id = 0;
 };
 
+// `boss:` on a group_activated node with a hold (R3, the king altar). Lighting
+// the altar also brings out one of entity_template_id, distance_meters from it
+// on the far side from the players, and the node then waits on both: it is
+// done when the hold is complete and the boss is dead -- or when
+// time_limit_ticks have passed since the lighting, held or not: the boss
+// leaves (it is removed) and the way on opens all the same, the boss not
+// defeated. Nothing is lost by that yet but the log line (there is no lasting
+// reward to withhold).
+struct GameRuleBossConfig {
+    // 0: the node has no boss.
+    std::uint32_t entity_template_id = 0;
+    float distance_meters = 0.0f;
+    std::uint32_t time_limit_ticks = 0;
+    // The patrol_combat zone while the fight is on: the hold centre, this far
+    // or the hold's own radius, whichever is wider. A boss fight drags the
+    // players further than the hold.
+    float combat_radius = 0.0f;
+};
+
 struct GameRuleNodeConfig {
     std::uint32_t node_id = 0;
     GameRuleConditionType condition_type =
@@ -129,6 +148,7 @@ struct GameRuleNodeConfig {
     // are fighting, and point-budget patrols pay their group less
     // (patrol_combat_zones). Only on a node with a hold.
     bool patrol_combat = false;
+    GameRuleBossConfig boss;
 };
 
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
@@ -181,9 +201,31 @@ public:
     bool patrols_at_last_stage() const;
 
     // Where players are fighting the mission now: the hold of every
-    // `patrol_combat` node whose hold has begun and not completed. The king
-    // fight is meant to add its own here (W4b).
+    // `patrol_combat` node whose hold has begun and whose node is not done --
+    // a boss node's for as long as its fight goes on, widened to the boss's
+    // combat_radius.
     std::vector<PatrolCombatZone> patrol_combat_zones() const;
+
+    enum class BossState : std::uint8_t {
+        kNone = 0,      // not out yet
+        kFighting = 1,
+        kDefeated = 2,
+        kTimedOut = 3,  // the time limit came first; the boss was removed
+    };
+    // A `boss:` node's fight, for the boss's own logic (W5) and the mission
+    // state: which entity it is and whether the fight is on.
+    struct BossFight {
+        std::size_t rule = 0;
+        std::uint32_t node_id = 0;
+        // 0 before it is out; kept once it is gone.
+        std::uint32_t net_id = 0;
+        BossState state = BossState::kNone;
+        // Left of the time limit; 0 once it is over.
+        std::uint32_t ticks_left = 0;
+        bool in_progress() const { return state == BossState::kFighting; }
+    };
+    // Every boss node of every rule that has opened, in node order.
+    std::vector<BossFight> boss_fights() const;
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
     // through a command queue, so a group could not know when it was fully
@@ -211,6 +253,16 @@ public:
         // to run.
         std::vector<std::uint8_t> hold_started;
         std::vector<std::uint8_t> hold_paused;
+        // Per node: the hold is complete (its reward given). A boss node stays
+        // active past this while its fight goes on.
+        std::vector<std::uint8_t> hold_done;
+        struct Boss {
+            std::uint32_t net_id = 0;
+            std::uint32_t ticks_left = 0;
+            BossState state = BossState::kNone;
+        };
+        // Per node; kNone on a node without a boss.
+        std::vector<Boss> bosses;
         struct Assault {
             std::uint32_t ticks_until_wave = 0;
             std::uint32_t waves = 0;
@@ -255,6 +307,14 @@ private:
         const GameRuleConfig& rule,
         const GameRuleNodeConfig& node,
         RuleRuntime* runtime);
+    // Brings out the node's boss beside its altar; false if it could not be.
+    bool spawn_boss(
+        KernelHandle* kernel,
+        const PatrolNavigation* navigation,
+        const GameRuleConfig& rule,
+        const GameRuleNodeConfig& node,
+        const std::vector<KernelServerEntityState>& players,
+        RuleRuntime::Boss* boss);
     void activate_node(
         KernelHandle* kernel,
         const GameRuleConfig& rule,

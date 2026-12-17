@@ -356,6 +356,53 @@ void GameRuleDirector::grant_hold_reward(
     }
 }
 
+bool GameRuleDirector::spawn_boss(
+    KernelHandle* kernel,
+    const PatrolNavigation* navigation,
+    const GameRuleConfig& rule,
+    const GameRuleNodeConfig& node,
+    const std::vector<KernelServerEntityState>& players,
+    RuleRuntime::Boss* boss) {
+    const KernelVec3& altar = node.spawn.position;
+    // Beyond the altar from the nearest player, so the fight starts across it
+    // rather than on top of whoever lit it.
+    float dx = 1.0f;
+    float dz = 0.0f;
+    float nearest = std::numeric_limits<float>::infinity();
+    for (const KernelServerEntityState& player : players) {
+        const float away_x = altar.x - player.position.x;
+        const float away_z = altar.z - player.position.z;
+        const float length = std::hypot(away_x, away_z);
+        if (length > 0.01f && length < nearest) {
+            nearest = length;
+            dx = away_x / length;
+            dz = away_z / length;
+        }
+    }
+    KernelServerEntityCreateInfo create_info{};
+    create_info.struct_size = sizeof(create_info);
+    create_info.entity_template_id = node.boss.entity_template_id;
+    create_info.position =
+        beside(navigation, altar, dx * node.boss.distance_meters, dz * node.boss.distance_meters);
+    // Facing the altar: a turn about +y bringing +z onto (-dx, -dz).
+    const float half_yaw = 0.5f * std::atan2(-dx, -dz);
+    create_info.rotation = KernelQuat{0.0f, std::sin(half_yaw), 0.0f, std::cos(half_yaw)};
+    std::uint32_t net_id = 0;
+    if (!Kernel_ServerCreateEntity(kernel, &create_info, &net_id) || net_id == 0u) {
+        spdlog::error(
+            "game rule boss spawn failed rule={} node={} template_id={}",
+            rule.name, node.node_id, node.boss.entity_template_id);
+        return false;
+    }
+    boss->net_id = net_id;
+    boss->ticks_left = node.boss.time_limit_ticks;
+    boss->state = BossState::kFighting;
+    spdlog::info(
+        "game rule boss out rule={} node={} net_id={} time_limit_ticks={}",
+        rule.name, node.node_id, net_id, node.boss.time_limit_ticks);
+    return true;
+}
+
 void GameRuleDirector::note_activated(std::uint32_t net_id) {
     for (RuleRuntime& runtime : runtimes_) {
         for (GroupRuntime& group : runtime.groups) {
@@ -405,6 +452,8 @@ void GameRuleDirector::tick(
             if (left > 0u && runtime.hold_paused[offset] == 0u) --left;
             std::uint32_t& wave = runtime.assaults[offset].ticks_until_wave;
             if (wave > 0u) --wave;
+            RuleRuntime::Boss& boss = runtime.bosses[offset];
+            if (boss.state == BossState::kFighting && boss.ticks_left > 0u) --boss.ticks_left;
         }
         if (runtime.ticks_until_update > 0) {
             --runtime.ticks_until_update;
@@ -418,6 +467,8 @@ void GameRuleDirector::tick(
             runtime.countdown_ticks.assign(rule.nodes.size(), 0u);
             runtime.hold_started.assign(rule.nodes.size(), 0u);
             runtime.hold_paused.assign(rule.nodes.size(), 0u);
+            runtime.hold_done.assign(rule.nodes.size(), 0u);
+            runtime.bosses.assign(rule.nodes.size(), {});
             runtime.assaults.assign(rule.nodes.size(), {});
             runtime.groups.clear();
             // A group exists because some node waits on it being cleared or
@@ -485,28 +536,62 @@ void GameRuleDirector::tick(
                             candidate.activated;
                     });
                 if (completed && node.hold_ticks > 0u) {
+                    RuleRuntime::Boss& boss = runtime.bosses[offset];
                     if (runtime.hold_started[offset] == 0u) {
                         runtime.hold_started[offset] = 1u;
                         runtime.countdown_ticks[offset] = node.hold_ticks;
+                        if (node.boss.entity_template_id != 0u &&
+                            !spawn_boss(kernel, navigation, rule, node, players, &boss)) {
+                            runtime.status = GameRuleStatus::kFailed;
+                            break;
+                        }
                     }
-                    const KernelVec3 centre{
-                        node.spawn.position.x + node.hold_offset.x,
-                        node.spawn.position.y + node.hold_offset.y,
-                        node.spawn.position.z + node.hold_offset.z};
-                    std::vector<KernelServerEntityState> holders = players;
-                    std::erase_if(holders, [&](const KernelServerEntityState& player) {
-                        return horizontal_distance(player.position, centre) > node.hold_radius ||
-                            (node.hold_on_canopy &&
-                             std::abs(player.position.y - centre.y) > kCanopyHoldHeightMeters);
-                    });
-                    runtime.hold_paused[offset] = holders.empty() ? 1u : 0u;
-                    completed = runtime.countdown_ticks[offset] == 0u;
-                    if (completed) {
-                        grant_hold_reward(kernel, navigation, rule, node, &runtime);
-                    } else if (node.assault.authored) {
-                        tick_assault(
-                            kernel, navigation, budget, spawner, holders, node.assault,
-                            &runtime.assaults[offset]);
+                    if (runtime.hold_done[offset] == 0u) {
+                        const KernelVec3 centre{
+                            node.spawn.position.x + node.hold_offset.x,
+                            node.spawn.position.y + node.hold_offset.y,
+                            node.spawn.position.z + node.hold_offset.z};
+                        std::vector<KernelServerEntityState> holders = players;
+                        std::erase_if(holders, [&](const KernelServerEntityState& player) {
+                            return horizontal_distance(player.position, centre) > node.hold_radius ||
+                                (node.hold_on_canopy &&
+                                 std::abs(player.position.y - centre.y) > kCanopyHoldHeightMeters);
+                        });
+                        runtime.hold_paused[offset] = holders.empty() ? 1u : 0u;
+                        if (runtime.countdown_ticks[offset] == 0u) {
+                            runtime.hold_done[offset] = 1u;
+                            runtime.hold_paused[offset] = 0u;
+                            grant_hold_reward(kernel, navigation, rule, node, &runtime);
+                        } else if (node.assault.authored) {
+                            tick_assault(
+                                kernel, navigation, budget, spawner, holders, node.assault,
+                                &runtime.assaults[offset]);
+                        }
+                    }
+                    completed = runtime.hold_done[offset] != 0u;
+                    if (boss.state == BossState::kFighting) {
+                        KernelServerEntityState state{};
+                        state.struct_size = sizeof(state);
+                        if (!Kernel_ServerGetEntityState(kernel, boss.net_id, &state) ||
+                            state.valid == 0u || state.hp == 0u) {
+                            boss.state = BossState::kDefeated;
+                            spdlog::info(
+                                "game rule boss defeated rule={} node={} net_id={} ticks_left={}",
+                                rule.name, node.node_id, boss.net_id, boss.ticks_left);
+                        } else if (boss.ticks_left == 0u) {
+                            // R3: the way on opens without the kill. The boss
+                            // goes, so the party is not chased home by it.
+                            (void)Kernel_ServerDestroyEntity(
+                                kernel, boss.net_id, KernelDespawnReason_Expired);
+                            boss.state = BossState::kTimedOut;
+                            spdlog::warn(
+                                "game rule boss not defeated: time limit rule={} node={} net_id={} hold_done={}",
+                                rule.name, node.node_id, boss.net_id, runtime.hold_done[offset]);
+                        }
+                    }
+                    if (node.boss.entity_template_id != 0u) {
+                        completed = boss.state == BossState::kTimedOut ||
+                            (completed && boss.state == BossState::kDefeated);
                     }
                 }
             } else if (node.condition_type == GameRuleConditionType::kCountdown) {
@@ -604,12 +689,32 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
                     config.spawn.position.x + config.hold_offset.x,
                     config.spawn.position.y + config.hold_offset.y,
                     config.spawn.position.z + config.hold_offset.z},
-                config.hold_radius,
+                std::max(config.hold_radius,
+                         config.boss.entity_template_id != 0u ? config.boss.combat_radius : 0.0f),
                 config.hold_on_canopy ? kCanopyHoldHeightMeters
                                       : std::numeric_limits<float>::infinity()});
         }
     }
     return zones;
+}
+
+std::vector<GameRuleDirector::BossFight> GameRuleDirector::boss_fights() const {
+    std::vector<BossFight> fights;
+    for (std::size_t rule = 0; rule < runtimes_.size(); ++rule) {
+        const RuleRuntime& runtime = runtimes_[rule];
+        for (std::size_t node = 0; node < runtime.bosses.size(); ++node) {
+            const GameRuleNodeConfig& config = rules_[rule].nodes[node];
+            if (config.boss.entity_template_id == 0u ||
+                runtime.node_states[node] == GameRuleNodeState::kInactive) {
+                continue;
+            }
+            const RuleRuntime::Boss& boss = runtime.bosses[node];
+            fights.push_back(BossFight{
+                rule, config.node_id, boss.net_id, boss.state,
+                boss.state == BossState::kFighting ? boss.ticks_left : 0u});
+        }
+    }
+    return fights;
 }
 
 const std::vector<GameRuleConfig>& GameRuleDirector::rules() const {

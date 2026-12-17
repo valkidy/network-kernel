@@ -268,20 +268,23 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         return true;
     }
     LayoutRng rng(static_cast<std::uint64_t>(static_cast<std::uint32_t>(r->seed)) * 0x100000001b3ull + 0x5eedull);
-    struct Pick { std::uint32_t stamp; double apart_m; bool required; };
+    struct Pick { std::uint32_t stamp; double apart_m; bool required; const RequiredStamp* near = nullptr; };
     std::vector<Pick> picks;
     for (const RequiredStamp& q : p.required)
-        for (std::int32_t k = 0; k < q.count; ++k) picks.push_back({q.stamp, q.apart_m, true});
+        for (std::int32_t k = 0; k < q.count; ++k)
+            picks.push_back({q.stamp, q.apart_m, true, q.near_stamp >= 0 ? &q : nullptr});
     report->required = static_cast<std::int32_t>(picks.size());
     for (std::int32_t k = 0; k < p.stamp_count; ++k)
         picks.push_back({pool[rng.next_below(static_cast<std::uint32_t>(pool.size()))], 0.0, false});
     std::stable_sort(picks.begin(), picks.end(), [&](const Pick& a, const Pick& b) {
         if (a.required != b.required) return a.required;
+        // One measured from another goes after every one it could be.
+        if ((a.near != nullptr) != (b.near != nullptr)) return b.near != nullptr;
         if (lib.stamps[a.stamp].cells_x != lib.stamps[b.stamp].cells_x) return lib.stamps[a.stamp].cells_x > lib.stamps[b.stamp].cells_x;
         return lib.stamps[a.stamp].name < lib.stamps[b.stamp].name;
     });
     report->picked = static_cast<std::int32_t>(picks.size());
-    struct Standing { double x, z, apart_m; };
+    struct Standing { double x, z, apart_m; std::uint32_t stamp; };
     std::vector<Standing> standing;          // the required ones placed so far, by centre
 
     ClaimGrid reserved;
@@ -308,11 +311,29 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         for (double x = grid; x + e <= size_x - grid + 1e-9; x += grid) {
             for (double z = grid; z + e <= size_z - grid + 1e-9; z += grid) {
                 if (!zone_allows(m, x, z, e)) { ++report->rejected_zone; continue; }
+                const auto measured = [&](const Standing& o) {
+                    return pick.near != nullptr && o.stamp == static_cast<std::uint32_t>(pick.near->near_stamp);
+                };
                 if (pick.required && std::any_of(standing.begin(), standing.end(), [&](const Standing& o) {
-                        return std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z) < std::max(o.apart_m, pick.apart_m);
+                        return !measured(o) &&
+                            std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z) < std::max(o.apart_m, pick.apart_m);
                     })) {
                     ++report->rejected_apart;
                     continue;
+                }
+                if (pick.near != nullptr) {
+                    bool within = false;
+                    bool too_near = false;
+                    for (const Standing& o : standing) {
+                        if (!measured(o)) continue;
+                        const double d = std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z);
+                        too_near = too_near || d < pick.near->near_min_m;
+                        within = within || d <= pick.near->near_max_m;
+                    }
+                    if (too_near || !within) {
+                        ++report->rejected_near;
+                        continue;
+                    }
                 }
                 // A claim is at least footprint + min_ring: if that already
                 // overlaps an earlier one, no ring this site could need is free.
@@ -395,7 +416,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         r->placements.push_back(tp);
         reserved.add(Rect{bx - bring, bz - bring, bx + e + bring, bz + e + bring});
         if (pick.required) {
-            standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.apart_m});
+            standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.apart_m, m});
             ++report->required_placed;
         }
     }

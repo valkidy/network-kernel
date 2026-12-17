@@ -304,12 +304,30 @@ void bundle_templates() {
         return r.director_template_id == boss.preload_director_template_ids.at(0);
     });
     require(boss_rule != boss.game_rules.end());
-    std::size_t last_stage_nodes = 0;
+    // No countdown and no last patrol stage (issue 5, R4): the way home opens
+    // with the king's altar (R3), whose hold the king is fought beside. Every
+    // hold is a patrol combat zone; the boss's the widest.
+    std::size_t boss_nodes = 0;
+    std::size_t combat_nodes_shipped = 0;
     for (const gs::GameRuleNodeConfig& node : boss_rule->nodes) {
-        require(node.patrols_last_stage == (node.condition_type == gs::GameRuleConditionType::kCountdown));
-        last_stage_nodes += node.patrols_last_stage ? 1u : 0u;
+        require(!node.patrols_last_stage);
+        require(node.condition_type != gs::GameRuleConditionType::kCountdown);
+        require(node.patrol_combat == (node.hold_ticks > 0u));
+        combat_nodes_shipped += node.patrol_combat ? 1u : 0u;
+        if (node.boss.entity_template_id == 0u) continue;
+        ++boss_nodes;
+        require(node.condition_type == gs::GameRuleConditionType::kGroupActivated);
+        require(node.hold_ticks == 90u * 30u && node.boss.time_limit_ticks == 5u * minute);
+        require(node.boss.combat_radius > node.hold_radius && node.next_node_ids.empty());
     }
-    require(last_stage_nodes == 1u);
+    require(boss_nodes == 1u && combat_nodes_shipped == 4u);
+    // The exit stands 40-70 m from the king arena (issue 5).
+    const auto exit_rule = std::find_if(boss.terrain.layout.required.begin(), boss.terrain.layout.required.end(),
+        [](const gs::terrain::RequiredStamp& q) { return q.near_stamp >= 0; });
+    require(exit_rule != boss.terrain.layout.required.end());
+    require(exit_rule->near_min_m == 40.0 && exit_rule->near_max_m == 70.0);
+    require(boss.terrain.stamp_template_ids.at(exit_rule->stamp) == 8u);
+    require(boss.terrain.stamp_template_ids.at(static_cast<std::size_t>(exit_rule->near_stamp)) == 6u);
 
     // Patrol areas move with the slot.
     gs::GameServerGameplayConfig moved = patrol;
@@ -424,25 +442,24 @@ void catalog_rules() {
     const std::string boss = "14_scene_level_forest_boss.yaml";
     // It requires stamps 5-8; this library has 1-4 (four_stamps).
     const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}";
-    const std::string boss_yaml = replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
-        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
+    const std::string boss_yaml = replaced(replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
+        "{id: 8,", "{id: 2,"), "near: {id: 6,", "near: {id: 3,"), "{id: 6, apart", "{id: 3, apart"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
         (void)gs::load_scene_template_config_from_catalog_file(
             write_catalog(yaml, with(boss,
-                replaced(boss_yaml, "patrol_stage: last", "patrol_stage: first"))),
+                replaced(boss_yaml, "      assault: altar_squad\n",
+                    "      assault: altar_squad\n      patrol_stage: first\n"))),
             "level_forest_boss");
     } catch (const std::exception& e) {
         stage_why = e.what();
     }
     require(stage_why.find("patrol_stage must be last") != std::string::npos);
     // patrol_combat marks a hold as a fight for point-budget patrols, and
-    // only a hold: the countdown has nowhere to stand.
+    // only a hold: a node without one has nowhere to stand.
     const gs::GameServerGameplayConfig marked = gs::load_scene_template_config_from_catalog_file(
-        write_catalog(yaml, with(boss,
-            replaced(boss_yaml, "      assault: altar_squad\n",
-                "      assault: altar_squad\n      patrol_combat: true\n"))),
+        write_catalog(yaml, with(boss, boss_yaml)),
         "level_forest_boss");
     std::size_t combat_nodes = 0;
     for (const gs::GameRuleConfig& rule : marked.game_rules) {
@@ -451,17 +468,39 @@ void catalog_rules() {
             require(!node.patrol_combat || node.hold_ticks > 0u);
         }
     }
-    require(combat_nodes == 1u);
+    require(combat_nodes == 4u);
     std::string combat_why;
     try {
         (void)gs::load_scene_template_config_from_catalog_file(
             write_catalog(yaml, with(boss,
-                replaced(boss_yaml, "patrol_stage: last", "patrol_stage: last\n      patrol_combat: true"))),
+                replaced(boss_yaml, "      next: [altar_1, altar_2, altar_3]\n",
+                    "      patrol_combat: true\n      next: [altar_1, altar_2, altar_3]\n"))),
             "level_forest_boss");
     } catch (const std::exception& e) {
         combat_why = e.what();
     }
     require(combat_why.find("patrol_combat needs a hold") != std::string::npos);
+    // boss: beside a hold only, an agent with health, a time limit (R3).
+    const std::string king_boss =
+        "boss: {entity_template: gingerbread_king, distance: 14.0, time_limit_ticks: 9000, combat_radius: 30.0}";
+    for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
+             {king_boss.c_str(), "boss: {entity_template: mission_altar, time_limit_ticks: 9000}", "must be an agent with health"},
+             {king_boss.c_str(), "boss: {entity_template: gingerbread_king}", "needs entity_template and time_limit_ticks"},
+             {king_boss.c_str(), "boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, distance: -1}", "distance and combat_radius"},
+             {king_boss.c_str(), "boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, phases: 3}", "phases"},
+             {"      next: [altar_1, altar_2, altar_3]\n",
+              "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000}\n      next: [altar_1, altar_2, altar_3]\n",
+              "boss needs a hold"}}) {
+        std::string boss_why;
+        try {
+            (void)gs::load_scene_template_config_from_catalog_file(
+                write_catalog(yaml, with(boss, replaced(boss_yaml, from, to))), "level_forest_boss");
+        } catch (const std::exception& e) {
+            boss_why = e.what();
+        }
+        if (boss_why.find(expected) == std::string::npos) std::fprintf(stderr, "boss refusal: %s\n", boss_why.c_str());
+        require(boss_why.find(expected) != std::string::npos);
+    }
     // An altar's own staff (K7-4) and the potions every hold leaves (issue 25).
     for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
              {"hold_drops: {item: fungible_demo_potion, count: 2}", "hold_rewards: [stateful_weapon_fire_ball]", "hold_rewards"},
@@ -489,7 +528,12 @@ void catalog_rules() {
              {"{id: 4, count: 2, canopy: {min: 2, max: 1, tag: a}}", "require canopy needs"},
              {"{id: 4, count: 2, canopy: {max: 2}}", "require canopy needs"},
              {"{id: 4, count: 2, canopy: {tag: a, near: 1}}", "near"},
-             {"{id: 3}", "lists stamp 3 twice"}}) {
+             {"{id: 3}", "lists stamp 3 twice"},
+             {"{id: 4, near: {id: 99, max: 10}}", "has no template or is its own"},
+             {"{id: 4, near: {id: 4, max: 10}}", "has no template or is its own"},
+             {"{id: 4, near: {id: 3, min: 50, max: 40}}", "0 <= min < max"},
+             {"{id: 4, near: {id: 3}}", "needs an id and a max"},
+             {"{id: 4, near: {id: 2, max: 40}}", "must name another required stamp"}}) {
         std::string require_why;
         try {
             (void)gs::load_scene_template_config_from_catalog_file(

@@ -99,7 +99,9 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
     for (const gs::GameRuleConfig& rule : config.game_rules) {
         for (const gs::GameRuleNodeConfig& node : rule.nodes) {
             if (node.spawn.at.empty()) continue;
-            (node.hold_ticks > 0u ? altars.emplace_back() : king) = local(node.spawn.position);
+            // The king's altar (a boss node) is where the king fight is.
+            (node.hold_ticks > 0u && node.boss.entity_template_id == 0u ? altars.emplace_back() : king) =
+                local(node.spawn.position);
             on_canopy += node.hold_on_canopy ? 1 : 0;
         }
     }
@@ -151,9 +153,9 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
         legs += text;
     }
     const float route = tour(altars);
-    std::printf("seed %d ok after %d:%s turns%s max %.2f | start (%.0f,%.0f) altars%s king (%.0f,%.0f) gate (%.0f,%.0f) | on canopy %d | route %.0f m %.0f s",
+    std::printf("seed %d ok after %d:%s turns%s max %.2f | start (%.0f,%.0f) altars%s king (%.0f,%.0f) gate (%.0f,%.0f) | king-gate %.0f m walk %.0f | on canopy %d | route %.0f m %.0f s",
         seed, tried, turned_down.c_str(), turns.c_str(), most_turns, start.x, start.z, legs.c_str(), king.x, king.z, gate.x, gate.z,
-        on_canopy, route, route / kRunMetersPerSecond);
+        std::hypot(king.x - gate.x, king.z - gate.z), walk(navigation, king, gate), on_canopy, route, route / kRunMetersPerSecond);
     if (const char* fits = std::getenv("ROUTE_FITS"); fits != nullptr) {
         // Whether this map has room for one and for two more of each canopy
         // stamp on platforms at least this wide ("8,10,12,14", metres): the

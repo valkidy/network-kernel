@@ -460,6 +460,10 @@ struct ActorTemplateConfig {
         // `patrol_combat: true`: players in this node's hold are in combat
         // for point-budget patrols.
         bool patrol_combat = false;
+        // `boss: {entity_template, distance, time_limit_ticks, combat_radius}`:
+        // see GameRuleBossConfig; the template resolved with the rule.
+        std::string boss_entity_template_ref;
+        GameRuleBossConfig boss;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };
