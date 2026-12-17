@@ -61,7 +61,7 @@ for src in $(SRCS); do
     */patrol_templates/*.yaml)
       cp "$$src" "$$bundle_root/patrol_templates/$$(basename "$$src")"
       ;;
-    */stamp_templates/*.yaml|*/stamp_templates/*.hf)
+    */stamp_templates/*.yaml|*/stamp_templates/*.hf|*/stamp_templates/*.nksm)
       cp "$$src" "$$bundle_root/stamp_templates/$$(basename "$$src")"
       ;;
     */terrain_assets/*.nkgm|*/terrain_assets/*.nkgl)

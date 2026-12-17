@@ -2,6 +2,7 @@
 
 #include "game_server/src/terrain/terrain_biome_modules.h"
 #include "game_server/src/terrain/terrain_canopy_geometry.h"
+#include "game_server/src/terrain/terrain_stamp_mesh.h"
 #include "game_server/src/terrain/terrain_canopy_layout.h"
 
 #include "game_server/src/terrain/terrain_zoning.h"
@@ -141,6 +142,9 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
         const auto tg = Clock::now();
         if (!canopy_extras_for_recipe(final, *heights, &canopy, &has, error)) return nullptr;
         if (generated) a->canopy_ms += ms_since(tg);
+        // Stamp meshes stand in the navmesh like the canopy (terrain_catalog
+        // bakes the same pair).
+        if (append_stamp_meshes(final, lib, &canopy) > 0) has = true;
         if (has) np.extras = &canopy;
         dtNavMesh* mesh = bake_terrain_navmesh(*heights, np, &a->bake, error);
         if (mesh == nullptr) return nullptr;
