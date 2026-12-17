@@ -1,22 +1,25 @@
-# The boss demo: three altars to light and hold, the gingerbread king, a minute
-# under attack, the way home. Opened from demo_camp (15) or the ordinary level
+# The boss demo: three altars to light and hold, then the king's altar: lit, it
+# brings out the gingerbread king and is held while he is fought; the way home
+# opens once both are done, or five minutes after the lighting without the
+# kill. Opened from demo_camp (15) or the ordinary level
 # list.
 #
 # The level is made of stamps by rule (`stamps.require` below), and none, one or
 # two of its three altars stand on the canopy instead, drawn from the seed. No
-# place here is a map's own, so any seed plays: 200 of 200 made a map, all at
-# the first layout since junction pads may take a canopy altar (2026-12-17;
-# 162 at the first and 9 for the worst with discs alone); the walk from the
-# arrival over the altars and the king to the gate is 765 m (median; 436-1023
-# in all; tests/level_route_report.cc). The seed
-# only fixes which one this demo shows: one altar on the canopy, 727 m, no two
-# altars nearer than 77 m. Rerun that report after changing a stamp, the biome
+# place here is a map's own, so any seed plays: 200 of 200 made a map, 197 at
+# the first layout and 3 at the second with the exit held 40-70 m from the king
+# (2026-12-17; before that rule all 200 at the first); the walk from the
+# arrival over the altars and the king's altar to the gate is 711 m (median;
+# 412-984 in all), the last leg 42-71 m (tests/level_route_report.cc). The seed
+# only fixes which one this demo shows: one altar on the canopy, 725 m, the
+# gate 66 m from the king's altar, no two altars nearer than 77 m. Rerun that
+# report after changing a stamp, the biome
 # or a distance.
 id: 14
 name: level_forest_boss
 level:
   display_name: Gingerbread King
-  description: Light and hold the three altars, take their staffs, kill the Gingerbread King, hold out for a minute and leave through the gate.
+  description: Light and hold the three altars, take their staffs, light the king's altar, hold it and kill the Gingerbread King, and leave through the gate.
 terrain:
   map_size: {x: 216.0, z: 216.0}
   seed: 35
@@ -28,7 +31,10 @@ terrain:
     # centre (of two, the larger). A layout without room for all is drawn again.
     require:
       - {id: 7, apart: 40.0}            # level entrance
-      - {id: 8, apart: 40.0}            # level exit, the way back
+      # Level exit, the way back: 40-70 m from the king's altar (the arena's
+      # centre), a short run once the fight is won (issue 5); `near` takes
+      # the place of the 60 m apart between the two.
+      - {id: 8, apart: 40.0, near: {id: 6, min: 40.0, max: 70.0}}
       - {id: 6, apart: 60.0}            # king arena
       # Altars, up to two of the three on the canopy: its big round platforms
       # (17-22 m) first, a road's junction pad (4.6 m) only when they have no
@@ -82,6 +88,8 @@ game_rule:
       on_activate:
         - {type: spawn_group, group: altar_1, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 0}]}
       condition: {type: group_activated, group: altar_1, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_fire_ball}
+      # Patrols pay this player group less while the hold runs (R4).
+      patrol_combat: true
       assault:
         portal: reinforcement_portal
         interval_ticks: 240
@@ -97,6 +105,7 @@ game_rule:
       on_activate:
         - {type: spawn_group, group: altar_2, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 1}]}
       condition: {type: group_activated, group: altar_2, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_call_lightning}
+      patrol_combat: true
       assault: altar_squad
       next: [king]
     # On the canopy when the map has any altar there: those come last.
@@ -104,29 +113,21 @@ game_rule:
       on_activate:
         - {type: spawn_group, group: altar_3, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 2}]}
       condition: {type: group_activated, group: altar_3, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_tornado}
+      patrol_combat: true
       assault: {use: altar_squad, seed: 103}
       next: [king]
+    # The king's altar (R3): lighting it brings out the king 14 m beyond it and
+    # starts a 90 s hold. The way home opens when the hold is done and the
+    # king is dead, or 5 min after the lighting whatever is done: the king
+    # then leaves, undefeated (logged; no lasting reward to lose yet). No
+    # countdown after it (issue 5): the gate on the exit stamp opens at once.
     - id: king
       on_activate:
-        - {type: spawn_group, group: king, count: 1, entity_template: gingerbread_king, at: [{site: king_arena}]}
-      condition: {type: group_eliminated, group: king}
-      next: [extraction]
-    # 60 s, then the return gate opens on the exit stamp. Waves charge
-    # the players until it does.
-    - id: extraction
-      condition: {type: countdown, ticks: 1800}
-      # Patrols at their densest (patrol 8's last stage) from here on.
-      patrol_stage: last
-      assault:
-        portal: reinforcement_portal
-        interval_ticks: 180
-        max_live: 8
-        ring: {min_meters: 20.0, max_meters: 30.0}
-        count: {min: 3, max: 4}
-        seed: 104
-        composition:
-          - {entity_template: gingerbread, min: 3, max: 4}
-          - {entity_template: gingerbread_warrior, min: 0, max: 1}
+        - {type: spawn_group, group: king_altar, count: 1, entity_template: mission_altar, at: [{site: king_arena}]}
+      condition: {type: group_activated, group: king_altar, hold_ticks: 2700, hold_radius: 14.0}
+      boss: {entity_template: gingerbread_king, distance: 14.0, time_limit_ticks: 9000, combat_radius: 30.0}
+      # The whole fight is combat for the patrols, 30 m round the altar.
+      patrol_combat: true
 patrols:
   - ids: [8]
 scene_props: []

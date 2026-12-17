@@ -808,8 +808,8 @@ void level_as_start_scene(const std::vector<std::uint8_t>& bundle) {
 }  // namespace
 
 // The boss demo start to finish, from demo_camp's entry (gameplay_catalog.
-// scene_15.yaml): its loadout and level list, three altars, the king, the
-// countdown, the gate home -- followed by MISSION_STATE all the way.
+// scene_15.yaml): its loadout and level list, three altars, the king's altar
+// and the king, the gate home -- followed by MISSION_STATE all the way.
 void boss_demo(const std::vector<std::uint8_t>& bundle) {
     World world;
     const char* entry = "gameplay_catalog.scene_15.yaml";
@@ -996,49 +996,61 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         }
         require(armed);
     }
-    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_BOSS; }, 5.0));
+    // The king's altar (R3) opens once the three are done: lit, it brings the
+    // king out beside it and starts a 90 s hold; both done, the gate opens at
+    // once (issue 5: no countdown).
+    require(world.until([&] { return objectives().size() == 4u; }, 5.0));
+    const Objective king_altar = objectives()[3];
+    require(king_altar.kind == GAME_SERVER_MISSION_OBJECTIVE_ALTAR && king_altar.done == 0u);
+    require(phase() == GAME_SERVER_MISSION_PHASE_ALTARS);
+    const KernelVec3 at_king{king_altar.at.x - 1.2f, king_altar.at.y + 0.5f, king_altar.at.z};
+    const auto king_hold = [&] { return objectives()[3]; };
+    bool king_lit = false;
+    for (int tick = 0; tick < 60 && !king_lit; ++tick) {
+        require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+        if (tick % 15 == 0) {
+            require(Kernel_ServerSetEntityTransform(server.kernel, player, &at_king, &facing));
+            activate(server.kernel, 1u, player, king_altar.net_id, request++);
+        }
+        world.frame(false);
+        king_lit = king_hold().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING;
+    }
+    require(king_lit);
+    require(king_hold().hp > 850u && king_hold().hp <= 900u);
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_BOSS; }, 2.0));
     Objective king{};
     for (const Objective& o : objectives()) {
         if (o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL) king = o;
-        else require(o.done == 1u);
     }
-    std::printf("demo: king %u at %.1f %.2f %.1f hp %u\n", king.net_id, king.at.x, king.at.y, king.at.z, king.hp);
+    const float king_from_altar = std::hypot(king.at.x - king_altar.at.x, king.at.z - king_altar.at.z);
+    std::printf("demo: king %u at %.1f %.2f %.1f hp %u, %.1f m from its altar\n",
+        king.net_id, king.at.x, king.at.y, king.at.z, king.hp, king_from_altar);
     require(king.net_id != 0u && king.hp == 10000u);
+    require(king_from_altar > 8.0f && king_from_altar < 20.0f);
     require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
-    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_COUNTDOWN; }, 5.0));
-    const std::uint32_t countdown_ms = u32_at(host.mission.data() + 5);
-    require(countdown_ms > 50000u && countdown_ms <= 60000u);
-    // Back on the ground beside the first altar, for a patrol to come to.
-    const KernelVec3 ground{altars[0].at.x + 1.2f, altars[0].at.y + 0.5f, altars[0].at.z};
-    require(Kernel_ServerSetEntityTransform(server.kernel, player, &ground, &facing));
+    // The king down, the hold still runs: no gate yet.
+    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 2.0));
+    require(host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN);
     const gs::SceneBounds slot = gs::scene_slot_bounds(1u);
     std::size_t most = 0;
-    int in_reach = 0;
     int frames = 0;
-    while (host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN && frames < 2000) {
-        const std::vector<std::uint32_t> out = enemies_in(world, slot);
-        for (const std::uint32_t net_id : out) {
-            const KernelVec3 at = world.state_of(net_id).position;
-            const KernelVec3 me = world.state_of(player).position;
-            if (std::abs(at.y - me.y) < 3.0f && std::hypot(at.x - me.x, at.z - me.z) < 3.0f) ++in_reach;
-        }
-        const std::size_t now = out.size();
-        if (now > most) std::printf("demo: %zu enemies out at countdown tick %d\n", now, frames);
-        most = std::max(most, now);
+    while (host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN && frames < 3200) {
+        most = std::max(most, enemies_in(world, slot).size());
         require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+        if (frames % 15 == 0) {
+            require(Kernel_ServerSetEntityTransform(server.kernel, player, &at_king, &facing));
+        }
         world.frame(false);
         ++frames;
     }
-    std::printf("demo: return gate open %d ticks after the countdown was seen\n", frames);
-    require(frames > 1500 && frames < 1900);
-    std::printf("demo: %d enemy-ticks within 3 m during the countdown\n", in_reach);
-    require(in_reach > 300);
-    // Waves of 3-4 and the patrols. Patrol 8 is paid for in points (R4): at
-    // this level time a lone player may have about 14 points out, a dozen or
-    // so gingerbread, where its old first stage fielded one squad of at most
-    // six; measured 41 at the peak.
-    require(most >= 8u && most <= 50u);
+    std::printf("demo: return gate open %d ticks after the king, %zu enemies out at most\n", frames, most);
+    require(frames > 2500 && frames < 2900);
+    require(most <= 50u);
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_EXTRACT; }, 5.0));
+    // The gate on the exit stamp, 40-70 m from the king's altar (issue 5).
+    const float gate_from_king = std::hypot(host.state.gate.x - king_altar.at.x, host.state.gate.z - king_altar.at.z);
+    std::printf("demo: return gate %.1f m from the king's altar\n", gate_from_king);
+    require(gate_from_king >= 39.0f && gate_from_king <= 71.0f);
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
     require(host.state.outcome == GAME_SERVER_SCENE_OUTCOME_COMPLETED);
