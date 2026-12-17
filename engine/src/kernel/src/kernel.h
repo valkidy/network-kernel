@@ -1685,7 +1685,12 @@ private:
     std::vector<std::tuple<NetId, std::uint32_t, NetId>> pending_actor_teleports_;
     std::unordered_set<KernelItemInstanceId> claimed_item_instances_;
     std::unordered_set<NetId> claimed_prop_entities_;
-    std::vector<KernelDebugInfo> debug_records_;
+    // Nothing in the shipped apps polls these, so they are a ring: past
+    // kMaxDebugRecords the oldest is dropped. Without the cap a long-running
+    // server grew by one record per confirmed hit, forever.
+    static constexpr std::size_t kMaxDebugRecords = 4096;
+    std::deque<KernelDebugInfo> debug_records_;
+    void push_debug_record(const KernelDebugInfo& record);
     std::unordered_map<NetId, KernelAgentVisionConfig> vision_configs_;
     std::unordered_map<NetId, VisionRuntimeState> vision_states_;
     // update_vision_states' working set, kept between ticks so that refilling

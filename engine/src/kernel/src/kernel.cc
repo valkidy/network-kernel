@@ -5236,19 +5236,33 @@ std::uint32_t KernelEngine::poll_debug_records(
          filter->struct_size < sizeof(KernelDebugRecordFilter))) {
         return 0;
     }
+    // One pass: matching records (up to max_records) move out, the rest
+    // close ranks in their original order.
     std::uint32_t copied = 0;
-    auto cursor = debug_records_.begin();
-    while (cursor != debug_records_.end() && copied < max_records) {
-        if (!debug_filter_matches(filter, *cursor)) {
-            ++cursor;
+    std::size_t kept = 0;
+    const std::size_t total = debug_records_.size();
+    for (std::size_t index = 0; index < total; ++index) {
+        const KernelDebugInfo& record = debug_records_[index];
+        if (copied < max_records && debug_filter_matches(filter, record)) {
+            out_records[copied] = record;
+            out_records[copied].struct_size = sizeof(KernelDebugInfo);
+            ++copied;
             continue;
         }
-        out_records[copied] = *cursor;
-        out_records[copied].struct_size = sizeof(KernelDebugInfo);
-        ++copied;
-        cursor = debug_records_.erase(cursor);
+        if (kept != index) {
+            debug_records_[kept] = record;
+        }
+        ++kept;
     }
+    debug_records_.resize(kept);
     return copied;
+}
+
+void KernelEngine::push_debug_record(const KernelDebugInfo& record) {
+    if (debug_records_.size() >= kMaxDebugRecords) {
+        debug_records_.pop_front();
+    }
+    debug_records_.push_back(record);
 }
 
 std::uint32_t KernelEngine::query_collider_shapes(
@@ -10285,7 +10299,7 @@ void KernelEngine::handle_client_projectile_spawn_batch(
                 to_kernel_projectile_sync_mode(projectile_template->sync_mode);
             debug_info.data.projectile.position = to_kernel_vec3(spawn_position);
             debug_info.data.projectile.velocity = to_kernel_vec3(initial_velocity);
-            debug_records_.push_back(debug_info);
+            push_debug_record(debug_info);
         }
     }
     rebuild_render_states();
@@ -19266,7 +19280,7 @@ void KernelEngine::queue_hit_debug_records(
         debug_info.data.hit.target_net_id = damage.target_net_id;
         debug_info.data.hit.weapon_id = damage.source_code;
         debug_info.data.hit.position = to_kernel_vec3(damage.hit_position);
-        debug_records_.push_back(debug_info);
+        push_debug_record(debug_info);
     }
 }
 
