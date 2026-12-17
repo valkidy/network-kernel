@@ -1,0 +1,9 @@
+# The reach of king_frozen_ground: a cylinder 22 m round and 6 m tall about
+# where the king stood when he cast it (W5b, 50%).
+id: 79
+name: king_frozen_ground_cylinder
+shape: cylinder
+radius: 22.0
+half_height: 3.0
+purpose: damage
+layer: area_effect

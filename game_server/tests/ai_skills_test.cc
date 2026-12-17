@@ -234,8 +234,47 @@ void bad_skills_are_refused() {
         skill["once"] = true;
         root["ai"]["skills"].push_back(skill);
     }));
-    require(!loads_after("once on a weapon", kGingerbread, [](YAML::Node& root) {
+    // W5b: when / once / shared are the same for every skill type.
+    require(loads_after("once on a weapon", kGingerbread, [](YAML::Node& root) {
         root["ai"]["skills"][0]["once"] = true;
+    }));
+    require(loads_after("weapon below half health, with a status", kGingerbread,
+                        [](YAML::Node& root) {
+        root["ai"]["skills"][0]["when"]["hp_below"] = 0.5;
+        root["ai"]["skills"][0]["when"]["status"] = "speed_up";
+        root["ai"]["skills"][0]["when"]["missing_status"] = "slow";
+        root["ai"]["skills"][0]["when"]["on_damaged"] = true;
+    }));
+    require(!loads_after("weapon status unknown", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["when"]["status"] = "invisibility";
+    }));
+    require(!loads_after("status and missing_status the same", kGingerbread,
+                         [](YAML::Node& root) {
+        root["ai"]["skills"][0]["when"]["status"] = "slow";
+        root["ai"]["skills"][0]["when"]["missing_status"] = "slow";
+    }));
+    require(!loads_after("item with a range band", kGingerbread, [&](YAML::Node& root) {
+        YAML::Node skill = item_skill("fungible_hover_potion");
+        skill["when"]["on_spawn"] = true;
+        skill["when"]["range_meters"]["max"] = 5.0;
+        root["ai"]["skills"].push_back(skill);
+    }));
+    require(loads_after("shared group", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["shared"]["group"] = "claw";
+        root["ai"]["skills"][0]["shared"]["max_active"] = 1;
+        root["ai"]["skills"][0]["shared"]["cooldown_ticks"] = 60;
+    }));
+    require(!loads_after("shared with no cooldown", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["shared"]["group"] = "claw";
+        root["ai"]["skills"][0]["shared"]["max_active"] = 1;
+    }));
+    require(!loads_after("shared group, two rules", kGingerbread, [](YAML::Node& root) {
+        root["ai"]["skills"][0]["shared"]["group"] = "claw";
+        root["ai"]["skills"][0]["shared"]["max_active"] = 1;
+        root["ai"]["skills"][0]["shared"]["cooldown_ticks"] = 60;
+        root["ai"]["skills"][1]["shared"]["group"] = "claw";
+        root["ai"]["skills"][1]["shared"]["max_active"] = 2;
+        root["ai"]["skills"][1]["shared"]["cooldown_ticks"] = 60;
     }));
     require(!loads_after("leap swinging another weapon", kLeap, [](YAML::Node& root) {
         root["on_landing"]["weapon"] = 133;
@@ -275,7 +314,47 @@ void bad_skills_are_refused() {
 
 }  // namespace
 
+// M3: a use holds one of the group's places for its cooldown.
+void shared_ledger_counts_places() {
+    gs::SharedSkillLedger ledger;
+    require(ledger.available("", 0u));
+    require(ledger.available("ice_ground", 1u));
+    ledger.use("ice_ground", 3u);
+    require(!ledger.available("ice_ground", 1u));
+    require(ledger.available("ice_ground", 2u));
+    require(ledger.available("portal", 1u));
+    ledger.tick();
+    ledger.tick();
+    require(!ledger.available("ice_ground", 1u));
+    ledger.tick();
+    require(ledger.available("ice_ground", 1u));
+    require(ledger.active("ice_ground") == 0u);
+}
+
+// The conditions, apart from the agent that reads them.
+void conditions_hold() {
+    gs::AgentSkillCondition when;
+    const auto none = [](std::uint32_t) { return false; };
+    const auto has_7 = [](std::uint32_t id) { return id == 7u; };
+    require(when.holds(gs::AgentSentryState::kAttack, 100u, 100u, none));
+    when.hp_below = 0.5f;
+    require(!when.holds(gs::AgentSentryState::kAttack, 50u, 100u, none));
+    require(when.holds(gs::AgentSentryState::kAttack, 49u, 100u, none));
+    when.status_id = 7u;
+    require(!when.holds(gs::AgentSentryState::kAttack, 49u, 100u, none));
+    require(when.holds(gs::AgentSentryState::kAttack, 49u, 100u, has_7));
+    when.status_id = 0u;
+    when.missing_status_id = 7u;
+    require(!when.holds(gs::AgentSentryState::kAttack, 49u, 100u, has_7));
+    when = gs::AgentSkillCondition{};
+    when.on_damaged = true;
+    require(!when.fired(false, false, gs::AgentSentryState::kAttack, false));
+    require(when.fired(false, false, gs::AgentSentryState::kAttack, true));
+}
+
 int main() {
+    shared_ledger_counts_places();
+    conditions_hold();
     the_catalog_resolves(load(catalog_root()));
     bad_skills_are_refused();
     std::printf("ai_skills_test passed\n");

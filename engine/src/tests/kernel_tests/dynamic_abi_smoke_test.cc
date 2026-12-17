@@ -405,6 +405,10 @@ int main() {
         load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t, std::uint32_t)>(
             library,
             "Kernel_ServerApplyStatusEffect");
+    auto* kernel_server_remove_status_effect =
+        load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t)>(
+            library,
+            "Kernel_ServerRemoveStatusEffect");
     auto* kernel_server_create_portal =
         load_symbol<bool(
             KernelHandle*,
@@ -631,6 +635,20 @@ int main() {
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT) != 0);
     require(!kernel_server_apply_status_effect(nullptr, 1u, 1u, 0u));
+    static_assert(
+        (KERNEL_CAPABILITY_SERVER_REMOVE_STATUS_EFFECT &
+         (KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT |
+          KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS | KERNEL_CAPABILITY_LOG_CAPTURE |
+          KERNEL_CAPABILITY_LOCAL_SHELTER_STATE)) == 0 &&
+            (KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS &
+             (KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT |
+              KERNEL_CAPABILITY_LOG_CAPTURE | KERNEL_CAPABILITY_LOCAL_SHELTER_STATE)) == 0,
+        "Server status remove and the damage-taken status need their own bits.");
+    require(
+        (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_REMOVE_STATUS_EFFECT) != 0);
+    require(
+        (abi_info.capability_flags & KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS) != 0);
+    require(!kernel_server_remove_status_effect(nullptr, 1u, 1u));
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_PORTALS) != 0);
     require(!kernel_server_create_portal(nullptr, nullptr, nullptr, nullptr));
@@ -799,7 +817,7 @@ int main() {
     require(build_info.module_file_name[0] != '\0');
     require(has_version_revision_suffix(build_info.module_version));
     require(build_info.protocol_version == 3u);
-    require(build_info.snapshot_schema_version == 35u);
+    require(build_info.snapshot_schema_version == 36u);
     require(build_info.packet_schema_version == 36u);
     require(build_info.git_commit[0] != '\0');
     require(std::string(build_info.git_commit) != "unknown");

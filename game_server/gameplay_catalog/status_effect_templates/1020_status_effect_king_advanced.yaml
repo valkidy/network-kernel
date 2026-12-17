@@ -1,0 +1,11 @@
+# The gingerbread king past 80% health (W5b, K1/K2): his advanced spells
+# replace the single ones. Put on by game_server's boss phases; it outlasts
+# the fight (5 min limit). Replicated: Unity may show the phase from it.
+id: 1020
+name: king_advanced
+kind: status_effect
+channel: king_advanced
+duration_ticks: 9000
+interval_ticks: 0
+replace_policy: replace
+triggers: {}

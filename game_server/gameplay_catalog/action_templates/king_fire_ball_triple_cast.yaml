@@ -1,0 +1,13 @@
+# The gingerbread king's advanced fire ball (W5b, K2a): three shots, 10 ticks
+# apart, each re-aimed (M2), then a 2.5 s opening (M4).
+id: 4155
+name: king_fire_ball_triple_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+# K3: every king spell winds up the same 30 ticks.
+commit_offset_ticks: 30
+commit_interval_ticks: 10
+max_commit_count: 3
+recovery_ticks: 75
+hold_input_timeout_ticks: 0

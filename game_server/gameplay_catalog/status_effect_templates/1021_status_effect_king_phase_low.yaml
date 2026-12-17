@@ -1,0 +1,10 @@
+# The gingerbread king past 20% health (W5b, K1/K5): he keeps away and
+# relies on reinforcements. Put on by game_server's boss phases.
+id: 1021
+name: king_phase_low
+kind: status_effect
+channel: king_phase_low
+duration_ticks: 9000
+interval_ticks: 0
+replace_policy: replace
+triggers: {}

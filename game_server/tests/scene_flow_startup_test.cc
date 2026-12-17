@@ -1025,7 +1025,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     const float king_from_altar = std::hypot(king.at.x - king_altar.at.x, king.at.z - king_altar.at.z);
     std::printf("demo: king %u at %.1f %.2f %.1f hp %u, %.1f m from its altar\n",
         king.net_id, king.at.x, king.at.y, king.at.z, king.hp, king_from_altar);
-    require(king.net_id != 0u && king.hp == 10000u);
+    require(king.net_id != 0u && king.hp == 15000u);
     require(king_from_altar > 8.0f && king_from_altar < 20.0f);
     require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
     // The king down, the hold still runs: no gate yet.

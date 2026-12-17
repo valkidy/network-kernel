@@ -1,0 +1,13 @@
+# The gingerbread king's advanced lightning (W5b, K2b): up to eight bolts,
+# 9 ticks apart (the AI lets go after 4 + players in sight); a targeted strike reads the aim at each commit, so each bolt lands
+# where its target is then (M2). Then a 2.5 s opening (M4).
+id: 4157
+name: king_lightning_barrage_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit, cancel_on_release]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 30
+commit_interval_ticks: 9
+max_commit_count: 8
+recovery_ticks: 75
+hold_input_timeout_ticks: 0
