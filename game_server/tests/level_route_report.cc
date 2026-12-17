@@ -3,7 +3,7 @@
 // why the others were turned down), the spirals' turns, and the walk from the
 // arrival over every altar (in the shortest order) to the king and the way back.
 // An altar reads (x,y,z)@<walk from the arrival>~<relief within 13 m>^<metres to
-// the nearest trunk>.
+// the nearest trunk>; "on canopy" counts those on a canopy platform.
 //
 // Reported, not asserted: what a level's stamps.require, its canopy grade and
 // its seed are picked from. Run it with
@@ -11,7 +11,8 @@
 // ROUTE_SCENE picks the level (level_forest_boss); ROUTE_SEEDS "1-60" the
 // rolls, which only a level with `seed: -1` takes; ROUTE_CATALOG reads that
 // gameplay_catalog.yaml on disk instead of the bundle, to try a change without
-// a build.
+// a build; ROUTE_FITS "8,10,12,14" how many canopy altars each map has room for
+// at those platform radii.
 
 #include <algorithm>
 #include <cmath>
@@ -94,10 +95,12 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
     const KernelVec3 gate = local(config.level_gate.entrance.position);
     std::vector<KernelVec3> altars;
     KernelVec3 king = start;
+    int on_canopy = 0;
     for (const gs::GameRuleConfig& rule : config.game_rules) {
         for (const gs::GameRuleNodeConfig& node : rule.nodes) {
             if (node.spawn.at.empty()) continue;
             (node.hold_ticks > 0u ? altars.emplace_back() : king) = local(node.spawn.position);
+            on_canopy += node.hold_on_canopy ? 1 : 0;
         }
     }
 
@@ -148,9 +151,37 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
         legs += text;
     }
     const float route = tour(altars);
-    std::printf("seed %d ok after %d:%s turns%s max %.2f | start (%.0f,%.0f) altars%s king (%.0f,%.0f) gate (%.0f,%.0f) | route %.0f m %.0f s",
+    std::printf("seed %d ok after %d:%s turns%s max %.2f | start (%.0f,%.0f) altars%s king (%.0f,%.0f) gate (%.0f,%.0f) | on canopy %d | route %.0f m %.0f s",
         seed, tried, turned_down.c_str(), turns.c_str(), most_turns, start.x, start.z, legs.c_str(), king.x, king.z, gate.x, gate.z,
-        route, route / kRunMetersPerSecond);
+        on_canopy, route, route / kRunMetersPerSecond);
+    if (const char* fits = std::getenv("ROUTE_FITS"); fits != nullptr) {
+        // Whether this map has room for one and for two more of each canopy
+        // stamp on platforms at least this wide ("8,10,12,14", metres): the
+        // most it holds at each, by the scene's own rule otherwise.
+        std::printf(" | fits");
+        for (const char* at = fits; *at != '\0';) {
+            char* end = nullptr;
+            const float radius = std::strtof(at, &end);
+            if (end == at) break;
+            int most = 0;
+            for (int more = 1; more <= 2; ++more) {
+                gs::TerrainCatalogConfig terrain = config.terrain;
+                bool ok = !terrain.required_on_canopy.empty();
+                for (gs::TerrainCatalogConfig::RequiredOnCanopy& up : terrain.required_on_canopy) {
+                    const auto ground = std::count_if(
+                        s.terrain_recipe.recipe.placements.begin(), s.terrain_recipe.recipe.placements.end(),
+                        [&](const terrain::TerrainPlacement& p) { return p.stamp == up.stamp; });
+                    up.count = static_cast<std::int32_t>(ground) + more;
+                    up.min_radius = radius;
+                }
+                std::string why;
+                gs::place_on_canopy(terrain, s.terrain_heights, s.terrain_recipe.recipe, &why);
+                if (ok && why.empty()) most = more;
+            }
+            std::printf(" %g:%d", radius, most);
+            at = *end == ',' ? end + 1 : end;
+        }
+    }
     if (std::getenv("ROUTE_CANOPY") != nullptr && !altars.empty()) {
         // The same with altars moved up: the last one on any canopy platform,
         // or the last two on any pair of them (shortest / median / longest).

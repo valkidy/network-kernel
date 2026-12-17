@@ -878,6 +878,15 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         const auto held = [&] { return objectives()[which]; };
         require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING; }, 2.0));
         require(held().hp > 400u && held().hp <= 450u);
+        if (which == 2u) {
+            // Knocked off the canopy's deck to below it: out of the circle
+            // (issue 12), though within its radius.
+            const KernelVec3 below{altar.at.x + 1.2f, altar.at.y - 6.0f, altar.at.z};
+            require(Kernel_ServerSetEntityTransform(server.kernel, player, &below, &facing));
+            require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED; }, 1.0));
+            require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
+            require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING; }, 1.0));
+        }
         if (which == 0u) {
             // Off to the next altar: the time stops.
             const KernelVec3 away{altars[1].at.x + 1.2f, altars[1].at.y + 0.5f, altars[1].at.z};
@@ -940,6 +949,19 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
             require(Kernel_SubmitGameplayRequest(server.kernel, &take));
         }
         require(staff != 0u);
+        // And two potions round it for the taking (issue 25).
+        int potions = 0;
+        for (KernelItemInstanceId id = 1; id < 5000u; ++id) {
+            KernelItemInstanceView item{};
+            item.struct_size = sizeof(item);
+            if (!Kernel_GetItemInstance(server.kernel, id, &item) || item.prop_entity_id == 0u ||
+                item.item_template_id != 3043u) continue;
+            const KernelVec3 lies = world.state_of(item.prop_entity_id).position;
+            if (std::hypot(lies.x - altar.at.x, lies.z - altar.at.z) > 4.0f) continue;
+            require(std::abs(lies.y - altar.at.y) < 1.5f && item.quantity == 1u);
+            ++potions;
+        }
+        require(potions == 2);
         require(world.until([&] {
             const KernelServerEntityState now = world.state_of(player);
             for (std::uint32_t slot = 0; slot < now.weapon_slot_count; ++slot) {

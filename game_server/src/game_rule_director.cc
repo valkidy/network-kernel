@@ -1,6 +1,7 @@
 #include "game_server/src/game_rule_director.h"
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -53,14 +54,16 @@ std::vector<KernelServerEntityState> players_in(
     }
 }
 
-// Someone on the ground below a canopy altar is not holding it.
-constexpr float kHoldHeightMeters = 8.0f;
+// Someone knocked off a canopy altar's deck is not holding it (issue 12).
+constexpr float kCanopyHoldHeightMeters = 4.0f;
 // An assault member further than this from every player has lost them.
 constexpr float kAssaultNearMeters = 45.0f;
 constexpr std::uint32_t kAssaultRetryTicks = 10;
 constexpr int kAssaultPlaceAttempts = 12;
 constexpr float kAssaultMaxDetour = 2.5f;
 constexpr float kRewardOffsetMeters = 1.5f;
+// hold_drops lie this far round the altar, spread apart and off the reward's side.
+constexpr float kDropOffsetMeters = 2.5f;
 
 float horizontal_distance(const KernelVec3& a, const KernelVec3& b) {
     return std::hypot(a.x - b.x, a.z - b.z);
@@ -302,17 +305,11 @@ void GameRuleDirector::tick_assault(
     spdlog::info("game rule assault wave={} count={} target={}", runtime->waves, spawned, target.net_id);
 }
 
-void GameRuleDirector::grant_hold_reward(
-    KernelHandle* kernel,
-    const PatrolNavigation* navigation,
-    const GameRuleConfig& rule,
-    const KernelVec3& position,
-    RuleRuntime* runtime) {
-    const std::size_t index = runtime->reward_items.size();
-    if (index >= rule.hold_reward_item_ids.size()) {
-        return;
-    }
-    KernelVec3 at{position.x + kRewardOffsetMeters, position.y, position.z};
+namespace {
+
+// (dx, dz) from position, on the navmesh at about its height; else position.
+KernelVec3 beside(const PatrolNavigation* navigation, const KernelVec3& position, float dx, float dz) {
+    KernelVec3 at{position.x + dx, position.y, position.z + dz};
     if (navigation != nullptr && navigation->valid()) {
         KernelVec3 snapped{};
         at = navigation->snap(at, 1.0f, &snapped) &&
@@ -320,17 +317,43 @@ void GameRuleDirector::grant_hold_reward(
             ? snapped
             : position;
     }
-    KernelItemInstanceId item = 0;
-    std::uint32_t prop = 0;
-    if (!Kernel_ServerCreateWorldItem(
-            kernel, rule.hold_reward_item_ids[index], 1u, &at, &item, &prop)) {
-        spdlog::error("game rule reward not placed template={}", rule.hold_reward_item_ids[index]);
-    } else {
-        // Dropped at the body on a death rather than lost with the loadout.
-        (void)Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON);
+    return at;
+}
+
+}  // namespace
+
+void GameRuleDirector::grant_hold_reward(
+    KernelHandle* kernel,
+    const PatrolNavigation* navigation,
+    const GameRuleConfig& rule,
+    const GameRuleNodeConfig& node,
+    RuleRuntime* runtime) {
+    const KernelVec3& position = node.spawn.position;
+    if (node.hold_reward_item_id != 0u) {
+        const KernelVec3 at = beside(navigation, position, kRewardOffsetMeters, 0.0f);
+        KernelItemInstanceId item = 0;
+        std::uint32_t prop = 0;
+        if (!Kernel_ServerCreateWorldItem(kernel, node.hold_reward_item_id, 1u, &at, &item, &prop)) {
+            spdlog::error("game rule reward not placed template={}", node.hold_reward_item_id);
+        } else {
+            // Dropped at the body on a death rather than lost with the loadout.
+            (void)Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON);
+            runtime->reward_items.push_back(item);
+        }
     }
-    // Kept even on failure (as 0), so the next hold gives the next one.
-    runtime->reward_items.push_back(item);
+    // One of each apart round the altar, the reward's side (+x) left out.
+    for (std::uint32_t k = 0; k < rule.hold_drop_count; ++k) {
+        const float angle = 6.2831853f * static_cast<float>(k + 1u) / static_cast<float>(rule.hold_drop_count + 1u);
+        const KernelVec3 at = beside(
+            navigation, position, kDropOffsetMeters * std::cos(angle), kDropOffsetMeters * std::sin(angle));
+        KernelItemInstanceId item = 0;
+        std::uint32_t prop = 0;
+        if (!Kernel_ServerCreateWorldItem(kernel, rule.hold_drop_item_id, 1u, &at, &item, &prop)) {
+            spdlog::error("game rule hold drop not placed template={}", rule.hold_drop_item_id);
+            continue;
+        }
+        runtime->drop_items.push_back(item);
+    }
 }
 
 void GameRuleDirector::note_activated(std::uint32_t net_id) {
@@ -473,13 +496,13 @@ void GameRuleDirector::tick(
                     std::vector<KernelServerEntityState> holders = players;
                     std::erase_if(holders, [&](const KernelServerEntityState& player) {
                         return horizontal_distance(player.position, centre) > node.hold_radius ||
-                            std::abs(player.position.y - centre.y) > kHoldHeightMeters;
+                            (node.hold_on_canopy &&
+                             std::abs(player.position.y - centre.y) > kCanopyHoldHeightMeters);
                     });
                     runtime.hold_paused[offset] = holders.empty() ? 1u : 0u;
                     completed = runtime.countdown_ticks[offset] == 0u;
                     if (completed) {
-                        grant_hold_reward(
-                            kernel, navigation, rule, node.spawn.position, &runtime);
+                        grant_hold_reward(kernel, navigation, rule, node, &runtime);
                     } else if (node.assault.authored) {
                         tick_assault(
                             kernel, navigation, budget, spawner, holders, node.assault,
@@ -582,7 +605,8 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
                     config.spawn.position.y + config.hold_offset.y,
                     config.spawn.position.z + config.hold_offset.z},
                 config.hold_radius,
-                kHoldHeightMeters});
+                config.hold_on_canopy ? kCanopyHoldHeightMeters
+                                      : std::numeric_limits<float>::infinity()});
         }
     }
     return zones;

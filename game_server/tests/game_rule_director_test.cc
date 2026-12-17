@@ -430,6 +430,45 @@ void a_hold_runs_only_with_someone_near() {
     Kernel_Destroy(kernel);
 }
 
+// Issue 12: on the canopy the hold also wants the deck's height, within 4 m,
+// so a player knocked off it is out; on the ground only the distance counts.
+void a_canopy_hold_wants_the_deck_height() {
+    for (const bool canopy : {true, false}) {
+        KernelHandle* kernel = start_server(canopy ? 7861 : 7862);
+        GameRuleNodeConfig altar = wave_node(1, 10, 1);
+        altar.condition_type = GameRuleConditionType::kGroupActivated;
+        altar.spawn.radius = 0.0f;
+        altar.hold_ticks = 600;
+        altar.hold_radius = 10.0f;
+        altar.hold_on_canopy = canopy;
+        GameRuleDirector director({rule_of({altar})});
+        const std::uint32_t player = create_player(kernel);
+        require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+        const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+        const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
+        // Stood at height y and held there (no ground here): paused or not.
+        const auto paused_at = [&](float y) {
+            const KernelVec3 at{2.0f, y, 0.0f};
+            require(Kernel_ServerSetEntityTransform(kernel, player, &at, &facing));
+            Kernel_Update(kernel, 1.0f / 30.0f);
+            // A rule looks every other tick (tick_interval 1).
+            director.tick(kernel);
+            director.tick(kernel);
+            return runtime.hold_paused[0] != 0u;
+        };
+        require(!paused_at(0.0f));
+        director.note_activated(runtime.groups[0].member_net_ids[0]);
+        require(!paused_at(0.0f) && runtime.hold_started[0] == 1u);
+        require(!paused_at(3.0f));
+        require(!paused_at(-3.0f));
+        // Knocked off the deck, 6 m down, or on a deck over a ground altar.
+        require(paused_at(-6.0f) == canopy);
+        require(paused_at(20.0f) == canopy);
+        require(!paused_at(0.0f));
+        Kernel_Destroy(kernel);
+    }
+}
+
 // `patrol_stage: last` counts from the node opening, not before, and goes on
 // once its countdown is up.
 void a_marked_node_puts_patrols_at_their_last_stage() {
@@ -511,6 +550,7 @@ int main() {
     a_marked_node_puts_patrols_at_their_last_stage();
     a_marked_hold_is_a_patrol_combat_zone();
     a_hold_runs_only_with_someone_near();
+    a_canopy_hold_wants_the_deck_height();
     a_wave_waits_for_its_player_gate();
     a_cleared_wave_opens_the_next();
     a_join_waits_for_every_branch();

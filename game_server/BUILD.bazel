@@ -24,6 +24,7 @@ filegroup(
         "gameplay_catalog/weapon_templates/*.yaml",
         "gameplay_catalog/stamp_templates/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -287,6 +288,7 @@ cc_test(
         # --open-world-2880 generates its terrain from the random_terrain_test scene.
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -2199,6 +2201,7 @@ cc_test(
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -3037,12 +3040,18 @@ cc_library(
     ],
 )
 
-# The giantwood canopy's collision geometry from the recipe (client and
-# server; integer mm, hashed).
+# The giantwood canopy's and the stamps' collision geometry from the recipe
+# (client and server; integer mm).
 cc_library(
     name = "terrain_canopy_geometry",
-    srcs = ["src/terrain/terrain_canopy_geometry.cc"],
-    hdrs = ["src/terrain/terrain_canopy_geometry.h"],
+    srcs = [
+        "src/terrain/terrain_canopy_geometry.cc",
+        "src/terrain/terrain_stamp_mesh.cc",
+    ],
+    hdrs = [
+        "src/terrain/terrain_canopy_geometry.h",
+        "src/terrain/terrain_stamp_mesh.h",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":terrain_compose",
@@ -3126,6 +3135,18 @@ cc_test(
         ":terrain_canopy_geometry",
         ":terrain_compose",
         ":terrain_generate",
+        "@recastnavigation//:detour",
+    ],
+)
+
+cc_test(
+    name = "terrain_stamp_mesh_test",
+    size = "small",
+    srcs = ["tests/terrain_stamp_mesh_test.cc"],
+    deps = [
+        ":terrain_canopy_geometry",
+        ":terrain_generate",
+        ":terrain_test_data",
         "@recastnavigation//:detour",
     ],
 )
@@ -3238,6 +3259,7 @@ cc_binary(
         "tests/testdata/terrain/*",
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -3472,6 +3494,7 @@ cc_test(
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -3497,6 +3520,7 @@ cc_test(
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -3543,6 +3567,7 @@ cc_binary(
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [
@@ -3572,6 +3597,7 @@ cc_binary(
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
         "gameplay_catalog/terrain_assets/*.nkgm",
         "gameplay_catalog/terrain_assets/*.nkgl",
     ]) + [

@@ -555,8 +555,14 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
             if (n.kind != terrain::CanopyNodeKind::kAnchor && n.layer == up.layer && std::isfinite(walk[i]) &&
                 terrain::canopy_platform_radius_mm(n, params) / 1000.0f >= up.min_radius) fits.push_back(i);
         }
-        std::stable_sort(fits.begin(), fits.end(), [&](std::size_t a, std::size_t b) { return walk[a] < walk[b]; });
-        // The first set that fits, trying nearer platforms first.
+        // The big round platforms (discs, 17-22 m) before a road's junction
+        // pads (4.6 m), then nearer before further: a pad only when the discs
+        // have no room (issue 12).
+        const auto pad = [&](std::size_t i) { return canopy.nodes[i].kind != terrain::CanopyNodeKind::kDisc; };
+        std::stable_sort(fits.begin(), fits.end(), [&](std::size_t a, std::size_t b) {
+            return pad(a) != pad(b) ? pad(b) : walk[a] < walk[b];
+        });
+        // The first set that fits, trying those first.
         const auto pick = [&](const auto& self, std::size_t from) -> bool {
             if (standing.size() == all) return true;
             for (std::size_t f = from; f < fits.size(); ++f) {
@@ -577,7 +583,7 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
             return {};
         }
         for (std::size_t i = ground; i < all; ++i)
-            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f});
+            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f, true});
     }
     return sites;
 }
@@ -594,7 +600,8 @@ void place_game_rule_spawns(
     terrain::CanopyStructures canopy;
     bool has_canopy = false;
     bool canopy_read = false;
-    const auto find = [&](const GameRuleSpawnAnchor& anchor, KernelVec3* out, float* hold_radius) {
+    const auto find = [&](const GameRuleSpawnAnchor& anchor, GameRuleNodeConfig* node) {
+        KernelVec3* out = &node->spawn.position;
         switch (anchor.kind) {
             case GameRuleSpawnAnchor::Kind::kGround:
                 *out = KernelVec3{anchor.x, terrain_ground_height(heights, anchor.x, anchor.z), anchor.z};
@@ -605,7 +612,8 @@ void place_game_rule_spawns(
                     if (site.tag != anchor.site) continue;
                     if (seen++ == anchor.index) {
                         *out = site.position;
-                        if (site.hold_radius > 0.0f) *hold_radius = site.hold_radius;
+                        if (site.hold_radius > 0.0f) node->hold_radius = site.hold_radius;
+                        node->hold_on_canopy = site.on_canopy;
                         return true;
                     }
                 }
@@ -629,6 +637,7 @@ void place_game_rule_spawns(
                 }
                 if (best == nullptr) return false;
                 *out = KernelVec3{best->x_mm / 1000.0f, best->y_mm / 1000.0f, best->z_mm / 1000.0f};
+                node->hold_on_canopy = true;
                 return true;
             }
         }
@@ -639,7 +648,7 @@ void place_game_rule_spawns(
             if (node.spawn.at.empty()) continue;
             bool found = false;
             for (const GameRuleSpawnAnchor& anchor : node.spawn.at) {
-                if (find(anchor, &node.spawn.position, &node.hold_radius)) {
+                if (find(anchor, &node)) {
                     found = true;
                     break;
                 }
