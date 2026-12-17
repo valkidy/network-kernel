@@ -1118,16 +1118,31 @@ std::uint32_t PatrolDirector::tick_point_budget(
         return starved[lhs] > starved[rhs];
     });
 
-    for (const std::size_t index : order) {
-        const PlayerGroup& target = player_groups[index];
-        const auto members = static_cast<std::uint32_t>(target.member_net_ids.size());
-        const float scale = patrol_group_scale(config, members);
-        // Transfers raise the ceiling with the income, to transfer_cap; a
-        // fight does not lower it.
+    // Each group's ceiling: the curve times its size, raised with its income
+    // by transfers (to transfer_cap); a fight does not lower it.
+    std::vector<float> group_caps(player_groups.size());
+    float total_cap = 0.0f;
+    for (std::size_t index = 0; index < player_groups.size(); ++index) {
+        const auto members =
+            static_cast<std::uint32_t>(player_groups[index].member_net_ids.size());
         const float lift = shares[index].own > 0.0f
             ? std::clamp(incomes[index] / shares[index].own, 1.0f, config.transfer_cap)
             : 1.0f;
-        const float group_cap = base_live * scale * lift;
+        group_caps[index] = base_live * patrol_group_scale(config, members) * lift;
+        total_cap += group_caps[index];
+    }
+    // Across the definition, the groups' ceilings summed (and max_live_points
+    // over that). Without it a squad a player walked -- or was moved -- away
+    // from stops counting near anyone, and is bought again while it still
+    // walks the map.
+    if (config.max_live_points > 0.0f) {
+        total_cap = std::min(total_cap, config.max_live_points);
+    }
+
+    for (const std::size_t index : order) {
+        const PlayerGroup& target = player_groups[index];
+        const auto members = static_cast<std::uint32_t>(target.member_net_ids.size());
+        const float group_cap = group_caps[index];
         float near = 0.0f;
         const float reach_squared = around.ring_max_meters * around.ring_max_meters;
         for (const auto& [group_id, squad] : budget.squads) {
@@ -1149,9 +1164,8 @@ std::uint32_t PatrolDirector::tick_point_budget(
         float room = group_cap - near;
         const bool floor = around.floor_interval_ticks != 0 &&
             starved[index] >= around.floor_interval_ticks;
-        if (config.max_live_points > 0.0f && !floor) {
-            room = std::min(
-                room, config.max_live_points - static_cast<float>(budget.totals.live));
+        if (!floor) {
+            room = std::min(room, total_cap - static_cast<float>(budget.totals.live));
         }
         const float bank = config.bank_points * static_cast<float>(members);
         float wallet = 0.0f;
