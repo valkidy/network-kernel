@@ -80,7 +80,7 @@ struct GroundMapAsset {
     bool is_levels() const { return level_count > 0; }
 };
 
-// A stamp: flags bit 0 set, edges a multiple of 12 m, every border sample 0.
+// A stamp: flags bit 0 set, edges a multiple of 6 m, every border sample 0.
 bool parse_stamp(std::span<const std::uint8_t> bytes, std::string name, StampAsset* out, std::string* error);
 
 // Any NKHF heightfield (a stamp or a map dump) as a grid of absolute cm.

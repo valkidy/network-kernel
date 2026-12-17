@@ -164,8 +164,8 @@ bool parse_stamp(std::span<const std::uint8_t> bytes, std::string name, StampAss
         return false;
     }
     const std::int32_t cx = grid.samples_x - 1, cz = grid.samples_z - 1;
-    if (cx % kCellsPerGrid != 0 || cz % kCellsPerGrid != 0) {
-        *error = "stamp edges are not a multiple of 12 m";
+    if (cx <= 0 || cz <= 0 || cx % kCellsPerStampEdge != 0 || cz % kCellsPerStampEdge != 0) {
+        *error = "stamp edges are not a multiple of 6 m";
         return false;
     }
     for (std::int32_t j = 0; j <= cz; ++j) {

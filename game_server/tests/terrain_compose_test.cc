@@ -54,6 +54,17 @@ void asset_formats() {
     odd.samples_x = 42;
     odd.cm.assign(42 * 81, 0);
     require(!terrain::parse_stamp(terrain::write_nkhf(odd, 1), "x", &s, &error));
+    // The smallest stamp is 6 m (20 cells); 3 m is refused.
+    terrain::HeightGrid six;
+    six.samples_x = six.samples_z = 21;
+    six.cm.assign(21 * 21, 0);
+    require(terrain::parse_stamp(terrain::write_nkhf(six, 1), "six", &s, &error));
+    require(s.cells_x == 20 && s.cells_z == 20);
+    terrain::HeightGrid three;
+    three.samples_x = three.samples_z = 11;
+    three.cm.assign(11 * 11, 0);
+    require(!terrain::parse_stamp(terrain::write_nkhf(three, 1), "x", &s, &error));
+    require(error.find("multiple of 6 m") != std::string::npos);
     // Truncated.
     std::vector<std::uint8_t> b = terrain::write_nkhf(g, 1);
     b.pop_back();
