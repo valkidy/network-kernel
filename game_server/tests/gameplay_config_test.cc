@@ -3890,10 +3890,20 @@ int main() {
         config.weapons.catalog_hash !=
         network_example::game_server::compute_gameplay_catalog_hash(
             actor_hash_changed));
+    // The shipped player carries a single stack (four demo potions, playtest
+    // 2026-12-14 item 6). The cases below need a second slot and a stateful
+    // item, so a copy also carries one stateful_magic_bottle.
+    network_example::game_server::GameServerGameplayConfig stocked = config;
+    stocked.actor_templates[player_index].inventory_slots.push_back(
+        network_example::game_server::InventorySlotConfig{
+            "stateful_magic_bottle", 3004u, 1u});
+    stocked.actor_templates[player_index].inventory_slot_capacity = std::max<std::uint16_t>(
+        stocked.actor_templates[player_index].inventory_slot_capacity, std::uint16_t{2});
+    require(network_example::game_server::validate_gameplay_config(stocked).empty());
     // Slot order is part of the hash. One slot is made distinct first, so the
     // case holds even if the shipped player stocks identical slots -- swapping
     // two equal slots is a no-op and would pass this case for the wrong reason.
-    actor_hash_changed = config;
+    actor_hash_changed = stocked;
     actor_hash_changed.actor_templates[player_index]
         .inventory_slots[1]
         .quantity += 1;
@@ -3908,27 +3918,27 @@ int main() {
         network_example::game_server::compute_gameplay_catalog_hash(
             actor_hash_changed));
 
-    invalid = config;
-    invalid.actor_templates[player_index].inventory_slot_capacity = 2;
+    invalid = stocked;
+    invalid.actor_templates[player_index].inventory_slot_capacity = 1;
     require(!network_example::game_server::validate_gameplay_config(invalid).empty());
     invalid = config;
     invalid.actor_templates[player_index].inventory_slots[0].quantity = 0;
     require(!network_example::game_server::validate_gameplay_config(invalid).empty());
     // The slots below are picked by what their item is, not by position: the
     // shipped backpack is tuning and gets reordered.
-    const auto player_item = [&config, player_index](std::size_t slot)
+    const auto player_item = [&stocked, player_index](std::size_t slot)
         -> const KernelItemTemplateDefinition* {
         const std::uint32_t id =
-            config.actor_templates[player_index].inventory_slots[slot].item_template_id;
+            stocked.actor_templates[player_index].inventory_slots[slot].item_template_id;
         for (const network_example::game_server::ItemTemplateConfig& item :
-             config.item_templates) {
+             stocked.item_templates) {
             if (item.definition.item_template_id == id) return &item.definition;
         }
         return nullptr;
     };
     const auto first_player_slot = [&](auto&& matches) {
         const std::size_t count =
-            config.actor_templates[player_index].inventory_slots.size();
+            stocked.actor_templates[player_index].inventory_slots.size();
         for (std::size_t slot = 0; slot < count; ++slot) {
             const KernelItemTemplateDefinition* item = player_item(slot);
             if (item != nullptr && matches(*item)) return slot;
@@ -3942,7 +3952,7 @@ int main() {
             [](const KernelItemTemplateDefinition& item) {
                 return item.item_mode == KernelItemMode_Fungible;
             });
-        invalid = config;
+        invalid = stocked;
         invalid.actor_templates[player_index].inventory_slots[slot].quantity =
             player_item(slot)->max_stack + 1u;
         require(!network_example::game_server::validate_gameplay_config(invalid).empty());
@@ -3953,7 +3963,7 @@ int main() {
             [](const KernelItemTemplateDefinition& item) {
                 return item.item_mode == KernelItemMode_Stateful;
             });
-        invalid = config;
+        invalid = stocked;
         invalid.actor_templates[player_index].inventory_slots[slot].quantity = 2;
         require(!network_example::game_server::validate_gameplay_config(invalid).empty());
     }

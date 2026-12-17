@@ -1,6 +1,6 @@
-# The demo's healing potion: fills the drinker back up (1000 is the player's
-# whole max_hp; a heal stops at max_hp). Four to a stack, and the camp issues
-# four.
+# The demo's healing potion: a slow heal, status regeneration (1010): about
+# 500 of the player's 1000 over 3 s. Four to a stack; every player starts
+# with four (1_player.yaml).
 id: 3043
 name: fungible_demo_potion
 mode: fungible
@@ -16,7 +16,8 @@ use:
   destroy_when_empty: true
 triggers:
   on_item_used:
-    action_graph: action_apply_health_change
+    # The drinker, whoever the request names as its target.
+    action_graph: action_apply_status
     parameters:
       target: event.instigator
-      amount: 1000
+      status: regeneration

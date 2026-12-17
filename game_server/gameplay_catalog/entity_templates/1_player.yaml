@@ -60,38 +60,11 @@ weapon_slots:
 active_weapon_slot: 0
 inventory_slot_capacity: 16
 inventory_slots:
-  # - item_template: fungible_potion
-  #  quantity: 5
-  # - item_template: stateful_potion
-  #  quantity: 1
-  # - item_template: fungible_glyph_bottle
-  #  quantity: 10
-  - item_template: fungible_tornado_bottle
-    quantity: 3
-  - item_template: fungible_portal_kit
-    quantity: 1
-  - item_template: fungible_shockwave_bottle
-    quantity: 3
-  # Not issued (2026-12-08): eight of them did two thirds of a boss.
-  # - item_template: fungible_frag_grenade_bottle
-  #  quantity: 2
-  - item_template: stateful_magic_bottle
-    quantity: 1
-  - item_template: stateful_magic_bottle
-    quantity: 1
-  - item_template: stateful_magic_bottle
-    quantity: 1
-  - item_template: stateful_magic_bottle
-    quantity: 1
-  # Last, so every slot index above it stays where it was.
-  - item_template: fungible_pull_bottle
-    quantity: 3
-  # After it, for the same reason.
-  - item_template: fungible_water_balloon
-    quantity: 3
-  # After it, for the same reason.
-  - item_template: fungible_hover_potion
-    quantity: 3
+  # Four demo potions and nothing else, from every entrance (playtest
+  # 2026-12-14, item 6). Items come back into play one at a time in later
+  # playtests.
+  - item_template: fungible_demo_potion
+    quantity: 4
 animations:
   idle: 0
   chasing: 1
