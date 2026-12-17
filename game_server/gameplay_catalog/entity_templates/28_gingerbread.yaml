@@ -4,9 +4,11 @@ entity_type: actor
 actor_type: agent
 camp: enemy_side
 collider_template: gingerbread_hit_aabb
+# 24: a group 0 magazine that all hits (Ice Lance, Magic Missile, Chain
+# Lightning: 360 damage on one target) kills 15 (playtest 2026-12-14, item 16).
 health:
-  hp: 50
-  max_hp: 50
+  hp: 24
+  max_hp: 24
 # Down after a knockback that lands, before it may move or act again. Matched
 # to the client's impact-falling-flat clip: 28 frames at 30 fps, started 0.2 s
 # before touchdown (NetworkActorView.launchLandingLeadSeconds), leaves ~0.73 s
