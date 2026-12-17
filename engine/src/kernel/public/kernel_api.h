@@ -737,6 +737,22 @@ bool Kernel_ServerSetEntityMovementCollisionMask(
 bool Kernel_ServerSetFallDeathHeight(KernelHandle* kernel, float height_meters);
 
 /*
+ * Puts status_effect_id on net_id now, as an action graph's apply_status
+ * would, with the entity as its own source: its on_apply runs, it replicates,
+ * and it ends and runs on_expire like any other. duration_ticks replaces the
+ * status template's duration_ticks; zero keeps the template's. Rejected for an
+ * unknown entity or status, and for an entity nothing may strike (an
+ * untargetable one), which a graph's apply_status cannot reach either. Server
+ * modes only. Additive within ABI 110, behind
+ * KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT.
+ */
+bool Kernel_ServerApplyStatusEffect(
+    KernelHandle* kernel,
+    uint32_t net_id,
+    uint32_t status_effect_id,
+    uint32_t duration_ticks);
+
+/*
  * The hits the server applied during the most recent Kernel_Update, in the
  * order it applied them; each update replaces the last one's. Writes up to
  * max_records (each out record's struct_size must be set) and returns how many

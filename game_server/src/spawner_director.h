@@ -87,16 +87,57 @@ struct SpawnerEntryConfig {
     // has been switched off.
     std::uint32_t movement_collision_mask = KERNEL_MOVEMENT_LAYER_TERRAIN;
     std::vector<SpawnerEntryExit> exits;
+    // entry.phasing: a status put on every unit the moment it is created and
+    // kept until its body is wholly through the door plane -- the plane
+    // through the carrier's origin, square to the walk. A unit still on the
+    // far side of a portal is in another place: nothing may strike it, which
+    // is what the status's on_apply says. Zero is none (the nest).
+    //
+    // Its length is this spawner's, not the status file's: the wait for its
+    // turn, then (start to plane + the unit's own radius) / its speed. Only the
+    // spawner knows the first, and the second differs by unit.
+    std::uint32_t phasing_status_id = 0;
+    // As authored, resolved to phasing_status_id once the statuses are loaded.
+    std::string phasing_status_ref;
 };
+
+// What a spawner needs to know about a unit to time its way out of a door:
+// how fast it walks and how wide it is. Read from its template once, by
+// whoever owns the catalog; a unit missing from the list is timed out to the
+// walk's max_ticks instead, which is late but never early.
+struct SpawnerUnitBody {
+    std::uint32_t entity_template_id = 0;
+    float move_speed_meters_per_second = 0.0f;
+    float radius_meters = 0.0f;
+};
+
+// How long a unit is on the far side of `door`'s plane, in ticks, from the
+// tick it is created: its wait for its turn, then its walk until its back
+// edge is through. Rounded up and padded a tick, so a phase never ends while
+// any of it is still behind the door. A body with no speed is timed to
+// `fallback_ticks`.
+std::uint32_t spawner_crossing_ticks(
+    const SpawnerEntryExit& door,
+    const SpawnerUnitBody* body,
+    std::uint32_t hold_ticks,
+    std::uint32_t fallback_ticks);
 
 // What makes a spawner put out a wave.
 //
 // kInterval is the nest: a clock, whatever is going on around it. kOnAlert is a
 // call for help: the carrier's own AI has to be engaged with a target it can
 // see, so only an agent can carry one -- a prop has no AI state to read.
+//
+// kOnRequest is a temporary door (the reinforcement portal): it has no wave
+// of its own. Someone else -- a game rule -- creates the carrier, hands it one
+// wave, and the carrier puts it out after first_wave_delay_ticks and then
+// removes itself once the last unit is through. Its count and composition are
+// the requester's; the carrier only says where the door is and how long it
+// stands open before anyone comes out.
 enum class SpawnerTrigger : std::uint8_t {
     kInterval = 0,
     kOnAlert = 1,
+    kOnRequest = 2,
 };
 
 struct SpawnerConfig {
@@ -119,6 +160,11 @@ struct SpawnerConfig {
     // a top-level rule can make.
     std::uint32_t seed = 1;
     std::uint32_t interval_ticks = 300;
+    // The wait before the first wave. Zero on a clock is "one whole
+    // interval", which is what a nest has always done. On a request it is the
+    // warning: the door is there, open and empty, for this long -- the only
+    // notice a player gets of where a wave is about to come from.
+    std::uint32_t first_wave_delay_ticks = 0;
     // Alive at once, from this carrier. Zero is unbounded, which for a periodic
     // emitter means it floods; authoring one is strongly advised.
     //
@@ -174,6 +220,30 @@ struct AlertSignal {
     bool sees_target = false;
 };
 
+// One wave handed to an on_request carrier (SpawnerDirector::request_wave).
+struct SpawnerWaveRequest {
+    std::uint32_t carrier_net_id = 0;
+    // Who comes out, in the order they leave.
+    std::vector<std::uint32_t> entity_template_ids;
+    // For every unit of the wave, as spawner.controller is for a clock's.
+    AgentControllerSpec controller;
+};
+
+// What an on_request carrier put out, reported once to whoever asked
+// (SpawnerDirector::take_request_outcomes). Empty units: the wave was refused
+// for room, and the door has closed empty.
+struct SpawnerRequestOutcome {
+    std::uint32_t carrier_net_id = 0;
+    std::vector<std::uint32_t> unit_net_ids;
+    // Ticks it is kept for if nobody takes it, so a requester that has gone
+    // away cannot make the list grow for the rest of the match.
+    std::uint32_t ticks_left = 0;
+};
+
+// How long an outcome waits to be taken: a requester ticks every tick, so a
+// second is generous.
+inline constexpr std::uint32_t kSpawnerRequestOutcomeKeepTicks = 30;
+
 // A template that carries a spawner, and what kind of entity it is -- the kind
 // is what the director queries for, so a catalog with no spawners costs no
 // queries at all.
@@ -208,7 +278,8 @@ public:
     // on_alert carrier together may have alive at once. Zero is unbounded.
     explicit SpawnerDirector(
         std::vector<SpawnerCarrierConfig> carriers = {},
-        std::uint32_t reinforce_max_live_agents = 0);
+        std::uint32_t reinforce_max_live_agents = 0,
+        std::vector<SpawnerUnitBody> unit_bodies = {});
 
     // `alerts` is the previous tick's engagement, as the agent runtime left it
     // after its controllers ran. Read here, in the director phase, rather than
@@ -221,6 +292,21 @@ public:
         AgentBudget* agent_budget = nullptr);
     // The slot this director runs in: only carriers inside it are clocked.
     void set_scene_bounds(const SceneBounds& bounds) { bounds_ = bounds; }
+
+    // Hands `request.carrier_net_id`, an on_request carrier just created, its
+    // one wave. The wave comes out first_wave_delay_ticks later, from where
+    // the carrier then stands. False, and nothing kept, for a carrier this
+    // director does not know as on_request, or one already handed a wave.
+    bool request_wave(KernelHandle* kernel, SpawnerWaveRequest request);
+    // Closes a requested door whose wave has not come out yet: the carrier is
+    // removed and nothing is put out. False once the wave is out -- its units
+    // are already on their way through, and closing the door on them would
+    // leave half a body standing in the air.
+    bool cancel_request(KernelHandle* kernel, std::uint32_t carrier_net_id);
+    // What the door `carrier_net_id` put out, once: true, with `out` filled,
+    // when its wave came out or was refused (empty units) since it was asked
+    // for. Per door, so two requesters never take each other's.
+    bool take_request_outcome(std::uint32_t carrier_net_id, SpawnerRequestOutcome* out);
 
     struct Instance {
         std::uint32_t carrier_net_id = 0;
@@ -242,6 +328,14 @@ public:
         // spawned_net_ids whenever a wave is dealt, so a slot comes free when
         // its unit is lost.
         std::vector<std::pair<std::uint32_t, std::uint32_t>> exit_slots;
+        // on_request only: the wave it was handed and has yet to put out,
+        // and, once it has, the ticks until its last unit is through the door
+        // and the carrier is removed.
+        bool requested = false;
+        bool wave_out = false;
+        std::uint32_t ticks_until_removed = 0;
+        std::vector<std::uint32_t> requested_template_ids;
+        AgentControllerSpec requested_controller;
     };
 
     const std::vector<SpawnerCarrierConfig>& carriers() const;
@@ -268,21 +362,31 @@ private:
         KernelHandle* kernel,
         const std::vector<AlertSignal>& alerts,
         AgentBudget* agent_budget);
+    void tick_requested_carriers(KernelHandle* kernel, AgentBudget* agent_budget);
+    const SpawnerUnitBody* body_of(std::uint32_t entity_template_id) const;
     // Creates one whole wave around the carrier and records it. Returns how
     // many units were made; zero means nothing was spent.
+    // `drawn` is how many of each composition entry; a request passes its own
+    // template ids as `template_ids` instead. Returns how many units were made
+    // and, through `longest_crossing`, the most ticks any of them spends behind
+    // the door plane.
     std::uint32_t emit_wave(
         KernelHandle* kernel,
         Instance* instance,
         const SpawnerCarrierConfig& carrier,
         const KernelServerEntityState& carrier_state,
-        std::uint32_t count,
-        std::uint64_t* random_state);
+        const std::vector<std::uint32_t>& template_ids,
+        const AgentControllerSpec& controller,
+        std::uint64_t* random_state,
+        std::uint32_t* longest_crossing = nullptr);
 
     std::vector<SpawnerCarrierConfig> carriers_;
     std::vector<std::uint16_t> queried_entity_types_;
     std::vector<Instance> instances_;
     std::vector<KernelServerEntityState> query_buffer_;
     std::vector<SpawnerEntryRequest> pending_entries_;
+    std::vector<SpawnerUnitBody> unit_bodies_;
+    std::vector<SpawnerRequestOutcome> request_outcomes_;
     std::vector<SpawnedControllerSpec> spawned_controllers_;
     std::uint32_t spawned_unit_count_ = 0;
     std::uint32_t reinforce_max_live_agents_ = 0;

@@ -313,6 +313,10 @@ struct ActionApplyStatusCommand {
     // Weighed against the target's force_resistance at commit; zero is
     // no weighing.
     float strength = 0.0f;
+    // How long it lasts, in place of the status template's duration_ticks;
+    // zero is the template's. No graph sets it: only a server call
+    // (Kernel_ServerApplyStatusEffect) knows a length the catalog cannot.
+    std::uint32_t duration_ticks = 0;
 };
 
 struct ActionRemoveStatusCommand {

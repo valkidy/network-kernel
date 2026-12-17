@@ -48,7 +48,50 @@ bool entity_alive(KernelHandle* kernel, std::uint32_t net_id) {
     return Kernel_ServerGetEntityState(kernel, net_id, &state);
 }
 
+// The server's rate, which every tick count in the catalog is written at.
+constexpr float kServerTicksPerSecond = 30.0f;
+
+// A wave's composition drawn into one template id per unit, in the order they
+// leave: every unit of the first entry, then the second's, and so on.
+std::vector<std::uint32_t> drawn_template_ids(
+    const std::vector<SpawnCompositionEntry>& composition,
+    std::uint32_t count,
+    std::uint64_t* random_state) {
+    const std::vector<std::uint32_t> drawn =
+        draw_spawn_composition(composition, count, random_state);
+    std::vector<std::uint32_t> template_ids;
+    for (std::size_t entry = 0; entry < drawn.size(); ++entry) {
+        template_ids.insert(
+            template_ids.end(), drawn[entry], composition[entry].entity_template_id);
+    }
+    return template_ids;
+}
+
 }  // namespace
+
+std::uint32_t spawner_crossing_ticks(
+    const SpawnerEntryExit& door,
+    const SpawnerUnitBody* body,
+    std::uint32_t hold_ticks,
+    std::uint32_t fallback_ticks) {
+    if (body == nullptr || !(body->move_speed_meters_per_second > 0.0f)) {
+        return hold_ticks + fallback_ticks;
+    }
+    // The plane is through the carrier's origin, square to the walk, so how
+    // far behind it a unit starts is the start's distance along the walk to
+    // the origin. A door that starts in front of its plane (the nest's, at the
+    // origin itself) still has a body's radius to clear.
+    const float walk_x = door.exit.x - door.start.x;
+    const float walk_z = door.exit.z - door.start.z;
+    const float walk = std::sqrt(walk_x * walk_x + walk_z * walk_z);
+    const float behind = walk > 0.0001f
+        ? std::max(0.0f, -(door.start.x * walk_x + door.start.z * walk_z) / walk)
+        : 0.0f;
+    const float seconds =
+        (behind + body->radius_meters) / body->move_speed_meters_per_second;
+    return hold_ticks +
+        static_cast<std::uint32_t>(std::ceil(seconds * kServerTicksPerSecond)) + 1u;
+}
 
 KernelVec3 spawner_member_exit(const SpawnerEntryExit& door, std::uint32_t member) {
     if (member == 0u) {
@@ -121,16 +164,31 @@ KernelQuat choose_carrier_door_rotation(
 }
 
 std::string validate_spawner_config(const SpawnerConfig& spawner) {
-    const std::string composition_error = validate_spawn_composition(
-        spawner.composition, spawner.count_min, spawner.count_max);
-    if (!composition_error.empty()) {
-        return "spawner " + composition_error;
+    if (spawner.trigger == SpawnerTrigger::kOnRequest) {
+        // A door and nothing else: who comes out is the requester's.
+        if (!spawner.entry.authored) {
+            return "spawner trigger on_request requires an entry";
+        }
+        if (spawner.first_wave_delay_ticks == 0u) {
+            return "spawner trigger on_request requires first_wave_delay_ticks: "
+                   "the open door is the warning";
+        }
+    } else {
+        const std::string composition_error = validate_spawn_composition(
+            spawner.composition, spawner.count_min, spawner.count_max);
+        if (!composition_error.empty()) {
+            return "spawner " + composition_error;
+        }
+        if (spawner.radius <= 0.0f) {
+            return "spawner radius must be positive";
+        }
+        if (spawner.interval_ticks == 0u) {
+            return "spawner interval must be at least one tick";
+        }
     }
-    if (spawner.radius <= 0.0f) {
-        return "spawner radius must be positive";
-    }
-    if (spawner.interval_ticks == 0u) {
-        return "spawner interval must be at least one tick";
+    if (spawner.trigger == SpawnerTrigger::kOnAlert &&
+        spawner.first_wave_delay_ticks != 0u) {
+        return "spawner first_wave_delay_ticks does not apply to on_alert";
     }
     // A ceiling below the smallest wave can never be satisfied, so the spawner
     // would fire once and then be permanently blocked -- which reads as a nest
@@ -183,8 +241,10 @@ std::string validate_spawner_config(const SpawnerConfig& spawner) {
 
 SpawnerDirector::SpawnerDirector(
     std::vector<SpawnerCarrierConfig> carriers,
-    std::uint32_t reinforce_max_live_agents)
+    std::uint32_t reinforce_max_live_agents,
+    std::vector<SpawnerUnitBody> unit_bodies)
     : carriers_(std::move(carriers)),
+      unit_bodies_(std::move(unit_bodies)),
       reinforce_max_live_agents_(reinforce_max_live_agents) {
     for (const SpawnerCarrierConfig& carrier : carriers_) {
         // A caller is found by its own alert signal, never by query: walking
@@ -214,6 +274,17 @@ bool SpawnerDirector::is_alert_carrier(std::uint32_t entity_template_id) const {
         carrier->spawner.trigger == SpawnerTrigger::kOnAlert;
 }
 
+const SpawnerUnitBody* SpawnerDirector::body_of(
+    std::uint32_t entity_template_id) const {
+    const auto found = std::find_if(
+        unit_bodies_.begin(),
+        unit_bodies_.end(),
+        [entity_template_id](const SpawnerUnitBody& body) {
+            return body.entity_template_id == entity_template_id;
+        });
+    return found == unit_bodies_.end() ? nullptr : &*found;
+}
+
 const SpawnerCarrierConfig* SpawnerDirector::carrier_for(
     std::uint32_t entity_template_id) const {
     const auto found = std::find_if(
@@ -232,8 +303,11 @@ void SpawnerDirector::tick(
     if (kernel == nullptr || carriers_.empty()) {
         return;
     }
-    // Clocks before callers: when the server is nearly full, a call for help
+    // Requested doors first: each has stood open as a warning for seconds
+    // already, and a door that closes empty after that reads as a bug. Then
+    // clocks before callers: when the server is nearly full, a call for help
     // is the first thing to give way.
+    tick_requested_carriers(kernel, agent_budget);
     tick_interval_carriers(kernel, agent_budget);
     tick_alert_carriers(kernel, alerts, agent_budget);
 }
@@ -295,9 +369,11 @@ void SpawnerDirector::tick_interval_carriers(
                 instance.entity_template_id = state.entity_template_id;
                 // Staggered by one interval rather than firing the tick it is
                 // discovered, so a nest does not empty itself the instant it
-                // appears.
-                instance.ticks_until_spawn =
-                    carrier_for(state.entity_template_id)->spawner.interval_ticks;
+                // appears -- or by first_wave_delay_ticks, where it says.
+                const SpawnerConfig& discovered = found->spawner;
+                instance.ticks_until_spawn = discovered.first_wave_delay_ticks != 0u
+                    ? discovered.first_wave_delay_ticks
+                    : discovered.interval_ticks;
                 instances_.push_back(std::move(instance));
             }
             break;
@@ -390,7 +466,9 @@ void SpawnerDirector::tick_interval_carriers(
         }
 
         const std::uint32_t created = emit_wave(
-            kernel, &instance, *carrier, carrier_state, count, &random_state);
+            kernel, &instance, *carrier, carrier_state,
+            drawn_template_ids(spawner.composition, count, &random_state),
+            spawner.controller, &random_state);
         if (created == 0u) {
             continue;
         }
@@ -565,7 +643,9 @@ void SpawnerDirector::tick_alert_carriers(
             continue;
         }
         const std::uint32_t created = emit_wave(
-            kernel, &instance, *carrier, carrier_state, count, &random_state);
+            kernel, &instance, *carrier, carrier_state,
+            drawn_template_ids(spawner.composition, count, &random_state),
+            spawner.controller, &random_state);
         if (created == 0u) {
             continue;
         }
@@ -582,16 +662,17 @@ std::uint32_t SpawnerDirector::emit_wave(
     Instance* instance,
     const SpawnerCarrierConfig& carrier,
     const KernelServerEntityState& carrier_state,
-    std::uint32_t count,
-    std::uint64_t* random_state) {
+    const std::vector<std::uint32_t>& template_ids,
+    const AgentControllerSpec& controller,
+    std::uint64_t* random_state,
+    std::uint32_t* longest_crossing) {
     const SpawnerConfig& spawner = carrier.spawner;
     const bool calls_for_help = spawner.trigger == SpawnerTrigger::kOnAlert;
     SpawnAreaConfig area;
     area.shape = SpawnAreaShape::kCircle;
     area.half_extents.x = spawner.radius;
 
-    const std::vector<std::uint32_t> drawn =
-        draw_spawn_composition(spawner.composition, count, random_state);
+    const auto count = static_cast<std::uint32_t>(template_ids.size());
     const bool walks_out =
         spawner.entry.authored && !spawner.entry.exits.empty();
     // Slots held by units this carrier has lost come free first.
@@ -614,8 +695,11 @@ std::uint32_t SpawnerDirector::emit_wave(
         held_slots.push_back(held.second);
     }
     std::uint32_t created = 0;
-    for (std::size_t entry = 0; entry < drawn.size(); ++entry) {
-        for (std::uint32_t unit = 0; unit < drawn[entry]; ++unit) {
+    if (longest_crossing != nullptr) {
+        *longest_crossing = 0u;
+    }
+    {
+        for (const std::uint32_t template_id : template_ids) {
             // Doors are dealt round robin over the slots, so a carrier
             // that names two of them puts half its units through each
             // rather than queueing everyone at the first. Slots are dealt
@@ -632,14 +716,15 @@ std::uint32_t SpawnerDirector::emit_wave(
             KernelServerEntityCreateInfo create_info{};
             create_info.struct_size = sizeof(create_info);
             create_info.owner_peer = 0;
-            create_info.entity_template_id =
-                spawner.composition[entry].entity_template_id;
+            create_info.entity_template_id = template_id;
             // Around wherever the carrier is now, not where it was placed:
             // a nest that has been knocked across the floor should emit
             // from where it ended up. A carrier with doors puts them at the
-            // authored start instead, which is inside itself.
-            create_info.position = door != nullptr
-                ? carrier_world_point(carrier_state, door->start)
+            // authored start instead, which is inside itself. Only a door-
+            // less carrier draws a place, so only it needs random_state.
+            create_info.position = door != nullptr || random_state == nullptr
+                ? carrier_world_point(
+                      carrier_state, door != nullptr ? door->start : spawner.offset)
                 : sample_area(
                       area,
                       carrier_world_point(carrier_state, spawner.offset),
@@ -654,12 +739,12 @@ std::uint32_t SpawnerDirector::emit_wave(
                 spdlog::warn(
                     "spawner unit failed carrier={} template_id={}",
                     carrier.name,
-                    spawner.composition[entry].entity_template_id);
+                    template_id);
                 continue;
             }
-            if (!spawner.controller.empty()) {
+            if (!controller.empty()) {
                 spawned_controllers_.push_back(
-                    SpawnedControllerSpec{net_id, spawner.controller, instance->carrier_net_id});
+                    SpawnedControllerSpec{net_id, controller, instance->carrier_net_id});
             }
             if (door != nullptr) {
                 // Before the next Kernel_Update, so the unit's very first
@@ -683,6 +768,24 @@ std::uint32_t SpawnerDirector::emit_wave(
                         created * spawner.entry.stagger_ticks;
                     request.max_ticks = spawner.entry.max_ticks;
                     pending_entries_.push_back(request);
+                    const std::uint32_t crossing = spawner_crossing_ticks(
+                        *door, body_of(template_id), request.hold_ticks,
+                        spawner.entry.max_ticks);
+                    if (longest_crossing != nullptr) {
+                        *longest_crossing = std::max(*longest_crossing, crossing);
+                    }
+                    // On the tick it is made, before anything can aim at
+                    // it: a unit still behind a portal's plane is somewhere
+                    // else. Failing it is worth a line and no more -- the
+                    // unit still walks out, only it can be shot doing so.
+                    if (spawner.entry.phasing_status_id != 0u &&
+                        !Kernel_ServerApplyStatusEffect(
+                            kernel, net_id, spawner.entry.phasing_status_id, crossing)) {
+                        spdlog::warn(
+                            "spawner phasing failed carrier={} net_id={}",
+                            carrier.name,
+                            net_id);
+                    }
                 } else {
                     // No request, so nothing will drive or release it: it is
                     // an ordinary unit that happens to be standing in the
@@ -746,6 +849,153 @@ std::vector<SpawnerEntryRequest> SpawnerDirector::take_pending_entries() {
     std::vector<SpawnerEntryRequest> taken = std::move(pending_entries_);
     pending_entries_.clear();
     return taken;
+}
+
+bool SpawnerDirector::request_wave(KernelHandle* kernel, SpawnerWaveRequest request) {
+    if (kernel == nullptr || request.carrier_net_id == 0u ||
+        request.entity_template_ids.empty()) {
+        return false;
+    }
+    KernelServerEntityState state{};
+    state.struct_size = sizeof(state);
+    if (!Kernel_ServerGetEntityState(kernel, request.carrier_net_id, &state)) {
+        return false;
+    }
+    const SpawnerCarrierConfig* carrier = carrier_for(state.entity_template_id);
+    if (carrier == nullptr || carrier->spawner.trigger != SpawnerTrigger::kOnRequest ||
+        std::any_of(instances_.begin(), instances_.end(), [&](const Instance& instance) {
+            return instance.carrier_net_id == request.carrier_net_id;
+        })) {
+        return false;
+    }
+    Instance instance;
+    instance.carrier_net_id = request.carrier_net_id;
+    instance.entity_template_id = state.entity_template_id;
+    instance.ticks_until_spawn = carrier->spawner.first_wave_delay_ticks;
+    instance.requested = true;
+    instance.requested_template_ids = std::move(request.entity_template_ids);
+    instance.requested_controller = std::move(request.controller);
+    instances_.push_back(std::move(instance));
+    return true;
+}
+
+bool SpawnerDirector::cancel_request(KernelHandle* kernel, std::uint32_t carrier_net_id) {
+    const auto found = std::find_if(
+        instances_.begin(), instances_.end(), [carrier_net_id](const Instance& instance) {
+            return instance.requested && instance.carrier_net_id == carrier_net_id;
+        });
+    if (found == instances_.end() || found->wave_out) {
+        return false;
+    }
+    instances_.erase(found);
+    if (kernel != nullptr) {
+        (void)Kernel_ServerDestroyEntity(kernel, carrier_net_id, KernelDespawnReason_Expired);
+    }
+    return true;
+}
+
+bool SpawnerDirector::take_request_outcome(
+    std::uint32_t carrier_net_id, SpawnerRequestOutcome* out) {
+    const auto found = std::find_if(
+        request_outcomes_.begin(), request_outcomes_.end(),
+        [carrier_net_id](const SpawnerRequestOutcome& outcome) {
+            return outcome.carrier_net_id == carrier_net_id;
+        });
+    if (found == request_outcomes_.end()) {
+        return false;
+    }
+    if (out != nullptr) {
+        *out = std::move(*found);
+    }
+    request_outcomes_.erase(found);
+    return true;
+}
+
+void SpawnerDirector::tick_requested_carriers(
+    KernelHandle* kernel, AgentBudget* agent_budget) {
+    // Untaken outcomes age out: whoever asked has had its chance.
+    for (SpawnerRequestOutcome& outcome : request_outcomes_) {
+        if (outcome.ticks_left > 0u) --outcome.ticks_left;
+    }
+    std::erase_if(request_outcomes_, [](const SpawnerRequestOutcome& outcome) {
+        return outcome.ticks_left == 0u;
+    });
+    std::vector<std::uint32_t> closed;
+    for (Instance& instance : instances_) {
+        if (!instance.requested) {
+            continue;
+        }
+        const SpawnerCarrierConfig* carrier = carrier_for(instance.entity_template_id);
+        KernelServerEntityState carrier_state{};
+        carrier_state.struct_size = sizeof(carrier_state);
+        const bool standing = carrier != nullptr &&
+            Kernel_ServerGetEntityState(kernel, instance.carrier_net_id, &carrier_state);
+        if (!standing) {
+            // Removed by something else. A wave not yet out goes with it,
+            // and whoever asked hears it came to nothing.
+            if (!instance.wave_out) {
+                request_outcomes_.push_back(SpawnerRequestOutcome{
+                    instance.carrier_net_id, {}, kSpawnerRequestOutcomeKeepTicks});
+            }
+            closed.push_back(instance.carrier_net_id);
+            continue;
+        }
+        if (instance.wave_out) {
+            // Open until the last unit is through, then gone. The client
+            // closes the door on the removal; nothing else tells it.
+            if (instance.ticks_until_removed > 0u) {
+                --instance.ticks_until_removed;
+            }
+            if (instance.ticks_until_removed == 0u) {
+                (void)Kernel_ServerDestroyEntity(
+                    kernel, instance.carrier_net_id, KernelDespawnReason_Expired);
+                closed.push_back(instance.carrier_net_id);
+            }
+            continue;
+        }
+        if (instance.ticks_until_spawn > 0u) {
+            --instance.ticks_until_spawn;
+        }
+        if (instance.ticks_until_spawn > 0u) {
+            continue;
+        }
+        // Whole waves, as everywhere: room was there when the door opened,
+        // but something else may have taken it while it stood. Then it closes
+        // empty rather than putting out part of what it promised.
+        const auto count = static_cast<std::uint32_t>(instance.requested_template_ids.size());
+        std::uint32_t crossing = 0u;
+        const std::uint32_t created =
+            (agent_budget != nullptr && agent_budget->room() < count) || carrier_state.valid == 0u
+            ? 0u
+            : emit_wave(
+                  kernel, &instance, *carrier, carrier_state,
+                  instance.requested_template_ids, instance.requested_controller,
+                  nullptr, &crossing);
+        if (agent_budget != nullptr) {
+            agent_budget->spend(created);
+        }
+        const std::size_t made = instance.spawned_net_ids.size();
+        request_outcomes_.push_back(SpawnerRequestOutcome{
+            instance.carrier_net_id,
+            std::vector<std::uint32_t>(
+                instance.spawned_net_ids.end() - static_cast<std::ptrdiff_t>(std::min<std::size_t>(created, made)),
+                instance.spawned_net_ids.end()),
+            kSpawnerRequestOutcomeKeepTicks});
+        if (created == 0u) {
+            spdlog::info("spawner request closed empty carrier={}", instance.carrier_net_id);
+            (void)Kernel_ServerDestroyEntity(
+                kernel, instance.carrier_net_id, KernelDespawnReason_Expired);
+            closed.push_back(instance.carrier_net_id);
+            continue;
+        }
+        instance.wave_out = true;
+        instance.ticks_until_removed = std::max<std::uint32_t>(1u, crossing);
+        instance.requested_template_ids.clear();
+    }
+    std::erase_if(instances_, [&closed](const Instance& instance) {
+        return instance.requested &&
+            std::find(closed.begin(), closed.end(), instance.carrier_net_id) != closed.end();
+    });
 }
 
 }  // namespace network_example::game_server

@@ -422,6 +422,10 @@ public:
         NetId net_id,
         std::uint32_t movement_collision_mask);
     bool server_set_fall_death_height(float height_meters);
+    bool server_apply_status_effect(
+        NetId net_id,
+        std::uint32_t status_effect_id,
+        std::uint32_t duration_ticks);
     bool server_set_entity_portal_blocked(NetId net_id, bool blocked);
     float fall_death_height() const { return fall_death_height_; }
     bool server_submit_entity_input(NetId net_id, const KernelPlayerInput& input);
@@ -1925,6 +1929,8 @@ private:
     bool has_client_render_time_ = false;
     bool has_remote_presentation_sequence_ = false;
     bool running_ = false;
+    // Kernel_ServerApplyStatusEffect calls made, for their request ids.
+    std::uint64_t server_status_request_count_ = 0;
 };
 
 }  // namespace network_example

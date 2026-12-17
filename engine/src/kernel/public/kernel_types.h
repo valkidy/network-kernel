@@ -620,6 +620,10 @@
  * flat, or hanging face down over a drop) instead of turned to its arrivals'
  * heading. Additive within ABI 110: check this flag, not the version. */
 #define KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION UINT64_C(0x0200000000000000)
+/* Kernel_ServerApplyStatusEffect: a status put on an entity by the server
+ * itself, for as long as the catalog says or as long as the server says.
+ * Additive within ABI 110: check this flag, not the version. */
+#define KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT UINT64_C(0x0400000000000000)
 
 #define KERNEL_SKELETON_RENDER_STATUS_SUCCESS UINT32_C(0)
 #define KERNEL_SKELETON_RENDER_STATUS_INSUFFICIENT_CAPACITY UINT32_C(1)

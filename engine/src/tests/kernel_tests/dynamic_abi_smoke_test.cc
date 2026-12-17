@@ -401,6 +401,10 @@ int main() {
         load_symbol<bool(KernelHandle*, float)>(
             library,
             "Kernel_ServerSetFallDeathHeight");
+    auto* kernel_server_apply_status_effect =
+        load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t, std::uint32_t)>(
+            library,
+            "Kernel_ServerApplyStatusEffect");
     auto* kernel_server_create_portal =
         load_symbol<bool(
             KernelHandle*,
@@ -620,6 +624,13 @@ int main() {
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_FALL_DEATH_HEIGHT) != 0);
     require(!kernel_server_set_fall_death_height(nullptr, -10.0f));
+    static_assert(
+        (KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT &
+         (KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION | KERNEL_CAPABILITY_LOG_CAPTURE)) == 0,
+        "Server status apply must use its own capability bit.");
+    require(
+        (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT) != 0);
+    require(!kernel_server_apply_status_effect(nullptr, 1u, 1u, 0u));
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_PORTALS) != 0);
     require(!kernel_server_create_portal(nullptr, nullptr, nullptr, nullptr));

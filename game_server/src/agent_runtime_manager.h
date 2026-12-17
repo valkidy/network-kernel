@@ -83,6 +83,8 @@ public:
     const GameRuleDirector& game_rule_director() const;
     void note_prop_activated(std::uint32_t net_id) { game_rule_director_.note_activated(net_id); }
     const SpawnerDirector& spawner_director() const;
+    // For handing a requested door its wave outside a game rule (tests).
+    SpawnerDirector& spawner_director();
     // Who carried an on_alert spawner and was engaged at the end of the last
     // tick. The spawner reads this on the next one.
     const std::vector<AlertSignal>& alert_signals() const;

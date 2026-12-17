@@ -7551,6 +7551,42 @@ bool KernelEngine::server_set_entity_portal_blocked(NetId net_id, bool blocked) 
     return true;
 }
 
+bool KernelEngine::server_apply_status_effect(
+    NetId net_id,
+    std::uint32_t status_effect_id,
+    std::uint32_t duration_ticks) {
+    if (!running_ || !is_server_mode(config_.mode) || net_id == 0 ||
+        world_.find_status_effect_template(status_effect_id) == nullptr) {
+        return false;
+    }
+    const std::optional<entt::entity> entity = world_.find_entity(net_id);
+    // Refused rather than reported done: the batch below drops a command
+    // aimed at an untargetable actor and still succeeds, so without this a
+    // caller would be told a status landed that never did.
+    if (!entity.has_value() || status_untargetable(world_, *entity)) {
+        return false;
+    }
+    ActionExecutionProvenance provenance;
+    // A batch with no request id is refused, and one whose id was seen before
+    // is taken as already done. Server calls have no request of their own to
+    // name, so they count their own, kept apart from the hashed ids graphs
+    // and statuses use by the top bit.
+    provenance.request_id = (std::uint64_t{1} << 63) | ++server_status_request_count_;
+    provenance.server_tick = tick_loop_.current_tick();
+    provenance.instigator = net_id;
+    // Its own source: apply_status needs one, and there is no other actor to
+    // name. The status then belongs to the entity's own owner peer.
+    ActionApplyStatusCommand apply{net_id, net_id, status_effect_id, provenance};
+    apply.duration_ticks = duration_ticks;
+    const TriggerEvent event{
+        TriggerEventType::kStatusApplied, net_id, net_id, net_id,
+        glm::vec3{0.0f}, glm::vec3{0.0f}};
+    return execute_action_graph_command_batch(
+        *this,
+        ActionGraphCommandBatch{event, provenance, 0u, {apply}},
+        current_server_time_us());
+}
+
 bool KernelEngine::server_set_entity_movement_collision_mask(
     NetId net_id,
     std::uint32_t movement_collision_mask) {

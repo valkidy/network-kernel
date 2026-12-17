@@ -10,6 +10,7 @@
 #include "game_server/src/patrol_navigation.h"
 #include "game_server/src/scene_bounds.h"
 #include "game_server/src/spawn_sampling.h"
+#include "game_server/src/spawner_director.h"
 #include "kernel/public/kernel_api.h"
 #include "kernel/public/kernel_types.h"
 
@@ -87,6 +88,12 @@ struct GameRuleAssaultConfig {
     std::uint32_t count_max = 0;
     std::uint32_t seed = 1;
     std::vector<SpawnCompositionEntry> composition;
+    // `portal:` an on_request carrier template (the reinforcement portal).
+    // Set, each wave is a door opened where the wave would have appeared,
+    // facing its target, which puts the wave out after its warning and then
+    // closes. Zero: the wave appears on the spot, as before.
+    std::string portal_ref;
+    std::uint32_t portal_template_id = 0;
 };
 
 struct GameRuleNodeConfig {
@@ -140,11 +147,14 @@ public:
     explicit GameRuleDirector(std::vector<GameRuleConfig> rules = {});
 
     // Without a navigation, assaults spawn at their target's height; without a
-    // budget they are not refused for room.
+    // budget they are not refused for room. Without a spawner director an
+    // assault that names a portal cannot open one, and its waves appear on the
+    // spot as an assault without one does.
     void tick(
         KernelHandle* kernel,
         const PatrolNavigation* navigation = nullptr,
-        AgentBudget* budget = nullptr);
+        AgentBudget* budget = nullptr,
+        SpawnerDirector* spawner = nullptr);
     // The slot this director's mission plays in: only players inside it
     // count towards a player_count_at_least condition.
     void set_scene_bounds(const SceneBounds& bounds) { bounds_ = bounds; }
@@ -188,6 +198,14 @@ public:
             // Counts failed draws too, so a retry draws differently.
             std::uint64_t random_state = 0;
             std::vector<std::uint32_t> member_net_ids;
+            // Doors this assault has opened whose wave is not out yet, and how
+            // many each will put out: counted against max_live as if already
+            // there, so a wave that is coming is never doubled up on.
+            struct Portal {
+                std::uint32_t carrier_net_id = 0;
+                std::uint32_t count = 0;
+            };
+            std::vector<Portal> portals;
         };
         std::vector<Assault> assaults;
         std::vector<KernelItemInstanceId> reward_items;
@@ -206,6 +224,7 @@ private:
         KernelHandle* kernel,
         const PatrolNavigation* navigation,
         AgentBudget* budget,
+        SpawnerDirector* spawner,
         const std::vector<KernelServerEntityState>& targets,
         const GameRuleAssaultConfig& assault,
         RuleRuntime::Assault* runtime);
