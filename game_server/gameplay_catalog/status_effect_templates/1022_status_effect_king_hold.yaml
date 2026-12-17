@@ -1,0 +1,11 @@
+# The gingerbread king holding back (W5b, M1): single fire balls only,
+# while his frozen ground lasts or reinforcements are on their way. Put on by
+# game_server with the window's own duration.
+id: 1022
+name: king_hold
+kind: status_effect
+channel: king_hold
+duration_ticks: 450
+interval_ticks: 0
+replace_policy: replace
+triggers: {}

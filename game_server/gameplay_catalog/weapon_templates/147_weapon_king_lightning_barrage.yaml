@@ -1,0 +1,10 @@
+# The gingerbread king's advanced lightning (44_gingerbread_king.yaml, W5b).
+id: 147
+name: King Lightning Barrage
+weapon_type: targeted_strike
+magazine_size: 6
+reserve_magazines: 65535
+max_range: 45.0
+fire_action_template: king_lightning_barrage_cast
+reload_action_template: shared_reload
+projectile_template: king_lightning_marker

@@ -1,0 +1,12 @@
+# The gingerbread king's advanced ice cone (W5b, K2c): four pillars, 18 ticks
+# apart, each at its own target (M2), then a 2.5 s opening (M4).
+id: 4156
+name: king_ice_cone_barrage_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 30
+commit_interval_ticks: 18
+max_commit_count: 4
+recovery_ticks: 75
+hold_input_timeout_ticks: 0

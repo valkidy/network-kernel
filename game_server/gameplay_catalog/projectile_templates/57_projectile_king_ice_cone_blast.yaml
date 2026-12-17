@@ -9,4 +9,15 @@ lifetime_ticks: 2
 damage_behavior:
   type: area_interval
   damage_interval_ticks: 2
-collision_mask: player_side
+# K6: the king's own minions are caught too (W5b).
+collision_mask: player_side | hostile_side
+# K2c: the pillar throws up whoever it grows under, rather than growing
+# around them.
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [1.0, 6.0]
+      lockout: 20

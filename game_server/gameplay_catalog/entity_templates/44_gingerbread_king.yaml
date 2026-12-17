@@ -7,9 +7,10 @@ entity_type: actor
 actor_type: agent
 camp: enemy_side
 collider_template: gingerbread_king_hit_aabb
+# W5b: 15000 to try (playtest 2026-12-14: 10000 fell in 2:00).
 health:
-  hp: 10000
-  max_hp: 10000
+  hp: 15000
+  max_hp: 15000
 # Nothing pushes, pulls or slips him.
 force_resistance: 1000.0
 movement:
@@ -28,7 +29,8 @@ movement:
   ground_probe_distance: 0.25
   ground_snap_distance: 0.5
   collision_mask: terrain | static_obstacle | actor
-weapon_slots: [141, 142, 143, 144]
+# Single spells (141-143), the staff (144), advanced spells (145-147).
+weapon_slots: [141, 142, 143, 144, 145, 146, 147]
 active_weapon_slot: 0
 animations:
   idle: 0
@@ -57,24 +59,47 @@ ai:
       run_ticks: 60
       cooldown_ticks: 240
       sprint: true
+  # W5b. Phases come from game_server (boss phases) as statuses:
+  # king_advanced past 80%, king_phase_low past 20%, king_hold while he
+  # holds back (single fire balls only, M1). Cooldowns: lightning < fire
+  # ball < ice cone; an advanced spell's is about 1.75x its single one's.
   skills:
+    # P1: single spells.
     - use: {type: weapon, value: 141}
-      when: {range_meters: {min: 7.8, max: 26.0}}
-      cooldown_ticks: 120
+      when: {range_meters: {min: 7.8, max: 26.0}, missing_status: king_advanced}
+      cooldown_ticks: 165
       weight: 3
     - use: {type: weapon, value: 142}
-      when: {range_meters: {min: 7.8, max: 24.0}}
-      cooldown_ticks: 240
+      when: {range_meters: {min: 7.8, max: 24.0}, missing_status: king_advanced}
+      cooldown_ticks: 270
       weight: 3
     - use: {type: weapon, value: 143}
-      when: {range_meters: {min: 10.0, max: 35.0}}
-      cooldown_ticks: 450
+      when: {range_meters: {min: 10.0, max: 35.0}, missing_status: king_advanced}
+      cooldown_ticks: 105
       weight: 2
+    # Holding back, in any phase: the single fire ball alone.
+    - use: {type: weapon, value: 141}
+      when: {range_meters: {min: 7.8, max: 26.0}, status: king_hold}
+      cooldown_ticks: 165
+      weight: 3
     # Inside the slam cone's 8 m.
     - use: {type: weapon, value: 144}
-      when: {range_meters: {max: 7.6}}
+      when: {range_meters: {max: 7.6}, missing_status: king_hold}
       cooldown_ticks: 60
       weight: 4
+    # P2 / P3: advanced spells.
+    - use: {type: weapon, value: 145}
+      when: {range_meters: {min: 7.8, max: 26.0}, status: king_advanced, missing_status: king_hold}
+      cooldown_ticks: 285
+      weight: 3
+    - use: {type: weapon, value: 146}
+      when: {range_meters: {min: 7.8, max: 24.0}, status: king_advanced, missing_status: king_hold}
+      cooldown_ticks: 470
+      weight: 3
+    - use: {type: weapon, value: 147}
+      when: {range_meters: {min: 10.0, max: 35.0}, status: king_advanced, missing_status: king_hold}
+      cooldown_ticks: 180
+      weight: 2
 # Every 20 s of the fight, up to 6 alive.
 spawner:
   trigger: on_alert

@@ -6,5 +6,5 @@ ammo_cost_per_commit: 1
 commit_offset_ticks: 15
 commit_interval_ticks: 45
 max_commit_count: 1
-recovery_ticks: 15
+recovery_ticks: 75
 hold_input_timeout_ticks: 0

@@ -1,8 +1,9 @@
 // gingerbread_king (entity 44) against a player 15 m off, on flat ground:
-//   - he casts the fire ball, the ice cone and the lightning field, and his
-//     spells hurt the player and none of his own side;
+//   - he casts the fire ball, the ice cone and the lightning (single
+//     spells: no boss phase here), and his spells hurt the player and never
+//     himself; his minions they may (K6, W5b);
 //   - his marker expires into king_ice_cone (a projectile's on_expired
-//     spawn_entity), which stands 75 ticks;
+//     spawn_entity), which stands 150 ticks (W5b);
 //   - a cone that grows on a player does not hold it;
 //   - he keeps calling reinforcements, never more than 6 alive;
 //   - crowded, he swings his staff or runs;
@@ -172,6 +173,9 @@ int main() {
     std::array<int, 4> casts{};
     KernelServerEntityState before = state_of(king);
     std::uint32_t cone = 0;
+    // Pillars overlap now that each stands 150 ticks: time only ones first
+    // seen growing, never one already standing when the last one went.
+    std::vector<std::uint32_t> seen_cones;
     int cones = 0, cone_age = 0, cone_min = 1000, cone_max = 0;
     std::size_t most_live = 0;
     std::uint32_t king_side_hits = 0, player_hits = 0;
@@ -195,19 +199,30 @@ int main() {
             }
         }
         const auto standing = all_of(cone_id);
-        if (tick > 1800 && cone == 0u && !standing.empty()) {
-            cone = standing.front().net_id;
+        const auto fresh = std::find_if(standing.begin(), standing.end(), [&](const auto& s) {
+            return std::find(seen_cones.begin(), seen_cones.end(), s.net_id) == seen_cones.end();
+        });
+        for (const auto& s : standing) {
+            if (std::find(seen_cones.begin(), seen_cones.end(), s.net_id) == seen_cones.end() &&
+                (tick <= 1800 || cone != 0u)) {
+                seen_cones.push_back(s.net_id);
+            }
+        }
+        if (tick > 1800 && cone == 0u && fresh != standing.end()) {
+            cone = fresh->net_id;
+            seen_cones.push_back(cone);
             ++cones;
             cone_age = 0;
             walk_from = state_of(player).position;
             std::printf("[king] tick %d cone %.2f m from the player, hp %u\n", tick,
-                        flat_distance(walk_from, standing.front().position), standing.front().hp);
+                        flat_distance(walk_from, fresh->position), fresh->hp);
         } else if (cone != 0u) {
             const bool alive = std::any_of(standing.begin(), standing.end(),
                 [&](const auto& s) { return s.net_id == cone; });
             ++cone_age;
             // Walk away from the first one.
-            if (alive && cones == 1 && cone_age <= 45) {
+            // 90 ticks: it throws whoever it grows under up first (W5b).
+            if (alive && cones == 1 && cone_age <= 90) {
                 drive(player, {0.0f, 1.0f});
                 walked = flat_distance(walk_from, state_of(player).position);
             }
@@ -225,17 +240,17 @@ int main() {
         before = after;
         for (const KernelDamageRecord& record : query(kernel)) {
             if (record.victim_net_id == player) ++player_hits;
-            else if (record.attacker_net_id == king && record.victim_net_id != cone) ++king_side_hits;
+            else if (record.attacker_net_id == king && record.victim_net_id == king) ++king_side_hits;
         }
         most_live = std::max(most_live, all_of(gingerbread_id).size() + all_of(warrior_id).size());
     }
     std::printf("[king] casts fire %d ice %d lightning %d slam %d; cones %d, stood %d-%d ticks; "
-                "walked %.2f m; hits on player %u, on his side %u; most reinforcements %zu\n",
+                "walked %.2f m; hits on player %u, on himself %u; most reinforcements %zu\n",
                 casts[0], casts[1], casts[2], casts[3], cones, cone_min, cone_max, walked,
                 player_hits, king_side_hits, most_live);
     require(casts[0] > 0 && casts[1] > 0 && casts[2] > 0);
     require(cones >= 3);
-    require(cone_min >= 74 && cone_max <= 77);
+    require(cone_min >= 149 && cone_max <= 152);
     require(walked > 2.0f);
     require(player_hits > 0u && king_side_hits == 0u);
     require(most_live >= 3u && most_live <= 6u);
@@ -259,6 +274,51 @@ int main() {
     std::printf("[king] crowded: %d slams, got %.1f m away\n", slams, furthest);
     require(slams > 0);
     require(furthest > 8.0f);
+
+    // Fight 3 (W5b): with king_advanced (1020) he casts the advanced spells
+    // only (slots 4-6: 145-147), a commit per round; with king_hold (1022)
+    // as well, the single fire ball alone (slot 0).
+    for (const std::uint32_t id : {gingerbread_id, warrior_id}) {
+        for (const auto& state : all_of(id)) {
+            require(Kernel_ServerDestroyEntity(kernel, state.net_id, KernelDespawnReason_Destroyed));
+        }
+    }
+    require(Kernel_ServerApplyStatusEffect(kernel, king, 1020u, 0u));
+    std::array<int, 7> rounds{};
+    const auto fight = [&](int ticks, bool hold) {
+        // A cast under way when a status lands finishes: count from 150 on.
+        const int settle = 150;
+        rounds.fill(0);
+        for (int tick = 0; tick < ticks; ++tick) {
+            require(Kernel_ServerSetEntityHealth(kernel, player, full_hp));
+            if (hold && tick % 300 == 0) {
+                require(Kernel_ServerApplyStatusEffect(kernel, king, 1022u, 301u));
+            }
+            if (tick % 300 == 0) {
+                place(king, {40.0f, 0.0f, 0.0f});
+                place(player, {25.0f, 0.0f, 0.0f});
+            }
+            before = state_of(king);
+            step();
+            const KernelServerEntityState after = state_of(king);
+            for (std::size_t slot = 0; slot < rounds.size() && tick >= settle; ++slot) {
+                if (after.ammo[slot] < before.ammo[slot]) {
+                    rounds[slot] += before.ammo[slot] - after.ammo[slot];
+                }
+            }
+        }
+    };
+    fight(2400, false);
+    std::printf("[king] advanced: commits fire %d ice %d lightning %d | triple %d barrage %d "
+                "bolts %d\n", rounds[0], rounds[1], rounds[2], rounds[4], rounds[5], rounds[6]);
+    require(rounds[0] == 0 && rounds[1] == 0 && rounds[2] == 0);
+    require(rounds[4] >= 3 && rounds[5] >= 4 && rounds[6] >= 6);
+    fight(900, true);
+    std::printf("[king] holding: commits fire %d ice %d lightning %d | triple %d barrage %d "
+                "bolts %d\n", rounds[0], rounds[1], rounds[2], rounds[4], rounds[5], rounds[6]);
+    require(rounds[0] > 0);
+    require(rounds[1] == 0 && rounds[2] == 0 && rounds[3] == 0);
+    require(rounds[4] == 0 && rounds[5] == 0 && rounds[6] == 0);
 
     // A warrior charging at a cone that grew in its way.
     require(Kernel_ServerDestroyEntity(kernel, king, KernelDespawnReason_Destroyed));

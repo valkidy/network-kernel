@@ -16,7 +16,8 @@ triggers:
       template: king_ice_cone_blast
       entity: king_ice_cone
       # 60-90 is the range asked for (user 2026-12-07).
-      entity_lifetime: 75
+      # K2c: the pillar stands 150 ticks.
+      entity_lifetime: 150
       position: event.position
       direction: event.direction
       owner: event.instigator
