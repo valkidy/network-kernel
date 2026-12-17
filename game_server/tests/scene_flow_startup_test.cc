@@ -873,10 +873,22 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
             altar.at.x, altar.at.y, altar.at.z, stood.y);
         // On the same ground as the player: not buried, not floating.
         require(std::abs(stood.y - altar.at.y) < 0.6f);
-        activate(server.kernel, 1u, player, altar.net_id, request++);
         const std::size_t which = static_cast<std::size_t>(&altar - altars.data());
         const auto held = [&] { return objectives()[which]; };
-        require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING; }, 2.0));
+        // Lit within 2 s. Patrols are aimed at the player, and one walking by
+        // can shove them out of reach before the request lands, so, as in the
+        // hold below, they are kept alive and beside it, and ask again.
+        bool lit = false;
+        for (int tick = 0; tick < 60 && !lit; ++tick) {
+            require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+            if (tick % 15 == 0) {
+                require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
+                activate(server.kernel, 1u, player, altar.net_id, request++);
+            }
+            world.frame(false);
+            lit = held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING;
+        }
+        require(lit);
         require(held().hp > 400u && held().hp <= 450u);
         if (which == 2u) {
             // Knocked off the canopy's deck to below it: out of the circle
@@ -926,6 +938,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         world.settle(0.2);
         const std::uint32_t staff_item[] = {3038u, 3039u, 3044u};
         std::uint32_t staff = 0;
+        KernelItemInstanceId staff_id = 0;
         for (KernelItemInstanceId id = 1; id < 5000u && staff == 0u; ++id) {
             KernelItemInstanceView item{};
             item.struct_size = sizeof(item);
@@ -937,16 +950,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
             require(std::hypot(lies.x - altar.at.x, lies.z - altar.at.z) < 2.5f);
             require(std::abs(lies.y - altar.at.y) < 1.5f);
             require(item.drop_tag == KERNEL_DROP_TAG_MAP_WEAPON);
-            KernelGameplayRequest take{};
-            take.struct_size = sizeof(take);
-            take.requester_peer = 1u;
-            take.request_id = request++;
-            take.instigator_net_id = player;
-            take.domain_action = KernelDomainAction_Pickup;
-            take.selected_item_instance_id = id;
-            take.target_net_id = staff;
-            take.requested_quantity = 1;
-            require(Kernel_SubmitGameplayRequest(server.kernel, &take));
+            staff_id = id;
         }
         require(staff != 0u);
         // And two potions round it for the taking (issue 25).
@@ -962,13 +966,35 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
             ++potions;
         }
         require(potions == 2);
-        require(world.until([&] {
+        // Picked up within 2 s. The hold's last wave is still about, so, as in
+        // the hold, the player is kept alive and beside it, and asks again.
+        const auto armed_with_staff = [&] {
             const KernelServerEntityState now = world.state_of(player);
             for (std::uint32_t slot = 0; slot < now.weapon_slot_count; ++slot) {
                 if (now.weapon_ids[slot] == staff_weapon[which] && now.ammo[slot] != 0u) return true;
             }
             return false;
-        }, 2.0));
+        };
+        bool armed = false;
+        for (int tick = 0; tick < 60 && !armed; ++tick) {
+            require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+            if (tick % 15 == 0) {
+                require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
+                KernelGameplayRequest take{};
+                take.struct_size = sizeof(take);
+                take.requester_peer = 1u;
+                take.request_id = request++;
+                take.instigator_net_id = player;
+                take.domain_action = KernelDomainAction_Pickup;
+                take.selected_item_instance_id = staff_id;
+                take.target_net_id = staff;
+                take.requested_quantity = 1;
+                require(Kernel_SubmitGameplayRequest(server.kernel, &take));
+            }
+            world.frame(false);
+            armed = armed_with_staff();
+        }
+        require(armed);
     }
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_BOSS; }, 5.0));
     Objective king{};
@@ -1007,7 +1033,11 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(frames > 1500 && frames < 1900);
     std::printf("demo: %d enemy-ticks within 3 m during the countdown\n", in_reach);
     require(in_reach > 300);
-    require(most >= 8u && most <= 40u);  // waves of 3-4 and the patrols
+    // Waves of 3-4 and the patrols. Patrol 8 is paid for in points (R4): at
+    // this level time a lone player may have about 14 points out, a dozen or
+    // so gingerbread, where its old first stage fielded one squad of at most
+    // six; measured 41 at the peak.
+    require(most >= 8u && most <= 50u);
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_EXTRACT; }, 5.0));
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
