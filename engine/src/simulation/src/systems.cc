@@ -1115,6 +1115,9 @@ bool execute_action_graph_commands(
             if (status_template == nullptr) {
                 return false;
             }
+            const std::uint32_t duration_ticks = apply_status->duration_ticks != 0u
+                ? apply_status->duration_ticks
+                : status_template->duration_ticks;
             PeerId source_peer = apply_status->provenance.owner_peer;
             const std::optional<entt::entity> source_entity =
                 world.find_entity(apply_status->source);
@@ -1137,7 +1140,7 @@ bool execute_action_graph_commands(
                 same_status->source = apply_status->source;
                 same_status->source_peer = source_peer;
                 same_status->expire_tick =
-                    engine.current_tick() + status_template->duration_ticks;
+                    engine.current_tick() + duration_ticks;
                 advance_status_revision(status_state);
                 engine.queue_status_effect_presentation(
                     apply_status->target,
@@ -1158,7 +1161,7 @@ bool execute_action_graph_commands(
                     same_status->source = apply_status->source;
                     same_status->source_peer = source_peer;
                     same_status->expire_tick =
-                        engine.current_tick() + status_template->duration_ticks;
+                        engine.current_tick() + duration_ticks;
                     advance_status_revision(status_state);
                     engine.queue_status_effect_presentation(
                         apply_status->target,
@@ -1191,7 +1194,7 @@ bool execute_action_graph_commands(
                 same_status->applied_direction = apply_status->direction;
                 if (status_template->refresh_on_stack) {
                     same_status->expire_tick =
-                        engine.current_tick() + status_template->duration_ticks;
+                        engine.current_tick() + duration_ticks;
                 }
                 if (prepared_stack.batch.has_value() &&
                     !execute_action_graph_commands(
@@ -1254,7 +1257,7 @@ bool execute_action_graph_commands(
                 apply_status->source,
                 source_peer,
                 applied_tick,
-                applied_tick + status_template->duration_ticks,
+                applied_tick + duration_ticks,
                 status_template->interval_ticks == 0u
                     ? 0u
                     : applied_tick + status_template->interval_ticks,
