@@ -3,8 +3,9 @@
 //   - full health: single spells, no phase status;
 //   - 50%: frozen ground, one door by the nearest player, fire balls only;
 //   - 20%: three doors round the two players, another wave 900 ticks on;
-//   - a blow past 80% stops on 80% (M5) and starts P2: king_advanced and a
-//     hold (king_hold) during which his health stays on the threshold;
+//   - damage past 80% stops on 80% (M5, W5a's phase_gate_80) and starts
+//     P2: king_advanced and a hold (king_hold), after which the gate lifts;
+//   - an advanced spell's recovery makes him vulnerable (M4, W5a);
 //   - P2's advanced casts share their commits between the players in sight
 //     and count them by players (ice cone 2 + n, lightning 4 + n) (M2);
 //   - 20%: king_phase_low, a hold, and he keeps more than 18 m away (K5).
@@ -189,26 +190,29 @@ int main() {
     // P1: single spells, none of the phase statuses.
     for (int tick = 0; tick < 60; ++tick) { keep_players(); step(); }
     require(!has_status(king, 1020u) && !has_status(king, 1021u) && !has_status(king, 1022u));
+    // Both gates (W5a) from the start.
+    require(has_status(king, 1014u) && has_status(king, 1015u));
 
-    // A blow from 85% to 70% stops on 80% (M5) and starts P2: king_advanced,
-    // and a 60-tick hold (king_hold) with his health floored.
-    require(Kernel_ServerSetEntityHealth(kernel, king, 10500u));
-    keep_players();
-    step();
-    std::printf("[phases] after the 70%% blow: hp %u\n", state_of(king).hp);
-    require(state_of(king).hp == 12000u);
-    require(has_status(king, 1020u) && has_status(king, 1022u));
+    // Burn (5 every 15 ticks, 120 ticks) from 3 over 80%: it stops on 80%
+    // (M5) and starts P2: king_advanced and a 60-tick hold; through the hold
+    // the burn takes nothing, after it the 80% gate is gone and it bites.
+    require(Kernel_ServerSetEntityHealth(kernel, king, 12003u));
+    require(Kernel_ServerApplyStatusEffect(kernel, king, 1001u, 0u));
+    int gate_tick = -1;
+    for (int tick = 0; tick < 30 && gate_tick < 0; ++tick) {
+        keep_players();
+        step();
+        if (has_status(king, 1020u)) gate_tick = tick;
+    }
+    std::printf("[phases] 80%% gate at tick %d: hp %u\n", gate_tick, state_of(king).hp);
+    require(gate_tick >= 0 && state_of(king).hp == 12000u && has_status(king, 1022u));
+    for (int tick = 0; tick < 55; ++tick) { keep_players(); step(); }
+    require(state_of(king).hp == 12000u && has_status(king, 1014u));
+    for (int tick = 0; tick < 60; ++tick) { keep_players(); step(); }
+    std::printf("[phases] after the hold: hp %u\n", state_of(king).hp);
+    require(!has_status(king, 1022u) && !has_status(king, 1014u) && has_status(king, 1015u));
+    require(state_of(king).hp < 12000u);
     require(Kernel_ServerSetEntityHealth(kernel, king, 11000u));
-    keep_players();
-    step();
-    require(state_of(king).hp == 12000u);
-    for (int tick = 0; tick < 70; ++tick) { keep_players(); step(); }
-    require(!has_status(king, 1022u));
-    // Past the hold, damage goes through again.
-    require(Kernel_ServerSetEntityHealth(kernel, king, 11000u));
-    keep_players();
-    step();
-    require(state_of(king).hp == 11000u);
 
     // P2 with two players in sight (M2): each advanced cast shares its
     // commits between them, ice cone 2 + 2 and lightning 4 + 2, and the far
@@ -217,6 +221,7 @@ int main() {
     std::uint32_t instance = 0, instance_slot = 0, instance_commits = 0;
     std::uint32_t hits_near = 0, hits_far = 0;
     std::vector<std::uint32_t> lightning_casts, ice_casts, fire_casts;
+    int vulnerable_ticks = 0, vulnerable_out_of_recovery = 0;
     for (int tick = 0; tick < 3000; ++tick) {
         keep_players();
         if (tick % 300 == 0) {
@@ -235,6 +240,11 @@ int main() {
             instance_commits = 0;
         }
         instance_commits = std::max(instance_commits, self.action.commit_count);
+        // M4: vulnerable from an advanced spell's recovery, 75 ticks.
+        if (has_status(king, 1013u)) {
+            ++vulnerable_ticks;
+            if (self.action.phase != KernelActionPhase_Recovery) ++vulnerable_out_of_recovery;
+        }
         most_commits[self.active_weapon_slot] =
             std::max(most_commits[self.active_weapon_slot], self.action.commit_count);
         for (const KernelDamageRecord& record : query(kernel)) {
@@ -260,6 +270,9 @@ int main() {
     require(std::count(ice_casts.begin(), ice_casts.end(), 4u) > 0);
     require(std::count(lightning_casts.begin(), lightning_casts.end(), 6u) > 0);
     require(hits_near > 0u && hits_far > 0u);
+    std::printf("[phases] P2: vulnerable %d ticks, %d of them out of recovery\n",
+                vulnerable_ticks, vulnerable_out_of_recovery);
+    require(vulnerable_ticks >= 75 && vulnerable_out_of_recovery < vulnerable_ticks / 4);
 
     // 50%: frozen ground about him (slip on everyone in 22 m but him, his
     // gingerbread too), one door of three gingerbread 8-12 m from the player
@@ -321,10 +334,14 @@ int main() {
     place(far_player, {23.0f, 0.0f, 5.0f});
 
     // P3 (20%): king_phase_low, a hold, and he backs off past 20 m.
-    require(Kernel_ServerSetEntityHealth(kernel, king, 2000u));
-    keep_players();
-    step();
-    require(state_of(king).hp == 3000u);
+    // Burn from 4 over 20%: it stops on 20% (M5, the last gate).
+    require(Kernel_ServerSetEntityHealth(kernel, king, 3004u));
+    require(Kernel_ServerApplyStatusEffect(kernel, king, 1001u, 0u));
+    for (int tick = 0; tick < 30 && !has_status(king, 1021u); ++tick) {
+        keep_players();
+        step();
+    }
+    require(state_of(king).hp == 3000u && has_status(king, 1015u));
     require(has_status(king, 1021u) && has_status(king, 1022u) && has_status(king, 1020u));
     // Doors: 1 + 2 players, the nearest player's first, then the other's.
     std::vector<std::uint32_t> door_ids;
@@ -359,8 +376,10 @@ int main() {
         nearest = std::min(flat_distance(self.position, state_of(near_player).position),
                            flat_distance(self.position, state_of(far_player).position));
     }
-    std::printf("[phases] P3: nearest player %.1f m after the hold\n", nearest);
+    std::printf("[phases] P3: nearest player %.1f m after the hold, hp %u\n", nearest,
+                state_of(king).hp);
     require(nearest > 18.0f);
+    require(state_of(king).hp == 3000u);
     // P3 waves: another every 900 ticks (lightning casts may put one off),
     // each holding him again.
     std::uint32_t waves = 0, wave_doors = 0;

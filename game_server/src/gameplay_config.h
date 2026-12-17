@@ -357,8 +357,11 @@ struct BossPhaseStepConfig {
     // Put on for the rest of the fight.
     std::string status_ref;
     std::uint32_t status_id = 0;
-    // M5: no hit takes it under `below` until the step's hold is over.
-    bool floor = false;
+    // M5: a status with a health floor at `below` (W5a's
+    // apply_damage_taken), put on as the boss is first seen and taken off
+    // when the step's hold is over, so no single hit goes past it.
+    std::string gate_ref;
+    std::uint32_t gate_status_id = 0;
     // M1: the boss holds back (hold_status) this long from the step.
     std::uint32_t hold_ticks = 0;
     // While it holds: backs off from any player nearer than this (K5).
@@ -386,6 +389,11 @@ struct BossPhasesConfig {
     std::string portal_ref;
     std::uint32_t portal_template_id = 0;
     std::vector<std::uint32_t> quiet_weapon_ids;
+    // M4: the status (damage taken x1.5) put on as one of these weapons'
+    // actions goes into recovery: the opening after a slam or a big spell.
+    std::string opening_status_ref;
+    std::uint32_t opening_status_id = 0;
+    std::vector<std::uint32_t> opening_weapon_ids;
     // Doors open at once, over every boss (M3).
     std::uint32_t max_open_portals = 4;
     bool any() const { return !steps.empty(); }

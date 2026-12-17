@@ -566,6 +566,8 @@ void hash_actor_template(
     hash_string(hash, boss.portal_ref);
     hash_scalar(hash, boss.max_open_portals);
     for (const std::uint32_t weapon : boss.quiet_weapon_ids) hash_scalar(hash, weapon);
+    hash_string(hash, boss.opening_status_ref);
+    for (const std::uint32_t weapon : boss.opening_weapon_ids) hash_scalar(hash, weapon);
     const auto hash_locomotion = [&](const BossLocomotionConfig& locomotion) {
         hash_float(hash, locomotion.stop_distance_meters);
         hash_float(hash, locomotion.resume_distance_meters);
@@ -575,7 +577,7 @@ void hash_actor_template(
     for (const BossPhaseStepConfig& step : boss.steps) {
         hash_float(hash, step.below);
         hash_string(hash, step.status_ref);
-        hash_scalar(hash, step.floor);
+        hash_string(hash, step.gate_ref);
         hash_scalar(hash, step.hold_ticks);
         hash_float(hash, step.hold_retreat_meters);
         hash_string(hash, step.item_ref);
@@ -6599,8 +6601,8 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
     const auto fail = [&](const std::string& what) {
         throw std::runtime_error("boss_phases " + what + ": " + name);
     };
-    boss_reject_keys(node, {"hold_status", "portal", "quiet_weapons", "max_open_portals",
-                               "locomotion", "steps"}, "boss_phases");
+    boss_reject_keys(node, {"hold_status", "portal", "quiet_weapons", "opening",
+                               "max_open_portals", "locomotion", "steps"}, "boss_phases");
     BossPhasesConfig phases;
     if (!node["hold_status"] || !node["steps"] || !node["steps"].IsSequence() ||
         node["steps"].size() == 0u) {
@@ -6613,6 +6615,17 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
             phases.quiet_weapon_ids.push_back(weapon.as<std::uint32_t>());
         }
     }
+    if (const YAML::Node opening = node["opening"]) {
+        boss_reject_keys(opening, {"status", "weapons"}, "boss_phases opening");
+        if (!opening["status"] || !opening["weapons"] || !opening["weapons"].IsSequence() ||
+            opening["weapons"].size() == 0u) {
+            fail("opening needs status and weapons");
+        }
+        phases.opening_status_ref = opening["status"].as<std::string>();
+        for (const YAML::Node& weapon : opening["weapons"]) {
+            phases.opening_weapon_ids.push_back(weapon.as<std::uint32_t>());
+        }
+    }
     phases.max_open_portals = node["max_open_portals"].as<std::uint32_t>(4u);
     if (node["locomotion"]) {
         phases.locomotion = boss_locomotion_from_yaml(node["locomotion"]);
@@ -6620,7 +6633,7 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
     }
     float last_below = 1.0f + 1e-6f;
     for (const YAML::Node& step_node : node["steps"]) {
-        boss_reject_keys(step_node, {"below", "status", "floor", "hold_ticks",
+        boss_reject_keys(step_node, {"below", "status", "gate", "hold_ticks",
                                         "hold_retreat_meters", "item", "portals",
                                         "locomotion", "shared"}, "boss_phases step");
         BossPhaseStepConfig step;
@@ -6631,10 +6644,12 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
         }
         last_below = step.below;
         if (step_node["status"]) step.status_ref = step_node["status"].as<std::string>();
-        step.floor = step_node["floor"].as<bool>(false);
+        if (step_node["gate"]) step.gate_ref = step_node["gate"].as<std::string>();
         step.hold_ticks = step_node["hold_ticks"].as<std::uint32_t>(0u);
         step.hold_retreat_meters = step_node["hold_retreat_meters"].as<float>(0.0f);
-        if (step.floor && step.hold_ticks == 0u) fail("a floor needs hold_ticks to last");
+        if (!step.gate_ref.empty() && step.hold_ticks == 0u) {
+            fail("a gate needs hold_ticks to last");
+        }
         if (step_node["item"]) step.item_ref = step_node["item"].as<std::string>();
         if (const YAML::Node portals = step_node["portals"]) {
             boss_reject_keys(portals, {"base", "per_player", "max", "every_ticks",
@@ -13070,6 +13085,7 @@ void resolve_boss_phases(GameServerGameplayConfig* config) {
         bool any_portals = false;
         for (BossPhaseStepConfig& step : phases.steps) {
             if (!step.status_ref.empty()) step.status_id = status_named(step.status_ref);
+            if (!step.gate_ref.empty()) step.gate_status_id = status_named(step.gate_ref);
             if (!step.item_ref.empty()) {
                 const auto item = std::find_if(
                     config->item_templates.begin(), config->item_templates.end(),
@@ -13102,11 +13118,19 @@ void resolve_boss_phases(GameServerGameplayConfig* config) {
             phases.portal_template_id = entity_template_ref_from_yaml(
                 YAML::Node(phases.portal_ref), config->entity_templates);
         }
+        if (!phases.opening_status_ref.empty()) {
+            phases.opening_status_id = status_named(phases.opening_status_ref);
+        }
+        const auto carried = boss.weapon_ids.begin() + boss.weapon_slot_count;
         for (const std::uint32_t weapon : phases.quiet_weapon_ids) {
-            const auto carried = boss.weapon_ids.begin() + boss.weapon_slot_count;
             if (std::find(boss.weapon_ids.begin(), carried, weapon) == carried) {
                 fail("quiet_weapons names a weapon it does not carry: " +
                      std::to_string(weapon));
+            }
+        }
+        for (const std::uint32_t weapon : phases.opening_weapon_ids) {
+            if (std::find(boss.weapon_ids.begin(), carried, weapon) == carried) {
+                fail("opening names a weapon it does not carry: " + std::to_string(weapon));
             }
         }
     }

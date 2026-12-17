@@ -1,7 +1,8 @@
 // A boss's phases (W5b; docs/BOSS_DEMO_PLAYTEST_20261214_ISSUES.md, the
 // gingerbread king table): as its health falls past each step's share it puts
 // a status on itself, holds back for a while, keeps its health on the
-// threshold through that hold (M5), uses an item on itself, opens doors for
+// threshold through that hold (M5, W5a's health floor), uses an item on
+// itself, opens doors for
 // reinforcements around the players, and changes where it stops and backs
 // off (K5). Its spells pick themselves by the statuses (ai.skills when).
 
@@ -105,33 +106,49 @@ void AgentRuntimeManager::tick_boss_phases(const ActorStateView& actors) {
             }
         }
 
-        std::uint32_t hp = self.hp;
-        // M5, until W5a's health floor: a hit that went under the threshold
-        // is undone, for as long as the step holds.
-        if (boss.floor_ticks_left > 0u) {
-            --boss.floor_ticks_left;
-            if (hp < boss.floor_hp &&
-                Kernel_ServerSetEntityHealth(kernel_, agent.net_id,
-                                             static_cast<std::uint16_t>(boss.floor_hp))) {
-                hp = boss.floor_hp;
+        const std::uint32_t hp = self.hp;
+        // M5: every gate from the start (the highest floor holds), so a hit
+        // stops on the next threshold and the step sees hp sit right on it.
+        if (!boss.gates_on) {
+            boss.gates_on = true;
+            for (std::size_t index = boss.next_step; index < phases.steps.size(); ++index) {
+                const std::uint32_t gate = phases.steps[index].gate_status_id;
+                if (gate != 0u && !Kernel_ServerApplyStatusEffect(kernel_, agent.net_id, gate, 0u)) {
+                    boss.gates_on = false;
+                }
             }
         }
+        if (boss.gate_ticks_left > 0u && --boss.gate_ticks_left == 0u) {
+            (void)Kernel_ServerRemoveStatusEffect(kernel_, agent.net_id, boss.gate_to_lift);
+            boss.gate_to_lift = 0u;
+        }
         if (boss.hold_ticks_left > 0u) --boss.hold_ticks_left;
+        // M4: the opening after a slam or a big spell.
+        const std::uint32_t weapon = self.weapon_ids[std::min<std::size_t>(
+            self.active_weapon_slot, KERNEL_MAX_WEAPON_SLOTS - 1u)];
+        if (phases.opening_status_id != 0u && self.action.phase == KernelActionPhase_Recovery &&
+            self.action.action_instance_id != boss.opened_instance &&
+            std::find(phases.opening_weapon_ids.begin(), phases.opening_weapon_ids.end(),
+                      weapon) != phases.opening_weapon_ids.end()) {
+            boss.opened_instance = self.action.action_instance_id;
+            (void)Kernel_ServerApplyStatusEffect(kernel_, agent.net_id,
+                                                 phases.opening_status_id, 0u);
+        }
 
         while (boss.next_step < phases.steps.size()) {
             const BossPhaseStepConfig& step = phases.steps[boss.next_step];
-            const float threshold = step.below * static_cast<float>(self.max_hp);
-            if (!(static_cast<float>(hp) < threshold)) break;
+            // W5a's floor rounds up: 80% of 15000 holds at 12000.
+            const float threshold = std::ceil(step.below * static_cast<float>(self.max_hp));
+            if (static_cast<float>(hp) > threshold) break;
             if (!shared_skills_.available(step.shared_group, step.shared_max_active)) break;
             shared_skills_.use(step.shared_group, step.shared_cooldown_ticks);
-            if (step.floor) {
-                boss.floor_hp = static_cast<std::uint32_t>(std::ceil(threshold));
-                boss.floor_ticks_left = step.hold_ticks;
-                if (hp < boss.floor_hp &&
-                    Kernel_ServerSetEntityHealth(kernel_, agent.net_id,
-                                                 static_cast<std::uint16_t>(boss.floor_hp))) {
-                    hp = boss.floor_hp;
+            if (step.gate_status_id != 0u) {
+                if (boss.gate_ticks_left > 0u) {
+                    (void)Kernel_ServerRemoveStatusEffect(kernel_, agent.net_id,
+                                                          boss.gate_to_lift);
                 }
+                boss.gate_to_lift = step.gate_status_id;
+                boss.gate_ticks_left = step.hold_ticks;
             }
             if (step.status_id != 0u) {
                 (void)Kernel_ServerApplyStatusEffect(kernel_, agent.net_id, step.status_id, 0u);

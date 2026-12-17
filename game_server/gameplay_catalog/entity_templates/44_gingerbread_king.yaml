@@ -117,12 +117,15 @@ boss_phases:
   portal: reinforcement_portal
   # M1: no door opens while he calls down a lightning barrage.
   quiet_weapons: [147]
+  # M4: damage taken x1.5 (vulnerable, 75 ticks) as the staff slam or an
+  # advanced spell goes into its 75-tick recovery.
+  opening: {status: vulnerable, weapons: [144, 145, 146, 147]}
   max_open_portals: 4
   locomotion: {stop_distance_meters: 10.0, resume_distance_meters: 13.0, retreat_trigger_meters: 6.0}
   steps:
     - below: 0.8
       status: king_advanced
-      floor: true
+      gate: phase_gate_80
       hold_ticks: 60
     # 50%: frozen ground about him for 14 s (slip on all but him), a door of
     # three gingerbread by the player nearest him, single fire balls only
@@ -138,7 +141,7 @@ boss_phases:
       shared: {group: king_frozen_ground, max_active: 1, cooldown_ticks: 1800}
     - below: 0.2
       status: king_phase_low
-      floor: true
+      gate: phase_gate_20
       hold_ticks: 210
       hold_retreat_meters: 24.0
       locomotion: {stop_distance_meters: 20.0, resume_distance_meters: 24.0, retreat_trigger_meters: 12.0}

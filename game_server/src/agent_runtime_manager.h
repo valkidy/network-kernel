@@ -268,9 +268,13 @@ private:
     struct BossRuntime {
         std::size_t next_step = 0;
         std::uint32_t hold_ticks_left = 0;
-        // M5: health it is kept at or above while floor_ticks_left lasts.
-        std::uint32_t floor_hp = 0;
-        std::uint32_t floor_ticks_left = 0;
+        // M5: every step's gate goes on once (retried while refused); the
+        // last step's comes off when gate_ticks_left runs out.
+        bool gates_on = false;
+        std::uint32_t gate_to_lift = 0;
+        std::uint32_t gate_ticks_left = 0;
+        // M4: the action whose recovery already opened it up.
+        std::uint32_t opened_instance = 0;
         // Where its phase has it stop and back off (K5), apart from a hold.
         float stop_meters = 0.0f;
         float resume_meters = 0.0f;
