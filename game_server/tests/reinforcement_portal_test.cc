@@ -123,8 +123,9 @@ int main() {
     // Unknown body: timed to the walk's whole budget, late but never early.
     require(gs::spawner_crossing_ticks(door, nullptr, 20u, 75u) == 95u);
 
-    // Every scene 14 assault comes through it: the three altars' holds and
-    // the extraction countdown. Counted, so a scene that lost its assaults
+    // Every scene 14 assault comes through it: the three altars' holds (the
+    // extraction countdown and its waves went with W4b; the king's altar has
+    // none). Counted, so a scene that lost its assaults
     // cannot pass this by having none to check.
     {
         const gs::GameServerGameplayConfig boss = gs::default_game_server_gameplay_config(14u);
@@ -137,7 +138,7 @@ int main() {
             }
         }
         std::printf("[scene 14] %u assaults, all through the portal\n", assaults);
-        require(assaults == 4u);
+        require(assaults == 3u);
     }
 
     const std::vector<std::uint8_t> scene = read_ground_scene();
