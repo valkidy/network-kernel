@@ -44,9 +44,13 @@
 //                              its low corner (0 .. edge), y above its border
 //                              (the stamp's height 0), |y| <= 100 m
 //   .. u32[triangle_count][3]  vertex indices; the front face is the one
-//                              cross(b - a, c - a) points out of, so a
-//                              walkable face is counter-clockwise seen from
-//                              above. No index repeats inside a triangle.
+//                              cross(b - a, c - a) points out of (a
+//                              walkable face's normal points up). That is
+//                              Unity's own front face in the same axes, so
+//                              an exporter writes Unity's index order as it
+//                              is -- no swap (checked on U5's altar export:
+//                              swapped, rays pass through the tops). No
+//                              index repeats inside a triangle.
 //
 // NKGM v1 -- a painted ground height map on the 1.2 m grid, cooked from
 // GroundMapExporter.cs's 16-bit PNG (tools/terrain/ground_png_to_nkgm.py):
