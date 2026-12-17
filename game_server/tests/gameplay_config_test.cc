@@ -502,7 +502,8 @@ std::string game_rule_director_yaml() {
 
 std::vector<std::uint8_t> make_entity_template_bundle_zip(
     const std::string& sentry_template_yaml,
-    const std::string& director_template_yaml = {}) {
+    const std::string& director_template_yaml = {},
+    const std::string& player_weapon_slots_yaml = "  - 3\n  - 1\n") {
     std::vector<std::pair<std::string, std::string>> files;
     files.push_back({
         "gameplay_catalog.yaml",
@@ -543,9 +544,8 @@ std::vector<std::uint8_t> make_entity_template_bundle_zip(
         "  controller: character\n"
         "  move_speed_meters_per_second: 5.0\n"
         "  collider_template: player_movement_capsule\n"
-        "weapon_slots:\n"
-        "  - 3\n"
-        "  - 1\n"
+        "weapon_slots:\n" +
+        player_weapon_slots_yaml +
         "active_weapon_slot: 0\n"
         "animations:\n"
         "  idle: 0\n"
@@ -1154,6 +1154,26 @@ int main() {
         }
         return false;
     };
+    // A player carries one weapon per category (4); the kernel's 8 weapon
+    // slots (ABI 115) are for agents such as the king.
+    const auto player_slots_error = [&](const std::string& slots_yaml) {
+        try {
+            const std::vector<std::uint8_t> bundle =
+                make_entity_template_bundle_zip(
+                    sentry_grunt_entity_template_yaml("actor"), {}, slots_yaml);
+            (void)network_example::game_server::
+                load_gameplay_config_from_bundle_memory(
+                    bundle.data(),
+                    static_cast<std::uint32_t>(bundle.size()),
+                    "gameplay_catalog.yaml");
+        } catch (const std::exception& error) {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    require(player_slots_error("  - 3\n  - 1\n  - 0\n  - 13\n").empty());
+    require(player_slots_error("  - 3\n  - 1\n  - 0\n  - 13\n  - 14\n")
+                .find("weapon_slots count must be 0 to 4: player") != std::string::npos);
     require(rejects_game_rule(replace_once(
         valid_game_rule_yaml, "kind: game_rule", "kind: unknown_rule")));
     require(rejects_game_rule(replace_once(

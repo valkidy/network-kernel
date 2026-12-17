@@ -6003,16 +6003,19 @@ ActorTemplateConfig actor_template_from_yaml(
     }
     // A player may start with no weapon at all and play on items alone; an
     // agent always needs one, its controller fires the active slot.
-    const std::size_t min_weapon_slots =
-        actor_template.actor_type == kActorTypePlayer ? 0u : 1u;
+    // A player's weapons live in its weapon container, one slot per weapon
+    // category (KERNEL_WEAPON_CATEGORY_COUNT); only agents may use every
+    // kernel weapon slot (KERNEL_MAX_WEAPON_SLOTS, 8 since ABI 115).
+    const bool is_player = actor_template.actor_type == kActorTypePlayer;
+    const std::size_t min_weapon_slots = is_player ? 0u : 1u;
+    const std::size_t max_weapon_slots =
+        is_player ? KERNEL_WEAPON_CATEGORY_COUNT : actor_template.weapon_ids.size();
     if (weapon_slots.size() < min_weapon_slots ||
-        weapon_slots.size() > actor_template.weapon_ids.size()) {
+        weapon_slots.size() > max_weapon_slots) {
         throw std::runtime_error(
-            actor_template.actor_type == kActorTypePlayer
-                ? "actor template weapon_slots count must be 0 to 4: " +
-                      actor_template.name
-                : "actor template weapon_slots count must be 1 to 4: " +
-                      actor_template.name);
+            "actor template weapon_slots count must be " +
+            std::to_string(min_weapon_slots) + " to " +
+            std::to_string(max_weapon_slots) + ": " + actor_template.name);
     }
     actor_template.weapon_slot_count =
         static_cast<std::uint8_t>(weapon_slots.size());
@@ -12339,9 +12342,12 @@ void apply_demo_config(
         throw std::runtime_error("demo needs the player entity template: " + path);
     }
     if (const YAML::Node weapons = demo["weapons"]) {
+        // The player's weapons: one per weapon category, not every kernel slot.
         if (!weapons.IsSequence() || weapons.size() == 0u ||
-            weapons.size() > KERNEL_MAX_WEAPON_SLOTS) {
-            throw std::runtime_error("demo.weapons needs 1 to 4 weapon ids: " + path);
+            weapons.size() > KERNEL_WEAPON_CATEGORY_COUNT) {
+            throw std::runtime_error(
+                "demo.weapons needs 1 to " + std::to_string(KERNEL_WEAPON_CATEGORY_COUNT) +
+                " weapon ids: " + path);
         }
         player->weapon_ids = {};
         for (std::size_t slot = 0; slot < weapons.size(); ++slot) {
