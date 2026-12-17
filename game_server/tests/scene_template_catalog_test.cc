@@ -278,26 +278,27 @@ void bundle_templates() {
     require(rule->nodes[1].has_spawn_effect);
     require(patrol.patrols.size() == 1u && patrol.patrols[0].id == 1u);
 
-    // The boss demo's patrols thicken over its 15 minutes, and its extraction
-    // -- nothing before it -- goes straight to the last stage.
+    // The boss demo's patrol is paid for in points (R4): an income curve that
+    // rises to 12:00 and squad cards that unlock over the level.
     const gs::GameServerGameplayConfig boss =
         gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, "level_forest_boss");
-    require(boss.patrols.size() == 1u && boss.patrols[0].stages.size() == 4u);
+    require(boss.patrols.size() == 1u && boss.patrols[0].stages.empty());
+    const gs::PatrolDefinitionConfig& boss_patrol = boss.patrols[0];
+    require(boss_patrol.trigger == gs::PatrolSpawnTrigger::kPointBudget);
+    const gs::PatrolPointBudgetConfig& points = boss_patrol.point_budget;
     const std::uint32_t minute = 60u * 30u;
-    const std::uint32_t wanted[4][3] = {
-        {0u, 45u * 30u, 1u},
-        {15u * minute / 4u, 40u * 30u, 1u},
-        {15u * minute / 2u, 30u * 30u, 2u},
-        {15u * minute * 3u / 4u, 20u * 30u, 3u}};
-    for (std::size_t i = 0; i < 4u; ++i) {
-        const gs::PatrolStageConfig& stage = boss.patrols[0].stages[i];
-        require(stage.from_ticks == wanted[i][0]);
-        require(stage.interval_ticks == wanted[i][1]);
-        require(stage.live_squads == wanted[i][2]);
+    require(points.income.size() == 4u);
+    require(points.income.front().at_ticks == 0u && points.income.back().at_ticks == 12u * minute);
+    for (std::size_t i = 1; i < points.income.size(); ++i) {
+        require(points.income[i].points_per_second > points.income[i - 1].points_per_second);
+        require(points.income[i].live_points > points.income[i - 1].live_points);
     }
-    // live_squads is the lone player's count only while these are 1.
-    require(boss.patrols[0].around_players.groups_per_member == 1.0f);
-    require(boss.patrols[0].around_players.groups_per_player == 1.0f);
+    require(points.cards.size() == 4u);
+    require(points.cards.front().from_ticks == 0u);
+    for (const gs::PatrolSquadCard& card : points.cards) {
+        require(gs::patrol_card_full_cost(card) <= points.bank_points);
+    }
+    require(points.combat_income_share == 0.5f && points.combat_exit_ticks == 300u);
     const auto boss_rule = std::find_if(boss.game_rules.begin(), boss.game_rules.end(), [&](const gs::GameRuleConfig& r) {
         return r.director_template_id == boss.preload_director_template_ids.at(0);
     });
@@ -435,6 +436,31 @@ void catalog_rules() {
         stage_why = e.what();
     }
     require(stage_why.find("patrol_stage must be last") != std::string::npos);
+    // patrol_combat marks a hold as a fight for point-budget patrols, and
+    // only a hold: the countdown has nowhere to stand.
+    const gs::GameServerGameplayConfig marked = gs::load_scene_template_config_from_catalog_file(
+        write_catalog(yaml, with(boss,
+            replaced(boss_yaml, "      assault: altar_squad\n",
+                "      assault: altar_squad\n      patrol_combat: true\n"))),
+        "level_forest_boss");
+    std::size_t combat_nodes = 0;
+    for (const gs::GameRuleConfig& rule : marked.game_rules) {
+        for (const gs::GameRuleNodeConfig& node : rule.nodes) {
+            combat_nodes += node.patrol_combat ? 1u : 0u;
+            require(!node.patrol_combat || node.hold_ticks > 0u);
+        }
+    }
+    require(combat_nodes == 1u);
+    std::string combat_why;
+    try {
+        (void)gs::load_scene_template_config_from_catalog_file(
+            write_catalog(yaml, with(boss,
+                replaced(boss_yaml, "patrol_stage: last", "patrol_stage: last\n      patrol_combat: true"))),
+            "level_forest_boss");
+    } catch (const std::exception& e) {
+        combat_why = e.what();
+    }
+    require(combat_why.find("patrol_combat needs a hold") != std::string::npos);
     // stamps.require: catalog stamps, each once, sane counts.
     for (const auto& [with_what, expected] : std::initializer_list<std::pair<const char*, const char*>>{
              {"{id: 99}", "stamp 99, which has no template"},

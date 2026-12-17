@@ -1,6 +1,9 @@
-# The boss demo's patrol (level_forest_boss): squads 4-6 strong for a lone
-# player, coming more often the longer the level runs. gingerbread_warband's
-# otherwise.
+# The boss demo's patrol (level_forest_boss), paid for in points: each group
+# of players earns points on an income curve that rises with level time, and
+# spends them on the squad card it drew. R4 of
+# docs/BOSS_DEMO_PLAYTEST_20261214_ISSUES.md has the decisions; the numbers
+# below are its starting table, to be tuned against playtest logs (the server
+# logs `patrol budget` once a minute: income, live, killed).
 id: 8
 name: gingerbread_demo_squad
 # Aimed at players rather than at the map: a squad starts 50-60 m from a
@@ -14,56 +17,71 @@ where:
   # player has to step aside to avoid it.
   pass_within_meters: 15.0
   exit_spread_degrees: 30.0
-  # The squad leash: players closer than this are one target.
+  # The squad leash: players closer than this are one target, and one wallet.
   group_radius_meters: 18.0
-  # One squad near each player, one per player across the server, times the
-  # stage's live_squads.
-  groups_per_member: 1.0
-  groups_per_player: 1.0
-  # A minute with nothing near a group puts it ahead of everyone's second
-  # squad, ceiling or not.
+  # A minute with nothing near a group puts it first in line, and past
+  # max_live_points below. It still has to have the points.
   floor_interval_ticks: 1800
 seed: 7741
-# 15 minutes at 30 Hz, from when the first player is in the level. Nothing
-# fails when it is up; the last stage just goes on. Provisional (2026-12-12,
-# was 25): runs should take 10-15 minutes, to be tuned after a playtest.
-level_time_ticks: 27000
-# from_share is of level_time_ticks. live_squads is for a lone player: it
-# multiplies groups_per_member and groups_per_player above, so each further
-# player brings as many again. interval_ticks is one squad for the whole party
-# however large, as ever. A new stage changes what spawns next and leaves the
-# squads that are out alone. A mission node with `patrol_stage: last` (the
-# extraction countdown) goes straight to the last one.
-stages:
-  - {from_share: 0.0, interval_ticks: 1350, live_squads: 1}   # 45 s
-  - {from_share: 0.25, interval_ticks: 1200, live_squads: 1}  # 40 s, from 3:45
-  - {from_share: 0.5, interval_ticks: 900, live_squads: 2}    # 30 s, from 7:30
-  - {from_share: 0.75, interval_ticks: 600, live_squads: 3}   # 20 s, from 11:15
-# By the size of the group a squad is aimed at. Floors plus capacity within
-# each tier, as before: the floors have to fit the tier's smallest squad and
-# the ceilings fill its largest, or the catalog refuses to load. A loner's
-# tier has no warrior or mage floor because the full warband's floors alone
-# are six bodies.
-squad_by_group_size:
-  - members: {min: 1, max: 1}
-    count: {min: 4, max: 6}
-    composition:
-      - {entity_template: gingerbread_warrior, min: 0, max: 1}
-      - {entity_template: gingerbread_mage, min: 0, max: 1}
-      - {entity_template: gingerbread, min: 3, max: 4}
-  - members: {min: 2, max: 2}
-    count: {min: 6, max: 9}
-    composition:
-      - {entity_template: gingerbread_warrior, min: 1, max: 3}
-      - {entity_template: gingerbread_mage, min: 0, max: 2}
-      - {entity_template: gingerbread, min: 4, max: 8}
-  # Three or more: the warband as it was.
-  - members: {min: 3}
-    count: {min: 8, max: 12}
-    composition:
-      - {entity_template: gingerbread_warrior, min: 1, max: 5}
-      - {entity_template: gingerbread_mage, min: 1, max: 3}
-      - {entity_template: gingerbread, min: 4, max: 8}
+# Points price a squad: gingerbread 1, warrior 3, mage 4 is the reference the
+# cards are priced from, not a rule anything applies.
+point_budget:
+  # A lone player's income and how many points may be alive near them, by
+  # level time (30 ticks a second, from when the first player is in the
+  # level); linear between key points, flat after the last. Pressure ratio
+  # (income / an estimated 0.35 points a second cleared) 0.4 -> 1.6: it
+  # passes 1 around 8:00, and live_points is what it then piles up to.
+  income:
+    - {at_ticks: 0, points_per_second: 0.15, live_points: 8}        # 0:00
+    - {at_ticks: 7200, points_per_second: 0.25, live_points: 14}    # 4:00
+    - {at_ticks: 14400, points_per_second: 0.40, live_points: 22}   # 8:00
+    - {at_ticks: 21600, points_per_second: 0.55, live_points: 30}   # 12:00 on
+  # A group of n earns, and may have alive, 1 + 0.5 x (n - 1) times a lone
+  # player's.
+  extra_member_share: 0.5
+  # What another group's combat share may raise a group to: twice its own.
+  transfer_cap: 2.0
+  # Unspent points one player may hold: the dearest card, full. Hiding for
+  # five minutes does not bank five minutes of squads.
+  bank_points: 12
+  # Across every group, so four players apart do not field 240 points.
+  max_live_points: 120
+  # A group in an altar hold (a game rule node marked patrol_combat) earns
+  # half; the other half goes to the groups that are not, and what none of
+  # them can take is stored and paid out after the fight at up to half again
+  # a group's own income. Ten seconds out of the zone ends the fight.
+  combat:
+    income_share: 0.5
+    exit_ticks: 300
+    store_points: 12
+    release_share: 0.5
+# A card is a fixed core and filler bought up to max with the points left. A
+# group draws a card by weight from those unlocked (from_ticks) and saves
+# until it can buy it full; it puts out less filler, never under min, only
+# when live_points or bank_points will not take the full card.
+squad_cards:
+  - name: grunts
+    weight: 4
+    fill: {entity_template: gingerbread, min: 4, max: 8, points_each: 1}  # 4-8
+  - name: mixed
+    weight: 3
+    core: [{entity_template: gingerbread_warrior, count: 1}]
+    core_points: 3
+    fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 6-8
+  - name: mage_cover
+    weight: 2
+    from_ticks: 5400                                                     # 3:00
+    core: [{entity_template: gingerbread_mage, count: 1}]
+    core_points: 4
+    fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 7-9
+  - name: elite
+    weight: 1
+    from_ticks: 10800                                                    # 6:00
+    core:
+      - {entity_template: gingerbread_warrior, count: 2}
+      - {entity_template: gingerbread_mage, count: 1}
+    core_points: 10
+    fill: {entity_template: gingerbread, min: 0, max: 2, points_each: 1}  # 10-12
 # Three abreast, so 12 members stand four ranks deep -- about 5 m of
 # column behind the squad's point. The rank width is not authored; it is
 # kRankWidth in formation_offsets.
