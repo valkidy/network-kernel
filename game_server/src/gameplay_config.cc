@@ -535,14 +535,18 @@ void hash_actor_template(
         hash_scalar(hash, skill.cooldown_ticks);
         hash_scalar(hash, skill.weight);
         hash_string(hash, skill.item_ref);
-        hash_scalar(hash, skill.has_when_state ? 1u + static_cast<std::uint32_t>(skill.when_state) : 0u);
-        hash_scalar(hash, skill.has_on_state_enter
-                              ? 1u + static_cast<std::uint32_t>(skill.on_state_enter) : 0u);
-        hash_scalar(hash, skill.on_spawn);
-        hash_scalar(hash, skill.on_damaged);
-        hash_float(hash, skill.hp_below);
-        hash_string(hash, skill.missing_status_ref);
-        hash_scalar(hash, skill.once);
+        hash_scalar(hash, skill.when.has_when_state ? 1u + static_cast<std::uint32_t>(skill.when.when_state) : 0u);
+        hash_scalar(hash, skill.when.has_on_state_enter
+                              ? 1u + static_cast<std::uint32_t>(skill.when.on_state_enter) : 0u);
+        hash_scalar(hash, skill.when.on_spawn);
+        hash_scalar(hash, skill.when.on_damaged);
+        hash_float(hash, skill.when.hp_below);
+        hash_string(hash, skill.when.missing_status_ref);
+        hash_string(hash, skill.when.status_ref);
+        hash_string(hash, skill.when.shared_group);
+        hash_scalar(hash, skill.when.shared_max_active);
+        hash_scalar(hash, skill.when.shared_cooldown_ticks);
+        hash_scalar(hash, skill.when.once);
     }
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.hunter.target_source));
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.hunter.on_target_lost));
@@ -4641,7 +4645,7 @@ void ai_role_from_yaml(
             fail("skills must list 1 to " + std::to_string(kMaxAgentSkills) + " skills");
         }
         for (const YAML::Node& node : skills) {
-            reject(node, {"use", "when", "cooldown_ticks", "weight", "once"});
+            reject(node, {"use", "when", "cooldown_ticks", "weight", "once", "shared"});
             const YAML::Node use = node["use"];
             if (!use || !use["type"] || !use["value"]) {
                 fail("skill requires use: {type, value}");
@@ -4672,35 +4676,59 @@ void ai_role_from_yaml(
                 fail("skill when names an unknown state: " + name);
                 return AgentSentryState::kIdle;
             };
-            if (const YAML::Node when = node["when"]; when &&
-                skill.type == AgentSkillType::kItem) {
-                reject(when, {"state", "on_state_enter", "on_spawn", "on_damaged",
-                              "hp_below", "missing_status"});
-                if (when["state"]) {
-                    skill.has_when_state = true;
-                    skill.when_state = state_named(when["state"]);
+            if (const YAML::Node when = node["when"]) {
+                // One set of conditions for every skill type (W5b); a band
+                // needs a target, which an item used on oneself has not.
+                if (skill.type == AgentSkillType::kItem) {
+                    reject(when, {"state", "on_state_enter", "on_spawn", "on_damaged",
+                                  "hp_below", "missing_status", "status"});
+                } else {
+                    reject(when, {"range_meters", "state", "on_state_enter", "on_spawn",
+                                  "on_damaged", "hp_below", "missing_status", "status"});
                 }
-                if (when["on_state_enter"]) {
-                    skill.has_on_state_enter = true;
-                    skill.on_state_enter = state_named(when["on_state_enter"]);
-                }
-                if (when["on_spawn"]) skill.on_spawn = when["on_spawn"].as<bool>();
-                if (when["on_damaged"]) skill.on_damaged = when["on_damaged"].as<bool>();
-                if (when["hp_below"]) {
-                    skill.hp_below = when["hp_below"].as<float>();
-                    if (!(skill.hp_below > 0.0f && skill.hp_below <= 1.0f)) {
-                        fail("skill when.hp_below must be a share of health in (0, 1]");
-                    }
-                }
-                if (when["missing_status"]) {
-                    skill.missing_status_ref = when["missing_status"].as<std::string>();
-                }
-            } else if (when) {
-                reject(when, {"range_meters"});
                 if (const YAML::Node range = when["range_meters"]) {
                     reject(range, {"min", "max"});
                     if (range["min"]) skill.range_min_meters = range["min"].as<float>();
                     if (range["max"]) skill.range_max_meters = range["max"].as<float>();
+                }
+                if (when["state"]) {
+                    skill.when.has_when_state = true;
+                    skill.when.when_state = state_named(when["state"]);
+                }
+                if (when["on_state_enter"]) {
+                    skill.when.has_on_state_enter = true;
+                    skill.when.on_state_enter = state_named(when["on_state_enter"]);
+                }
+                if (when["on_spawn"]) skill.when.on_spawn = when["on_spawn"].as<bool>();
+                if (when["on_damaged"]) skill.when.on_damaged = when["on_damaged"].as<bool>();
+                if (when["hp_below"]) {
+                    skill.when.hp_below = when["hp_below"].as<float>();
+                    if (!(skill.when.hp_below > 0.0f && skill.when.hp_below <= 1.0f)) {
+                        fail("skill when.hp_below must be a share of health in (0, 1]");
+                    }
+                }
+                if (when["missing_status"]) {
+                    skill.when.missing_status_ref = when["missing_status"].as<std::string>();
+                }
+                if (when["status"]) {
+                    skill.when.status_ref = when["status"].as<std::string>();
+                }
+                if (!skill.when.status_ref.empty() && skill.when.status_ref == skill.when.missing_status_ref) {
+                    fail("skill when.status and when.missing_status name the same status");
+                }
+            }
+            if (const YAML::Node shared = node["shared"]) {
+                reject(shared, {"group", "max_active", "cooldown_ticks"});
+                if (!shared["group"] || !shared["max_active"] || !shared["cooldown_ticks"]) {
+                    fail("skill shared needs group, max_active and cooldown_ticks");
+                }
+                skill.when.shared_group = shared["group"].as<std::string>();
+                skill.when.shared_max_active = shared["max_active"].as<std::uint32_t>();
+                skill.when.shared_cooldown_ticks = shared["cooldown_ticks"].as<std::uint32_t>();
+                if (skill.when.shared_group.empty() || skill.when.shared_max_active == 0u ||
+                    skill.when.shared_cooldown_ticks == 0u) {
+                    fail("skill shared needs a group name, max_active > 0 and "
+                         "cooldown_ticks > 0");
                 }
             }
             if (const YAML::Node cooldown = node["cooldown_ticks"]) {
@@ -4722,25 +4750,22 @@ void ai_role_from_yaml(
                 skill.weight = node["weight"].as<std::uint32_t>();
             }
             if (node["once"]) {
-                skill.once = node["once"].as<bool>();
+                skill.when.once = node["once"].as<bool>();
             }
             if (skill.type == AgentSkillType::kItem) {
-                const bool event = skill.has_on_state_enter || skill.on_spawn || skill.on_damaged;
-                const bool any = event || skill.has_when_state || skill.hp_below > 0.0f ||
-                    !skill.missing_status_ref.empty();
+                const bool event = skill.when.has_event();
+                const bool any = event || skill.when.has_continuous();
                 if (!any) {
                     fail("item skill " + skill.item_ref + " needs a when: it would be used "
                          "every tick");
                 }
                 // Only a continuous condition: it holds tick after tick, so
                 // something has to stop it being used on every one of them.
-                if (!event && skill.cooldown_ticks == 0u && !skill.once &&
-                    skill.missing_status_ref.empty()) {
+                if (!event && skill.cooldown_ticks == 0u && !skill.when.once &&
+                    skill.when.missing_status_ref.empty()) {
                     fail("item skill " + skill.item_ref + " holds every tick: give it a "
                          "cooldown_ticks, once, or a missing_status");
                 }
-            } else if (skill.once) {
-                fail("only an item skill may be once");
             }
             if (!std::isfinite(skill.range_min_meters) ||
                 !std::isfinite(skill.range_max_meters) || skill.range_min_meters < 0.0f ||
@@ -12778,6 +12803,8 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
 // chase.attack_range_meters the reach from the stop distance -- what the
 // existing hold-band check needs.
 void resolve_agent_skills(GameServerGameplayConfig* config) {
+    std::unordered_map<std::string, std::pair<std::uint32_t, std::uint32_t>>
+        shared_skill_groups;
     for (EntityTemplateConfig& agent : config->entity_templates) {
         const auto fail = [&](const std::string& what) {
             throw std::runtime_error("actor template ai.skills " + what + ": " + agent.name);
@@ -12800,6 +12827,36 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
         AgentChargeTuning charge_tuning = agent.chaser.charge;
         std::uint32_t leap_weapon_id = 0;
         for (AgentSkillConfig& skill : agent.skills) {
+            const auto status_named = [&](const std::string& name) {
+                const auto status = std::find_if(
+                    config->status_effect_templates.begin(),
+                    config->status_effect_templates.end(),
+                    [&](const StatusEffectTemplateConfig& candidate) {
+                        return candidate.name == name;
+                    });
+                if (status == config->status_effect_templates.end()) {
+                    fail("name an unknown status: " + name);
+                }
+                return status->status_effect_id;
+            };
+            if (!skill.when.missing_status_ref.empty()) {
+                skill.when.missing_status_id = status_named(skill.when.missing_status_ref);
+            }
+            if (!skill.when.status_ref.empty()) {
+                skill.when.status_id = status_named(skill.when.status_ref);
+            }
+            if (!skill.when.shared_group.empty()) {
+                // One group, one rule: two templates sharing a group must
+                // agree on what it allows.
+                const auto [rule, inserted] = shared_skill_groups.emplace(
+                    skill.when.shared_group,
+                    std::make_pair(skill.when.shared_max_active, skill.when.shared_cooldown_ticks));
+                if (!inserted && rule->second != std::make_pair(
+                        skill.when.shared_max_active, skill.when.shared_cooldown_ticks)) {
+                    fail("share skill group " + skill.when.shared_group +
+                         " with a different max_active or cooldown_ticks");
+                }
+            }
             if (skill.type == AgentSkillType::kItem) {
                 const auto item = std::find_if(
                     config->item_templates.begin(), config->item_templates.end(),
@@ -12815,18 +12872,6 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                          "consumable, or it is a weapon");
                 }
                 skill.item_template_id = item->definition.item_template_id;
-                if (!skill.missing_status_ref.empty()) {
-                    const auto status = std::find_if(
-                        config->status_effect_templates.begin(),
-                        config->status_effect_templates.end(),
-                        [&](const StatusEffectTemplateConfig& candidate) {
-                            return candidate.name == skill.missing_status_ref;
-                        });
-                    if (status == config->status_effect_templates.end()) {
-                        fail("name an unknown status: " + skill.missing_status_ref);
-                    }
-                    skill.missing_status_id = status->status_effect_id;
-                }
                 continue;
             }
             if (skill.type == AgentSkillType::kWeapon) {

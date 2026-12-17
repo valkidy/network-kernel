@@ -250,6 +250,7 @@ AgentRuntimeManager::AgentControllerBinding AgentRuntimeManager::make_binding(
                 weapon.cooldown_ticks = skill.cooldown_ticks;
                 weapon.cooldown_max_ticks = skill.cooldown_max_ticks;
                 weapon.weight = skill.weight;
+                weapon.when = skill.when;
                 chaser.weapon_skills.push_back(weapon);
             }
             chaser.gravity_y = actor_template.movement_gravity.y;
@@ -312,7 +313,7 @@ void AgentRuntimeManager::dispatch_controllers(
         if (runs_chaser(binding.role)) {
             binding.chaser.tick(
                 kernel_, perception_frame_, binding.batch, delta_seconds,
-                &navigation_for_template(binding.actor_template_id));
+                &navigation_for_template(binding.actor_template_id), &shared_skills_);
         } else {
             binding.sentry.tick(
                 kernel_, perception_frame_, binding.batch, delta_seconds);
@@ -459,32 +460,17 @@ void AgentRuntimeManager::use_item_skills() {
             const AgentSkillConfig& skill = actor_template->skills[index];
             if (skill.type != AgentSkillType::kItem ||
                 agent.item_cooldown_ticks[index] > 0u ||
-                (skill.once && (agent.items_used_once & (1u << index)) != 0u)) {
+                (skill.when.once && (agent.items_used_once & (1u << index)) != 0u)) {
                 continue;
             }
-            if ((skill.has_when_state && state != skill.when_state) ||
-                (skill.has_on_state_enter && !(entered && state == skill.on_state_enter)) ||
-                (skill.on_spawn && !spawned) || (skill.on_damaged && !damaged) ||
-                (skill.hp_below > 0.0f &&
-                 !(agent.max_hp > 0u &&
-                   static_cast<float>(agent.hp) <
-                       skill.hp_below * static_cast<float>(agent.max_hp)))) {
+            const auto has_status = [&](std::uint32_t status_id) {
+                return agent_has_status(kernel_, agent.net_id, status_id, &statuses);
+            };
+            if (!skill.when.fired(spawned, entered, state, damaged) ||
+                !skill.when.holds(state, agent.hp, agent.max_hp, has_status) ||
+                !shared_skills_.available(
+                    skill.when.shared_group, skill.when.shared_max_active)) {
                 continue;
-            }
-            if (skill.missing_status_id != 0u) {
-                const std::uint32_t count =
-                    Kernel_QueryStatusEffects(kernel_, agent.net_id, nullptr, 0u);
-                statuses.assign(count, KernelStatusEffectView{});
-                for (KernelStatusEffectView& view : statuses) {
-                    view.struct_size = sizeof(KernelStatusEffectView);
-                }
-                (void)Kernel_QueryStatusEffects(kernel_, agent.net_id, statuses.data(), count);
-                if (std::any_of(statuses.begin(), statuses.end(),
-                                [&](const KernelStatusEffectView& view) {
-                                    return view.status_effect_id == skill.missing_status_id;
-                                })) {
-                    continue;
-                }
             }
 
             // Refilled, not kept: a fungible stack runs down and an empty one
@@ -515,7 +501,8 @@ void AgentRuntimeManager::use_item_skills() {
             request.requested_quantity = 1u;
             if (Kernel_ServerSubmitGameplayRequest(kernel_, &request)) {
                 agent.item_cooldown_ticks[index] = skill.cooldown_ticks;
-                if (skill.once) agent.items_used_once |= 1u << index;
+                if (skill.when.once) agent.items_used_once |= 1u << index;
+                shared_skills_.use(skill.when.shared_group, skill.when.shared_cooldown_ticks);
             }
         }
     }
@@ -1534,6 +1521,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
         return;
     }
     ++ticks_;
+    shared_skills_.tick();
     if (despawn_pending_) {
         if (!has_live_agent()) {
             despawn_pending_ = false;

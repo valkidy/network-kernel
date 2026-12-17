@@ -31,7 +31,16 @@ struct AgentWeaponSkill {
     std::uint32_t cooldown_ticks = 0;
     std::uint32_t cooldown_max_ticks = 0;
     std::uint32_t weight = 1;
+    // when / once / shared (W5b).
+    AgentSkillCondition when;
 };
+
+// Whether net_id has status_id now; `scratch` holds the query between calls.
+bool agent_has_status(
+    KernelHandle* kernel,
+    std::uint32_t net_id,
+    std::uint32_t status_id,
+    std::vector<KernelStatusEffectView>* scratch);
 
 struct AgentLeapTuning {
     // The band, measured between origins like attack_range_meters. Below
@@ -281,7 +290,8 @@ public:
         const PerceptionFrame& frame,
         const AgentBatch& agents,
         float delta_seconds,
-        const PatrolNavigation* navigation = nullptr) const;
+        const PatrolNavigation* navigation = nullptr,
+        SharedSkillLedger* shared_skills = nullptr) const;
 
 private:
     AgentChaserConfig config_;

@@ -68,9 +68,10 @@ void choose_weapon_skill(
     const std::vector<AgentWeaponSkill>& skills,
     const KernelServerEntityState& self,
     float distance,
+    std::uint32_t open,
     AgentRuntimeState* agent) {
     const auto usable = [&](std::size_t index) {
-        return in_reach(skills[index], distance) &&
+        return ((open >> index) & 1u) != 0u && in_reach(skills[index], distance) &&
             agent->skill_cooldown_ticks[index] == 0u &&
             has_ammo(self, skills[index].executor.weapon_id);
     };
@@ -1077,7 +1078,80 @@ void update_retreat(
     }
 }
 
+// A new, loaded shot of a shared skill: what takes one of its group's places.
+// A reload, or input that only keeps an action going, takes none.
+bool starts_shared_shot(
+    const AgentWeaponSkill& weapon, const KernelServerEntityState& self) {
+    if (weapon.when.shared_group.empty() ||
+        self.action.phase != KernelActionPhase_None || self.is_reloading != 0u) {
+        return false;
+    }
+    for (std::uint8_t slot = 0; slot < self.weapon_slot_count; ++slot) {
+        if (self.weapon_ids[slot] == weapon.executor.weapon_id) {
+            return self.ammo[slot] > 0u;
+        }
+    }
+    return false;
+}
+
+// W5b: which weapon skills their when / once / shared allow this tick, one
+// bit per weapon-skill index. An event arms its skill until it is fired.
+std::uint32_t open_weapon_skills(
+    KernelHandle* kernel,
+    const PerceptionFrame& frame,
+    const std::vector<AgentWeaponSkill>& skills,
+    const KernelServerEntityState& self,
+    const SharedSkillLedger* shared_skills,
+    std::vector<KernelStatusEffectView>* statuses,
+    AgentRuntimeState* agent) {
+    const AgentSentryState state = agent->sentry.state;
+    const bool spawned = !agent->weapons_seen_spawn;
+    const bool entered = state != agent->weapons_last_state;
+    agent->weapons_seen_spawn = true;
+    agent->weapons_last_state = state;
+    const bool damaged = frame.damage_to(agent->net_id) != nullptr;
+    const auto has_status = [&](std::uint32_t status_id) {
+        return agent_has_status(kernel, agent->net_id, status_id, statuses);
+    };
+    std::uint32_t open = 0;
+    for (std::size_t index = 0; index < skills.size(); ++index) {
+        const AgentSkillCondition& when = skills[index].when;
+        const std::uint32_t bit = 1u << index;
+        if (when.once && (agent->weapon_skills_used_once & bit) != 0u) continue;
+        if (when.has_event()) {
+            if (when.fired(spawned, entered, state, damaged)) {
+                agent->weapon_skills_armed |= bit;
+            }
+            if ((agent->weapon_skills_armed & bit) == 0u) continue;
+        }
+        if (!when.holds(state, self.hp, agent->max_hp, has_status)) continue;
+        if (shared_skills != nullptr &&
+            !shared_skills->available(when.shared_group, when.shared_max_active)) {
+            continue;
+        }
+        open |= bit;
+    }
+    return open;
+}
+
 }  // namespace
+
+bool agent_has_status(
+    KernelHandle* kernel,
+    std::uint32_t net_id,
+    std::uint32_t status_id,
+    std::vector<KernelStatusEffectView>* scratch) {
+    const std::uint32_t count = Kernel_QueryStatusEffects(kernel, net_id, nullptr, 0u);
+    scratch->assign(count, KernelStatusEffectView{});
+    for (KernelStatusEffectView& view : *scratch) {
+        view.struct_size = sizeof(KernelStatusEffectView);
+    }
+    (void)Kernel_QueryStatusEffects(kernel, net_id, scratch->data(), count);
+    return std::any_of(scratch->begin(), scratch->end(),
+                       [&](const KernelStatusEffectView& view) {
+                           return view.status_effect_id == status_id;
+                       });
+}
 
 AgentChaserController::AgentChaserController(AgentChaserConfig config)
     : config_(std::move(config)) {
@@ -1103,10 +1177,12 @@ void AgentChaserController::tick(
     const PerceptionFrame& frame,
     const AgentBatch& agents,
     float delta_seconds,
-    const PatrolNavigation* navigation) const {
+    const PatrolNavigation* navigation,
+    SharedSkillLedger* shared_skills) const {
     if (kernel == nullptr) {
         return;
     }
+    std::vector<KernelStatusEffectView> statuses;
 
     const AgentSentryConfig& sentry_config = config_.sentry;
     const std::vector<ChaseSpacing> spacing =
@@ -1140,6 +1216,9 @@ void AgentChaserController::tick(
         }
         behavior.after_perception(agent, perception.has_visible_target);
         const KernelServerEntityState& entity_state = perception.self_state;
+        const std::uint32_t open = open_weapon_skills(
+            kernel, frame, config_.weapon_skills, entity_state, shared_skills,
+            &statuses, &agent);
         // The weapon in hand went off (D14): its cooldown runs from here, and
         // the next shot is drawn afresh.
         if (entity_state.action.action_instance_id != 0u &&
@@ -1151,6 +1230,9 @@ void AgentChaserController::tick(
                 agent.skill_cooldown_ticks[agent.weapon_skill] =
                     draw_ticks(fired.cooldown_ticks, fired.cooldown_max_ticks, &agent);
                 agent.choose_weapon = true;
+                const std::uint32_t bit = 1u << agent.weapon_skill;
+                agent.weapon_skills_armed &= ~bit;
+                if (fired.when.once) agent.weapon_skills_used_once |= bit;
             }
         }
 
@@ -1565,7 +1647,7 @@ void AgentChaserController::tick(
                     agent.weapon_skill = leap_weapon_skill_;
                 } else {
                     choose_weapon_skill(
-                        config_.weapon_skills, entity_state, distance, &agent);
+                        config_.weapon_skills, entity_state, distance, open, &agent);
                 }
                 const AgentWeaponSkill& weapon =
                     config_.weapon_skills[agent.weapon_skill];
@@ -1577,16 +1659,17 @@ void AgentChaserController::tick(
                     agent.leap_ticks_to_landing > 0u
                     ? agent.leap_ticks_to_landing <=
                         config_.chase.leap.attack_lead_ticks
-                    : in_reach(weapon, distance) &&
+                    : ((open >> agent.weapon_skill) & 1u) != 0u &&
+                        in_reach(weapon, distance) &&
                         agent.skill_cooldown_ticks[agent.weapon_skill] == 0u;
-                const bool something_reaches =
-                    agent.leap_ticks_to_landing > 0u
-                    ? target_within_attack_range
-                    : std::any_of(
-                          config_.weapon_skills.begin(), config_.weapon_skills.end(),
-                          [distance](const AgentWeaponSkill& skill) {
-                              return in_reach(skill, distance);
-                          });
+                bool something_reaches = target_within_attack_range;
+                for (std::size_t index = 0;
+                     !something_reaches && agent.leap_ticks_to_landing == 0u &&
+                     index < config_.weapon_skills.size();
+                     ++index) {
+                    something_reaches = ((open >> index) & 1u) != 0u &&
+                        in_reach(config_.weapon_skills[index], distance);
+                }
                 // Set directly, not through transition_to: flipping between
                 // the two must not reset the pursuit's counters. A wind-up
                 // started this tick is an attack already.
@@ -1600,7 +1683,16 @@ void AgentChaserController::tick(
                     // Wound up this tick: no swing on top of it.
                 } else if (target_within_attack_range &&
                            (!agent.retreating ||
-                            config_.chase.retreat.fire_while_retreating)) {
+                            config_.chase.retreat.fire_while_retreating) &&
+                           !(starts_shared_shot(weapon, entity_state) &&
+                             shared_skills != nullptr &&
+                             !shared_skills->available(
+                                 weapon.when.shared_group,
+                                 weapon.when.shared_max_active))) {
+                    // A shared skill takes its place when the shot is asked
+                    // for (M3), not when it is seen going off a tick later:
+                    // two agents asking on the same tick would both get one.
+                    const bool reserve = starts_shared_shot(weapon, entity_state);
                     ai::ScopedIntent intent;
                     intent.scope = ai::IntentScope::kActor;
                     intent.type = "AttackTarget";
@@ -1621,6 +1713,10 @@ void AgentChaserController::tick(
                             sentry_config.ballistic_retry_cooldown_ticks;
                     }
                     submitted_input = execution.submitted_input;
+                    if (reserve && submitted_input && shared_skills != nullptr) {
+                        shared_skills->use(
+                            weapon.when.shared_group, weapon.when.shared_cooldown_ticks);
+                    }
                 }
             } else {
                 agent_steering::transition_to(&agent, AgentSentryState::kSearch);

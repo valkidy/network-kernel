@@ -252,6 +252,8 @@ private:
     // Kept across ticks for the same reason the buffer above is: its vision
     // buffer and net_id indices are re-filled every tick, not re-allocated.
     PerceptionFrame perception_frame_;
+    // M3: every agent's uses of a shared skill group (W5b).
+    SharedSkillLedger shared_skills_;
     bool director_preload_attempted_ = false;
     bool director_preload_succeeded_ = false;
     bool despawn_pending_ = false;

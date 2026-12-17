@@ -5,6 +5,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "game_server/src/ballistic_aim.h"
@@ -23,6 +25,37 @@ inline constexpr std::uint16_t kActorTypeAgent = KernelActorType_Agent;
 //
 // It is a view, not a copy: the buffer belongs to whoever took the snapshot, and
 // it is only valid until the next thing creates or destroys an entity.
+// M3 (W5b): every agent's uses of a shared skill group, server-wide. A use
+// holds one of the group's max_active places for its cooldown_ticks.
+class SharedSkillLedger {
+public:
+    void tick() {
+        for (auto& [group, held] : held_) {
+            for (std::uint32_t& left : held) {
+                if (left > 0u) --left;
+            }
+            held.erase(std::remove(held.begin(), held.end(), 0u), held.end());
+        }
+    }
+    // An empty group is always free.
+    bool available(const std::string& group, std::uint32_t max_active) const {
+        if (group.empty()) return true;
+        const auto found = held_.find(group);
+        return found == held_.end() || found->second.size() < max_active;
+    }
+    void use(const std::string& group, std::uint32_t cooldown_ticks) {
+        if (group.empty() || cooldown_ticks == 0u) return;
+        held_[group].push_back(cooldown_ticks);
+    }
+    std::size_t active(const std::string& group) const {
+        const auto found = held_.find(group);
+        return found == held_.end() ? 0u : found->second.size();
+    }
+
+private:
+    std::unordered_map<std::string, std::vector<std::uint32_t>> held_;
+};
+
 struct ActorStateView {
     const KernelServerEntityState* states = nullptr;
     std::uint32_t count = 0;
@@ -320,6 +353,61 @@ struct AgentRoutePatrolState {
     int step = 1;
 };
 
+// A skill's `when`, `once` and `shared` (AI plan D15; W5b made them the
+// same for every skill type). Every condition given has to hold.
+// Continuous: in a state, below a share of health, with or without a status.
+// Events, true only on the tick they happen: entering a state, spawning,
+// being hit. A weapon skill is drawn only when the agent is free to switch,
+// so an event arms it instead, until it is fired.
+struct AgentSkillCondition {
+    bool has_when_state = false;
+    AgentSentryState when_state = AgentSentryState::kIdle;
+    bool has_on_state_enter = false;
+    AgentSentryState on_state_enter = AgentSentryState::kIdle;
+    bool on_spawn = false;
+    bool on_damaged = false;
+    float hp_below = 0.0f;
+    std::string missing_status_ref;
+    std::uint32_t missing_status_id = 0;
+    // when.status: only while the agent has this status.
+    std::string status_ref;
+    std::uint32_t status_id = 0;
+    // Used at most once in the agent's life.
+    bool once = false;
+    // `shared: {group, max_active, cooldown_ticks}` (M3): see
+    // SharedSkillLedger. An empty group shares nothing.
+    std::string shared_group;
+    std::uint32_t shared_max_active = 0;
+    std::uint32_t shared_cooldown_ticks = 0;
+
+    bool has_event() const { return has_on_state_enter || on_spawn || on_damaged; }
+    bool has_continuous() const {
+        return has_when_state || hp_below > 0.0f || !missing_status_ref.empty() ||
+            !status_ref.empty();
+    }
+    bool reads_statuses() const { return missing_status_id != 0u || status_id != 0u; }
+    // The continuous conditions, given whether the agent has each status
+    // (has_status(id)).
+    template <typename HasStatus>
+    bool holds(AgentSentryState state, std::uint32_t hp, std::uint32_t max_hp,
+               HasStatus&& has_status) const {
+        if (has_when_state && state != when_state) return false;
+        if (hp_below > 0.0f &&
+            !(max_hp > 0u &&
+              static_cast<float>(hp) < hp_below * static_cast<float>(max_hp))) {
+            return false;
+        }
+        if (missing_status_id != 0u && has_status(missing_status_id)) return false;
+        if (status_id != 0u && !has_status(status_id)) return false;
+        return true;
+    }
+    // The events, this tick.
+    bool fired(bool spawned, bool entered, AgentSentryState state, bool damaged) const {
+        return (!has_on_state_enter || (entered && state == on_state_enter)) &&
+            (!on_spawn || spawned) && (!on_damaged || damaged);
+    }
+};
+
 struct AgentRuntimeState {
     std::uint32_t net_id = 0;
     // Selects which controller and which tuning this agent runs under; agents
@@ -424,6 +512,13 @@ struct AgentRuntimeState {
     // next draw is due -- not when the input asking for it was sent, which an
     // action still recovering ignores.
     std::uint32_t seen_action_instance_id = 0;
+    // Weapon skills' `when` and `once` (W5b), by weapon-skill index: which
+    // have been fired once, which an event has armed (held until fired), and
+    // what on_spawn / on_state_enter compare against.
+    std::uint32_t weapon_skills_used_once = 0;
+    std::uint32_t weapon_skills_armed = 0;
+    bool weapons_seen_spawn = false;
+    AgentSentryState weapons_last_state = AgentSentryState::kIdle;
     // Item skills (AI plan P5): whether its template has any, the inventory
     // they live in (made the first time they are needed), each skill's item
     // instance, cooldown and used-once bit, and what on_spawn / on_state_enter

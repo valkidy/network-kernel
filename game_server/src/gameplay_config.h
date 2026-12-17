@@ -309,20 +309,8 @@ struct AgentSkillConfig {
     // kItem: the item template, by name, and its id once resolved.
     std::string item_ref;
     std::uint32_t item_template_id = 0;
-    // kItem's `when` (D15), every one given having to hold. Continuous: in a
-    // state, below a share of health, without a status. Events, true only on
-    // the tick they happen: entering a state, spawning, being hit.
-    bool has_when_state = false;
-    AgentSentryState when_state = AgentSentryState::kIdle;
-    bool has_on_state_enter = false;
-    AgentSentryState on_state_enter = AgentSentryState::kIdle;
-    bool on_spawn = false;
-    bool on_damaged = false;
-    float hp_below = 0.0f;
-    std::string missing_status_ref;
-    std::uint32_t missing_status_id = 0;
-    // Used at most once in the agent's life.
-    bool once = false;
+    // when, once and shared, the same for every skill type (W5b).
+    AgentSkillCondition when;
 };
 
 struct ActorTemplateConfig {
