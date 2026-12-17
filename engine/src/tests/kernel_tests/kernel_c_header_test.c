@@ -16,7 +16,7 @@ static void require_impl(int condition, const char* expression, int line) {
 #define require(condition) require_impl((condition) ? 1 : 0, #condition, __LINE__)
 
 _Static_assert(
-    KERNEL_ABI_VERSION == 114u,
+    KERNEL_ABI_VERSION == 115u,
     "action possibility");
 _Static_assert(
     offsetof(KernelActionDefinition, possibility_percent) ==
@@ -561,7 +561,7 @@ int main(void) {
     require(KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_FAILED == 0u);
     require(KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_SUCCESS == 1u);
     require(KERNEL_GAMEPLAY_CATALOG_LOAD_ERROR_UNKNOWN_FIELD == 4u);
-    require(KERNEL_MAX_WEAPON_SLOTS == 4u);
+    require(KERNEL_MAX_WEAPON_SLOTS == 8u);
     require(KERNEL_MAX_VISIBLE_HOSTILES == 16u);
     require(KERNEL_MAX_VISIBLE_ALLIES == 16u);
     require(KERNEL_LAN_DISCOVERY_DEFAULT_PORT == 47777u);

@@ -5,6 +5,13 @@
 #include <stdint.h>
 
 /*
+ * 115: KERNEL_MAX_WEAPON_SLOTS 4 -> 8, so a boss can carry its single and
+ *     advanced spells at once (gingerbread king, BOSS playtest 2026-12-14
+ *     W5b). The weapon arrays of KernelServerEntityState and
+ *     KernelCombatStateDefinition double; every managed mirror must follow.
+ *     A player's weapon container stays KERNEL_WEAPON_CATEGORY_COUNT (4).
+ *     Snapshot schema 36: the wire is unchanged, but a decoder now accepts
+ *     an active weapon slot up to 7.
  * 114: the aimed pickup is seen by everyone. KernelGameplayRequest's
  *     reserved0 is now flags; KERNEL_GAMEPLAY_REQUEST_FLAG_AIMED_PICKUP marks
  *     a pickup sent from aim (the client's aim + T), which removes the prop
@@ -464,7 +471,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 114u
+#define KERNEL_ABI_VERSION 115u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -492,7 +499,7 @@
 #define KERNEL_STATIC_COLLISION_SCENE_MAX_BYTES UINT32_C(268435456)
 #define KERNEL_STATIC_COLLISION_LAYER_TERRAIN UINT32_C(1)
 
-#define KERNEL_MAX_WEAPON_SLOTS 4u
+#define KERNEL_MAX_WEAPON_SLOTS 8u
 #define KERNEL_MAX_SKELETON_LEGS 8u
 #define KERNEL_MAX_FOOTHOLD_CANDIDATES 8u
 /*

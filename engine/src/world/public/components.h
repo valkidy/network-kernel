@@ -335,7 +335,7 @@ struct AgentRuntime {
 
 struct AgentSentryRuntime {};
 
-inline constexpr std::size_t kWeaponSlotCount = 4;
+inline constexpr std::size_t kWeaponSlotCount = 8;
 // The held-weapon id of an unarmed player: KERNEL_HELD_WEAPON_NONE, which
 // this layer does not include.
 inline constexpr std::uint8_t kHeldWeaponNone = 255;
