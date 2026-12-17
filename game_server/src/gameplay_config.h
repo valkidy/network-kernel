@@ -453,6 +453,9 @@ struct ActorTemplateConfig {
         KernelVec3 hold_offset{};
         GameRuleAssaultConfig assault;
         bool patrols_last_stage = false;
+        // `patrol_combat: true`: players in this node's hold are in combat
+        // for point-budget patrols.
+        bool patrol_combat = false;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };

@@ -1559,9 +1559,11 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     // spawned.
     const std::uint32_t spawned_groups_before =
         patrol_director_.spawned_group_count();
+    const std::vector<PatrolCombatZone> combat_zones =
+        game_rule_director_.patrol_combat_zones();
     patrol_director_.tick(
         kernel_, &patrol_groups_, &patrol_navigation_, actors, &agent_budget,
-        game_rule_director_.patrols_at_last_stage());
+        game_rule_director_.patrols_at_last_stage(), &combat_zones);
     take_controllers(patrol_director_.take_spawned_controllers(), &pending_controllers_);
     // Only on a tick a squad actually appeared, which is once per definition
     // per interval_ticks. The world rule counts every agent alive including the
