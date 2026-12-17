@@ -48,11 +48,10 @@ constexpr const char* kNestFile = "entity_templates/208_prop_gingerbread_nest.ya
 constexpr const char* kCourierFile = "entity_templates/35_courier_grunt.yaml";
 // Every shipped template that calls for help. The cases take them all out,
 // so that what calls in a case is only what that case authored.
-constexpr std::array<const char*, 4> kShippedCallerFiles{
+constexpr std::array<const char*, 3> kShippedCallerFiles{
     kCourierFile,
     "entity_templates/37_hive_airship.yaml",
     "entity_templates/38_gingerbread_courier.yaml",
-    "entity_templates/44_gingerbread_king.yaml",
 };
 
 constexpr const char* kAirforcePatrolFile =
@@ -342,7 +341,7 @@ void misauthored_on_alert_is_refused(CatalogCopy* catalog) {
             catalog->grunt() +
                 replace_once(kGruntCallsForHelp, "on_alert", "on_sight"),
             nest),
-        "spawner trigger must be interval or on_alert"));
+        "spawner trigger must be interval, on_alert or on_request"));
 
     // A limit on calls means nothing on a clock.
     require(names(

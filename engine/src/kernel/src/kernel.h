@@ -422,6 +422,11 @@ public:
         NetId net_id,
         std::uint32_t movement_collision_mask);
     bool server_set_fall_death_height(float height_meters);
+    bool server_apply_status_effect(
+        NetId net_id,
+        std::uint32_t status_effect_id,
+        std::uint32_t duration_ticks);
+    bool server_remove_status_effect(NetId net_id, std::uint32_t status_effect_id);
     bool server_set_entity_portal_blocked(NetId net_id, bool blocked);
     float fall_death_height() const { return fall_death_height_; }
     bool server_submit_entity_input(NetId net_id, const KernelPlayerInput& input);
@@ -1685,7 +1690,12 @@ private:
     std::vector<std::tuple<NetId, std::uint32_t, NetId>> pending_actor_teleports_;
     std::unordered_set<KernelItemInstanceId> claimed_item_instances_;
     std::unordered_set<NetId> claimed_prop_entities_;
-    std::vector<KernelDebugInfo> debug_records_;
+    // Nothing in the shipped apps polls these, so they are a ring: past
+    // kMaxDebugRecords the oldest is dropped. Without the cap a long-running
+    // server grew by one record per confirmed hit, forever.
+    static constexpr std::size_t kMaxDebugRecords = 4096;
+    std::deque<KernelDebugInfo> debug_records_;
+    void push_debug_record(const KernelDebugInfo& record);
     std::unordered_map<NetId, KernelAgentVisionConfig> vision_configs_;
     std::unordered_map<NetId, VisionRuntimeState> vision_states_;
     // update_vision_states' working set, kept between ticks so that refilling
@@ -1920,6 +1930,8 @@ private:
     bool has_client_render_time_ = false;
     bool has_remote_presentation_sequence_ = false;
     bool running_ = false;
+    // Kernel_ServerApplyStatusEffect calls made, for their request ids.
+    std::uint64_t server_status_request_count_ = 0;
 };
 
 }  // namespace network_example

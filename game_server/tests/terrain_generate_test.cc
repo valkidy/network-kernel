@@ -164,6 +164,96 @@ void layout_invariants() {
     for (double o : terrain::stamp_openness(lib.stamps[3])) require(o > 0.4);
 }
 
+// A 6 m stamp, half the placement grid, lays out like any other: corner on
+// the 12 m grid, claims apart, and compose writes its footprint at its base.
+void six_metre_stamp_lays_out() {
+    terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::HeightGrid six;
+    six.samples_x = six.samples_z = 21;
+    six.cm.assign(21 * 21, 0);
+    terrain::StampAsset s;
+    std::string error;
+    require(terrain::parse_stamp(terrain::write_nkhf(six, 1), "six", &s, &error));
+    const std::uint32_t id = static_cast<std::uint32_t>(lib.stamps.size());
+    lib.stamps.push_back(s);
+    terrain::TerrainRecipe r = prototype_base(lib);
+    terrain::LayoutParams lp;
+    lp.stamp_count = 0;
+    lp.required.push_back({id, 4, 30.0});
+    terrain::LayoutReport report;
+    require(terrain::layout_stamps(&r, lib, lp, &report, &error));
+    int placed = 0;
+    for (const terrain::TerrainPlacement& p : r.placements) {
+        if (p.stamp != id) continue;
+        ++placed;
+        require(p.x_cells % terrain::kCellsPerGrid == 0 && p.z_cells % terrain::kCellsPerGrid == 0);
+        require(p.x_cells >= terrain::kCellsPerGrid && p.x_cells + 20 <= r.cells_x - terrain::kCellsPerGrid);
+    }
+    std::printf("six metre stamp: %d of 4 placed\n", placed);
+    require(placed == 4);
+    require(terrain::validate_recipe(r, lib, &error));
+    terrain::HeightGrid out;
+    require(terrain::compose(r, lib, &out, &error));
+    for (const terrain::TerrainPlacement& p : r.placements) {
+        if (p.stamp != id) continue;
+        for (int v = 0; v <= 20; v += 5)
+            for (int u = 0; u <= 20; u += 5) require(out.at(p.x_cells + u, p.z_cells + v) == p.base_cm);
+    }
+}
+
+// `near`: a required stamp measured from another stands within [min, max] of
+// it (centre to centre), and the pair's apart gives way (issue 5).
+void a_near_stamp_stands_in_its_band() {
+    terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::HeightGrid six;
+    six.samples_x = six.samples_z = 21;
+    six.cm.assign(21 * 21, 0);
+    terrain::StampAsset s;
+    std::string error;
+    require(terrain::parse_stamp(terrain::write_nkhf(six, 1), "anchor", &s, &error));
+    const std::uint32_t anchor = static_cast<std::uint32_t>(lib.stamps.size());
+    lib.stamps.push_back(s);
+    require(terrain::parse_stamp(terrain::write_nkhf(six, 1), "follower", &s, &error));
+    const std::uint32_t follower = static_cast<std::uint32_t>(lib.stamps.size());
+    lib.stamps.push_back(s);
+    const auto centre = [](const terrain::TerrainPlacement& p, double* x, double* z) {
+        *x = (p.x_cells + 10) * terrain::kCellMm / 1000.0;
+        *z = (p.z_cells + 10) * terrain::kCellMm / 1000.0;
+    };
+    for (int seed = 1; seed <= 6; ++seed) {
+        terrain::TerrainRecipe r = prototype_base(lib);
+        r.seed = seed;
+        terrain::LayoutParams lp;
+        lp.stamp_count = 0;
+        // Listed first, placed last; an apart of 60 the near band overrides
+        // (one follower: two would also keep 60 m from each other).
+        terrain::RequiredStamp near{follower, 1, 60.0};
+        near.near_stamp = anchor;
+        near.near_min_m = 20.0;
+        near.near_max_m = 40.0;
+        lp.required.push_back(near);
+        lp.required.push_back({anchor, 1, 10.0});
+        terrain::LayoutReport report;
+        require(terrain::layout_stamps(&r, lib, lp, &report, &error));
+        if (report.required_placed != 2) std::fprintf(stderr, "seed %d: placed %d, near refused %d\n", seed, report.required_placed, report.rejected_near);
+        require(report.required_placed == 2);
+        double ax = 0, az = 0;
+        for (const terrain::TerrainPlacement& p : r.placements)
+            if (p.stamp == anchor) centre(p, &ax, &az);
+        int followers = 0;
+        for (const terrain::TerrainPlacement& p : r.placements) {
+            if (p.stamp != follower) continue;
+            ++followers;
+            double x = 0, z = 0;
+            centre(p, &x, &z);
+            const double d = std::hypot(x - ax, z - az);
+            require(d >= 20.0 && d <= 40.0);
+        }
+        require(followers == 1);
+    }
+    std::printf("near stamp: in band on 6 seeds\n");
+}
+
 terrain::HeightGrid synthetic(int cells, int (*cm)(int i, int j)) {
     terrain::HeightGrid g;
     g.samples_x = g.samples_z = cells + 1;
@@ -393,6 +483,8 @@ void ground_tiers_recover_on_the_next_ground() {
 
 int main() {
     layout_invariants();
+    six_metre_stamp_lays_out();
+    a_near_stamp_stands_in_its_band();
     navmesh_on_synthetic_ground();
     prototype_seeds();
     retry_then_fallback();

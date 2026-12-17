@@ -317,7 +317,7 @@ int main() {
     // Rejected before it can reach a world: an unknown movement layer bit, and
     // a null handle.
     require(!Kernel_ServerSetEntityMovementCollisionMask(nullptr, 1u, 0u));
-    require(KERNEL_ABI_VERSION == 114u);
+    require(KERNEL_ABI_VERSION == 115u);
     require(Kernel_QueryStatusEffects(nullptr, 1u, nullptr, 0u) == 0u);
     require((abi_info.capability_flags &
             KERNEL_CAPABILITY_SKELETON_RENDER_STATES) != 0u);
@@ -341,7 +341,7 @@ int main() {
     require(KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_FAILED == 0u);
     require(KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_SUCCESS == 1u);
     require(KERNEL_GAMEPLAY_CATALOG_LOAD_ERROR_UNSUPPORTED_CATALOG_VERSION == 3u);
-    require(KERNEL_MAX_WEAPON_SLOTS == 4u);
+    require(KERNEL_MAX_WEAPON_SLOTS == 8u);
     require(KernelColliderShapeType_Cone == 4u);
     require(KernelColliderPurpose_Vision == (1u << 3));
     require(KERNEL_COLLISION_LAYER_AGENT_VISION == 0x00000010u);
@@ -418,7 +418,7 @@ int main() {
     require(build_info.module_file_name[0] != '\0');
     require(has_version_revision_suffix(build_info.module_version));
     require(build_info.protocol_version == 3u);
-    require(build_info.snapshot_schema_version == 35u);
+    require(build_info.snapshot_schema_version == 36u);
     require(build_info.packet_schema_version == 36u);
     require(build_info.git_commit[0] != '\0');
     require(std::strcmp(build_info.git_commit, "unknown") != 0);
@@ -946,6 +946,10 @@ int main() {
     sparse_weapon_state.weapon_ids[1] = 255;
     sparse_weapon_state.weapon_ids[2] = 1;
     sparse_weapon_state.weapon_ids[3] = 7;
+    // Every slot is counted, so each needs its own id (ABI 115: 8 slots).
+    for (std::uint32_t slot = 4; slot < KERNEL_MAX_WEAPON_SLOTS; ++slot) {
+        sparse_weapon_state.weapon_ids[slot] = 20u + slot;
+    }
     sparse_weapon_state.collider_template_id = 10;
     sparse_weapon_state.hitbox_center = KernelVec3{0.0f, 0.8f, 0.0f};
     sparse_weapon_state.hitbox_half_extents =

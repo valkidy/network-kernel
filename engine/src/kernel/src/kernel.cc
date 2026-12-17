@@ -3689,7 +3689,8 @@ bool KernelEngine::load_gameplay_catalog(
                     std::holds_alternative<ActionApplySuspendMovementDefinition>(action) ||
                     std::holds_alternative<ActionApplyHoverMovementDefinition>(action) ||
                     std::holds_alternative<ActionApplySlipDefinition>(action) ||
-                    std::holds_alternative<ActionApplyUntargetableDefinition>(action);
+                    std::holds_alternative<ActionApplyUntargetableDefinition>(action) ||
+                    std::holds_alternative<ActionApplyDamageTakenDefinition>(action);
                 if (!damage_or_health && !(allow_speed_modifier && status_bound)) {
                     return false;
                 }
@@ -3723,7 +3724,9 @@ bool KernelEngine::load_gameplay_catalog(
                  trigger.action_type ==
                      KernelEntityTriggerActionType_ApplySlip ||
                  trigger.action_type ==
-                     KernelEntityTriggerActionType_ApplyUntargetable) &&
+                     KernelEntityTriggerActionType_ApplyUntargetable ||
+                 trigger.action_type ==
+                     KernelEntityTriggerActionType_ApplyDamageTaken) &&
                 trigger.target_source != KernelEntityRefSource_Self &&
                 trigger.target_source != KernelEntityRefSource_EventSubject) {
                 return false;
@@ -3754,7 +3757,9 @@ bool KernelEngine::load_gameplay_catalog(
                      action.action_type ==
                          KernelEntityTriggerActionType_ApplySlip ||
                      action.action_type ==
-                         KernelEntityTriggerActionType_ApplyUntargetable) &&
+                         KernelEntityTriggerActionType_ApplyUntargetable ||
+                     action.action_type ==
+                         KernelEntityTriggerActionType_ApplyDamageTaken) &&
                     action.target_source != KernelEntityRefSource_Self &&
                     action.target_source != KernelEntityRefSource_EventSubject) {
                     return false;
@@ -5236,19 +5241,33 @@ std::uint32_t KernelEngine::poll_debug_records(
          filter->struct_size < sizeof(KernelDebugRecordFilter))) {
         return 0;
     }
+    // One pass: matching records (up to max_records) move out, the rest
+    // close ranks in their original order.
     std::uint32_t copied = 0;
-    auto cursor = debug_records_.begin();
-    while (cursor != debug_records_.end() && copied < max_records) {
-        if (!debug_filter_matches(filter, *cursor)) {
-            ++cursor;
+    std::size_t kept = 0;
+    const std::size_t total = debug_records_.size();
+    for (std::size_t index = 0; index < total; ++index) {
+        const KernelDebugInfo& record = debug_records_[index];
+        if (copied < max_records && debug_filter_matches(filter, record)) {
+            out_records[copied] = record;
+            out_records[copied].struct_size = sizeof(KernelDebugInfo);
+            ++copied;
             continue;
         }
-        out_records[copied] = *cursor;
-        out_records[copied].struct_size = sizeof(KernelDebugInfo);
-        ++copied;
-        cursor = debug_records_.erase(cursor);
+        if (kept != index) {
+            debug_records_[kept] = record;
+        }
+        ++kept;
     }
+    debug_records_.resize(kept);
     return copied;
+}
+
+void KernelEngine::push_debug_record(const KernelDebugInfo& record) {
+    if (debug_records_.size() >= kMaxDebugRecords) {
+        debug_records_.pop_front();
+    }
+    debug_records_.push_back(record);
 }
 
 std::uint32_t KernelEngine::query_collider_shapes(
@@ -7535,6 +7554,67 @@ bool KernelEngine::server_set_entity_portal_blocked(NetId net_id, bool blocked) 
         world_.registry().remove<PortalBlocked>(*entity);
     }
     return true;
+}
+
+bool KernelEngine::server_apply_status_effect(
+    NetId net_id,
+    std::uint32_t status_effect_id,
+    std::uint32_t duration_ticks) {
+    if (!running_ || !is_server_mode(config_.mode) || net_id == 0 ||
+        world_.find_status_effect_template(status_effect_id) == nullptr) {
+        return false;
+    }
+    const std::optional<entt::entity> entity = world_.find_entity(net_id);
+    // Refused rather than reported done: the batch below drops a command
+    // aimed at an untargetable actor and still succeeds, so without this a
+    // caller would be told a status landed that never did.
+    if (!entity.has_value() || status_untargetable(world_, *entity)) {
+        return false;
+    }
+    ActionExecutionProvenance provenance;
+    // A batch with no request id is refused, and one whose id was seen before
+    // is taken as already done. Server calls have no request of their own to
+    // name, so they count their own, kept apart from the hashed ids graphs
+    // and statuses use by the top bit.
+    provenance.request_id = (std::uint64_t{1} << 63) | ++server_status_request_count_;
+    provenance.server_tick = tick_loop_.current_tick();
+    provenance.instigator = net_id;
+    // Its own source: apply_status needs one, and there is no other actor to
+    // name. The status then belongs to the entity's own owner peer.
+    ActionApplyStatusCommand apply{net_id, net_id, status_effect_id, provenance};
+    apply.duration_ticks = duration_ticks;
+    const TriggerEvent event{
+        TriggerEventType::kStatusApplied, net_id, net_id, net_id,
+        glm::vec3{0.0f}, glm::vec3{0.0f}};
+    return execute_action_graph_command_batch(
+        *this,
+        ActionGraphCommandBatch{event, provenance, 0u, {apply}},
+        current_server_time_us());
+}
+
+bool KernelEngine::server_remove_status_effect(
+    NetId net_id,
+    std::uint32_t status_effect_id) {
+    if (!running_ || !is_server_mode(config_.mode) || net_id == 0 ||
+        world_.find_status_effect_template(status_effect_id) == nullptr ||
+        !world_.find_entity(net_id).has_value()) {
+        return false;
+    }
+    // A remove_status as a graph would run it -- every instance of the
+    // status ends and runs its on_expire -- under a request id of the
+    // server's own, as Kernel_ServerApplyStatusEffect's are.
+    ActionExecutionProvenance provenance;
+    provenance.request_id = (std::uint64_t{1} << 63) | ++server_status_request_count_;
+    provenance.server_tick = tick_loop_.current_tick();
+    provenance.instigator = net_id;
+    const ActionRemoveStatusCommand remove{net_id, net_id, status_effect_id, provenance};
+    const TriggerEvent event{
+        TriggerEventType::kStatusExpired, net_id, net_id, net_id,
+        glm::vec3{0.0f}, glm::vec3{0.0f}};
+    return execute_action_graph_command_batch(
+        *this,
+        ActionGraphCommandBatch{event, provenance, 0u, {remove}},
+        current_server_time_us());
 }
 
 bool KernelEngine::server_set_entity_movement_collision_mask(
@@ -10285,7 +10365,7 @@ void KernelEngine::handle_client_projectile_spawn_batch(
                 to_kernel_projectile_sync_mode(projectile_template->sync_mode);
             debug_info.data.projectile.position = to_kernel_vec3(spawn_position);
             debug_info.data.projectile.velocity = to_kernel_vec3(initial_velocity);
-            debug_records_.push_back(debug_info);
+            push_debug_record(debug_info);
         }
     }
     rebuild_render_states();
@@ -19266,7 +19346,7 @@ void KernelEngine::queue_hit_debug_records(
         debug_info.data.hit.target_net_id = damage.target_net_id;
         debug_info.data.hit.weapon_id = damage.source_code;
         debug_info.data.hit.position = to_kernel_vec3(damage.hit_position);
-        debug_records_.push_back(debug_info);
+        push_debug_record(debug_info);
     }
 }
 

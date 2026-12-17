@@ -7,9 +7,11 @@
 
 #include "game_server/src/agent_budget.h"
 #include "game_server/src/agent_runtime.h"
+#include "game_server/src/patrol_budget.h"
 #include "game_server/src/patrol_navigation.h"
 #include "game_server/src/scene_bounds.h"
 #include "game_server/src/spawn_sampling.h"
+#include "game_server/src/spawner_director.h"
 #include "kernel/public/kernel_api.h"
 #include "kernel/public/kernel_types.h"
 
@@ -87,6 +89,31 @@ struct GameRuleAssaultConfig {
     std::uint32_t count_max = 0;
     std::uint32_t seed = 1;
     std::vector<SpawnCompositionEntry> composition;
+    // `portal:` an on_request carrier template (the reinforcement portal).
+    // Set, each wave is a door opened where the wave would have appeared,
+    // facing its target, which puts the wave out after its warning and then
+    // closes. Zero: the wave appears on the spot, as before.
+    std::string portal_ref;
+    std::uint32_t portal_template_id = 0;
+};
+
+// `boss:` on a group_activated node with a hold (R3, the king altar). Lighting
+// the altar also brings out one of entity_template_id, distance_meters from it
+// on the far side from the players, and the node then waits on both: it is
+// done when the hold is complete and the boss is dead -- or when
+// time_limit_ticks have passed since the lighting, held or not: the boss
+// leaves (it is removed) and the way on opens all the same, the boss not
+// defeated. Nothing is lost by that yet but the log line (there is no lasting
+// reward to withhold).
+struct GameRuleBossConfig {
+    // 0: the node has no boss.
+    std::uint32_t entity_template_id = 0;
+    float distance_meters = 0.0f;
+    std::uint32_t time_limit_ticks = 0;
+    // The patrol_combat zone while the fight is on: the hold centre, this far
+    // or the hold's own radius, whichever is wider. A boss fight drags the
+    // players further than the hold.
+    float combat_radius = 0.0f;
 };
 
 struct GameRuleNodeConfig {
@@ -105,10 +132,23 @@ struct GameRuleNodeConfig {
     std::uint32_t hold_ticks = 0;
     float hold_radius = 0.0f;
     KernelVec3 hold_offset{0.0f, 0.0f, 0.0f};
+    // Placed on a canopy platform (spawn_group.at, by the map): the hold also
+    // wants the player within kCanopyHoldHeightMeters of the centre's height,
+    // so one knocked off the deck is out of it. On the ground only the
+    // horizontal distance counts.
+    bool hold_on_canopy = false;
+    // condition.hold_reward: the weapon item put down beside the spawn
+    // position when the hold completes (K7-4: each altar its own staff). 0: none.
+    std::uint32_t hold_reward_item_id = 0;
     GameRuleAssaultConfig assault;
     // `patrol_stage: last`: from the moment this node opens, staged patrols
     // are in their last stage whatever the time.
     bool patrols_last_stage = false;
+    // `patrol_combat: true`: while this node's hold runs, players inside it
+    // are fighting, and point-budget patrols pay their group less
+    // (patrol_combat_zones). Only on a node with a hold.
+    bool patrol_combat = false;
+    GameRuleBossConfig boss;
 };
 
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
@@ -118,9 +158,10 @@ struct GameRuleConfig {
     std::string name;
     std::uint32_t tick_interval = 1;
     std::vector<GameRuleNodeConfig> nodes;
-    // Weapon items, one put down beside each node whose hold completes, in
-    // the order they complete.
-    std::vector<std::uint32_t> hold_reward_item_ids;
+    // graph.hold_drops: this many of this item, one each, put down round
+    // every node whose hold completes, for the players to pick up (issue 25).
+    std::uint32_t hold_drop_item_id = 0;
+    std::uint32_t hold_drop_count = 0;
 };
 
 // Runs the authored mission flows.
@@ -140,11 +181,14 @@ public:
     explicit GameRuleDirector(std::vector<GameRuleConfig> rules = {});
 
     // Without a navigation, assaults spawn at their target's height; without a
-    // budget they are not refused for room.
+    // budget they are not refused for room. Without a spawner director an
+    // assault that names a portal cannot open one, and its waves appear on the
+    // spot as an assault without one does.
     void tick(
         KernelHandle* kernel,
         const PatrolNavigation* navigation = nullptr,
-        AgentBudget* budget = nullptr);
+        AgentBudget* budget = nullptr,
+        SpawnerDirector* spawner = nullptr);
     // The slot this director's mission plays in: only players inside it
     // count towards a player_count_at_least condition.
     void set_scene_bounds(const SceneBounds& bounds) { bounds_ = bounds; }
@@ -155,6 +199,33 @@ public:
     // Whether a node marked `patrol_stage: last` has opened. It stays so once
     // the node completes: patrols do not ease off when the way home opens.
     bool patrols_at_last_stage() const;
+
+    // Where players are fighting the mission now: the hold of every
+    // `patrol_combat` node whose hold has begun and whose node is not done --
+    // a boss node's for as long as its fight goes on, widened to the boss's
+    // combat_radius.
+    std::vector<PatrolCombatZone> patrol_combat_zones() const;
+
+    enum class BossState : std::uint8_t {
+        kNone = 0,      // not out yet
+        kFighting = 1,
+        kDefeated = 2,
+        kTimedOut = 3,  // the time limit came first; the boss was removed
+    };
+    // A `boss:` node's fight, for the boss's own logic (W5) and the mission
+    // state: which entity it is and whether the fight is on.
+    struct BossFight {
+        std::size_t rule = 0;
+        std::uint32_t node_id = 0;
+        // 0 before it is out; kept once it is gone.
+        std::uint32_t net_id = 0;
+        BossState state = BossState::kNone;
+        // Left of the time limit; 0 once it is over.
+        std::uint32_t ticks_left = 0;
+        bool in_progress() const { return state == BossState::kFighting; }
+    };
+    // Every boss node of every rule that has opened, in node order.
+    std::vector<BossFight> boss_fights() const;
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
     // through a command queue, so a group could not know when it was fully
@@ -182,15 +253,35 @@ public:
         // to run.
         std::vector<std::uint8_t> hold_started;
         std::vector<std::uint8_t> hold_paused;
+        // Per node: the hold is complete (its reward given). A boss node stays
+        // active past this while its fight goes on.
+        std::vector<std::uint8_t> hold_done;
+        struct Boss {
+            std::uint32_t net_id = 0;
+            std::uint32_t ticks_left = 0;
+            BossState state = BossState::kNone;
+        };
+        // Per node; kNone on a node without a boss.
+        std::vector<Boss> bosses;
         struct Assault {
             std::uint32_t ticks_until_wave = 0;
             std::uint32_t waves = 0;
             // Counts failed draws too, so a retry draws differently.
             std::uint64_t random_state = 0;
             std::vector<std::uint32_t> member_net_ids;
+            // Doors this assault has opened whose wave is not out yet, and how
+            // many each will put out: counted against max_live as if already
+            // there, so a wave that is coming is never doubled up on.
+            struct Portal {
+                std::uint32_t carrier_net_id = 0;
+                std::uint32_t count = 0;
+            };
+            std::vector<Portal> portals;
         };
         std::vector<Assault> assaults;
         std::vector<KernelItemInstanceId> reward_items;
+        // graph.hold_drops put down so far; not taken back.
+        std::vector<KernelItemInstanceId> drop_items;
         std::vector<GroupRuntime> groups;
     };
 
@@ -206,6 +297,7 @@ private:
         KernelHandle* kernel,
         const PatrolNavigation* navigation,
         AgentBudget* budget,
+        SpawnerDirector* spawner,
         const std::vector<KernelServerEntityState>& targets,
         const GameRuleAssaultConfig& assault,
         RuleRuntime::Assault* runtime);
@@ -213,8 +305,16 @@ private:
         KernelHandle* kernel,
         const PatrolNavigation* navigation,
         const GameRuleConfig& rule,
-        const KernelVec3& position,
+        const GameRuleNodeConfig& node,
         RuleRuntime* runtime);
+    // Brings out the node's boss beside its altar; false if it could not be.
+    bool spawn_boss(
+        KernelHandle* kernel,
+        const PatrolNavigation* navigation,
+        const GameRuleConfig& rule,
+        const GameRuleNodeConfig& node,
+        const std::vector<KernelServerEntityState>& players,
+        RuleRuntime::Boss* boss);
     void activate_node(
         KernelHandle* kernel,
         const GameRuleConfig& rule,

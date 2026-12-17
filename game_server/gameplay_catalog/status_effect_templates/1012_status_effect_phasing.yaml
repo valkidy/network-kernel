@@ -1,0 +1,22 @@
+# Coming through a reinforcement portal (playtest 2026-12-14, item 17): from
+# the moment a unit is created behind the door until its body is wholly through
+# the door plane it cannot be targeted or act (action_phasing_apply). The client
+# clips the part still behind the plane for the same span, so what can be seen
+# is what can be hit.
+#
+# The spawner that puts it on gives its own length
+# (Kernel_ServerApplyStatusEffect): the wait for its turn, then
+# (start to plane + body radius) / move speed. duration_ticks is only the
+# default for anything that applies it without one.
+id: 1012
+name: phasing
+kind: status_effect
+channel: phasing
+duration_ticks: 30
+interval_ticks: 0
+replace_policy: replace
+triggers:
+  on_apply:
+    action_graph: action_phasing_apply
+    parameters:
+      target: event.subject

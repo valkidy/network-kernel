@@ -14,6 +14,7 @@
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain/terrain_biome_roll.h"
 #include "game_server/src/terrain/terrain_canopy_geometry.h"
+#include "game_server/src/terrain/terrain_stamp_mesh.h"
 #include "game_server/src/terrain/terrain_generate.h"
 #include "game_server/src/terrain/terrain_zoning.h"
 #include "game_server/src/terrain/terrain_navmesh.h"
@@ -267,8 +268,13 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         dtFreeNavMesh(nav);
         return false;
     }
+    // Stamp meshes (NKSM) join the canopy in the static scene: collision and
+    // navmesh both. out->canopy stays canopy-only (clients draw it).
+    terrain::StaticExtras world = out->canopy;
+    const bool has_stamp_meshes = terrain::append_stamp_meshes(out->recipe.recipe, t.library, &world) > 0;
+    const bool has_extras = has_canopy || has_stamp_meshes;
     terrain::TerrainArtifactOptions artifact_options;
-    if (has_canopy) artifact_options.extras = &out->canopy;
+    if (has_extras) artifact_options.extras = &world;
     terrain::TerrainArtifactStats stats;
     if (!terrain::build_static_scene_artifact(out->heights, artifact_options, &out->collision_artifact, &stats, error)) {
         dtFreeNavMesh(nav);
@@ -279,7 +285,7 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
             terrain::NavBakeStats bake;
             terrain::NavBakeParams np;
             if (have_fields) np.blocked = &fields.blocked;
-            if (has_canopy) np.extras = &out->canopy;
+            if (has_extras) np.extras = &world;
             nav = terrain::bake_terrain_navmesh(out->heights, np, &bake, error);
             if (nav == nullptr) return false;
         }
@@ -289,7 +295,7 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         terrain::NavBakeParams large;
         large.agent_radius = kLargeAgentNavRadiusMeters;
         if (have_fields) large.blocked = &fields.blocked;
-        if (has_canopy) large.extras = &out->canopy;   // wide bodies may climb too (impl plan D3)
+        if (has_extras) large.extras = &world;   // wide bodies may climb too (impl plan D3)
         dtNavMesh* wide = terrain::bake_terrain_navmesh(out->heights, large, &large_bake, error);
         if (wide == nullptr) {
             dtFreeNavMesh(nav);

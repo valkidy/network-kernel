@@ -199,6 +199,27 @@ arrivals still face `forward`, and an exit whose forward is steeply down
 (y < -0.7) is still not set on the ground. Clients get the rotation in the
 exit's entity spawn (the generic snapshot section carries none).
 
+`Kernel_ServerApplyStatusEffect` is additive within ABI 110, behind
+`KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT` (`0x0400000000000000`).
+`Kernel_ServerRemoveStatusEffect(kernel, net_id, status_effect_id)` is its
+counterpart, additive within ABI 114, behind
+`KERNEL_CAPABILITY_SERVER_REMOVE_STATUS_EFFECT` (`0x0800000000000000`): every
+instance of the status on the entity ends now and runs its on_expire, as a
+graph's `remove_status` would. It is true for a known entity and status whether
+or not the status was on, and refused in client modes.
+
+`KernelEntityTriggerActionType_ApplyDamageTaken` (21) is additive within ABI
+114, behind `KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS` (`0x1000000000000000`): a
+status on_apply action that, while its instance stands, multiplies the damage
+its subject takes by `modifier_value` (0 .. `KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER`,
+10) and keeps its health from falling below `reserve_refill_percent` percent of
+its maximum (0-100, rounded up to whole health). It reuses those two existing
+fields, so `KernelActionDefinition` does not change. Several instances multiply
+their multipliers and keep the highest floor. It applies wherever damage
+settles (hits, blasts, damage over time, a negative `apply_health_change`), not
+to the kill floor or to the server setting health; a hit held at the floor
+still lands, with its events and stagger, at its multiplied amount.
+
 ABI 92 adds `Kernel_ServerReviveEntity`, `KernelServerReviveInfo` (16 B) and
 `KERNEL_CAPABILITY_SERVER_ENTITY_REVIVE`. It brings back an entity whose health
 is zero out of a non-zero maximum, and refuses anything alive. In one call: full

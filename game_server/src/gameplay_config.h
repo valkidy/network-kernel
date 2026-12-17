@@ -42,6 +42,7 @@ inline constexpr std::uint32_t kGameRuleConditionPlayerCountAtLeast = 2;
 inline constexpr std::uint32_t kGameRuleConditionGroupActivated = 3;
 inline constexpr std::uint32_t kGameRuleConditionCountdown = 4;
 inline constexpr std::size_t kMaxGameRuleNodes = 64;
+inline constexpr std::uint32_t kMaxGameRuleHoldDrops = 8;
 inline constexpr std::size_t kMaxGameRuleEdges = 256;
 inline constexpr std::size_t kMaxGameRuleEffects = 64;
 
@@ -308,20 +309,94 @@ struct AgentSkillConfig {
     // kItem: the item template, by name, and its id once resolved.
     std::string item_ref;
     std::uint32_t item_template_id = 0;
-    // kItem's `when` (D15), every one given having to hold. Continuous: in a
-    // state, below a share of health, without a status. Events, true only on
-    // the tick they happen: entering a state, spawning, being hit.
-    bool has_when_state = false;
-    AgentSentryState when_state = AgentSentryState::kIdle;
-    bool has_on_state_enter = false;
-    AgentSentryState on_state_enter = AgentSentryState::kIdle;
-    bool on_spawn = false;
-    bool on_damaged = false;
-    float hp_below = 0.0f;
-    std::string missing_status_ref;
-    std::uint32_t missing_status_id = 0;
-    // Used at most once in the agent's life.
-    bool once = false;
+    // when, once and shared, the same for every skill type (W5b).
+    AgentSkillCondition when;
+    // Weapon skills only (W5b, M2): each commit of a multi-commit cast aims
+    // at the next player in sight, in turn, starting with its target.
+    bool spread = false;
+    // Weapon skills only: `shots: {base, per_player, max}` ends a cast after
+    // base + per_player x players in sight commits, at most max (its action
+    // must cancel_on_release and allow max commits). Zero max: the action's.
+    std::uint32_t shots_base = 0;
+    std::uint32_t shots_per_player = 0;
+    std::uint32_t shots_max = 0;
+};
+
+// `boss_phases` (W5b, K1, M1, M5, K5): what a boss does as its health falls.
+// Steps fire in order, each once, the first tick its health is below
+// `below`; game_server's boss phase director runs them.
+struct BossLocomotionConfig {
+    // Zero keeps the template's ai.locomotion value.
+    float stop_distance_meters = 0.0f;
+    float resume_distance_meters = 0.0f;
+    float retreat_trigger_meters = 0.0f;
+};
+
+struct BossPortalUnitConfig {
+    std::string entity_template_ref;
+    std::uint32_t entity_template_id = 0;
+    std::uint32_t count = 0;
+};
+
+struct BossPortalsConfig {
+    // base + per_player x players in the fight, at most max, each by one of
+    // them (in turn); none while the boss casts one of quiet_weapons (M1).
+    std::uint32_t base = 0;
+    std::uint32_t per_player = 0;
+    std::uint32_t max = 0;
+    // Again this often for as long as the boss lives; 0: once.
+    std::uint32_t every_ticks = 0;
+    float ring_min_meters = 8.0f;
+    float ring_max_meters = 12.0f;
+    std::vector<BossPortalUnitConfig> units;
+    bool any() const { return max != 0u && !units.empty(); }
+};
+
+struct BossPhaseStepConfig {
+    float below = 0.0f;
+    // Put on for the rest of the fight.
+    std::string status_ref;
+    std::uint32_t status_id = 0;
+    // M5: a status with a health floor at `below` (W5a's
+    // apply_damage_taken), put on as the boss is first seen and taken off
+    // when the step's hold is over, so no single hit goes past it.
+    std::string gate_ref;
+    std::uint32_t gate_status_id = 0;
+    // M1: the boss holds back (hold_status) this long from the step.
+    std::uint32_t hold_ticks = 0;
+    // While it holds: backs off from any player nearer than this (K5).
+    float hold_retreat_meters = 0.0f;
+    // Used on itself, once (50%: frozen ground).
+    std::string item_ref;
+    std::uint32_t item_template_id = 0;
+    BossPortalsConfig portals;
+    // From this step on (K5); all zero keeps what it had.
+    BossLocomotionConfig locomotion;
+    bool has_locomotion = false;
+    // M3, server-wide: with the group full the step waits.
+    std::string shared_group;
+    std::uint32_t shared_max_active = 0;
+    std::uint32_t shared_cooldown_ticks = 0;
+};
+
+struct BossPhasesConfig {
+    std::vector<BossPhaseStepConfig> steps;
+    // At full health, before any step (K5).
+    BossLocomotionConfig locomotion;
+    bool has_locomotion = false;
+    std::string hold_status_ref;
+    std::uint32_t hold_status_id = 0;
+    std::string portal_ref;
+    std::uint32_t portal_template_id = 0;
+    std::vector<std::uint32_t> quiet_weapon_ids;
+    // M4: the status (damage taken x1.5) put on as one of these weapons'
+    // actions goes into recovery: the opening after a slam or a big spell.
+    std::string opening_status_ref;
+    std::uint32_t opening_status_id = 0;
+    std::vector<std::uint32_t> opening_weapon_ids;
+    // Doors open at once, over every boss (M3).
+    std::uint32_t max_open_portals = 4;
+    bool any() const { return !steps.empty(); }
 };
 
 struct ActorTemplateConfig {
@@ -408,6 +483,7 @@ struct ActorTemplateConfig {
     // ai.skills, as authored. Resolved into the weapon, attack range, leap and
     // charge above once every sp_attack template is known.
     std::vector<AgentSkillConfig> skills;
+    BossPhasesConfig boss_phases;
     // Authored on the template, run by game_server, never sent to the
     // kernel -- the same shape as the ai.* blocks above.
     SpawnerConfig spawner{};
@@ -451,14 +527,25 @@ struct ActorTemplateConfig {
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
+        // condition.hold_reward: the weapon item this hold leaves, resolved
+        // with the rule.
+        std::string hold_reward_ref;
         GameRuleAssaultConfig assault;
         bool patrols_last_stage = false;
+        // `patrol_combat: true`: players in this node's hold are in combat
+        // for point-budget patrols.
+        bool patrol_combat = false;
+        // `boss: {entity_template, distance, time_limit_ticks, combat_radius}`:
+        // see GameRuleBossConfig; the template resolved with the rule.
+        std::string boss_entity_template_ref;
+        GameRuleBossConfig boss;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };
     std::vector<GameRuleNodeConfig> game_rule_nodes;
-    // graph.hold_rewards: item templates, resolved with the rule.
-    std::vector<std::string> game_rule_hold_reward_refs;
+    // graph.hold_drops: {item, count}, resolved with the rule.
+    std::string game_rule_hold_drop_ref;
+    std::uint32_t game_rule_hold_drop_count = 0;
     TriggerBindingConfig activated_trigger;
     TriggerBindingConfig collision_trigger;
     std::uint32_t collision_trigger_mask = KERNEL_COLLISION_MASK_NONE;
@@ -627,6 +714,10 @@ struct ActionGraphActionConfig {
     float slip_slide_distance_meters = 0.0f;
     std::uint16_t slip_grace_ticks = 0;
     std::uint16_t slip_recover_ticks = 0;
+    // apply_damage_taken only: literals. Sent as KernelActionDefinition's
+    // modifier_value and reserve_refill_percent.
+    float damage_taken_multiplier = 1.0f;
+    std::uint16_t health_floor_percent = 0;
     // open_ui only: which interface the building offers, as a literal or
     // params.<name>; see KernelActionDefinition::ui_id.
     std::uint32_t ui_id = 0;
@@ -1067,6 +1158,7 @@ struct GameServerGameplayConfig {
         std::string tag;
         KernelVec3 position{};
         float hold_radius = 0.0f;  // 0: the game_rule's own
+        bool on_canopy = false;    // a canopy platform's, not a stamp's
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

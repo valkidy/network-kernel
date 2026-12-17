@@ -1,0 +1,12 @@
+# phase_gate_20's on_apply: no hit takes its subject below 20% of its max
+# health while the status stands (boss demo playtest 2026-12-14, M5). A hit
+# that would go through stops at the gate; hits at the gate still land and
+# take nothing. Held where damage settles, so one big spell cannot skip the
+# phase and nothing kills through the gate.
+id: action_phase_gate_20_apply
+parameters:
+  target: null
+actions:
+  - type: apply_damage_taken
+    target: params.target
+    health_floor_percent: 20

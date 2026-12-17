@@ -2712,6 +2712,92 @@ void listen_server_accepts_remote_handshake() {
     require(welcome.assigned_peer_id == 2);
 }
 
+// Nothing in the shipped apps polls debug records, so they must not grow
+// without bound: past 4096 the oldest go. A filtered poll takes only its
+// matches and leaves the rest, in order, for the next poll.
+void debug_records_are_a_bounded_ring() {
+    KernelConfig config{};
+    config.mode = KernelMode_Client;
+    config.tick.server_tick_rate = 30;
+    config.tick.snapshot_rate = 15;
+
+    network_example::KernelEngine client(config);
+    client.reset_runtime_state(KernelMode_Client);
+    KernelProjectileTemplateDefinition projectile_template =
+        ::projectile_template(3);
+    KernelColliderTemplateDefinition collider_template = projectile_collider_template();
+    KernelGameplayCatalogDefinition catalog{};
+    catalog.struct_size = sizeof(catalog);
+    catalog.catalog_version = 9;
+    catalog.catalog_hash = 0x9999ull;
+    catalog.projectile_templates = &projectile_template;
+    catalog.projectile_template_count = 1;
+    catalog.collider_templates = &collider_template;
+    catalog.collider_template_count = 1;
+    require(client.load_gameplay_catalog(catalog));
+
+    constexpr std::uint32_t kSpawned = 5000;
+    constexpr std::uint32_t kCap = 4096;
+    for (std::uint32_t index = 0; index < kSpawned; ++index) {
+        network_example::ProjectileSpawnBatchPacket batch{};
+        batch.server_tick = 3 + index;
+        batch.server_time_us = 100000;
+        batch.catalog_hash = 0x9999ull;
+        network_example::ProjectileSpawnGroup group{};
+        group.projectile_template_id = 3;
+        group.records.push_back(network_example::ProjectileSpawnRecord{
+            1000 + index,
+            11,
+            7,
+            1234 + index,
+            glm::vec3{1.0f, 0.0f, 0.0f},
+            glm::vec3{10.0f, 0.0f, 0.0f},
+        });
+        batch.groups.push_back(group);
+        client.handle_client_projectile_spawn_batch(batch);
+    }
+
+    std::vector<KernelDebugInfo> debug_records(kSpawned);
+    for (KernelDebugInfo& debug_record : debug_records) {
+        debug_record.struct_size = sizeof(KernelDebugInfo);
+    }
+    KernelDebugRecordFilter debug_filter{};
+    debug_filter.struct_size = sizeof(debug_filter);
+    debug_filter.record_type_mask = KernelDebugRecordType_Projectile;
+    debug_filter.projectile_net_id = 1000 + kSpawned - 1;
+    debug_filter.weapon_id = KERNEL_DEBUG_WILDCARD_U8;
+    debug_filter.motion_model = KERNEL_DEBUG_WILDCARD_U8;
+    debug_filter.sync_mode = KERNEL_DEBUG_WILDCARD_U8;
+    // A filtered poll from the end of the ring takes one record.
+    require(client.poll_debug_records(
+                &debug_filter,
+                debug_records.data(),
+                kSpawned) == 1);
+    require(debug_records[0].data.projectile.projectile_net_id ==
+            1000 + kSpawned - 1);
+    // The oldest spawns fell out of the ring.
+    debug_filter.projectile_net_id = 1000;
+    require(client.poll_debug_records(
+                &debug_filter,
+                debug_records.data(),
+                kSpawned) == 0);
+
+    // The rest is still there, oldest kept first, the polled one gone.
+    require(client.poll_debug_records(
+                nullptr,
+                debug_records.data(),
+                kSpawned) == kCap - 1);
+    const std::uint32_t first_kept = 1000 + kSpawned - kCap;
+    for (std::uint32_t index = 0; index < kCap - 1; ++index) {
+        require(debug_records[index].data.projectile.projectile_net_id ==
+                first_kept + index);
+    }
+    require(client.poll_debug_records(
+                nullptr,
+                debug_records.data(),
+                kSpawned) == 0);
+}
+
 void projectile_spawn_batch_renders_and_binds_to_snapshot() {
     KernelConfig config{};
     config.mode = KernelMode_Client;
@@ -6052,6 +6138,7 @@ int main() {
     gameplay_catalog_and_static_collision_registration_is_atomic();
     listen_server_accepts_remote_handshake();
     projectile_spawn_batch_renders_and_binds_to_snapshot();
+    debug_records_are_a_bounded_ring();
     projectile_snapshot_waits_for_reliable_metadata_before_render();
     projectile_snapshot_missing_metadata_after_grace_ticks_is_diagnosed();
     projectile_spawn_event_and_batch_do_not_duplicate_render_state();

@@ -54,6 +54,17 @@ void asset_formats() {
     odd.samples_x = 42;
     odd.cm.assign(42 * 81, 0);
     require(!terrain::parse_stamp(terrain::write_nkhf(odd, 1), "x", &s, &error));
+    // The smallest stamp is 6 m (20 cells); 3 m is refused.
+    terrain::HeightGrid six;
+    six.samples_x = six.samples_z = 21;
+    six.cm.assign(21 * 21, 0);
+    require(terrain::parse_stamp(terrain::write_nkhf(six, 1), "six", &s, &error));
+    require(s.cells_x == 20 && s.cells_z == 20);
+    terrain::HeightGrid three;
+    three.samples_x = three.samples_z = 11;
+    three.cm.assign(11 * 11, 0);
+    require(!terrain::parse_stamp(terrain::write_nkhf(three, 1), "x", &s, &error));
+    require(error.find("multiple of 6 m") != std::string::npos);
     // Truncated.
     std::vector<std::uint8_t> b = terrain::write_nkhf(g, 1);
     b.pop_back();
@@ -260,6 +271,170 @@ void stamps_land_at_base_with_the_turn_rule() {
     require(g.at(39, 80) == 777 && g.at(121, 80) == 777);
 }
 
+// NKHF v2: the hole mask round-trips, a stamp without holes stays v1 byte for
+// byte, and the edge rule (solid next to a hole at 0) holds.
+terrain::StampAsset round_stamp(int cells, double solid_radius_cells) {
+    terrain::StampAsset s;
+    s.name = "round";
+    s.cells_x = s.cells_z = cells;
+    const int n = cells + 1;
+    s.cm.assign(static_cast<std::size_t>(n * n), 0);
+    s.hole.assign(static_cast<std::size_t>(n * n), 0);
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const double dx = i - cells / 2.0, dz = j - cells / 2.0;
+            if (dx * dx + dz * dz > solid_radius_cells * solid_radius_cells) s.hole[static_cast<std::size_t>(j * n + i)] = 1;
+        }
+    return s;
+}
+
+void hole_mask_format() {
+    std::string error;
+    terrain::StampAsset round = round_stamp(40, 7);
+    round.cm[20 * 41 + 20] = 50;                 // the middle may stand up
+    round.cm[0] = 999;                           // a hole's height is ignored
+    const std::vector<std::uint8_t> bytes = terrain::write_stamp_nkhf(round);
+    require(bytes[4] == 2 && (bytes[6] & 2) != 0);
+    require(bytes.size() == 24 + 2 * 41 * 41 + (41 * 41 + 7) / 8);
+    terrain::StampAsset back;
+    require(terrain::parse_stamp(bytes, "round", &back, &error));
+    require(back.has_holes() && back.hole == round.hole && back.cm == round.cm);
+    require(!back.solid(0, 0) && back.solid(20, 20) && back.at(20, 20) == 50);
+    // A map dump never carries one.
+    terrain::HeightGrid grid;
+    require(!terrain::parse_height_grid(bytes, &grid, &error));
+    // No holes: v1, exactly write_nkhf(grid, 1); a mask with no hole set is none.
+    terrain::StampAsset plain = round;
+    plain.hole.clear();
+    plain.cm[0] = 0;
+    terrain::HeightGrid pg;
+    pg.samples_x = pg.samples_z = 41;
+    pg.cm = plain.cm;
+    require(terrain::write_stamp_nkhf(plain) == terrain::write_nkhf(pg, 1));
+    std::vector<std::uint8_t> v2 = terrain::write_nkhf(pg, 3);
+    v2[4] = 2;
+    v2.resize(v2.size() + (41 * 41 + 7) / 8, 0);
+    require(terrain::parse_stamp(v2, "m", &back, &error) && !back.has_holes());
+    // Bit 1 needs version 2; padding bits must be 0.
+    std::vector<std::uint8_t> bad = bytes;
+    bad[4] = 1;
+    require(!terrain::parse_stamp(bad, "x", &back, &error));
+    bad = bytes;
+    bad.back() = static_cast<std::uint8_t>(bad.back() | 0x80);   // 1681 samples: bits 1..7 of the last byte pad
+    require(!terrain::parse_stamp(bad, "x", &back, &error) && error.find("padding") != std::string::npos);
+    // A solid sample next to a hole off 0 is refused, as a border one is.
+    terrain::StampAsset step = round_stamp(40, 7);
+    int edge = -1;
+    for (int i = 0; i <= 20 && edge < 0; ++i)
+        if (step.hole[static_cast<std::size_t>(20 * 41 + i)] == 0) edge = i;   // first solid on the middle row
+    step.cm[static_cast<std::size_t>(20 * 41 + edge)] = 10;
+    require(!terrain::parse_stamp(terrain::write_stamp_nkhf(step), "x", &back, &error));
+    require(error.find("next to a hole") != std::string::npos);
+    step.cm[static_cast<std::size_t>(20 * 41 + edge)] = 0;
+    step.cm[static_cast<std::size_t>(20 * 41 + edge + 2)] = 10;          // two in: fine
+    require(terrain::parse_stamp(terrain::write_stamp_nkhf(step), "x", &back, &error));
+    // All holes: refused.
+    terrain::StampAsset none = round_stamp(40, 7);
+    none.hole.assign(41 * 41, 1);
+    require(!terrain::parse_stamp(terrain::write_stamp_nkhf(none), "x", &back, &error));
+}
+
+// A stamp with holes: compose leaves its hole samples to the ground, and the
+// ring measures to the nearest solid sample (brute force here), in every
+// orientation. A hole inside a solid rim changes nothing outside the
+// footprint: the distance to the solid samples is the distance to the square.
+void holes_keep_the_ground_and_round_the_ring() {
+    std::string error;
+    terrain::TerrainLibrary lib;
+    terrain::GroundMapAsset g;
+    g.samples_x = g.samples_z = 41;
+    g.gray.assign(41 * 41, 65535 * 10 / 19);    // flat at 24 m
+    lib.ground_maps.push_back(g);
+    // Off-centre and lopsided, so a wrong turn or mirror shows.
+    terrain::StampAsset s = round_stamp(40, 7);
+    for (int j = 0; j <= 40; ++j)
+        for (int i = 0; i <= 40; ++i) {
+            const double dx = i - 12.0, dz = j - 26.0;
+            s.hole[static_cast<std::size_t>(j * 41 + i)] = dx * dx + dz * dz <= 36.0 || (i == 30 && j == 10) ? 0 : 1;
+        }
+    for (int j = 0; j <= 40; ++j)
+        for (int i = 0; i <= 40; ++i)
+            if (!s.solid(i, j)) s.cm[static_cast<std::size_t>(j * 41 + i)] = 0;
+    s.cm[static_cast<std::size_t>(26 * 41 + 12)] = 40;   // inner, all eight neighbours solid
+    require(terrain::parse_stamp(terrain::write_stamp_nkhf(s), "lopsided", &s, &error));
+    lib.stamps.push_back(s);
+    for (int o = 0; o < 8; ++o) {
+        terrain::TerrainRecipe r = step_recipe();
+        r.detail.amplitude_mm = 0;
+        terrain::TerrainPlacement p;
+        p.x_cells = p.z_cells = 60;
+        p.base_cm = 1800;
+        p.ring_mm = 2000;
+        p.turns = static_cast<std::uint8_t>(o & 3);
+        p.mirror = o >= 4;
+        r.placements.push_back(p);
+        terrain::HeightGrid out;
+        require(terrain::compose(r, lib, &out, &error));
+        std::vector<std::pair<int, int>> solid;
+        for (int v = 0; v <= 40; ++v)
+            for (int u = 0; u <= 40; ++u) {
+                std::int32_t lx = 0, lz = 0;
+                terrain::turn_source(u, v, 40, p.turns, p.mirror, &lx, &lz);
+                if (s.solid(lx, lz)) solid.emplace_back(60 + u, 60 + v);
+            }
+        for (int j = 0; j <= 160; ++j)
+            for (int i = 0; i <= 160; ++i) {
+                std::int64_t best = INT64_MAX;
+                for (const auto& [si, sj] : solid)
+                    best = std::min<std::int64_t>(best, static_cast<std::int64_t>(si - i) * (si - i) + static_cast<std::int64_t>(sj - j) * (sj - j));
+                const std::int64_t d = static_cast<std::int64_t>(terrain::isqrt64(static_cast<std::uint64_t>(best) * 90000u));
+                std::int64_t want = 0;
+                if (best == 0) {
+                    std::int32_t lx = 0, lz = 0;
+                    terrain::turn_source(i - 60, j - 60, 40, p.turns, p.mirror, &lx, &lz);
+                    want = 1800 + s.at(lx, lz);
+                } else {
+                    const std::int64_t a = terrain::floor_div(d * r.ring_tan_q16, kQ16);
+                    want = terrain::round_div(18000 + std::clamp<std::int64_t>(24000 - 18000, -a, a), 10);
+                }
+                if (out.at(i, j) != want) {
+                    std::fprintf(stderr, "orientation %d sample (%d, %d): %d, want %lld\n", o, i, j, out.at(i, j), static_cast<long long>(want));
+                    require(false);
+                }
+            }
+    }
+    // A hole in the middle of a solid rim: outside the footprint, the same map.
+    terrain::StampAsset rim = round_stamp(40, 100);   // all solid
+    rim.hole.assign(41 * 41, 0);
+    for (int j = 15; j <= 25; ++j)
+        for (int i = 15; i <= 25; ++i) rim.hole[static_cast<std::size_t>(j * 41 + i)] = 1;
+    require(terrain::parse_stamp(terrain::write_stamp_nkhf(rim), "rim", &rim, &error) && rim.has_holes());
+    terrain::StampAsset full = rim;
+    full.hole.clear();
+    terrain::TerrainLibrary a = lib, b = lib;
+    a.stamps = {rim};
+    b.stamps = {full};
+    terrain::TerrainRecipe r = step_recipe();
+    terrain::TerrainPlacement p;
+    p.x_cells = 50;
+    p.z_cells = 70;
+    p.base_cm = 1500;
+    p.ring_mm = 3000;
+    p.turns = 1;
+    r.placements.push_back(p);
+    terrain::HeightGrid ha, hb;
+    require(terrain::compose(r, a, &ha, &error) && terrain::compose(r, b, &hb, &error));
+    int differ = 0;
+    for (int j = 0; j <= 160; ++j)
+        for (int i = 0; i <= 160; ++i) {
+            const bool inside = i >= 50 && i <= 90 && j >= 70 && j <= 110;
+            if (!inside) require(ha.at(i, j) == hb.at(i, j));
+            if (ha.at(i, j) != hb.at(i, j)) ++differ;
+        }
+    require(differ > 0 && hb.at(70, 90) == 1500 && ha.at(70, 90) != 1500);   // the hole holds the ground
+    std::printf("holes: brute-force ring in 8 orientations; inner hole changes %d samples, none outside\n", differ);
+}
+
 // NKGL: round trip, rejection, and -- the point of it -- the same map as the
 // gray it was cooked from, in every orientation; plus the catalog's checked-in
 // copy is exactly what the cook tool makes from the 16-bit export.
@@ -331,6 +506,8 @@ int main() {
     orientation_turns_the_whole_ground_map();
     cones_cap_the_ground_around_a_stamp();
     stamps_land_at_base_with_the_turn_rule();
+    hole_mask_format();
+    holes_keep_the_ground_and_round_the_ring();
     recipe_validation();
     ground_levels_are_the_same_map();
     std::printf("terrain_compose_test passed\n");

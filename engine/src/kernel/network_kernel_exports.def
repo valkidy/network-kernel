@@ -91,6 +91,8 @@ EXPORTS
     Kernel_ServerReviveEntity
     Kernel_ServerSetEntityMovementCollisionMask
     Kernel_ServerSetFallDeathHeight
+    Kernel_ServerApplyStatusEffect
+    Kernel_ServerRemoveStatusEffect
     Kernel_ServerSetEntityPortalBlocked
     Kernel_AddStaticSceneSlot
     Kernel_RemoveStaticSceneSlot

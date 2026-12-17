@@ -335,7 +335,7 @@ struct AgentRuntime {
 
 struct AgentSentryRuntime {};
 
-inline constexpr std::size_t kWeaponSlotCount = 4;
+inline constexpr std::size_t kWeaponSlotCount = 8;
 // The held-weapon id of an unarmed player: KERNEL_HELD_WEAPON_NONE, which
 // this layer does not include.
 inline constexpr std::uint8_t kHeldWeaponNone = 255;
@@ -1088,6 +1088,15 @@ struct ActionApplyUntargetableDefinition {
     ActionConditionType condition = ActionConditionType::kAlways;
 };
 
+// KernelEntityTriggerActionType_ApplyDamageTaken, on the same terms. The
+// multiplier and the floor are literals, recorded on the status instance.
+struct ActionApplyDamageTakenDefinition {
+    std::string target_parameter;
+    float multiplier = 1.0f;
+    std::uint16_t health_floor_percent = 0;
+    ActionConditionType condition = ActionConditionType::kAlways;
+};
+
 // KernelEntityTriggerActionType_ApplySuspendMovement, on the same terms. The
 // speeds are literals, as apply_pull's numbers are.
 struct ActionApplySuspendMovementDefinition {
@@ -1151,7 +1160,8 @@ using ActionGraphAction = std::variant<
     ActionLockStrikeDefinition,
     ActionApplyHoverMovementDefinition,
     ActionApplySlipDefinition,
-    ActionTeleportDefinition>;
+    ActionTeleportDefinition,
+    ActionApplyDamageTakenDefinition>;
 
 struct ActionGraphTemplate {
     std::string id;
@@ -1279,6 +1289,12 @@ struct ActiveStatusEffect {
     float slip_slide_distance_meters = 0.0f;
     std::uint16_t slip_grace_ticks = 0;
     std::uint16_t slip_recover_ticks = 0;
+    // Set by this instance's on_apply running apply_damage_taken, on the
+    // same terms: what the damage its subject takes is multiplied by, and the
+    // percent of its max health no hit takes it below (0, none).
+    bool modifies_damage_taken = false;
+    float damage_taken_multiplier = 1.0f;
+    std::uint16_t health_floor_percent = 0;
 };
 
 struct SpeedModifier {

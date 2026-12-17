@@ -91,6 +91,14 @@ bool slip_ticks_are_authorable(std::uint32_t ticks) {
     return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
+// Mirrors damage_taken_is_authorable in simulation/public/action_graph.h, for
+// the same reason.
+bool damage_taken_is_authorable(float multiplier, std::uint32_t floor_percent) {
+    return std::isfinite(multiplier) && multiplier >= 0.0f &&
+        multiplier <= KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER && floor_percent <= 100u &&
+        (multiplier != 1.0f || floor_percent != 0u);
+}
+
 // Mirrors pull_is_authorable in simulation/public/action_graph.h, which the
 // kernel's trigger validators use; the loader says so first, with a path.
 bool pull_is_authorable(
@@ -185,6 +193,8 @@ void hash_controller_spec(std::uint64_t* hash, const AgentControllerSpec& spec) 
     }
 }
 
+void hash_string(std::uint64_t* hash, const std::string& value);
+
 void hash_game_rule_hold(
     std::uint64_t* hash,
     std::uint32_t hold_ticks,
@@ -205,6 +215,7 @@ void hash_game_rule_hold(
         hash_scalar(hash, entry.min_count);
         hash_scalar(hash, entry.max_count);
     }
+    hash_string(hash, assault.portal_ref);
 }
 
 void hash_vec2(std::uint64_t* hash, const KernelVec2& value) {
@@ -532,14 +543,58 @@ void hash_actor_template(
         hash_scalar(hash, skill.cooldown_ticks);
         hash_scalar(hash, skill.weight);
         hash_string(hash, skill.item_ref);
-        hash_scalar(hash, skill.has_when_state ? 1u + static_cast<std::uint32_t>(skill.when_state) : 0u);
-        hash_scalar(hash, skill.has_on_state_enter
-                              ? 1u + static_cast<std::uint32_t>(skill.on_state_enter) : 0u);
-        hash_scalar(hash, skill.on_spawn);
-        hash_scalar(hash, skill.on_damaged);
-        hash_float(hash, skill.hp_below);
-        hash_string(hash, skill.missing_status_ref);
-        hash_scalar(hash, skill.once);
+        hash_scalar(hash, skill.when.has_when_state ? 1u + static_cast<std::uint32_t>(skill.when.when_state) : 0u);
+        hash_scalar(hash, skill.when.has_on_state_enter
+                              ? 1u + static_cast<std::uint32_t>(skill.when.on_state_enter) : 0u);
+        hash_scalar(hash, skill.when.on_spawn);
+        hash_scalar(hash, skill.when.on_damaged);
+        hash_float(hash, skill.when.hp_below);
+        hash_string(hash, skill.when.missing_status_ref);
+        hash_string(hash, skill.when.status_ref);
+        hash_string(hash, skill.when.shared_group);
+        hash_scalar(hash, skill.when.shared_max_active);
+        hash_scalar(hash, skill.when.shared_cooldown_ticks);
+        hash_scalar(hash, skill.when.once);
+        hash_scalar(hash, skill.spread);
+        hash_scalar(hash, skill.shots_base);
+        hash_scalar(hash, skill.shots_per_player);
+        hash_scalar(hash, skill.shots_max);
+    }
+    const BossPhasesConfig& boss = actor_template.boss_phases;
+    hash_scalar(hash, static_cast<std::uint32_t>(boss.steps.size()));
+    hash_string(hash, boss.hold_status_ref);
+    hash_string(hash, boss.portal_ref);
+    hash_scalar(hash, boss.max_open_portals);
+    for (const std::uint32_t weapon : boss.quiet_weapon_ids) hash_scalar(hash, weapon);
+    hash_string(hash, boss.opening_status_ref);
+    for (const std::uint32_t weapon : boss.opening_weapon_ids) hash_scalar(hash, weapon);
+    const auto hash_locomotion = [&](const BossLocomotionConfig& locomotion) {
+        hash_float(hash, locomotion.stop_distance_meters);
+        hash_float(hash, locomotion.resume_distance_meters);
+        hash_float(hash, locomotion.retreat_trigger_meters);
+    };
+    hash_locomotion(boss.locomotion);
+    for (const BossPhaseStepConfig& step : boss.steps) {
+        hash_float(hash, step.below);
+        hash_string(hash, step.status_ref);
+        hash_string(hash, step.gate_ref);
+        hash_scalar(hash, step.hold_ticks);
+        hash_float(hash, step.hold_retreat_meters);
+        hash_string(hash, step.item_ref);
+        hash_scalar(hash, step.portals.base);
+        hash_scalar(hash, step.portals.per_player);
+        hash_scalar(hash, step.portals.max);
+        hash_scalar(hash, step.portals.every_ticks);
+        hash_float(hash, step.portals.ring_min_meters);
+        hash_float(hash, step.portals.ring_max_meters);
+        for (const BossPortalUnitConfig& unit : step.portals.units) {
+            hash_string(hash, unit.entity_template_ref);
+            hash_scalar(hash, unit.count);
+        }
+        hash_locomotion(step.locomotion);
+        hash_string(hash, step.shared_group);
+        hash_scalar(hash, step.shared_max_active);
+        hash_scalar(hash, step.shared_cooldown_ticks);
     }
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.hunter.target_source));
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.hunter.on_target_lost));
@@ -566,6 +621,7 @@ void hash_actor_template(
     hash_vec3(hash, actor_template.spawner.offset);
     hash_scalar(hash, actor_template.spawner.seed);
     hash_scalar(hash, actor_template.spawner.interval_ticks);
+    hash_scalar(hash, actor_template.spawner.first_wave_delay_ticks);
     hash_scalar(hash, actor_template.spawner.max_live_agents);
     hash_float(hash, actor_template.spawner.radius);
     hash_scalar(hash, actor_template.spawner.count_min);
@@ -580,6 +636,7 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.spawner.entry.max_ticks);
     hash_scalar(hash, actor_template.spawner.entry.stagger_ticks);
     hash_scalar(hash, actor_template.spawner.entry.movement_collision_mask);
+    hash_string(hash, actor_template.spawner.entry.phasing_status_ref);
     for (const SpawnerEntryExit& door : actor_template.spawner.entry.exits) {
         hash_vec3(hash, door.start);
         hash_vec3(hash, door.exit);
@@ -629,14 +686,19 @@ void hash_actor_template(
         hash_controller_spec(hash, node.spawn_controller);
         hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
+        hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
+        hash_string(hash, node.hold_reward_ref);
+        hash_string(hash, node.boss_entity_template_ref);
+        hash_float(hash, node.boss.distance_meters);
+        hash_scalar(hash, node.boss.time_limit_ticks);
+        hash_float(hash, node.boss.combat_radius);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
     }
-    for (const std::string& reward : actor_template.game_rule_hold_reward_refs) {
-        hash_string(hash, reward);
-    }
+    hash_string(hash, actor_template.game_rule_hold_drop_ref);
+    hash_scalar(hash, actor_template.game_rule_hold_drop_count);
     hash_string(hash, actor_template.activated_trigger.action_graph_ref);
     for (const auto& parameter : actor_template.activated_trigger.parameters) {
         hash_string(hash, parameter.first);
@@ -2385,6 +2447,8 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "slide_distance_meters",
                 "grace_ticks",
                 "recover_ticks",
+                "multiplier",
+                "health_floor_percent",
             },
             path,
             source_kind,
@@ -2441,6 +2505,12 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "run_distance_meters, slide_distance_meters, grace_ticks and "
                 "recover_ticks are only supported on apply_slip: " + path);
+        }
+        if ((action["multiplier"] || action["health_floor_percent"]) &&
+            compiled_action.action_type != "apply_damage_taken") {
+            throw std::runtime_error(
+                "multiplier and health_floor_percent are only supported on "
+                "apply_damage_taken: " + path);
         }
         if (action["ui_id"] && compiled_action.action_type != "open_ui") {
             throw std::runtime_error(
@@ -3060,6 +3130,41 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             }
             compiled_action.slip_grace_ticks = static_cast<std::uint16_t>(grace);
             compiled_action.slip_recover_ticks = static_cast<std::uint16_t>(recover);
+            compiled_action.target_parameter =
+                parameter_reference_from_yaml(action["target"], "target");
+            action_parameters = {&compiled_action.target_parameter};
+        } else if (compiled_action.action_type == "apply_damage_taken") {
+            // Whom it changes the damage of, by how much, and the share of
+            // its max health no hit takes it below; how long is the status's
+            // duration_ticks (or until the server removes it).
+            for (const auto& field : action) {
+                const std::string key = field.first.as<std::string>();
+                if (key != "type" && key != "target" && key != "when" &&
+                    key != "possibility" && key != "multiplier" &&
+                    key != "health_floor_percent") {
+                    throw std::runtime_error(
+                        "apply_damage_taken takes only target, multiplier and "
+                        "health_floor_percent: " + path);
+                }
+            }
+            if (action["multiplier"]) {
+                compiled_action.damage_taken_multiplier =
+                    action["multiplier"].as<float>();
+            }
+            std::uint32_t floor_percent = 0u;
+            if (action["health_floor_percent"]) {
+                floor_percent = action["health_floor_percent"].as<std::uint32_t>();
+            }
+            if (!damage_taken_is_authorable(
+                    compiled_action.damage_taken_multiplier, floor_percent)) {
+                throw std::runtime_error(
+                    "apply_damage_taken multiplier must be finite and in 0.." +
+                    std::to_string(KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER) +
+                    ", health_floor_percent 0-100, and at least one must change "
+                    "something: " + path);
+            }
+            compiled_action.health_floor_percent =
+                static_cast<std::uint16_t>(floor_percent);
             compiled_action.target_parameter =
                 parameter_reference_from_yaml(action["target"], "target");
             action_parameters = {&compiled_action.target_parameter};
@@ -4073,6 +4178,8 @@ MapConfig map_config_from_yaml(
     std::uint32_t source_kind);
 void apply_catalog_world_rule_config(GameServerGameplayConfig* config);
 void resolve_agent_skills(GameServerGameplayConfig* config);
+void resolve_boss_phases(GameServerGameplayConfig* config);
+BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string& name);
 void apply_catalog_population_budget_config(
     const YAML::Node& document,
     GameServerGameplayConfig* config,
@@ -4631,7 +4738,8 @@ void ai_role_from_yaml(
             fail("skills must list 1 to " + std::to_string(kMaxAgentSkills) + " skills");
         }
         for (const YAML::Node& node : skills) {
-            reject(node, {"use", "when", "cooldown_ticks", "weight", "once"});
+            reject(node, {"use", "when", "cooldown_ticks", "weight", "once", "shared",
+                          "spread", "shots"});
             const YAML::Node use = node["use"];
             if (!use || !use["type"] || !use["value"]) {
                 fail("skill requires use: {type, value}");
@@ -4662,35 +4770,77 @@ void ai_role_from_yaml(
                 fail("skill when names an unknown state: " + name);
                 return AgentSentryState::kIdle;
             };
-            if (const YAML::Node when = node["when"]; when &&
-                skill.type == AgentSkillType::kItem) {
-                reject(when, {"state", "on_state_enter", "on_spawn", "on_damaged",
-                              "hp_below", "missing_status"});
-                if (when["state"]) {
-                    skill.has_when_state = true;
-                    skill.when_state = state_named(when["state"]);
+            if (const YAML::Node when = node["when"]) {
+                // One set of conditions for every skill type (W5b); a band
+                // needs a target, which an item used on oneself has not.
+                if (skill.type == AgentSkillType::kItem) {
+                    reject(when, {"state", "on_state_enter", "on_spawn", "on_damaged",
+                                  "hp_below", "missing_status", "status"});
+                } else {
+                    reject(when, {"range_meters", "state", "on_state_enter", "on_spawn",
+                                  "on_damaged", "hp_below", "missing_status", "status"});
                 }
-                if (when["on_state_enter"]) {
-                    skill.has_on_state_enter = true;
-                    skill.on_state_enter = state_named(when["on_state_enter"]);
-                }
-                if (when["on_spawn"]) skill.on_spawn = when["on_spawn"].as<bool>();
-                if (when["on_damaged"]) skill.on_damaged = when["on_damaged"].as<bool>();
-                if (when["hp_below"]) {
-                    skill.hp_below = when["hp_below"].as<float>();
-                    if (!(skill.hp_below > 0.0f && skill.hp_below <= 1.0f)) {
-                        fail("skill when.hp_below must be a share of health in (0, 1]");
-                    }
-                }
-                if (when["missing_status"]) {
-                    skill.missing_status_ref = when["missing_status"].as<std::string>();
-                }
-            } else if (when) {
-                reject(when, {"range_meters"});
                 if (const YAML::Node range = when["range_meters"]) {
                     reject(range, {"min", "max"});
                     if (range["min"]) skill.range_min_meters = range["min"].as<float>();
                     if (range["max"]) skill.range_max_meters = range["max"].as<float>();
+                }
+                if (when["state"]) {
+                    skill.when.has_when_state = true;
+                    skill.when.when_state = state_named(when["state"]);
+                }
+                if (when["on_state_enter"]) {
+                    skill.when.has_on_state_enter = true;
+                    skill.when.on_state_enter = state_named(when["on_state_enter"]);
+                }
+                if (when["on_spawn"]) skill.when.on_spawn = when["on_spawn"].as<bool>();
+                if (when["on_damaged"]) skill.when.on_damaged = when["on_damaged"].as<bool>();
+                if (when["hp_below"]) {
+                    skill.when.hp_below = when["hp_below"].as<float>();
+                    if (!(skill.when.hp_below > 0.0f && skill.when.hp_below <= 1.0f)) {
+                        fail("skill when.hp_below must be a share of health in (0, 1]");
+                    }
+                }
+                if (when["missing_status"]) {
+                    skill.when.missing_status_ref = when["missing_status"].as<std::string>();
+                }
+                if (when["status"]) {
+                    skill.when.status_ref = when["status"].as<std::string>();
+                }
+                if (!skill.when.status_ref.empty() && skill.when.status_ref == skill.when.missing_status_ref) {
+                    fail("skill when.status and when.missing_status name the same status");
+                }
+            }
+            if ((node["spread"] || node["shots"]) && skill.type != AgentSkillType::kWeapon) {
+                fail("only a weapon skill may spread or count its shots");
+            }
+            if (node["spread"]) skill.spread = node["spread"].as<bool>();
+            if (const YAML::Node shots = node["shots"]) {
+                reject(shots, {"base", "per_player", "max"});
+                if (!shots["base"] || !shots["max"]) {
+                    fail("skill shots needs base and max");
+                }
+                skill.shots_base = shots["base"].as<std::uint32_t>();
+                if (shots["per_player"]) {
+                    skill.shots_per_player = shots["per_player"].as<std::uint32_t>();
+                }
+                skill.shots_max = shots["max"].as<std::uint32_t>();
+                if (skill.shots_base == 0u || skill.shots_max < skill.shots_base) {
+                    fail("skill shots needs 0 < base <= max");
+                }
+            }
+            if (const YAML::Node shared = node["shared"]) {
+                reject(shared, {"group", "max_active", "cooldown_ticks"});
+                if (!shared["group"] || !shared["max_active"] || !shared["cooldown_ticks"]) {
+                    fail("skill shared needs group, max_active and cooldown_ticks");
+                }
+                skill.when.shared_group = shared["group"].as<std::string>();
+                skill.when.shared_max_active = shared["max_active"].as<std::uint32_t>();
+                skill.when.shared_cooldown_ticks = shared["cooldown_ticks"].as<std::uint32_t>();
+                if (skill.when.shared_group.empty() || skill.when.shared_max_active == 0u ||
+                    skill.when.shared_cooldown_ticks == 0u) {
+                    fail("skill shared needs a group name, max_active > 0 and "
+                         "cooldown_ticks > 0");
                 }
             }
             if (const YAML::Node cooldown = node["cooldown_ticks"]) {
@@ -4712,25 +4862,22 @@ void ai_role_from_yaml(
                 skill.weight = node["weight"].as<std::uint32_t>();
             }
             if (node["once"]) {
-                skill.once = node["once"].as<bool>();
+                skill.when.once = node["once"].as<bool>();
             }
             if (skill.type == AgentSkillType::kItem) {
-                const bool event = skill.has_on_state_enter || skill.on_spawn || skill.on_damaged;
-                const bool any = event || skill.has_when_state || skill.hp_below > 0.0f ||
-                    !skill.missing_status_ref.empty();
+                const bool event = skill.when.has_event();
+                const bool any = event || skill.when.has_continuous();
                 if (!any) {
                     fail("item skill " + skill.item_ref + " needs a when: it would be used "
                          "every tick");
                 }
                 // Only a continuous condition: it holds tick after tick, so
                 // something has to stop it being used on every one of them.
-                if (!event && skill.cooldown_ticks == 0u && !skill.once &&
-                    skill.missing_status_ref.empty()) {
+                if (!event && skill.cooldown_ticks == 0u && !skill.when.once &&
+                    skill.when.missing_status_ref.empty()) {
                     fail("item skill " + skill.item_ref + " holds every tick: give it a "
                          "cooldown_ticks, once, or a missing_status");
                 }
-            } else if (skill.once) {
-                fail("only an item skill may be once");
             }
             if (!std::isfinite(skill.range_min_meters) ||
                 !std::isfinite(skill.range_max_meters) || skill.range_min_meters < 0.0f ||
@@ -5599,6 +5746,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "skeleton",
             "locomotion",
             "spawner",
+            "boss_phases",
         },
         path,
         source_kind,
@@ -6410,10 +6558,140 @@ ActorTemplateConfig actor_template_from_yaml(
         path,
         source_kind,
         actor_template.actor_template_id);
+    if (node["boss_phases"]) {
+        actor_template.boss_phases =
+            boss_phases_from_yaml(node["boss_phases"], actor_template.name);
+    }
     // Last, since which kind of collider an actor needs depends on whether its
     // skeleton colliders are hit volumes.
     apply_actor_hit_collider(colliders, &actor_template);
     return actor_template;
+}
+
+void boss_reject_keys(const YAML::Node& node, std::initializer_list<const char*> keys,
+                      const std::string& what) {
+    if (!node || !node.IsMap()) {
+        throw std::runtime_error(what + " must be a map");
+    }
+    for (const auto& entry : node) {
+        const std::string key = entry.first.as<std::string>();
+        if (std::none_of(keys.begin(), keys.end(),
+                         [&](const char* known) { return key == known; })) {
+            throw std::runtime_error(what + " has an unknown key: " + key);
+        }
+    }
+}
+
+BossLocomotionConfig boss_locomotion_from_yaml(const YAML::Node& node) {
+    boss_reject_keys(node, {"stop_distance_meters", "resume_distance_meters",
+                               "retreat_trigger_meters"}, "boss_phases locomotion");
+    BossLocomotionConfig locomotion;
+    locomotion.stop_distance_meters = node["stop_distance_meters"].as<float>(0.0f);
+    locomotion.resume_distance_meters = node["resume_distance_meters"].as<float>(0.0f);
+    locomotion.retreat_trigger_meters = node["retreat_trigger_meters"].as<float>(0.0f);
+    if (locomotion.stop_distance_meters < 0.0f ||
+        locomotion.resume_distance_meters < locomotion.stop_distance_meters ||
+        locomotion.retreat_trigger_meters < 0.0f) {
+        throw std::runtime_error("boss_phases locomotion needs 0 <= stop <= resume");
+    }
+    return locomotion;
+}
+
+BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string& name) {
+    const auto fail = [&](const std::string& what) {
+        throw std::runtime_error("boss_phases " + what + ": " + name);
+    };
+    boss_reject_keys(node, {"hold_status", "portal", "quiet_weapons", "opening",
+                               "max_open_portals", "locomotion", "steps"}, "boss_phases");
+    BossPhasesConfig phases;
+    if (!node["hold_status"] || !node["steps"] || !node["steps"].IsSequence() ||
+        node["steps"].size() == 0u) {
+        fail("needs hold_status and steps");
+    }
+    phases.hold_status_ref = node["hold_status"].as<std::string>();
+    if (node["portal"]) phases.portal_ref = node["portal"].as<std::string>();
+    if (node["quiet_weapons"]) {
+        for (const YAML::Node& weapon : node["quiet_weapons"]) {
+            phases.quiet_weapon_ids.push_back(weapon.as<std::uint32_t>());
+        }
+    }
+    if (const YAML::Node opening = node["opening"]) {
+        boss_reject_keys(opening, {"status", "weapons"}, "boss_phases opening");
+        if (!opening["status"] || !opening["weapons"] || !opening["weapons"].IsSequence() ||
+            opening["weapons"].size() == 0u) {
+            fail("opening needs status and weapons");
+        }
+        phases.opening_status_ref = opening["status"].as<std::string>();
+        for (const YAML::Node& weapon : opening["weapons"]) {
+            phases.opening_weapon_ids.push_back(weapon.as<std::uint32_t>());
+        }
+    }
+    phases.max_open_portals = node["max_open_portals"].as<std::uint32_t>(4u);
+    if (node["locomotion"]) {
+        phases.locomotion = boss_locomotion_from_yaml(node["locomotion"]);
+        phases.has_locomotion = true;
+    }
+    float last_below = 1.0f + 1e-6f;
+    for (const YAML::Node& step_node : node["steps"]) {
+        boss_reject_keys(step_node, {"below", "status", "gate", "hold_ticks",
+                                        "hold_retreat_meters", "item", "portals",
+                                        "locomotion", "shared"}, "boss_phases step");
+        BossPhaseStepConfig step;
+        if (!step_node["below"]) fail("step needs below");
+        step.below = step_node["below"].as<float>();
+        if (!(step.below > 0.0f && step.below < last_below)) {
+            fail("steps must fall in (0, 1], each below the last");
+        }
+        last_below = step.below;
+        if (step_node["status"]) step.status_ref = step_node["status"].as<std::string>();
+        if (step_node["gate"]) step.gate_ref = step_node["gate"].as<std::string>();
+        step.hold_ticks = step_node["hold_ticks"].as<std::uint32_t>(0u);
+        step.hold_retreat_meters = step_node["hold_retreat_meters"].as<float>(0.0f);
+        if (!step.gate_ref.empty() && step.hold_ticks == 0u) {
+            fail("a gate needs hold_ticks to last");
+        }
+        if (step_node["item"]) step.item_ref = step_node["item"].as<std::string>();
+        if (const YAML::Node portals = step_node["portals"]) {
+            boss_reject_keys(portals, {"base", "per_player", "max", "every_ticks",
+                                          "ring_meters", "units"}, "boss_phases portals");
+            step.portals.base = portals["base"].as<std::uint32_t>(0u);
+            step.portals.per_player = portals["per_player"].as<std::uint32_t>(0u);
+            step.portals.max = portals["max"].as<std::uint32_t>(0u);
+            step.portals.every_ticks = portals["every_ticks"].as<std::uint32_t>(0u);
+            if (const YAML::Node ring = portals["ring_meters"]) {
+                step.portals.ring_min_meters = ring["min"].as<float>();
+                step.portals.ring_max_meters = ring["max"].as<float>();
+            }
+            for (const YAML::Node& unit : portals["units"]) {
+                boss_reject_keys(unit, {"entity_template", "count"}, "boss_phases unit");
+                step.portals.units.push_back(BossPortalUnitConfig{
+                    unit["entity_template"].as<std::string>(), 0u,
+                    unit["count"].as<std::uint32_t>(1u)});
+            }
+            if (step.portals.max == 0u || step.portals.units.empty() ||
+                step.portals.ring_min_meters <= 0.0f ||
+                step.portals.ring_max_meters < step.portals.ring_min_meters) {
+                fail("portals need max > 0, units and 0 < ring min <= max");
+            }
+        }
+        if (step_node["locomotion"]) {
+            step.locomotion = boss_locomotion_from_yaml(step_node["locomotion"]);
+            step.has_locomotion = true;
+        }
+        if (const YAML::Node shared = step_node["shared"]) {
+            boss_reject_keys(shared, {"group", "max_active", "cooldown_ticks"},
+                                "boss_phases shared");
+            step.shared_group = shared["group"].as<std::string>();
+            step.shared_max_active = shared["max_active"].as<std::uint32_t>();
+            step.shared_cooldown_ticks = shared["cooldown_ticks"].as<std::uint32_t>();
+            if (step.shared_group.empty() || step.shared_max_active == 0u ||
+                step.shared_cooldown_ticks == 0u) {
+                fail("shared needs group, max_active > 0, cooldown_ticks > 0");
+            }
+        }
+        phases.steps.push_back(std::move(step));
+    }
+    return phases;
 }
 
 std::uint32_t projectile_template_id_from_ref(
@@ -6522,7 +6800,7 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
     };
     reject_unknown_keys(
         node,
-        {"interval_ticks", "max_live", "ring", "count", "seed", "composition"},
+        {"interval_ticks", "max_live", "ring", "count", "seed", "composition", "portal"},
         path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
     only(node, {"interval_ticks", "max_live", "ring", "count", "composition"});
     reject_unknown_keys(
@@ -6542,6 +6820,9 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
     assault.count_min = node["count"]["min"].as<std::uint32_t>();
     assault.count_max = node["count"]["max"].as<std::uint32_t>();
     assault.seed = node["seed"] ? node["seed"].as<std::uint32_t>() : 1u;
+    if (node["portal"]) {
+        assault.portal_ref = node["portal"].as<std::string>();
+    }
     for (const YAML::Node& entry_node : node["composition"]) {
         reject_unknown_keys(
             entry_node, {"entity_template", "min", "max"},
@@ -7192,7 +7473,7 @@ EntityTemplateConfig entity_template_from_yaml(
         const YAML::Node graph = director["graph"];
         reject_unknown_keys(
             graph,
-            {"nodes", "hold_rewards", "assaults"},
+            {"nodes", "hold_drops", "assaults"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7203,8 +7484,25 @@ EntityTemplateConfig entity_template_from_yaml(
             throw std::runtime_error(
                 "game_rule graph requires 1..64 nodes: " + entity_template.name);
         }
-        for (const YAML::Node& reward : graph["hold_rewards"]) {
-            entity_template.game_rule_hold_reward_refs.push_back(reward.as<std::string>());
+        // graph.hold_drops: {item, count}, put down round every hold that
+        // completes, one of each apart, for the players to pick up.
+        if (const YAML::Node drops = graph["hold_drops"]) {
+            if (!drops.IsMap() || !drops["item"] || !drops["count"]) {
+                throw std::runtime_error("game_rule hold_drops needs item and count: " + entity_template.name);
+            }
+            reject_unknown_keys(
+                drops,
+                {"item", "count"},
+                path,
+                source_kind,
+                KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
+                entity_template.actor_template_id);
+            entity_template.game_rule_hold_drop_ref = drops["item"].as<std::string>();
+            entity_template.game_rule_hold_drop_count = drops["count"].as<std::uint32_t>();
+            if (entity_template.game_rule_hold_drop_count == 0u ||
+                entity_template.game_rule_hold_drop_count > kMaxGameRuleHoldDrops) {
+                throw std::runtime_error("game_rule hold_drops count must be 1..8: " + entity_template.name);
+            }
         }
         // graph.assaults: named assaults a node names instead of writing out.
         const YAML::Node assault_presets = graph["assaults"];
@@ -7217,7 +7515,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "assault", "patrol_stage", "next"},
+                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7246,7 +7544,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node condition = authored["condition"];
             reject_unknown_keys(
                 condition,
-                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius", "hold_offset"},
+                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius", "hold_offset", "hold_reward"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7260,7 +7558,8 @@ EntityTemplateConfig entity_template_from_yaml(
             if (condition["ticks"] && condition_type != "countdown") {
                 throw std::runtime_error("only a countdown condition takes ticks");
             }
-            if (condition["hold_ticks"] || condition["hold_radius"] || condition["hold_offset"]) {
+            if (condition["hold_ticks"] || condition["hold_radius"] || condition["hold_offset"] ||
+                condition["hold_reward"]) {
                 if (condition_type != "group_activated" || !condition["hold_ticks"] ||
                     !condition["hold_radius"]) {
                     throw std::runtime_error(
@@ -7271,9 +7570,52 @@ EntityTemplateConfig entity_template_from_yaml(
                 if (condition["hold_offset"]) {
                     node_config.hold_offset = vec3_from_yaml(condition["hold_offset"]);
                 }
+                if (condition["hold_reward"]) {
+                    node_config.hold_reward_ref = condition["hold_reward"].as<std::string>();
+                }
                 if (node_config.hold_ticks == 0u || !std::isfinite(node_config.hold_radius) ||
                     node_config.hold_radius <= 0.0f) {
                     throw std::runtime_error("hold_ticks and hold_radius must be positive");
+                }
+            }
+            if (authored["patrol_combat"]) {
+                node_config.patrol_combat = authored["patrol_combat"].as<bool>();
+                // The zone is the hold's: without one there is nowhere to be.
+                if (node_config.patrol_combat && node_config.hold_ticks == 0u) {
+                    throw std::runtime_error(
+                        "game_rule patrol_combat needs a hold: " + node_config.id);
+                }
+            }
+            if (const YAML::Node boss = authored["boss"]) {
+                // The king altar (R3): the fight runs beside a hold.
+                if (node_config.hold_ticks == 0u) {
+                    throw std::runtime_error("game_rule boss needs a hold: " + node_config.id);
+                }
+                reject_unknown_keys(
+                    boss,
+                    {"entity_template", "distance", "time_limit_ticks", "combat_radius"},
+                    path,
+                    source_kind,
+                    KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
+                    entity_template.actor_template_id);
+                if (!boss["entity_template"] || !boss["time_limit_ticks"]) {
+                    throw std::runtime_error(
+                        "game_rule boss needs entity_template and time_limit_ticks: " + node_config.id);
+                }
+                node_config.boss_entity_template_ref = boss["entity_template"].as<std::string>();
+                node_config.boss.time_limit_ticks = boss["time_limit_ticks"].as<std::uint32_t>();
+                node_config.boss.distance_meters = boss["distance"] ? boss["distance"].as<float>() : 0.0f;
+                node_config.boss.combat_radius =
+                    boss["combat_radius"] ? boss["combat_radius"].as<float>() : 0.0f;
+                if (node_config.boss_entity_template_ref.empty() ||
+                    node_config.boss.time_limit_ticks == 0u ||
+                    !std::isfinite(node_config.boss.distance_meters) ||
+                    node_config.boss.distance_meters < 0.0f ||
+                    !std::isfinite(node_config.boss.combat_radius) ||
+                    node_config.boss.combat_radius < 0.0f) {
+                    throw std::runtime_error(
+                        "game_rule boss needs a template, positive time_limit_ticks, and distance and combat_radius of 0 or more: " +
+                        node_config.id);
                 }
             }
             if (authored["assault"]) {
@@ -7746,6 +8088,26 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
             for (SpawnCompositionEntry& entry : node.assault.composition) {
                 entry.entity_template_id = entity_template_ref_from_yaml(
                     YAML::Node(entry.entity_template_ref), entity_templates);
+            }
+            if (!node.assault.portal_ref.empty()) {
+                node.assault.portal_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(node.assault.portal_ref), entity_templates);
+            }
+            if (!node.boss_entity_template_ref.empty()) {
+                node.boss.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(node.boss_entity_template_ref), entity_templates);
+                const auto boss = std::find_if(
+                    entity_templates.begin(), entity_templates.end(),
+                    [&](const EntityTemplateConfig& candidate) {
+                        return candidate.actor_template_id == node.boss.entity_template_id;
+                    });
+                // Killed to win: it must have health, and be an agent.
+                if (boss == entity_templates.end() || boss->health.max_hp == 0u ||
+                    boss->entity_type != KernelEntityType_Actor ||
+                    boss->actor_type != KernelActorType_Agent) {
+                    throw std::runtime_error(
+                        "game_rule boss must be an agent with health: " + node.boss_entity_template_ref);
+                }
             }
             if (!node.has_spawn_effect) {
                 continue;
@@ -10340,6 +10702,20 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             compiled_action.slip_recover_ticks = action.slip_recover_ticks;
             continue;
         }
+        if (action.action_type == "apply_damage_taken") {
+            if (trigger_name != "on_apply") {
+                throw std::runtime_error(
+                    "apply_damage_taken is only valid in status on_apply");
+            }
+            compiled_action.action_type =
+                KernelEntityTriggerActionType_ApplyDamageTaken;
+            compiled_action.target_source = entity_ref_source(
+                trigger_parameter_value(
+                    binding, graph_parameter(action.target_parameter)));
+            compiled_action.modifier_value = action.damage_taken_multiplier;
+            compiled_action.reserve_refill_percent = action.health_floor_percent;
+            continue;
+        }
         if (action.action_type == "apply_block_actions" ||
             action.action_type == "apply_block_movement" ||
             action.action_type == "apply_untargetable") {
@@ -11550,7 +11926,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
     std::vector<Loaded> stamps;
     for (const std::string& file : source.list_yaml_files(dir)) {
         const YAML::Node st = source.load_yaml(file);
-        reject_unknown_keys(st, {"id", "name", "heights", "sites", "per_map_limits", "player_barriers", "biomes"}, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+        reject_unknown_keys(st, {"id", "name", "heights", "mesh", "sites", "per_map_limits", "player_barriers", "biomes"}, file, kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
         if (!st["id"] || !st["name"] || !st["heights"]) {
             throw std::runtime_error("stamp template requires id, name and heights: " + file);
         }
@@ -11568,6 +11944,13 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         std::string error;
         if (!terrain::parse_stamp(source.load_bytes(heights), name, &l.stamp, &error)) {
             throw std::runtime_error("stamp " + heights + ": " + error);
+        }
+        // Optional: its collision mesh (NKSM), joining the static scene and navmesh.
+        if (st["mesh"]) {
+            const std::string mesh = source.resolve_path(source.parent_path(file), st["mesh"]);
+            if (!terrain::parse_stamp_mesh(source.load_bytes(mesh), l.stamp.cells_x, l.stamp.cells_z, &l.stamp.mesh, &error)) {
+                throw std::runtime_error("stamp mesh " + mesh + ": " + error);
+            }
         }
         l.content = stamp_content_from_yaml(st, l.stamp, file, kind);
         stamps.push_back(std::move(l));
@@ -11644,7 +12027,7 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         if (!list.IsSequence() || list.size() == 0u) return fail("stamps require must be a non-empty sequence");
         std::int64_t total = 0;
         for (const YAML::Node& n : list) {
-            keys(n, {"id", "count", "apart", "canopy"});
+            keys(n, {"id", "count", "apart", "near", "canopy"});
             if (!n["id"]) return fail("stamps require needs a stamp id");
             const std::uint32_t id = n["id"].as<std::uint32_t>();
             const auto it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), id);
@@ -11659,6 +12042,24 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
             }
             for (const terrain::RequiredStamp& o : c.layout.required)
                 if (o.stamp == q.stamp) return fail("stamps require lists stamp " + std::to_string(id) + " twice");
+            // `near: {id, min, max}`: metres, centre to centre, from a placed
+            // one of another required stamp (issue 5: the exit by the king).
+            if (const YAML::Node nr = n["near"]) {
+                keys(nr, {"id", "min", "max"});
+                if (!nr["id"] || !nr["max"]) return fail("stamps require near needs an id and a max");
+                const std::uint32_t near_id = nr["id"].as<std::uint32_t>();
+                const auto near_it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), near_id);
+                if (near_it == c.stamp_template_ids.end() || near_id == id) {
+                    return fail("stamps require near names stamp " + std::to_string(near_id) + ", which has no template or is its own");
+                }
+                q.near_stamp = near_it - c.stamp_template_ids.begin();
+                if (nr["min"]) q.near_min_m = nr["min"].as<double>();
+                q.near_max_m = nr["max"].as<double>();
+                if (!std::isfinite(q.near_min_m) || !std::isfinite(q.near_max_m) || q.near_min_m < 0.0 ||
+                    q.near_max_m <= q.near_min_m) {
+                    return fail("stamps require near needs 0 <= min < max");
+                }
+            }
             c.layout.required.push_back(q);
             if (const YAML::Node up = n["canopy"]) {
                 keys(up, {"min", "max", "layer", "min_radius", "apart", "tag"});
@@ -11677,6 +12078,17 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
                 }
                 o.layer = static_cast<std::uint8_t>(layer);
                 c.required_on_canopy.push_back(std::move(o));
+            }
+        }
+        for (const terrain::RequiredStamp& q : c.layout.required) {
+            if (q.near_stamp < 0) continue;
+            const auto measured = std::find_if(c.layout.required.begin(), c.layout.required.end(),
+                [&](const terrain::RequiredStamp& o) { return static_cast<std::int64_t>(o.stamp) == q.near_stamp; });
+            // Measured from one that stands on the ground, placed before it.
+            const bool up = std::any_of(c.required_on_canopy.begin(), c.required_on_canopy.end(),
+                [&](const TerrainCatalogConfig::RequiredOnCanopy& o) { return static_cast<std::int64_t>(o.stamp) == q.near_stamp; });
+            if (measured == c.layout.required.end() || measured->near_stamp >= 0 || up) {
+                return fail("stamps require near must name another required stamp, without a near or a canopy share");
             }
         }
     }
@@ -12555,6 +12967,7 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
             source, source.resolve_path(base_path, document["sp_attack_template_dir"]));
     }
     resolve_agent_skills(&config);
+    resolve_boss_phases(&config);
     config.actor_templates =
         actor_templates_from_entity_templates(config.entity_templates);
 
@@ -12647,7 +13060,85 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
 // agent's own weapons. sentry.weapon_id is the first weapon skill, and
 // chase.attack_range_meters the reach from the stop distance -- what the
 // existing hold-band check needs.
+// boss_phases names (W5b): statuses, items, units and the door, to ids.
+void resolve_boss_phases(GameServerGameplayConfig* config) {
+    std::unordered_map<std::string, std::pair<std::uint32_t, std::uint32_t>> shared_groups;
+    for (EntityTemplateConfig& boss : config->entity_templates) {
+        BossPhasesConfig& phases = boss.boss_phases;
+        if (!phases.any()) continue;
+        const auto fail = [&](const std::string& what) {
+            throw std::runtime_error("boss_phases " + what + ": " + boss.name);
+        };
+        const auto status_named = [&](const std::string& name) {
+            const auto status = std::find_if(
+                config->status_effect_templates.begin(), config->status_effect_templates.end(),
+                [&](const StatusEffectTemplateConfig& candidate) {
+                    return candidate.name == name;
+                });
+            if (status == config->status_effect_templates.end()) {
+                fail("names an unknown status: " + name);
+            }
+            return status->status_effect_id;
+        };
+        if (boss.skills.empty()) fail("belong to an agent with ai.skills");
+        phases.hold_status_id = status_named(phases.hold_status_ref);
+        bool any_portals = false;
+        for (BossPhaseStepConfig& step : phases.steps) {
+            if (!step.status_ref.empty()) step.status_id = status_named(step.status_ref);
+            if (!step.gate_ref.empty()) step.gate_status_id = status_named(step.gate_ref);
+            if (!step.item_ref.empty()) {
+                const auto item = std::find_if(
+                    config->item_templates.begin(), config->item_templates.end(),
+                    [&](const ItemTemplateConfig& candidate) {
+                        return candidate.name == step.item_ref;
+                    });
+                if (item == config->item_templates.end() ||
+                    (item->definition.capability_flags & KernelItemCapability_Consumable) == 0u) {
+                    fail("names an unknown or unusable item: " + step.item_ref);
+                }
+                step.item_template_id = item->definition.item_template_id;
+            }
+            for (BossPortalUnitConfig& unit : step.portals.units) {
+                unit.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(unit.entity_template_ref), config->entity_templates);
+            }
+            any_portals = any_portals || step.portals.any();
+            if (!step.shared_group.empty()) {
+                const auto [rule, inserted] = shared_groups.emplace(
+                    step.shared_group,
+                    std::make_pair(step.shared_max_active, step.shared_cooldown_ticks));
+                if (!inserted && rule->second != std::make_pair(
+                        step.shared_max_active, step.shared_cooldown_ticks)) {
+                    fail("shares group " + step.shared_group + " with another rule");
+                }
+            }
+        }
+        if (any_portals) {
+            if (phases.portal_ref.empty()) fail("open portals but name no portal");
+            phases.portal_template_id = entity_template_ref_from_yaml(
+                YAML::Node(phases.portal_ref), config->entity_templates);
+        }
+        if (!phases.opening_status_ref.empty()) {
+            phases.opening_status_id = status_named(phases.opening_status_ref);
+        }
+        const auto carried = boss.weapon_ids.begin() + boss.weapon_slot_count;
+        for (const std::uint32_t weapon : phases.quiet_weapon_ids) {
+            if (std::find(boss.weapon_ids.begin(), carried, weapon) == carried) {
+                fail("quiet_weapons names a weapon it does not carry: " +
+                     std::to_string(weapon));
+            }
+        }
+        for (const std::uint32_t weapon : phases.opening_weapon_ids) {
+            if (std::find(boss.weapon_ids.begin(), carried, weapon) == carried) {
+                fail("opening names a weapon it does not carry: " + std::to_string(weapon));
+            }
+        }
+    }
+}
+
 void resolve_agent_skills(GameServerGameplayConfig* config) {
+    std::unordered_map<std::string, std::pair<std::uint32_t, std::uint32_t>>
+        shared_skill_groups;
     for (EntityTemplateConfig& agent : config->entity_templates) {
         const auto fail = [&](const std::string& what) {
             throw std::runtime_error("actor template ai.skills " + what + ": " + agent.name);
@@ -12670,6 +13161,36 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
         AgentChargeTuning charge_tuning = agent.chaser.charge;
         std::uint32_t leap_weapon_id = 0;
         for (AgentSkillConfig& skill : agent.skills) {
+            const auto status_named = [&](const std::string& name) {
+                const auto status = std::find_if(
+                    config->status_effect_templates.begin(),
+                    config->status_effect_templates.end(),
+                    [&](const StatusEffectTemplateConfig& candidate) {
+                        return candidate.name == name;
+                    });
+                if (status == config->status_effect_templates.end()) {
+                    fail("name an unknown status: " + name);
+                }
+                return status->status_effect_id;
+            };
+            if (!skill.when.missing_status_ref.empty()) {
+                skill.when.missing_status_id = status_named(skill.when.missing_status_ref);
+            }
+            if (!skill.when.status_ref.empty()) {
+                skill.when.status_id = status_named(skill.when.status_ref);
+            }
+            if (!skill.when.shared_group.empty()) {
+                // One group, one rule: two templates sharing a group must
+                // agree on what it allows.
+                const auto [rule, inserted] = shared_skill_groups.emplace(
+                    skill.when.shared_group,
+                    std::make_pair(skill.when.shared_max_active, skill.when.shared_cooldown_ticks));
+                if (!inserted && rule->second != std::make_pair(
+                        skill.when.shared_max_active, skill.when.shared_cooldown_ticks)) {
+                    fail("share skill group " + skill.when.shared_group +
+                         " with a different max_active or cooldown_ticks");
+                }
+            }
             if (skill.type == AgentSkillType::kItem) {
                 const auto item = std::find_if(
                     config->item_templates.begin(), config->item_templates.end(),
@@ -12685,18 +13206,6 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                          "consumable, or it is a weapon");
                 }
                 skill.item_template_id = item->definition.item_template_id;
-                if (!skill.missing_status_ref.empty()) {
-                    const auto status = std::find_if(
-                        config->status_effect_templates.begin(),
-                        config->status_effect_templates.end(),
-                        [&](const StatusEffectTemplateConfig& candidate) {
-                            return candidate.name == skill.missing_status_ref;
-                        });
-                    if (status == config->status_effect_templates.end()) {
-                        fail("name an unknown status: " + skill.missing_status_ref);
-                    }
-                    skill.missing_status_id = status->status_effect_id;
-                }
                 continue;
             }
             if (skill.type == AgentSkillType::kWeapon) {
@@ -13253,6 +13762,19 @@ SpawnerConfig spawner_from_yaml(
     if (!node) {
         return spawner;
     }
+    // A requested door has no wave of its own (SpawnerTrigger::kOnRequest):
+    // anything that would describe one is refused rather than ignored.
+    const bool on_request =
+        node["trigger"] && node["trigger"].as<std::string>() == "on_request";
+    if (on_request) {
+        reject_unknown_keys(
+            node,
+            {"trigger", "first_wave_delay_ticks", "entry"},
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+            template_id);
+    }
     reject_unknown_keys(
         node,
         {
@@ -13260,6 +13782,7 @@ SpawnerConfig spawner_from_yaml(
             "calls_per_alert",
             "seed",
             "interval_ticks",
+            "first_wave_delay_ticks",
             "max_live_agents",
             "radius",
             "offset",
@@ -13287,10 +13810,15 @@ SpawnerConfig spawner_from_yaml(
             spawner.trigger = SpawnerTrigger::kInterval;
         } else if (trigger == "on_alert") {
             spawner.trigger = SpawnerTrigger::kOnAlert;
+        } else if (trigger == "on_request") {
+            spawner.trigger = SpawnerTrigger::kOnRequest;
         } else {
             throw std::runtime_error(
-                "spawner trigger must be interval or on_alert: " + trigger);
+                "spawner trigger must be interval, on_alert or on_request: " + trigger);
         }
+    }
+    if (node["first_wave_delay_ticks"]) {
+        spawner.first_wave_delay_ticks = node["first_wave_delay_ticks"].as<std::uint32_t>();
     }
     if (node["calls_per_alert"]) {
         // Refused rather than ignored: on a clock it would read as a limit that
@@ -13316,44 +13844,47 @@ SpawnerConfig spawner_from_yaml(
     if (node["radius"]) {
         spawner.radius = node["radius"].as<float>();
     }
-    const YAML::Node count = node["count"];
-    if (!count || !count["min"] || !count["max"]) {
-        throw std::runtime_error("spawner requires count with min and max");
-    }
-    reject_unknown_keys(
-        count,
-        {"min", "max"},
-        path,
-        source_kind,
-        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
-        template_id);
-    spawner.count_min = count["min"].as<std::uint32_t>();
-    spawner.count_max = count["max"].as<std::uint32_t>();
-    const YAML::Node composition = node["composition"];
-    if (!composition || !composition.IsSequence()) {
-        throw std::runtime_error("spawner composition must be a sequence");
-    }
-    for (const YAML::Node& entry_node : composition) {
+    // A requested door has nothing of a wave to read; the door is all there is.
+    if (!on_request) {
+        const YAML::Node count = node["count"];
+        if (!count || !count["min"] || !count["max"]) {
+            throw std::runtime_error("spawner requires count with min and max");
+        }
         reject_unknown_keys(
-            entry_node,
-            {"entity_template", "min", "max"},
+            count,
+            {"min", "max"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
             template_id);
-        if (!entry_node["entity_template"] || !entry_node["min"] ||
-            !entry_node["max"]) {
-            throw std::runtime_error(
-                "spawner composition entry requires entity_template, min and max");
+        spawner.count_min = count["min"].as<std::uint32_t>();
+        spawner.count_max = count["max"].as<std::uint32_t>();
+        const YAML::Node composition = node["composition"];
+        if (!composition || !composition.IsSequence()) {
+            throw std::runtime_error("spawner composition must be a sequence");
         }
-        SpawnCompositionEntry entry;
-        // Ref only. The template it names may not be loaded yet, so ids are
-        // resolved in apply_catalog_spawner_config once every template exists --
-        // the same reason the patrol composition resolves in a catalog pass.
-        entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
-        entry.min_count = entry_node["min"].as<std::uint32_t>();
-        entry.max_count = entry_node["max"].as<std::uint32_t>();
-        spawner.composition.push_back(std::move(entry));
+        for (const YAML::Node& entry_node : composition) {
+            reject_unknown_keys(
+                entry_node,
+                {"entity_template", "min", "max"},
+                path,
+                source_kind,
+                KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+                template_id);
+            if (!entry_node["entity_template"] || !entry_node["min"] ||
+                !entry_node["max"]) {
+                throw std::runtime_error(
+                    "spawner composition entry requires entity_template, min and max");
+            }
+            SpawnCompositionEntry entry;
+            // Ref only. The template it names may not be loaded yet, so ids are
+            // resolved in apply_catalog_spawner_config once every template exists --
+            // the same reason the patrol composition resolves in a catalog pass.
+            entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
+            entry.min_count = entry_node["min"].as<std::uint32_t>();
+            entry.max_count = entry_node["max"].as<std::uint32_t>();
+            spawner.composition.push_back(std::move(entry));
+        }
     }
     // `entry:` -- how a unit gets out of the carrier. Absent, a wave appears
     // around it the way it always did.
@@ -13361,7 +13892,7 @@ SpawnerConfig spawner_from_yaml(
     if (entry_node) {
         reject_unknown_keys(
             entry_node,
-            {"max_ticks", "stagger_ticks", "movement_collision_mask", "exits"},
+            {"max_ticks", "stagger_ticks", "movement_collision_mask", "exits", "phasing"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
@@ -13378,6 +13909,10 @@ SpawnerConfig spawner_from_yaml(
             spawner.entry.movement_collision_mask =
                 movement_collision_mask_from_yaml(
                     entry_node["movement_collision_mask"]);
+        }
+        if (entry_node["phasing"]) {
+            // A status name, resolved once the statuses are all loaded.
+            spawner.entry.phasing_status_ref = entry_node["phasing"].as<std::string>();
         }
         const YAML::Node exits = entry_node["exits"];
         if (!exits || !exits.IsSequence() || exits.size() == 0) {
@@ -13685,7 +14220,8 @@ std::vector<PatrolSquadTier> patrol_squad_tiers_from_yaml(
 // metres here by naming it.
 std::string validate_spawner_entry_placement(
     const GameServerGameplayConfig& config,
-    const EntityTemplateConfig& carrier) {
+    const EntityTemplateConfig& carrier,
+    const std::vector<SpawnCompositionEntry>& units) {
     constexpr float kServerTicksPerSecond = 30.0f;
     const SpawnerEntryConfig& entry = carrier.spawner.entry;
     KernelVec3 carrier_center{};
@@ -13704,7 +14240,7 @@ std::string validate_spawner_entry_placement(
     // through the gap, and the slowest has to cover the distance in time.
     float widest_radius = 0.0f;
     float slowest_speed = 0.0f;
-    for (const SpawnCompositionEntry& composition : carrier.spawner.composition) {
+    for (const SpawnCompositionEntry& composition : units) {
         const auto unit = std::find_if(
             config.entity_templates.begin(),
             config.entity_templates.end(),
@@ -13813,6 +14349,21 @@ void apply_catalog_spawner_config(
         if (!error.empty()) {
             throw std::runtime_error(error + ": " + entity_template.name);
         }
+        SpawnerEntryConfig& entry = entity_template.spawner.entry;
+        if (!entry.phasing_status_ref.empty()) {
+            const auto status = std::find_if(
+                config->status_effect_templates.begin(),
+                config->status_effect_templates.end(),
+                [&entry](const StatusEffectTemplateConfig& candidate) {
+                    return candidate.name == entry.phasing_status_ref;
+                });
+            if (status == config->status_effect_templates.end()) {
+                throw std::runtime_error(
+                    "spawner entry phasing names an unknown status: " +
+                    entry.phasing_status_ref);
+            }
+            entry.phasing_status_id = status->status_effect_id;
+        }
         if (entity_template.spawner.trigger == SpawnerTrigger::kOnAlert) {
             // The trigger reads the carrier's sentry state, which only the
             // sentry and chaser controllers keep.
@@ -13840,11 +14391,15 @@ void apply_catalog_spawner_config(
                     entity_template.name);
             }
         }
-        if (entity_template.spawner.entry.authored) {
+        // A requested door's wave is its requester's: each assault that names
+        // it is checked against it (validate_gameplay_config).
+        if (entity_template.spawner.entry.authored &&
+            entity_template.spawner.trigger != SpawnerTrigger::kOnRequest) {
             // Only once the composition's ids are resolved above: this reads the
             // templates the wave is made of.
             const std::string entry_error =
-                validate_spawner_entry_placement(*config, entity_template);
+                validate_spawner_entry_placement(
+                    *config, entity_template, entity_template.spawner.composition);
             if (!entry_error.empty()) {
                 throw std::runtime_error(
                     entry_error + ": " + entity_template.name);
@@ -13910,20 +14465,35 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
+                if (!authored_node.hold_reward_ref.empty()) {
+                    const auto item = std::find_if(
+                        config->item_templates.begin(), config->item_templates.end(),
+                        [&authored_node](const ItemTemplateConfig& candidate) {
+                            return candidate.name == authored_node.hold_reward_ref &&
+                                candidate.definition.is_weapon != 0u;
+                        });
+                    if (item == config->item_templates.end()) {
+                        throw std::runtime_error(
+                            "game_rule hold_reward names no weapon item: " + authored_node.hold_reward_ref);
+                    }
+                    node.hold_reward_item_id = item->definition.item_template_id;
+                }
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
+                node.patrol_combat = authored_node.patrol_combat;
+                node.boss = authored_node.boss;
                 game_rule.nodes.push_back(std::move(node));
             }
-            for (const std::string& reward : entity_template->game_rule_hold_reward_refs) {
+            if (!entity_template->game_rule_hold_drop_ref.empty()) {
+                const std::string& drop = entity_template->game_rule_hold_drop_ref;
                 const auto item = std::find_if(
                     config->item_templates.begin(), config->item_templates.end(),
-                    [&reward](const ItemTemplateConfig& candidate) {
-                        return candidate.name == reward && candidate.definition.is_weapon != 0u;
-                    });
+                    [&drop](const ItemTemplateConfig& candidate) { return candidate.name == drop; });
                 if (item == config->item_templates.end()) {
-                    throw std::runtime_error("game_rule hold_rewards names no weapon item: " + reward);
+                    throw std::runtime_error("game_rule hold_drops names no item: " + drop);
                 }
-                game_rule.hold_reward_item_ids.push_back(item->definition.item_template_id);
+                game_rule.hold_drop_item_id = item->definition.item_template_id;
+                game_rule.hold_drop_count = entity_template->game_rule_hold_drop_count;
             }
             config->game_rules.push_back(std::move(game_rule));
             continue;
@@ -13996,6 +14566,145 @@ std::vector<PatrolStageConfig> patrol_stages_from_yaml(
     return stages;
 }
 
+// `point_budget:` and `squad_cards:` (patrol_budget.h). Shape only; whether
+// the curve and the cards are usable is validate_patrol_point_budget's.
+PatrolPointBudgetConfig patrol_point_budget_from_yaml(
+    const YAML::Node& node,
+    const YAML::Node& cards,
+    const GameServerGameplayConfig& config,
+    const std::string& path,
+    std::uint32_t source_kind) {
+    const auto reject = [&](const YAML::Node& map, std::initializer_list<const char*> keys) {
+        reject_unknown_keys(
+            map, keys, path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+    };
+    // Read signed, so a negative tick count is refused rather than wrapped.
+    const auto ticks = [&path](const YAML::Node& value, const char* key) {
+        const std::int64_t read = value.as<std::int64_t>();
+        if (read < 0) {
+            throw std::runtime_error(
+                std::string("patrol ") + key + " must not be negative: " + path);
+        }
+        return static_cast<std::uint64_t>(read);
+    };
+    reject(node, {"income", "extra_member_share", "transfer_cap", "bank_points",
+                  "max_live_points", "combat"});
+    PatrolPointBudgetConfig budget;
+    const YAML::Node income = node["income"];
+    if (!income || !income.IsSequence() || income.size() == 0u) {
+        throw std::runtime_error(
+            "patrol point_budget income must be a non-empty sequence: " + path);
+    }
+    for (const YAML::Node& entry : income) {
+        reject(entry, {"at_ticks", "points_per_second", "live_points"});
+        if (!entry["at_ticks"] || !entry["points_per_second"] || !entry["live_points"]) {
+            throw std::runtime_error(
+                "patrol point_budget income key point requires at_ticks, "
+                "points_per_second and live_points: " + path);
+        }
+        budget.income.push_back(PatrolIncomeKeypoint{
+            ticks(entry["at_ticks"], "income at_ticks"),
+            entry["points_per_second"].as<float>(),
+            entry["live_points"].as<float>()});
+    }
+    const auto read_float = [](const YAML::Node& map, const char* key, float* out) {
+        if (map[key]) {
+            *out = map[key].as<float>();
+        }
+    };
+    read_float(node, "extra_member_share", &budget.extra_member_share);
+    read_float(node, "transfer_cap", &budget.transfer_cap);
+    read_float(node, "bank_points", &budget.bank_points);
+    read_float(node, "max_live_points", &budget.max_live_points);
+    if (const YAML::Node combat = node["combat"]) {
+        reject(combat, {"income_share", "exit_ticks", "store_points", "release_share"});
+        read_float(combat, "income_share", &budget.combat_income_share);
+        read_float(combat, "store_points", &budget.combat_store_points);
+        read_float(combat, "release_share", &budget.combat_release_share);
+        if (combat["exit_ticks"]) {
+            budget.combat_exit_ticks = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(
+                    ticks(combat["exit_ticks"], "combat exit_ticks"),
+                    std::numeric_limits<std::uint32_t>::max()));
+        }
+    }
+
+    if (!cards || !cards.IsSequence() || cards.size() == 0u) {
+        throw std::runtime_error(
+            "patrol point_budget needs squad_cards, a non-empty sequence: " + path);
+    }
+    std::unordered_set<std::string> names;
+    for (const YAML::Node& card_node : cards) {
+        reject(card_node, {"name", "weight", "from_ticks", "core", "core_points", "fill"});
+        if (!card_node["name"]) {
+            throw std::runtime_error("patrol squad card requires a name: " + path);
+        }
+        PatrolSquadCard card;
+        card.name = card_node["name"].as<std::string>();
+        if (card.name.empty() || !names.insert(card.name).second) {
+            throw std::runtime_error(
+                "patrol squad card names must be unique and not empty: " + path);
+        }
+        if (card_node["weight"]) {
+            card.weight = card_node["weight"].as<std::uint32_t>();
+        }
+        if (card_node["from_ticks"]) {
+            card.from_ticks = ticks(card_node["from_ticks"], "squad card from_ticks");
+        }
+        if (const YAML::Node core = card_node["core"]) {
+            if (!core.IsSequence()) {
+                throw std::runtime_error(
+                    "patrol squad card core must be a sequence: " + card.name);
+            }
+            for (const YAML::Node& entry_node : core) {
+                reject(entry_node, {"entity_template", "count"});
+                if (!entry_node["entity_template"] || !entry_node["count"]) {
+                    throw std::runtime_error(
+                        "patrol squad card core entry requires entity_template "
+                        "and count: " + card.name);
+                }
+                SpawnCompositionEntry entry;
+                entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
+                entry.entity_template_id = entity_template_ref_from_yaml(
+                    entry_node["entity_template"], config.entity_templates);
+                entry.min_count = entry_node["count"].as<std::uint32_t>();
+                entry.max_count = entry.min_count;
+                card.core.push_back(std::move(entry));
+            }
+            // A core without its price would be free.
+            if (!card.core.empty() && !card_node["core_points"]) {
+                throw std::runtime_error(
+                    "patrol squad card with a core requires core_points: " + card.name);
+            }
+        }
+        read_float(card_node, "core_points", &card.core_points);
+        if (const YAML::Node fill = card_node["fill"]) {
+            reject(fill, {"entity_template", "min", "max", "points_each"});
+            if (!fill["entity_template"] || !fill["min"] || !fill["max"] ||
+                !fill["points_each"]) {
+                throw std::runtime_error(
+                    "patrol squad card fill requires entity_template, min, max "
+                    "and points_each: " + card.name);
+            }
+            card.fill.entity_template_ref = fill["entity_template"].as<std::string>();
+            card.fill.entity_template_id = entity_template_ref_from_yaml(
+                fill["entity_template"], config.entity_templates);
+            card.fill.min_count = fill["min"].as<std::uint32_t>();
+            card.fill.max_count = fill["max"].as<std::uint32_t>();
+            card.fill_points_each = fill["points_each"].as<float>();
+        }
+        budget.cards.push_back(std::move(card));
+    }
+    // Unauthored, a wallet holds the dearest card full, so every card can be
+    // bought full by a lone player.
+    if (!node["bank_points"]) {
+        for (const PatrolSquadCard& card : budget.cards) {
+            budget.bank_points = std::max(budget.bank_points, patrol_card_full_cost(card));
+        }
+    }
+    return budget;
+}
+
 // One patrol definition, from one file under patrol_template_dir.
 PatrolDefinitionConfig patrol_definition_from_yaml(
     const YAML::Node& node,
@@ -14024,6 +14733,8 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
             "despawn_distance_meters",
             "max_detour_ratio",
             "route_attempts",
+            "point_budget",
+            "squad_cards",
         },
         path,
         source_kind,
@@ -14104,7 +14815,34 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
     if (node["route_attempts"]) {
         patrol.route_attempts = node["route_attempts"].as<std::uint32_t>();
     }
-    if (node["squad_by_group_size"]) {
+    if (node["point_budget"] || node["squad_cards"]) {
+        if (!node["point_budget"] || !node["squad_cards"]) {
+            throw std::runtime_error(
+                "patrol point_budget and squad_cards go together: " + path);
+        }
+        if (!node["where"]) {
+            throw std::runtime_error(
+                "patrol point_budget needs where mode around_players: " + path);
+        }
+        if (node["count"] || node["composition"] || node["squad_by_group_size"] ||
+            node["stages"] || node["level_time_ticks"] || node["interval_ticks"]) {
+            throw std::runtime_error(
+                "patrol point_budget replaces count, composition, "
+                "squad_by_group_size, stages, level_time_ticks and "
+                "interval_ticks: " + path);
+        }
+        patrol.trigger = PatrolSpawnTrigger::kPointBudget;
+        patrol.point_budget = patrol_point_budget_from_yaml(
+            node["point_budget"], node["squad_cards"], config, path, source_kind);
+        // The envelope across cards, for anything that reads the band.
+        patrol.count_min = std::numeric_limits<std::uint32_t>::max();
+        patrol.count_max = 0;
+        for (const PatrolSquadCard& card : patrol.point_budget.cards) {
+            const std::uint32_t core = patrol_card_core_count(card);
+            patrol.count_min = std::min(patrol.count_min, core + card.fill.min_count);
+            patrol.count_max = std::max(patrol.count_max, core + card.fill.max_count);
+        }
+    } else if (node["squad_by_group_size"]) {
         if (node["count"] || node["composition"]) {
             throw std::runtime_error(
                 "patrol takes squad_by_group_size or count and composition, "
@@ -14373,6 +15111,8 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_string(&hash, action.repeat_stagger_lifetime_ticks_parameter);
             hash_scalar(&hash, action.reserve_refill_count);
             hash_scalar(&hash, action.reserve_refill_percent);
+            hash_float(&hash, action.damage_taken_multiplier);
+            hash_scalar(&hash, action.health_floor_percent);
             hash_string(&hash, action.collider_parameter);
             hash_string(&hash, action.lock_mode);
             hash_string(&hash, action.lock_mode_parameter);
@@ -14606,6 +15346,37 @@ std::uint64_t compute_gameplay_catalog_hash(
         hash_float(&hash, around.groups_per_member);
         hash_float(&hash, around.groups_per_player);
         hash_scalar(&hash, around.floor_interval_ticks);
+        const PatrolPointBudgetConfig& points = patrol.point_budget;
+        hash_scalar(&hash, static_cast<std::uint32_t>(points.income.size()));
+        for (const PatrolIncomeKeypoint& key : points.income) {
+            hash_scalar(&hash, key.at_ticks);
+            hash_float(&hash, key.points_per_second);
+            hash_float(&hash, key.live_points);
+        }
+        hash_float(&hash, points.extra_member_share);
+        hash_float(&hash, points.transfer_cap);
+        hash_float(&hash, points.bank_points);
+        hash_float(&hash, points.max_live_points);
+        hash_float(&hash, points.combat_income_share);
+        hash_scalar(&hash, points.combat_exit_ticks);
+        hash_float(&hash, points.combat_store_points);
+        hash_float(&hash, points.combat_release_share);
+        hash_scalar(&hash, static_cast<std::uint32_t>(points.cards.size()));
+        for (const PatrolSquadCard& card : points.cards) {
+            hash_string(&hash, card.name);
+            hash_scalar(&hash, card.weight);
+            hash_scalar(&hash, card.from_ticks);
+            hash_float(&hash, card.core_points);
+            hash_float(&hash, card.fill_points_each);
+            hash_scalar(&hash, static_cast<std::uint32_t>(card.core.size()));
+            for (const SpawnCompositionEntry& entry : card.core) {
+                hash_scalar(&hash, entry.entity_template_id);
+                hash_scalar(&hash, entry.min_count);
+            }
+            hash_scalar(&hash, card.fill.entity_template_id);
+            hash_scalar(&hash, card.fill.min_count);
+            hash_scalar(&hash, card.fill.max_count);
+        }
         hash_scalar(&hash, static_cast<std::uint32_t>(patrol.squad_tiers.size()));
         for (const PatrolSquadTier& tier : patrol.squad_tiers) {
             hash_scalar(&hash, tier.members_min);
@@ -14648,10 +15419,15 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
+            hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
+            hash_scalar(&hash, node.hold_reward_item_id);
+            hash_scalar(&hash, node.boss.entity_template_id);
+            hash_float(&hash, node.boss.distance_meters);
+            hash_scalar(&hash, node.boss.time_limit_ticks);
+            hash_float(&hash, node.boss.combat_radius);
         }
-        for (const std::uint32_t reward : rule.hold_reward_item_ids) {
-            hash_scalar(&hash, reward);
-        }
+        hash_scalar(&hash, rule.hold_drop_item_id);
+        hash_scalar(&hash, rule.hold_drop_count);
     }
     for (const WorldRuleSpawnConfig& rule : config.world_rule_spawns) {
         hash_scalar(&hash, rule.director_template_id);
@@ -15202,6 +15978,30 @@ std::vector<std::string> validate_gameplay_config(
                     config, charge, entry.entity_template_id,
                     "game_rule " + rule.name + " assault", &errors);
             }
+            if (node.assault.portal_template_id != 0u) {
+                const auto portal = std::find_if(
+                    config.entity_templates.begin(), config.entity_templates.end(),
+                    [&](const EntityTemplateConfig& candidate) {
+                        return candidate.actor_template_id == node.assault.portal_template_id;
+                    });
+                if (portal == config.entity_templates.end() ||
+                    !portal->spawner.authored ||
+                    portal->spawner.trigger != SpawnerTrigger::kOnRequest) {
+                    errors.push_back(
+                        "game_rule " + rule.name + " assault portal is not a spawner "
+                        "with trigger on_request: " + node.assault.portal_ref);
+                } else {
+                    // The door is the portal's, the units the assault's: only
+                    // together can they say whether every unit gets out.
+                    const std::string placement = validate_spawner_entry_placement(
+                        config, *portal, node.assault.composition);
+                    if (!placement.empty()) {
+                        errors.push_back(
+                            "game_rule " + rule.name + " assault portal " +
+                            node.assault.portal_ref + ": " + placement);
+                    }
+                }
+            }
         }
     }
     for (const WorldRuleSpawnConfig& rule : config.world_rule_spawns) {
@@ -15231,6 +16031,19 @@ std::vector<std::string> validate_gameplay_config(
             for (const SpawnCompositionEntry& entry : tier.composition) {
                 validate_controller_spec(
                     config, patrol_member, entry.entity_template_id,
+                    "patrol " + patrol.name, &errors);
+            }
+        }
+        // Point-budget, it is in the cards.
+        for (const PatrolSquadCard& card : patrol.point_budget.cards) {
+            for (const SpawnCompositionEntry& entry : card.core) {
+                validate_controller_spec(
+                    config, patrol_member, entry.entity_template_id,
+                    "patrol " + patrol.name, &errors);
+            }
+            if (card.fill.entity_template_id != 0u) {
+                validate_controller_spec(
+                    config, patrol_member, card.fill.entity_template_id,
                     "patrol " + patrol.name, &errors);
             }
         }
@@ -16530,7 +17343,8 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
                 action_type == KernelEntityTriggerActionType_ApplyHoverMovement ||
                 action_type == KernelEntityTriggerActionType_ApplySlip ||
                 action_type == KernelEntityTriggerActionType_ApplyBlockMovement ||
-                action_type == KernelEntityTriggerActionType_ApplyUntargetable;
+                action_type == KernelEntityTriggerActionType_ApplyUntargetable ||
+                action_type == KernelEntityTriggerActionType_ApplyDamageTaken;
             if (!damage_or_health && !speed_modifier && !block_actions) {
                 throw std::runtime_error(
                     "status lifecycle action graph only allows damage, health change, and on_apply speed modifiers or action blocks");
@@ -16542,8 +17356,9 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
             if (block_actions && std::string_view(trigger_name) != "on_apply") {
                 throw std::runtime_error(
                     "apply_block_actions, apply_block_movement, "
-                    "apply_suspend_movement, apply_hover_movement and "
-                    "apply_untargetable are only allowed in status on_apply");
+                    "apply_suspend_movement, apply_hover_movement, "
+                    "apply_untargetable and apply_damage_taken are only allowed "
+                    "in status on_apply");
             }
             if (block_actions &&
                 action.target_source != KernelEntityRefSource_Self &&

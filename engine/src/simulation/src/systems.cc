@@ -454,6 +454,13 @@ bool prepare_status_lifecycle_trigger(
                             untargetable->target == target
                         ? untargetable->target
                         : 0u;
+                } else if (const auto* damage_taken =
+                               std::get_if<ActionApplyDamageTakenCommand>(&command)) {
+                    side_effect_target =
+                        event_type == TriggerEventType::kStatusApplied &&
+                            damage_taken->target == target
+                        ? damage_taken->target
+                        : 0u;
                 } else {
                     side_effect_target = 0u;
                 }
@@ -516,7 +523,8 @@ bool prepare_status_lifecycle_trigger(
             !std::holds_alternative<ActionApplySuspendMovementCommand>(command) &&
             !std::holds_alternative<ActionApplyHoverMovementCommand>(command) &&
             !std::holds_alternative<ActionApplySlipCommand>(command) &&
-            !std::holds_alternative<ActionApplyUntargetableCommand>(command)) {
+            !std::holds_alternative<ActionApplyUntargetableCommand>(command) &&
+            !std::holds_alternative<ActionApplyDamageTakenCommand>(command)) {
             return false;
         }
         if (const auto* slip = std::get_if<ActionApplySlipCommand>(&command);
@@ -537,6 +545,13 @@ bool prepare_status_lifecycle_trigger(
             untargetable != nullptr &&
             (event_type != TriggerEventType::kStatusApplied ||
              untargetable->target != target)) {
+            return false;
+        }
+        if (const auto* damage_taken =
+                std::get_if<ActionApplyDamageTakenCommand>(&command);
+            damage_taken != nullptr &&
+            (event_type != TriggerEventType::kStatusApplied ||
+             damage_taken->target != target)) {
             return false;
         }
         if (const auto* suspend =
@@ -929,6 +944,17 @@ bool execute_action_graph_commands(
             }
             continue;
         }
+        if (const auto* damage_taken =
+                std::get_if<ActionApplyDamageTakenCommand>(&command)) {
+            if (damage_taken->source == 0u ||
+                damage_taken->status_instance_id == 0u ||
+                !world.find_entity(damage_taken->target).has_value() ||
+                !damage_taken_is_authorable(
+                    damage_taken->multiplier, damage_taken->health_floor_percent)) {
+                return false;
+            }
+            continue;
+        }
         if (const auto* slip = std::get_if<ActionApplySlipCommand>(&command)) {
             if (slip->source == 0u || slip->status_instance_id == 0u ||
                 !world.find_entity(slip->target).has_value() ||
@@ -1115,6 +1141,9 @@ bool execute_action_graph_commands(
             if (status_template == nullptr) {
                 return false;
             }
+            const std::uint32_t duration_ticks = apply_status->duration_ticks != 0u
+                ? apply_status->duration_ticks
+                : status_template->duration_ticks;
             PeerId source_peer = apply_status->provenance.owner_peer;
             const std::optional<entt::entity> source_entity =
                 world.find_entity(apply_status->source);
@@ -1137,7 +1166,7 @@ bool execute_action_graph_commands(
                 same_status->source = apply_status->source;
                 same_status->source_peer = source_peer;
                 same_status->expire_tick =
-                    engine.current_tick() + status_template->duration_ticks;
+                    engine.current_tick() + duration_ticks;
                 advance_status_revision(status_state);
                 engine.queue_status_effect_presentation(
                     apply_status->target,
@@ -1158,7 +1187,7 @@ bool execute_action_graph_commands(
                     same_status->source = apply_status->source;
                     same_status->source_peer = source_peer;
                     same_status->expire_tick =
-                        engine.current_tick() + status_template->duration_ticks;
+                        engine.current_tick() + duration_ticks;
                     advance_status_revision(status_state);
                     engine.queue_status_effect_presentation(
                         apply_status->target,
@@ -1191,7 +1220,7 @@ bool execute_action_graph_commands(
                 same_status->applied_direction = apply_status->direction;
                 if (status_template->refresh_on_stack) {
                     same_status->expire_tick =
-                        engine.current_tick() + status_template->duration_ticks;
+                        engine.current_tick() + duration_ticks;
                 }
                 if (prepared_stack.batch.has_value() &&
                     !execute_action_graph_commands(
@@ -1254,7 +1283,7 @@ bool execute_action_graph_commands(
                 apply_status->source,
                 source_peer,
                 applied_tick,
-                applied_tick + status_template->duration_ticks,
+                applied_tick + duration_ticks,
                 status_template->interval_ticks == 0u
                     ? 0u
                     : applied_tick + status_template->interval_ticks,
@@ -1576,6 +1605,24 @@ bool execute_action_graph_commands(
                 return false;
             }
             active->untargetable = true;
+            continue;
+        }
+        if (const auto* damage_taken =
+                std::get_if<ActionApplyDamageTakenCommand>(&command)) {
+            const entt::entity target = *world.find_entity(damage_taken->target);
+            if (world.registry().get<EntityKind>(target).type != EntityType::kActor) {
+                continue;
+            }
+            ActiveStatusEffect* active = find_status_instance(
+                world, target, damage_taken->status_instance_id);
+            if (active == nullptr) {
+                return false;
+            }
+            // Only recorded here: damage settlement reads it off every
+            // standing instance (damage_taken_modifier).
+            active->modifies_damage_taken = true;
+            active->damage_taken_multiplier = damage_taken->multiplier;
+            active->health_floor_percent = damage_taken->health_floor_percent;
             continue;
         }
         if (const auto* refill =

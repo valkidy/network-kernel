@@ -5,10 +5,11 @@ name: king_ice_cone
 entity_type: prop
 force_resistance: 1000.0
 lifecycle:
-  lifetime_ticks: 75
+  lifetime_ticks: 150
   population_group: temporary_deployable
 health:
-  hp: 100
-  max_hp: 100
+  # W5b: only the players' damageable weapons reach its hitbox.
+  hp: 300
+  max_hp: 300
 physics:
   collider_template: king_ice_cone_hitbox

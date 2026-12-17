@@ -1,0 +1,25 @@
+# The demo potion's slow heal (playtest 2026-12-14, item 25): 34 HP at once
+# and every 6 ticks after, 15 heals in 3 s -- 510, about half of the player's
+# 1000. A heal stops at max_hp.
+#
+# Drinking another restarts the 3 s; what the first had left is lost. A
+# client shows it from Kernel_QueryStatusEffects: this id, with applied_tick
+# and expire_tick for the time left.
+id: 1010
+name: regeneration
+kind: status_effect
+channel: heal_over_time
+duration_ticks: 90
+interval_ticks: 6
+replace_policy: replace
+triggers:
+  on_apply:
+    action_graph: action_apply_health_change
+    parameters:
+      target: event.subject
+      amount: 34
+  on_tick:
+    action_graph: action_apply_health_change
+    parameters:
+      target: event.subject
+      amount: 34

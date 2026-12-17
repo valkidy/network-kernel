@@ -507,6 +507,71 @@ void map_playable_bounds() {
 
 }  // namespace
 
+constexpr const char* kPointBudget =
+    "point_budget:\n"
+    "  income:\n"
+    "    - {at_ticks: 0, points_per_second: 0.15, live_points: 8}\n"
+    "    - {at_ticks: 7200, points_per_second: 0.25, live_points: 14}\n"
+    "  combat: {income_share: 0.5, exit_ticks: 300, store_points: 12, release_share: 0.5}\n"
+    "squad_cards:\n"
+    "  - name: grunts\n"
+    "    weight: 4\n"
+    "    fill: {entity_template: gingerbread, min: 4, max: 8, points_each: 1}\n"
+    "  - name: mixed\n"
+    "    from_ticks: 5400\n"
+    "    core: [{entity_template: gingerbread_warrior, count: 1}]\n"
+    "    core_points: 3\n"
+    "    fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}\n";
+
+void point_budget_loads_and_misauthoring_is_refused() {
+    using network_example::game_server::PatrolSpawnTrigger;
+    CatalogCopy catalog;
+    write_file(catalog.root() / kTargetedFile, targeted_definition());
+    const GameServerGameplayConfig plain = catalog.load_with_ids(kTargetedIds);
+
+    const std::string good = "id: 9\nname: targeted\n" + kTargetedWhere +
+        "seed: 11\n" + kPointBudget;
+    write_file(catalog.root() / kTargetedFile, good);
+    const GameServerGameplayConfig config = catalog.load_with_ids(kTargetedIds);
+    const auto& patrol = config.patrols[0];
+    require(patrol.trigger == PatrolSpawnTrigger::kPointBudget);
+    const auto& budget = patrol.point_budget;
+    require(budget.income.size() == 2u && budget.income[1].at_ticks == 7200u);
+    require(budget.income[1].live_points == 14.0f);
+    require(budget.combat_store_points == 12.0f && budget.combat_exit_ticks == 300u);
+    require(budget.cards.size() == 2u);
+    require(budget.cards[0].core.empty() && budget.cards[0].fill.max_count == 8u);
+    require(budget.cards[1].from_ticks == 5400u && budget.cards[1].core.size() == 1u);
+    require(budget.cards[1].core[0].min_count == 1u && budget.cards[1].core_points == 3.0f);
+    // Unauthored, a wallet holds the dearest card full.
+    require(budget.bank_points == 8.0f);
+    require(patrol.count_min == 4u && patrol.count_max == 8u);
+    require(config.weapons.catalog_hash != plain.weapons.catalog_hash);
+
+    const auto refused = [&](const std::string& text, const char* why) {
+        const std::string message = targeted_rejection(&catalog, text);
+        if (!contains(message, why)) {
+            std::fprintf(stderr, "wanted \"%s\", got \"%s\"\n", why, message.c_str());
+        }
+        require(contains(message, why));
+    };
+    refused(good + "interval_ticks: 900\n", "point_budget replaces");
+    refused(good + kTargetedTiers, "point_budget replaces");
+    refused(good.substr(0, good.find("squad_cards:")), "go together");
+    refused(replace(good, "    core_points: 3\n", ""), "requires core_points");
+    refused(replace(good, "{at_ticks: 0,", "{at_ticks: 10,"), "must start at at_ticks 0");
+    refused(replace(good, "at_ticks: 7200", "at_ticks: -1"), "must not be negative");
+    refused(replace(good, "name: mixed", "name: grunts"), "unique");
+    refused(replace(good, "weight: 4\n", "weight: 4\n    from_ticks: 1\n"),
+        "squad card from the start");
+    refused(replace(good, "income_share: 0.5", "income_share: 2"), "income_share");
+    refused(replace(good, "min: 4, max: 8", "min: 9, max: 8"), "fill needs");
+    refused(replace(good, "points_each: 1}\n  - name", "points_each: 1, extra: 1}\n  - name"),
+        "extra");
+    refused(replace(good, "income:\n", "income:\n    - {at_ticks: 0, live_points: 8}\n"),
+        "requires at_ticks, points_per_second and live_points");
+}
+
 int main() {
     listing_both_runs_both_patrols();
     listed_order_is_run_order();
@@ -516,6 +581,7 @@ int main() {
     around_players_definition_loads();
     around_players_misauthoring_is_refused();
     stages_load_and_misauthoring_is_refused();
+    point_budget_loads_and_misauthoring_is_refused();
     map_playable_bounds();
     std::printf("patrol_catalog_test passed\n");
     return 0;

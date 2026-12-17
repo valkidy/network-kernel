@@ -1,0 +1,40 @@
+# A reinforcement portal (playtest 2026-12-14, item 17): a door a game rule
+# assault opens where its wave would otherwise have appeared, its front (+x)
+# turned to the player the wave is sent at. The open door is the warning: it
+# stands empty for first_wave_delay_ticks, then the wave walks out of it in
+# single file, the way gingerbread leave a nest, and it is removed once the
+# last unit is through. A wave is the assault's: count and composition live
+# there, so one door serves every assault (and the king's later).
+#
+# Nothing but a marker: no collider, no health, no interaction. Shots, players
+# and units all pass through it, and nothing can close it early but the game
+# rule (its hold completing closes a door still in its warning).
+#
+# Sized for the warrior and the mage (capsule 0.4 m, 1.8-2.2 m/s); not for the
+# giant or the king.
+id: 239
+name: reinforcement_portal
+entity_type: prop
+force_resistance: 1000.0
+spawner:
+  trigger: on_request
+  # 7 s at 30 Hz, the door's opening animation (15-30 ticks) included. Fixed
+  # whatever the wave's size: only the walk-out after it grows with the count.
+  first_wave_delay_ticks: 210
+  entry:
+    # A third of a second apart, single file. The walk only meets terrain, so
+    # a quicker gingerbread behind a slow mage passes through it rather than
+    # pushing; this gap keeps that rare.
+    stagger_ticks: 10
+    # 2.5 s: the far exit slots of a six-unit wave lie ~3.9 m from the start,
+    # 4.5 m of a mage's walk. Past it a unit is released where it stands.
+    max_ticks: 75
+    movement_collision_mask: terrain
+    # Untargetable while behind the door plane; the spawner times it.
+    phasing: phasing
+    exits:
+      # Created half a metre behind the door plane (the plane through the
+      # portal's origin, square to +x), out to two metres in front of it. The
+      # wave's exits fan out a metre apart either side of this one.
+      - start: {x: -0.5, y: 0.0, z: 0.0}
+        exit: {x: 2.0, y: 0.0, z: 0.0}

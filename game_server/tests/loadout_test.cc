@@ -299,7 +299,8 @@ int main() {
     require(player_template != nullptr);
     const std::uint32_t potion = item_id(config, "fungible_potion");
     const std::uint32_t mp_potion = item_id(config, "fungible_mp_potion");
-    const std::uint32_t tornado = item_id(config, "fungible_tornado_bottle");
+    // The one stack the template carries (playtest 2026-12-14 item 6).
+    const std::uint32_t demo_potion = item_id(config, "fungible_demo_potion");
 
     const std::vector<std::uint8_t> scene = read_ground_scene();
     KernelConfig kernel_config{};
@@ -349,7 +350,7 @@ int main() {
     // weapons as weapon items, in the template's order. The weapons are
     // tuning, so they come from the template rather than being restated.
     const std::map<std::uint32_t, std::uint32_t> defaults = harness.inventory();
-    require(defaults.count(tornado) == 1u);
+    require(defaults.count(demo_potion) == 1u);
     require(defaults.count(potion) == 0u);
     std::vector<std::uint32_t> expected_weapons(
         player_template->weapon_ids.begin(),

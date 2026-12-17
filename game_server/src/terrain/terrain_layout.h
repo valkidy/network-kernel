@@ -33,10 +33,18 @@ namespace network_example::game_server::terrain {
 
 // `count` of a stamp on every map, each at least apart_m (centre to centre)
 // from every other required stamp; between two, the larger apart holds.
+// near_stamp set (`near: {id, min, max}`): each also stands near_min_m to
+// near_max_m from a placed one of that required stamp (and no nearer than
+// near_min_m to any), which takes the place of apart between the two. Such a
+// stamp is placed after every required stamp without a near, so the one it
+// measures from stands already (issue 5: the exit 40-70 m from the king).
 struct RequiredStamp {
     std::uint32_t stamp = 0;                 // index into the library
     std::int32_t count = 1;
     double apart_m = 0.0;
+    std::int64_t near_stamp = -1;            // index into the library; -1: none
+    double near_min_m = 0.0;
+    double near_max_m = 0.0;
 };
 
 struct LayoutParams {
@@ -66,6 +74,7 @@ struct LayoutReport {
     std::int32_t rejected_cliff = 0;         // a cliff, or a ground program's no_stamp sample
     std::int32_t rejected_zone = 0;          // stamp_allowed said no
     std::int32_t rejected_apart = 0;         // too near another required stamp
+    std::int32_t rejected_near = 0;          // outside its near band
     std::int32_t required = 0;               // of picked: those the map must hold ...
     std::int32_t required_placed = 0;        // ... and of placed
     std::vector<std::string> unplaced;       // stamp names that found no site

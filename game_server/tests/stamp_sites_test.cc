@@ -150,7 +150,9 @@ bool same(const Drawn& a, const Drawn& b) {
 
 // stamps.require on the boss demo: whatever the seed, the map holds its
 // entrance, exit, king arena and three altars, up to two of them on the
-// canopy's big platforms, as far apart as asked; and no way up to the canopy winds over 1.5 turns.
+// canopy's platforms (its big discs when they have room), as far apart as
+// asked, and those known for the canopy's tighter hold; and no way up to the
+// canopy winds over 1.5 turns.
 void required_stamps(const std::vector<std::uint8_t>& bundle) {
     int drawn[3] = {};
     for (int seed = 1; seed <= 10; ++seed) {
@@ -161,18 +163,29 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
         std::string error;
         require(gs::prepare_catalog_terrain(&config, {}, gs::TerrainRole::kServer, &map, &error));
         const gs::terrain::TerrainRecipe& recipe = map.recipe.recipe;
-        struct Standing { double x, z, apart; };
+        struct Standing { double x, z, apart; std::uint32_t stamp; const gs::terrain::RequiredStamp* rule; };
         std::vector<Standing> standing;
         std::map<std::uint32_t, int> counts;
         for (const gs::terrain::TerrainPlacement& p : recipe.placements) {
             const double half = config.terrain.library.stamps[p.stamp].cells_x * 0.15;
-            double apart = -1.0;
+            const gs::terrain::RequiredStamp* rule = nullptr;
             for (const gs::terrain::RequiredStamp& q : config.terrain.layout.required)
-                if (q.stamp == p.stamp) apart = q.apart_m;
-            require(apart >= 40.0);
-            for (const Standing& o : standing)
-                require(std::hypot(o.x - p.x_cells * 0.3 - half, o.z - p.z_cells * 0.3 - half) >= std::max(o.apart, apart) - 0.01);
-            standing.push_back({p.x_cells * 0.3 + half, p.z_cells * 0.3 + half, apart});
+                if (q.stamp == p.stamp) rule = &q;
+            require(rule != nullptr && rule->apart_m >= 40.0);
+            const double x = p.x_cells * 0.3 + half, z = p.z_cells * 0.3 + half;
+            for (const Standing& o : standing) {
+                const double d = std::hypot(o.x - x, o.z - z);
+                // `near` (the exit by the king, issue 5) takes the place of
+                // apart between the two: a band instead.
+                const gs::terrain::RequiredStamp* near = rule->near_stamp == static_cast<std::int64_t>(o.stamp) ? rule
+                    : o.rule->near_stamp == static_cast<std::int64_t>(p.stamp) ? o.rule : nullptr;
+                if (near != nullptr) {
+                    require(d >= near->near_min_m - 0.01 && d <= near->near_max_m + 0.01);
+                } else {
+                    require(d >= std::max(o.apart, rule->apart_m) - 0.01);
+                }
+            }
+            standing.push_back({x, z, rule->apart_m, p.stamp, rule});
             ++counts[config.terrain.stamp_template_ids[p.stamp]];
         }
         const int on_ground = counts[5u];
@@ -185,7 +198,7 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
         gs::terrain::CanopyStructures canopy;
         bool has = false;
         require(gs::terrain::recipe_canopy(recipe, &params, &canopy, &has, &error) && has);
-        int spawns = 0, up = 0;
+        int spawns = 0, up = 0, kings = 0;
         std::vector<KernelVec3> altars;
         for (const gs::GameRuleConfig& rule : config.game_rules)
             for (const gs::GameRuleNodeConfig& node : rule.nodes) {
@@ -195,17 +208,28 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                 for (const gs::GameServerGameplayConfig::LevelSite& site : config.level_sites)
                     on_a_site = on_a_site || (site.position.x == node.spawn.position.x && site.position.z == node.spawn.position.z);
                 require(on_a_site);
+                if (node.boss.entity_template_id != 0u) {
+                    // The king's altar (W4b): on the ground, and the way home
+                    // 40-70 m from it (issue 5).
+                    ++kings;
+                    require(!node.hold_on_canopy);
+                    const KernelVec3& gate = config.level_gate.entrance.position;
+                    const float to_gate = std::hypot(gate.x - node.spawn.position.x, gate.z - node.spawn.position.z);
+                    require(to_gate >= 39.0f && to_gate <= 71.0f);
+                    continue;
+                }
                 if (node.hold_ticks == 0u) continue;
                 for (const KernelVec3& o : altars)
                     require(std::hypot(o.x - node.spawn.position.x, o.z - node.spawn.position.z) >= 49.9f);
                 altars.push_back(node.spawn.position);
-                bool wide = false;
+                bool platform = false;
                 for (const gs::terrain::CanopyNode& n : canopy.nodes)
-                    wide = wide || (n.kind == gs::terrain::CanopyNodeKind::kDisc && n.x_mm / 1000.0f == node.spawn.position.x &&
+                    platform = platform || (n.kind != gs::terrain::CanopyNodeKind::kAnchor && n.x_mm / 1000.0f == node.spawn.position.x &&
                         n.z_mm / 1000.0f == node.spawn.position.z && n.y_mm / 1000.0f == node.spawn.position.y);
-                up += wide ? 1 : 0;
+                require(platform == node.hold_on_canopy);
+                up += platform ? 1 : 0;
             }
-        require(spawns == 4 && altars.size() == 3u);
+        require(spawns == 4 && altars.size() == 3u && kings == 1);
         require(up <= 2 && on_ground == 3 - up);
         ++drawn[up];
 

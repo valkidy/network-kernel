@@ -83,6 +83,8 @@ public:
     const GameRuleDirector& game_rule_director() const;
     void note_prop_activated(std::uint32_t net_id) { game_rule_director_.note_activated(net_id); }
     const SpawnerDirector& spawner_director() const;
+    // For handing a requested door its wave outside a game rule (tests).
+    SpawnerDirector& spawner_director();
     // Who carried an on_alert spawner and was engaged at the end of the last
     // tick. The spawner reads this on the next one.
     const std::vector<AlertSignal>& alert_signals() const;
@@ -129,6 +131,16 @@ private:
     // over the navmesh. Same timing as attach_pending_entries.
     void attach_pending_controllers();
     void use_item_skills();
+    // W5b: every boss's phases (BossPhasesConfig), after the game rules and
+    // before the spawner, so a door asked for here is ticked this tick.
+    void tick_boss_phases(const ActorStateView& actors);
+    void boss_use_item(AgentRuntimeState* agent, std::uint32_t item_template_id);
+    void boss_open_portals(
+        const AgentRuntimeState& agent,
+        const KernelServerEntityState& self,
+        const BossPhasesConfig& phases,
+        const BossPhaseStepConfig& step,
+        const std::vector<const KernelServerEntityState*>& players);
     // Whether a building that hides its occupants holds `net_id` now.
     bool hidden_in_shelter(std::uint32_t net_id) const;
     void update_hunters(const ActorStateView& actors);
@@ -250,6 +262,35 @@ private:
     // Kept across ticks for the same reason the buffer above is: its vision
     // buffer and net_id indices are re-filled every tick, not re-allocated.
     PerceptionFrame perception_frame_;
+    // M3: every agent's uses of a shared skill group (W5b).
+    SharedSkillLedger shared_skills_;
+    // W5b: what each boss's phases have done (tick_boss_phases).
+    struct BossRuntime {
+        std::size_t next_step = 0;
+        std::uint32_t hold_ticks_left = 0;
+        // M5: every step's gate goes on once (retried while refused); the
+        // last step's comes off when gate_ticks_left runs out.
+        bool gates_on = false;
+        std::uint32_t gate_to_lift = 0;
+        std::uint32_t gate_ticks_left = 0;
+        // M4: the action whose recovery already opened it up.
+        std::uint32_t opened_instance = 0;
+        // Where its phase has it stop and back off (K5), apart from a hold.
+        float stop_meters = 0.0f;
+        float resume_meters = 0.0f;
+        float retreat_meters = 0.0f;
+        // The step whose doors it opens; a wave owed; ticks to the next.
+        std::size_t portal_step = SIZE_MAX;
+        bool portal_wave_due = false;
+        std::uint32_t portal_every_left = 0;
+        std::uint64_t random_state = 0;
+        KernelInventoryContainerId item_container = 0;
+        std::uint32_t next_item_request = 1;
+    };
+    std::unordered_map<std::uint32_t, BossRuntime> bosses_;
+    // Doors a boss opened whose wave has not come out yet (M3: at most
+    // max_open_portals over every boss).
+    std::vector<std::uint32_t> boss_doors_;
     bool director_preload_attempted_ = false;
     bool director_preload_succeeded_ = false;
     bool despawn_pending_ = false;

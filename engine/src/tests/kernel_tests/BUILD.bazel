@@ -625,6 +625,18 @@ cc_test(
 )
 
 cc_test(
+    name = "server_apply_status_effect_test",
+    srcs = ["server_apply_status_effect_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)
+
+cc_test(
+    name = "status_damage_taken_test",
+    srcs = ["status_damage_taken_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)
+
+cc_test(
     name = "hover_end_to_end_test",
     srcs = ["hover_end_to_end_test.cc"],
     deps = ["//engine/src/kernel:kernel"],

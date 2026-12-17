@@ -365,7 +365,10 @@ bool Kernel_GetAbiInfo(KernelAbiInfo* out_info, uint32_t out_info_size) {
             KERNEL_CAPABILITY_STATIC_SCENE_SLOTS |
             KERNEL_CAPABILITY_PLAYER_BARRIERS |
             KERNEL_CAPABILITY_SERVER_PORTALS |
-            KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION;
+            KERNEL_CAPABILITY_SERVER_PORTAL_EXIT_ROTATION |
+            KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT |
+            KERNEL_CAPABILITY_SERVER_REMOVE_STATUS_EFFECT |
+            KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS;
         return true;
     });
 }
@@ -1471,6 +1474,28 @@ bool Kernel_ServerSetEntityMovementCollisionMask(
                        net_id,
                        movement_collision_mask);
         });
+}
+
+bool Kernel_ServerApplyStatusEffect(
+    KernelHandle* kernel,
+    uint32_t net_id,
+    uint32_t status_effect_id,
+    uint32_t duration_ticks) {
+    return abi_call("Kernel_ServerApplyStatusEffect", false, [&]() {
+        return kernel != nullptr &&
+               kernel->engine->server_apply_status_effect(
+                   net_id, status_effect_id, duration_ticks);
+    });
+}
+
+bool Kernel_ServerRemoveStatusEffect(
+    KernelHandle* kernel,
+    uint32_t net_id,
+    uint32_t status_effect_id) {
+    return abi_call("Kernel_ServerRemoveStatusEffect", false, [&]() {
+        return kernel != nullptr &&
+               kernel->engine->server_remove_status_effect(net_id, status_effect_id);
+    });
 }
 
 bool Kernel_ServerSetFallDeathHeight(KernelHandle* kernel, float height_meters) {

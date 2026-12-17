@@ -33,6 +33,10 @@ namespace network_example::game_server::terrain {
 inline constexpr std::int32_t kCellMm = 300;        // heightfield spacing
 inline constexpr std::int32_t kGridMm = 12000;      // placement grid
 inline constexpr std::int32_t kCellsPerGrid = kGridMm / kCellMm;  // 40
+// A stamp's edge is a multiple of this, half the placement grid: a 6 m stamp
+// still puts its low corner on the 12 m grid, it just covers half a cell.
+inline constexpr std::int32_t kStampEdgeMm = 6000;
+inline constexpr std::int32_t kCellsPerStampEdge = kStampEdgeMm / kCellMm;  // 20
 inline constexpr std::int32_t kGroundMapSpacingMm = 1200;
 inline constexpr std::int32_t kCellsPerGroundSample = kGroundMapSpacingMm / kCellMm;  // 4
 inline constexpr std::int64_t kQ16 = 65536;

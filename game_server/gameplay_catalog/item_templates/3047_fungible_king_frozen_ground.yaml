@@ -1,0 +1,18 @@
+# Used by the gingerbread king on himself at 50% (boss_phases item): lays
+# king_frozen_ground where he stands. Never dropped or picked up.
+id: 3047
+name: fungible_king_frozen_ground
+mode: fungible
+max_stack: 1
+capabilities: [consumable]
+use:
+  quantity_cost: 1
+  cooldown_ticks: 0
+  destroy_when_empty: true
+triggers:
+  on_item_used:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: king_frozen_ground
+      position: event.position
+      direction: event.direction

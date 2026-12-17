@@ -2,11 +2,13 @@
 #define GAME_SERVER_PATROL_DIRECTOR_H_
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "game_server/src/agent_budget.h"
 #include "game_server/src/agent_runtime.h"
+#include "game_server/src/patrol_budget.h"
 #include "game_server/src/patrol_group_runtime.h"
 #include "game_server/src/patrol_navigation.h"
 #include "game_server/src/patrol_targeting.h"
@@ -22,8 +24,12 @@ namespace network_example::game_server {
 // and a paced encounter system wants accumulated pressure and a credit budget,
 // but every mixture of those is a sensible thing to author.
 enum class PatrolSpawnTrigger : std::uint8_t {
-    // A countdown. The whole of WHEN, for now.
+    // A countdown.
     kFixedInterval = 0,
+    // `point_budget:`: each player group earns points on an income curve and
+    // spends them on squad cards (patrol_budget.h). Only under kAroundPlayers;
+    // it answers WHAT as well, so it takes no count, composition or tiers.
+    kPointBudget = 1,
 };
 
 enum class PatrolCompositionMode : std::uint8_t {
@@ -110,6 +116,8 @@ struct PatrolDefinitionConfig {
     std::uint32_t seed = 1;
 
     PatrolSpawnTrigger trigger = PatrolSpawnTrigger::kFixedInterval;
+    // Read only under kPointBudget.
+    PatrolPointBudgetConfig point_budget;
     // With stages, the first stage's.
     std::uint32_t interval_ticks = 900;
     // Empty is one interval and one ceiling for the whole level. Only under
@@ -212,13 +220,17 @@ public:
     // admitted only if its largest draw fits, and spends that much.
     // `force_last_stage` puts every staged definition in its last stage,
     // whatever the time (GameRuleDirector::patrols_at_last_stage).
+    // `combat_zones` are where the mission has players fighting
+    // (GameRuleDirector::patrol_combat_zones); a point-budget group in one
+    // earns less. Null is none.
     void tick(
         KernelHandle* kernel,
         PatrolGroupRuntime* groups,
         const PatrolNavigation* navigation,
         const ActorStateView& actors,
         AgentBudget* agent_budget = nullptr,
-        bool force_last_stage = false);
+        bool force_last_stage = false,
+        const std::vector<PatrolCombatZone>* combat_zones = nullptr);
 
     const std::vector<PatrolDefinitionConfig>& definitions() const;
     // Squads spawned since the server started, across all definitions. The
@@ -233,7 +245,50 @@ public:
     // unwalkable reports it here rather than by quietly never spawning.
     std::uint32_t route_failure_count() const;
 
+    // A point-budget definition's books, for tests and the minute log.
+    struct BudgetTotals {
+        // Earned by every group, after combat shares and transfers.
+        double earned = 0.0;
+        // Spent on squads, and what of that has since died, been retired, or
+        // is still out.
+        double spent = 0.0;
+        double killed = 0.0;
+        double retired = 0.0;
+        double live = 0.0;
+        // Unspent across players, and in the combat store.
+        double banked = 0.0;
+        double stored = 0.0;
+    };
+    // Zeroes for a definition that is not point-budget, or an unknown id.
+    BudgetTotals budget_totals(std::uint32_t definition_id) const;
+
 private:
+    // One living player, as a point-budget definition keeps them.
+    struct BudgetPlayer {
+        float wallet = 0.0f;
+        bool seen_in_combat = false;
+        std::uint64_t last_combat_tick = 0;
+        // The card this player's group saves for, when they lead it (lowest
+        // net id); -1 is none drawn yet.
+        std::int32_t next_card = -1;
+        // Cards drawn for them: their draws are derived from it.
+        std::uint32_t draws = 0;
+        bool touched = false;
+    };
+    // A squad a point-budget definition paid for.
+    struct BudgetSquad {
+        float points_per_member = 0.0f;
+        std::size_t members = 0;
+    };
+    struct BudgetRuntime {
+        // Ordered, so iteration and so every draw is deterministic.
+        std::map<std::uint32_t, BudgetPlayer> players;
+        std::map<std::uint32_t, BudgetSquad> squads;
+        float stored = 0.0f;
+        BudgetTotals totals;
+        std::uint64_t next_report_ticks = 0;
+    };
+
     struct DefinitionRuntime {
         std::uint32_t ticks_until_spawn = 0;
         // Into the definition's stages.
@@ -245,6 +300,8 @@ private:
         // After a ring draw that found no route, so a floor that cannot be
         // served does not retry, and warn, every tick.
         std::uint32_t ticks_until_retry = 0;
+        // kPointBudget only.
+        BudgetRuntime budget;
     };
 
     void retire_finished_patrols(
@@ -278,6 +335,25 @@ private:
         const PatrolDefinitionConfig& definition,
         DefinitionRuntime* runtime);
 
+    // One point-budget definition's tick: pay every group, then spend at
+    // most one group's points on its card. Returns the agents spawned.
+    std::uint32_t tick_point_budget(
+        KernelHandle* kernel,
+        PatrolGroupRuntime* groups,
+        const PatrolNavigation* navigation,
+        const std::vector<TargetPlayer>& players,
+        const std::vector<KernelVec3>& squad_cursors,
+        std::uint32_t agent_room,
+        const std::vector<PatrolCombatZone>& combat_zones,
+        const PatrolDefinitionConfig& definition,
+        DefinitionRuntime* runtime);
+
+    // Squads that lost members since last tick, or are gone: their points
+    // move from live to killed.
+    void settle_budget_squads(
+        const PatrolGroupRuntime& groups,
+        BudgetRuntime* budget);
+
     // The member spawns and the group, once a route exists. Shared by both
     // placements so a squad is a squad however its start was chosen.
     bool place_squad(
@@ -290,6 +366,10 @@ private:
         const KernelVec3& route_start,
         std::vector<KernelVec3> waypoints,
         DefinitionRuntime* runtime);
+
+    // place_squad's group id, zero for none: the point budget needs to know
+    // which squad it paid for.
+    std::uint32_t last_placed_group_id_ = 0;
 
     std::vector<PatrolDefinitionConfig> definitions_;
     PatrolBudgetConfig budget_;

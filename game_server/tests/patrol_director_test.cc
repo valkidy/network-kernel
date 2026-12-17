@@ -13,6 +13,7 @@
 
 #include "game_server/src/agent_runtime.h"
 #include "game_server/src/agent_runtime_manager.h"
+#include "game_server/src/patrol_budget.h"
 #include "game_server/src/patrol_group_runtime.h"
 #include "game_server/src/patrol_navigation.h"
 #include "kernel/public/kernel_api.h"
@@ -1557,6 +1558,274 @@ void unusable_stages_are_rejected() {
 
 }  // namespace
 
+// ---- Point budget (R4) ----
+
+using network_example::game_server::PatrolIncomeKeypoint;
+using network_example::game_server::PatrolIncomeShare;
+using network_example::game_server::PatrolPointBudgetConfig;
+using network_example::game_server::PatrolSquadCard;
+
+bool near_value(float actual, float wanted, float tolerance = 1e-3f) {
+    return std::fabs(actual - wanted) <= tolerance;
+}
+
+PatrolSquadCard grunt_pack(std::uint32_t min, std::uint32_t max) {
+    PatrolSquadCard card;
+    card.name = "pack";
+    card.fill = SpawnCompositionEntry{"grunt", kGruntEntityTemplateId, min, max};
+    card.fill_points_each = 1.0f;
+    return card;
+}
+
+// Three points a second flat, 20 alive, one card of 4-6 grunts.
+PatrolDefinitionConfig budget_definition() {
+    PatrolDefinitionConfig definition = around_definition();
+    definition.trigger = network_example::game_server::PatrolSpawnTrigger::kPointBudget;
+    definition.composition.clear();
+    definition.around_players.floor_interval_ticks = 0;
+    PatrolPointBudgetConfig& budget = definition.point_budget;
+    budget.income = {PatrolIncomeKeypoint{0, 3.0f, 20.0f}};
+    budget.bank_points = 6.0f;
+    budget.cards = {grunt_pack(4, 6)};
+    return definition;
+}
+
+void the_income_curve_is_linear_between_key_points() {
+    using namespace network_example::game_server;
+    PatrolPointBudgetConfig budget;
+    budget.income = {
+        PatrolIncomeKeypoint{0, 0.15f, 8.0f},
+        PatrolIncomeKeypoint{7200, 0.25f, 14.0f},
+        PatrolIncomeKeypoint{14400, 0.40f, 22.0f},
+    };
+    require(near_value(patrol_income_per_tick(budget, 0) * 30.0f, 0.15f));
+    require(near_value(patrol_income_per_tick(budget, 3600) * 30.0f, 0.20f));
+    require(near_value(patrol_live_points_at(budget, 3600), 11.0f));
+    require(near_value(patrol_live_points_at(budget, 10800), 18.0f));
+    // Flat past the last key point.
+    require(near_value(patrol_income_per_tick(budget, 1000000) * 30.0f, 0.40f));
+    require(near_value(patrol_live_points_at(budget, 1000000), 22.0f));
+    budget.extra_member_share = 0.5f;
+    require(near_value(patrol_group_scale(budget, 1), 1.0f));
+    require(near_value(patrol_group_scale(budget, 3), 2.0f));
+}
+
+// Full or not at all, unless a ceiling says less -- then never under min.
+void a_card_is_bought_full_unless_a_ceiling_says_less() {
+    using network_example::game_server::patrol_card_fill;
+    PatrolSquadCard card = grunt_pack(3, 5);
+    card.core = {SpawnCompositionEntry{"brute", kBruteEntityTemplateId, 1, 1}};
+    card.core_points = 3.0f;
+    // 6-8 points. Enough for the least is not enough: it waits for 8.
+    require(!patrol_card_fill(card, 7.9f, 100.0f, 100.0f, 100u).has_value());
+    require(patrol_card_fill(card, 8.0f, 100.0f, 100.0f, 100u) == 5u);
+    // The live ceiling has room for 7: it goes out with 4 grunts on 7 points.
+    require(patrol_card_fill(card, 7.0f, 7.0f, 100.0f, 100u) == 4u);
+    // Room for 5 is under the card's least.
+    require(!patrol_card_fill(card, 100.0f, 5.0f, 100.0f, 100u).has_value());
+    // A wallet that can only ever hold 6.5.
+    require(patrol_card_fill(card, 6.5f, 100.0f, 6.5f, 100u) == 3u);
+    // And agents: the core plus four.
+    require(patrol_card_fill(card, 100.0f, 100.0f, 100.0f, 5u) == 4u);
+    require(!patrol_card_fill(card, 100.0f, 100.0f, 100.0f, 3u).has_value());
+}
+
+void a_card_is_drawn_only_once_unlocked_and_affordable() {
+    using network_example::game_server::draw_patrol_card;
+    PatrolPointBudgetConfig budget;
+    budget.cards = {grunt_pack(4, 6), grunt_pack(10, 12)};
+    budget.cards[1].name = "big";
+    budget.cards[1].weight = 100;
+    budget.cards[1].from_ticks = 1000;
+    for (std::uint64_t draw = 0; draw < 64; ++draw) {
+        std::uint64_t state = draw;
+        require(draw_patrol_card(budget, 999, 100.0f, &state) == 0u);
+        state = draw;
+        // Unlocked, but under a ceiling of 9 it is never drawable.
+        require(draw_patrol_card(budget, 1000, 9.0f, &state) == 0u);
+    }
+    std::uint32_t big = 0;
+    for (std::uint64_t draw = 0; draw < 64; ++draw) {
+        std::uint64_t state = draw;
+        big += draw_patrol_card(budget, 1000, 100.0f, &state) == 1u ? 1u : 0u;
+    }
+    require(big > 48u);
+    std::uint64_t state = 1;
+    require(!draw_patrol_card(budget, 0, 3.0f, &state).has_value());
+}
+
+// Halved in a fight, the half to whoever is not, to twice their own; the
+// rest stored, and paid out after at up to half again.
+void combat_halves_a_group_and_hands_the_half_on() {
+    using network_example::game_server::distribute_patrol_income;
+    PatrolPointBudgetConfig budget;
+    budget.combat_store_points = 10.0f;
+    float stored = 0.0f;
+
+    std::vector<float> paid = distribute_patrol_income(
+        budget, {PatrolIncomeShare{1.0f, true}, PatrolIncomeShare{1.0f, false}}, &stored);
+    require(near_value(paid[0], 0.5f) && near_value(paid[1], 1.5f));
+    require(near_value(stored, 0.0f));
+
+    paid = distribute_patrol_income(
+        budget,
+        {PatrolIncomeShare{1.0f, true}, PatrolIncomeShare{1.0f, false},
+         PatrolIncomeShare{1.0f, false}},
+        &stored);
+    require(near_value(paid[1], 1.25f) && near_value(paid[2], 1.25f));
+
+    // Three fighting, one loner: the loner takes one more, not one and a half.
+    paid = distribute_patrol_income(
+        budget,
+        {PatrolIncomeShare{1.0f, true}, PatrolIncomeShare{1.0f, true},
+         PatrolIncomeShare{1.0f, true}, PatrolIncomeShare{1.0f, false}},
+        &stored);
+    require(near_value(paid[3], 2.0f));
+    require(near_value(stored, 0.5f));
+
+    // Everyone fighting: half kept, half stored, to the store's ceiling.
+    paid = distribute_patrol_income(budget, {PatrolIncomeShare{20.0f, true}}, &stored);
+    require(near_value(paid[0], 10.0f));
+    require(near_value(stored, 10.0f));
+
+    // The fight over: half again of the group's own a tick, until it is gone.
+    paid = distribute_patrol_income(budget, {PatrolIncomeShare{4.0f, false}}, &stored);
+    require(near_value(paid[0], 6.0f) && near_value(stored, 8.0f));
+
+    // No store: what nobody can take is lost.
+    budget.combat_store_points = 0.0f;
+    stored = 0.0f;
+    paid = distribute_patrol_income(budget, {PatrolIncomeShare{2.0f, true}}, &stored);
+    require(near_value(paid[0], 1.0f) && near_value(stored, 0.0f));
+}
+
+void an_unusable_point_budget_is_rejected() {
+    using network_example::game_server::validate_patrol_definition;
+    require(validate_patrol_definition(budget_definition()).empty());
+
+    PatrolDefinitionConfig no_cards = budget_definition();
+    no_cards.point_budget.cards.clear();
+    require(!validate_patrol_definition(no_cards).empty());
+
+    PatrolDefinitionConfig no_curve = budget_definition();
+    no_curve.point_budget.income.clear();
+    require(!validate_patrol_definition(no_curve).empty());
+
+    PatrolDefinitionConfig late_curve = budget_definition();
+    late_curve.point_budget.income.front().at_ticks = 10;
+    require(!validate_patrol_definition(late_curve).empty());
+
+    PatrolDefinitionConfig unbankable = budget_definition();
+    unbankable.point_budget.bank_points = 3.0f;
+    require(!validate_patrol_definition(unbankable).empty());
+
+    PatrolDefinitionConfig only_late = budget_definition();
+    only_late.point_budget.cards.front().from_ticks = 100;
+    require(!validate_patrol_definition(only_late).empty());
+
+    PatrolDefinitionConfig staged = budget_definition();
+    staged.stages = {network_example::game_server::PatrolStageConfig{0, 20, 1}};
+    require(!validate_patrol_definition(staged).empty());
+
+    PatrolDefinitionConfig in_area = budget_definition();
+    in_area.placement = network_example::game_server::PatrolPlacementMode::kArea;
+    require(!validate_patrol_definition(in_area).empty());
+}
+
+// A lone player earns 0.1 a tick: the first squad waits until six points
+// buy the card full, takes all six, and squads stop at the live ceiling.
+void a_point_budget_buys_full_squads_up_to_the_ceiling() {
+    using network_example::game_server::PatrolDirector;
+    using network_example::game_server::PatrolGroupRuntime;
+    const KernelConfig config = server_config();
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    require(Kernel_StartDedicatedServer(kernel, 7845));
+    load_catalog(kernel);
+    create_living_player(kernel, KernelVec3{0.0f, 0.0f, 0.0f});
+
+    PatrolDirector director({budget_definition()});
+    PatrolGroupRuntime groups;
+    for (int tick = 0; tick < 55; ++tick) {
+        tick_director(&director, kernel, &groups, nullptr);
+    }
+    require(groups.groups().empty());
+    for (int tick = 0; tick < 10; ++tick) {
+        tick_director(&director, kernel, &groups, nullptr);
+    }
+    require(groups.groups().size() == 1u);
+    require(groups.groups().front().member_net_ids.size() == 6u);
+    PatrolDirector::BudgetTotals totals = director.budget_totals(1);
+    require(near_value(static_cast<float>(totals.spent), 6.0f));
+    require(near_value(static_cast<float>(totals.live), 6.0f));
+    require(totals.banked < 1.0);
+
+    // 20 live points: three full squads, then a fourth of the least (4)
+    // would not fit the 2 left.
+    for (int tick = 0; tick < 600; ++tick) {
+        tick_director(&director, kernel, &groups, nullptr);
+    }
+    require(groups.groups().size() == 3u);
+    totals = director.budget_totals(1);
+    require(near_value(static_cast<float>(totals.live), 18.0f));
+    // And the wallet stopped at bank_points rather than saving a wave.
+    require(totals.banked <= 6.0 + 1e-3);
+    require(director.budget_totals(99).spent == 0.0);
+
+    Kernel_Destroy(kernel);
+}
+
+// The same player in a combat zone earns half; a second player away from it
+// takes the other half.
+void a_group_in_combat_earns_half_and_the_others_take_it() {
+    using network_example::game_server::PatrolCombatZone;
+    using network_example::game_server::PatrolDirector;
+    using network_example::game_server::PatrolGroupRuntime;
+    const KernelConfig config = server_config();
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    require(Kernel_StartDedicatedServer(kernel, 7846));
+    load_catalog(kernel);
+    create_living_player(kernel, KernelVec3{0.0f, 0.0f, 0.0f});
+
+    PatrolDefinitionConfig definition = budget_definition();
+    // Nothing is bought: earning is what is measured.
+    definition.point_budget.bank_points = 1000.0f;
+    definition.point_budget.income.front().live_points = 1.0f;
+    definition.point_budget.cards.front().fill.min_count = 1;
+    definition.point_budget.cards.front().fill.max_count = 1;
+    const std::vector<PatrolCombatZone> zone{
+        PatrolCombatZone{KernelVec3{0.0f, 0.0f, 0.0f}, 5.0f, 8.0f}};
+    const auto earned = [&](const std::vector<PatrolCombatZone>* zones) {
+        PatrolDirector director({definition});
+        PatrolGroupRuntime groups;
+        for (int tick = 0; tick < 100; ++tick) {
+            std::vector<KernelServerEntityState> actors(256);
+            for (KernelServerEntityState& state : actors) {
+                state.struct_size = sizeof(KernelServerEntityState);
+            }
+            const std::uint32_t count = Kernel_ServerQueryEntities(
+                kernel, network_example::game_server::kEntityTypeActor,
+                actors.data(), static_cast<std::uint32_t>(actors.size()));
+            director.tick(
+                kernel, &groups, nullptr,
+                network_example::game_server::ActorStateView{actors.data(), count},
+                nullptr, false, zones);
+        }
+        return static_cast<float>(director.budget_totals(1).earned);
+    };
+    const float free = earned(nullptr);
+    require(near_value(free, 10.0f, 0.05f));
+    require(near_value(earned(&zone), 5.0f, 0.05f));
+
+    // A second player out of the zone: 0.05 + 0.15 a tick between them.
+    create_living_player(kernel, KernelVec3{200.0f, 0.0f, 0.0f});
+    require(near_value(earned(&zone), 20.0f, 0.1f));
+    require(near_value(earned(nullptr), 20.0f, 0.1f));
+
+    Kernel_Destroy(kernel);
+}
+
 int main() {
     composition_is_floors_plus_capacity();
     a_narrow_band_does_not_saturate_beside_a_wide_one();
@@ -1582,5 +1851,12 @@ int main() {
     each_stage_has_its_ceiling();
     an_open_mission_node_forces_the_last_stage();
     unusable_stages_are_rejected();
+    the_income_curve_is_linear_between_key_points();
+    a_card_is_bought_full_unless_a_ceiling_says_less();
+    a_card_is_drawn_only_once_unlocked_and_affordable();
+    combat_halves_a_group_and_hands_the_half_on();
+    an_unusable_point_budget_is_rejected();
+    a_point_budget_buys_full_squads_up_to_the_ceiling();
+    a_group_in_combat_earns_half_and_the_others_take_it();
     return 0;
 }

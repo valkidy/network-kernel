@@ -145,6 +145,26 @@ std::string validate_stages(const std::vector<PatrolStageConfig>& stages) {
 }  // namespace
 
 std::string validate_patrol_definition(const PatrolDefinitionConfig& definition) {
+    if (definition.trigger == PatrolSpawnTrigger::kPointBudget) {
+        if (definition.placement != PatrolPlacementMode::kAroundPlayers) {
+            return "patrol point_budget needs where mode around_players";
+        }
+        // The cards say what a squad is; anything else that does would be
+        // read by nothing.
+        if (!definition.stages.empty() || !definition.squad_tiers.empty() ||
+            !definition.composition.empty()) {
+            return "patrol point_budget takes squad_cards, not stages, "
+                   "squad_by_group_size or composition";
+        }
+        const std::string around_error =
+            validate_around_players(definition.around_players);
+        if (!around_error.empty()) {
+            return "patrol " + around_error;
+        }
+        const std::string budget_error =
+            validate_patrol_point_budget(definition.point_budget);
+        return budget_error.empty() ? std::string{} : "patrol " + budget_error;
+    }
     if (!definition.squad_tiers.empty()) {
         if (definition.placement != PatrolPlacementMode::kAroundPlayers) {
             return "patrol squad_by_group_size needs where mode around_players";
@@ -261,11 +281,19 @@ void PatrolDirector::tick(
     const PatrolNavigation* navigation,
     const ActorStateView& actors,
     AgentBudget* agent_budget,
-    bool force_last_stage) {
+    bool force_last_stage,
+    const std::vector<PatrolCombatZone>* combat_zones) {
     if (kernel == nullptr || groups == nullptr) {
         return;
     }
     ++tick_;
+    // Before retiring, so what retirement takes is counted as retired and
+    // only what died since last tick as killed.
+    for (std::size_t index = 0; index < definitions_.size(); ++index) {
+        if (definitions_[index].trigger == PatrolSpawnTrigger::kPointBudget) {
+            settle_budget_squads(*groups, &runtimes_[index].budget);
+        }
+    }
     retire_finished_patrols(kernel, groups, actors);
 
     std::uint32_t live_agents = 0;
@@ -284,6 +312,31 @@ void PatrolDirector::tick(
     for (std::size_t index = 0; index < definitions_.size(); ++index) {
         const PatrolDefinitionConfig& definition = definitions_[index];
         DefinitionRuntime& runtime = runtimes_[index];
+        if (definition.trigger == PatrolSpawnTrigger::kPointBudget) {
+            std::uint32_t agent_room = agent_budget != nullptr
+                ? agent_budget->room()
+                : std::numeric_limits<std::uint32_t>::max();
+            if (budget_.max_live_agents != 0) {
+                agent_room = std::min(
+                    agent_room,
+                    live_agents >= budget_.max_live_agents
+                        ? 0u
+                        : budget_.max_live_agents - live_agents);
+            }
+            static const std::vector<PatrolCombatZone> kNoZones;
+            const std::uint32_t spent = tick_point_budget(
+                kernel, groups, navigation, players, squad_cursors, agent_room,
+                combat_zones != nullptr ? *combat_zones : kNoZones,
+                definition, &runtime);
+            if (spent != 0) {
+                live_agents += spent;
+                if (agent_budget != nullptr) {
+                    agent_budget->spend(spent);
+                }
+                squad_cursors.push_back(groups->groups().back().cursor);
+            }
+            continue;
+        }
         if (definition.trigger != PatrolSpawnTrigger::kFixedInterval) {
             continue;
         }
@@ -420,6 +473,17 @@ void PatrolDirector::retire_finished_patrols(
         }
         if (retire) {
             retiring.push_back(group.group_id);
+            // Its points leave the books as retired, not killed.
+            BudgetRuntime& budget =
+                runtimes_[static_cast<std::size_t>(definition - definitions_.begin())].budget;
+            const auto squad = budget.squads.find(group.group_id);
+            if (squad != budget.squads.end()) {
+                const double points = static_cast<double>(squad->second.points_per_member) *
+                    static_cast<double>(group.member_net_ids.size());
+                budget.totals.retired += points;
+                budget.totals.live = std::max(0.0, budget.totals.live - points);
+                budget.squads.erase(squad);
+            }
         }
     }
 
@@ -887,6 +951,7 @@ bool PatrolDirector::place_squad(
     if (group_id == 0) {
         return false;
     }
+    last_placed_group_id_ = group_id;
     ++runtime->spawn_ordinal;
     ++spawned_group_count_;
     // The breakdown, not just the total: a mixed composition is drawn per
@@ -914,6 +979,312 @@ bool PatrolDirector::place_squad(
         route_end.y,
         route_end.z);
     return true;
+}
+
+void PatrolDirector::settle_budget_squads(
+    const PatrolGroupRuntime& groups,
+    BudgetRuntime* budget) {
+    double live = 0.0;
+    for (auto squad = budget->squads.begin(); squad != budget->squads.end();) {
+        const PatrolGroup* group = groups.find_group(squad->first);
+        const std::size_t members = group == nullptr ? 0u : group->member_net_ids.size();
+        if (members < squad->second.members) {
+            budget->totals.killed += static_cast<double>(squad->second.points_per_member) *
+                static_cast<double>(squad->second.members - members);
+            squad->second.members = members;
+        }
+        if (members == 0) {
+            squad = budget->squads.erase(squad);
+            continue;
+        }
+        live += static_cast<double>(squad->second.points_per_member) *
+            static_cast<double>(members);
+        ++squad;
+    }
+    budget->totals.live = live;
+}
+
+std::uint32_t PatrolDirector::tick_point_budget(
+    KernelHandle* kernel,
+    PatrolGroupRuntime* groups,
+    const PatrolNavigation* navigation,
+    const std::vector<TargetPlayer>& players,
+    const std::vector<KernelVec3>& squad_cursors,
+    std::uint32_t agent_room,
+    const std::vector<PatrolCombatZone>& combat_zones,
+    const PatrolDefinitionConfig& definition,
+    DefinitionRuntime* runtime) {
+    const PatrolAroundPlayersConfig& around = definition.around_players;
+    const PatrolPointBudgetConfig& config = definition.point_budget;
+    BudgetRuntime& budget = runtime->budget;
+    runtime->threats.observe(tick_, players, squad_cursors, around.ring_max_meters);
+
+    // Who is here, and who is standing in a fight. A player who leaves takes
+    // their points with them; one who comes back starts from nothing.
+    for (auto& [net_id, record] : budget.players) {
+        record.touched = false;
+    }
+    for (const TargetPlayer& player : players) {
+        BudgetPlayer& record = budget.players[player.net_id];
+        record.touched = true;
+        if (in_patrol_combat_zone(combat_zones, player.position)) {
+            record.seen_in_combat = true;
+            record.last_combat_tick = tick_;
+        }
+    }
+    std::erase_if(budget.players, [](const auto& entry) { return !entry.second.touched; });
+    if (players.empty()) {
+        return 0;
+    }
+
+    // Pay every group: the curve, scaled by its size, halved in a fight, the
+    // half handed to the groups that are not.
+    const std::vector<PlayerGroup> player_groups =
+        group_players(players, around.group_radius_meters);
+    const float base_income = patrol_income_per_tick(config, level_ticks_);
+    const float base_live = patrol_live_points_at(config, level_ticks_);
+    std::vector<PatrolIncomeShare> shares;
+    shares.reserve(player_groups.size());
+    std::uint32_t groups_in_combat = 0;
+    for (const PlayerGroup& group : player_groups) {
+        const auto members = static_cast<std::uint32_t>(group.member_net_ids.size());
+        const bool in_combat = std::any_of(
+            group.member_net_ids.begin(), group.member_net_ids.end(),
+            [&](std::uint32_t net_id) {
+                const BudgetPlayer& record = budget.players[net_id];
+                return record.seen_in_combat &&
+                    tick_ - record.last_combat_tick < config.combat_exit_ticks;
+            });
+        groups_in_combat += in_combat ? 1u : 0u;
+        shares.push_back(PatrolIncomeShare{
+            base_income * patrol_group_scale(config, members), in_combat});
+    }
+    const std::vector<float> incomes =
+        distribute_patrol_income(config, shares, &budget.stored);
+    for (std::size_t index = 0; index < player_groups.size(); ++index) {
+        const std::vector<std::uint32_t>& members = player_groups[index].member_net_ids;
+        const float each = incomes[index] / static_cast<float>(members.size());
+        for (const std::uint32_t net_id : members) {
+            BudgetPlayer& record = budget.players[net_id];
+            const float before = record.wallet;
+            record.wallet = std::min(config.bank_points, record.wallet + each);
+            budget.totals.earned += static_cast<double>(record.wallet - before);
+        }
+    }
+    budget.totals.banked = 0.0;
+    for (const auto& [net_id, record] : budget.players) {
+        budget.totals.banked += static_cast<double>(record.wallet);
+    }
+    budget.totals.stored = static_cast<double>(budget.stored);
+
+    // What a playtest needs to calibrate the curve against: income, what is
+    // out, and how fast the players clear it.
+    if (level_ticks_ >= budget.next_report_ticks) {
+        budget.next_report_ticks = level_ticks_ +
+            static_cast<std::uint64_t>(60.0f * kPatrolBudgetTicksPerSecond);
+        spdlog::info(
+            "patrol budget patrol={} level_seconds={} income_per_second={:.3f} "
+            "live_cap={:.1f} groups={} in_combat={} live={:.1f} banked={:.1f} "
+            "stored={:.1f} earned={:.1f} spent={:.1f} killed={:.1f} retired={:.1f}",
+            definition.name,
+            level_ticks_ / static_cast<std::uint64_t>(kPatrolBudgetTicksPerSecond),
+            base_income * kPatrolBudgetTicksPerSecond,
+            base_live,
+            player_groups.size(),
+            groups_in_combat,
+            budget.totals.live,
+            budget.totals.banked,
+            budget.totals.stored,
+            budget.totals.earned,
+            budget.totals.spent,
+            budget.totals.killed,
+            budget.totals.retired);
+    }
+
+    if (runtime->ticks_until_retry > 0) {
+        --runtime->ticks_until_retry;
+        return 0;
+    }
+
+    // Longest starved first, so a floor is served before anyone else when a
+    // ceiling they share is the question; ties in group order.
+    std::vector<std::uint64_t> starved(player_groups.size());
+    std::vector<std::size_t> order(player_groups.size());
+    for (std::size_t index = 0; index < player_groups.size(); ++index) {
+        starved[index] = runtime->threats.group_starved_ticks(player_groups[index], tick_);
+        order[index] = index;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t lhs, std::size_t rhs) {
+        return starved[lhs] > starved[rhs];
+    });
+
+    // Each group's ceiling: the curve times its size, raised with its income
+    // by transfers (to transfer_cap); a fight does not lower it.
+    std::vector<float> group_caps(player_groups.size());
+    float total_cap = 0.0f;
+    for (std::size_t index = 0; index < player_groups.size(); ++index) {
+        const auto members =
+            static_cast<std::uint32_t>(player_groups[index].member_net_ids.size());
+        const float lift = shares[index].own > 0.0f
+            ? std::clamp(incomes[index] / shares[index].own, 1.0f, config.transfer_cap)
+            : 1.0f;
+        group_caps[index] = base_live * patrol_group_scale(config, members) * lift;
+        total_cap += group_caps[index];
+    }
+    // Across the definition, the groups' ceilings summed (and max_live_points
+    // over that). Without it a squad a player walked -- or was moved -- away
+    // from stops counting near anyone, and is bought again while it still
+    // walks the map.
+    if (config.max_live_points > 0.0f) {
+        total_cap = std::min(total_cap, config.max_live_points);
+    }
+
+    for (const std::size_t index : order) {
+        const PlayerGroup& target = player_groups[index];
+        const auto members = static_cast<std::uint32_t>(target.member_net_ids.size());
+        const float group_cap = group_caps[index];
+        float near = 0.0f;
+        const float reach_squared = around.ring_max_meters * around.ring_max_meters;
+        for (const auto& [group_id, squad] : budget.squads) {
+            const PatrolGroup* group = groups->find_group(group_id);
+            if (group == nullptr) {
+                continue;
+            }
+            const bool close = std::any_of(
+                target.member_positions.begin(), target.member_positions.end(),
+                [&](const KernelVec3& position) {
+                    const float dx = position.x - group->cursor.x;
+                    const float dz = position.z - group->cursor.z;
+                    return dx * dx + dz * dz <= reach_squared;
+                });
+            if (close) {
+                near += squad.points_per_member * static_cast<float>(squad.members);
+            }
+        }
+        float room = group_cap - near;
+        const bool floor = around.floor_interval_ticks != 0 &&
+            starved[index] >= around.floor_interval_ticks;
+        if (!floor) {
+            room = std::min(room, total_cap - static_cast<float>(budget.totals.live));
+        }
+        const float bank = config.bank_points * static_cast<float>(members);
+        float wallet = 0.0f;
+        for (const std::uint32_t net_id : target.member_net_ids) {
+            wallet += budget.players[net_id].wallet;
+        }
+
+        const std::uint32_t lead_id = target.member_net_ids.front();
+        BudgetPlayer& lead = budget.players[lead_id];
+        const float drawable = std::min(group_cap, bank);
+        if (lead.next_card < 0 ||
+            patrol_card_min_cost(config.cards[static_cast<std::size_t>(lead.next_card)]) >
+                drawable + 1e-3f) {
+            std::uint64_t draw_state =
+                static_cast<std::uint64_t>(definition.seed) * 0x9e3779b97f4a7c15ull ^
+                (static_cast<std::uint64_t>(lead_id) * 0xbf58476d1ce4e5b9ull) +
+                    lead.draws;
+            ++lead.draws;
+            const std::optional<std::size_t> card =
+                draw_patrol_card(config, level_ticks_, drawable, &draw_state);
+            lead.next_card = card.has_value() ? static_cast<std::int32_t>(*card) : -1;
+            if (!card.has_value()) {
+                continue;
+            }
+        }
+        const PatrolSquadCard& card = config.cards[static_cast<std::size_t>(lead.next_card)];
+        const std::optional<std::uint32_t> fill =
+            patrol_card_fill(card, wallet, room, bank, agent_room);
+        if (!fill.has_value()) {
+            continue;
+        }
+
+        std::vector<SpawnCompositionEntry> composition = card.core;
+        std::vector<std::uint32_t> drawn;
+        for (const SpawnCompositionEntry& entry : card.core) {
+            drawn.push_back(entry.min_count);
+        }
+        if (*fill > 0) {
+            composition.push_back(card.fill);
+            drawn.push_back(*fill);
+        }
+        const std::uint32_t count = patrol_card_core_count(card) + *fill;
+
+        KernelVec3 center = target.centroid;
+        if (navigation != nullptr && navigation->valid()) {
+            (void)navigation->snap(center, kRingEndSnapMeters, &center);
+        }
+        const HorizontalBounds bounds = resolve_bounds(playable_bounds_, navigation);
+        if (!bounds.bounded && !warned_unbounded_) {
+            warned_unbounded_ = true;
+            spdlog::warn(
+                "patrol {} aims at players with no map.playable_bounds and no "
+                "navmesh; its squads can start off the map",
+                definition.name);
+        }
+        std::uint64_t random_state =
+            static_cast<std::uint64_t>(definition.seed) * 0x9e3779b97f4a7c15ull +
+            static_cast<std::uint64_t>(runtime->spawn_ordinal);
+        KernelVec3 route_start{0.0f, 0.0f, 0.0f};
+        std::vector<KernelVec3> waypoints;
+        if (!draw_ring_route(
+                definition, navigation, bounds,
+                center, players, &random_state, &route_start, &waypoints)) {
+            // Card and points kept: the next try buys the same squad.
+            ++route_failure_count_;
+            runtime->ticks_until_retry = kRingRetryTicks;
+            spdlog::warn(
+                "patrol found no ring route patrol={} target_members={} "
+                "at=({}, {}, {}) attempts={}",
+                definition.name, members, center.x, center.y, center.z,
+                definition.route_attempts);
+            return 0;
+        }
+        last_placed_group_id_ = 0;
+        if (!place_squad(
+                kernel, groups, definition, composition, drawn, count,
+                route_start, std::move(waypoints), runtime)) {
+            return 0;
+        }
+        const PatrolGroup* placed = groups->find_group(last_placed_group_id_);
+        const std::size_t placed_members =
+            placed == nullptr ? 0u : placed->member_net_ids.size();
+
+        // Paid out of each member's wallet in proportion to what they hold.
+        const float cost =
+            card.core_points + static_cast<float>(*fill) * card.fill_points_each;
+        for (const std::uint32_t net_id : target.member_net_ids) {
+            BudgetPlayer& record = budget.players[net_id];
+            const float share = wallet > 0.0f ? record.wallet / wallet : 0.0f;
+            record.wallet = std::max(0.0f, record.wallet - cost * share);
+        }
+        lead.next_card = -1;
+        budget.totals.spent += static_cast<double>(cost);
+        if (placed_members > 0) {
+            budget.squads[last_placed_group_id_] = BudgetSquad{
+                cost / static_cast<float>(placed_members), placed_members};
+            budget.totals.live += static_cast<double>(cost);
+        }
+        spdlog::info(
+            "patrol bought patrol={} card={} fill={} points={:.1f} "
+            "target_members={} wallet={:.1f} in_combat={} starved_ticks={} "
+            "level_seconds={}",
+            definition.name, card.name, *fill, cost, members, wallet,
+            shares[index].in_combat, starved[index],
+            level_ticks_ / static_cast<std::uint64_t>(kPatrolBudgetTicksPerSecond));
+        return count;
+    }
+    return 0;
+}
+
+PatrolDirector::BudgetTotals PatrolDirector::budget_totals(
+    std::uint32_t definition_id) const {
+    for (std::size_t index = 0; index < definitions_.size(); ++index) {
+        if (definitions_[index].id == definition_id &&
+            definitions_[index].trigger == PatrolSpawnTrigger::kPointBudget) {
+            return runtimes_[index].budget.totals;
+        }
+    }
+    return {};
 }
 
 const std::vector<PatrolDefinitionConfig>& PatrolDirector::definitions() const {

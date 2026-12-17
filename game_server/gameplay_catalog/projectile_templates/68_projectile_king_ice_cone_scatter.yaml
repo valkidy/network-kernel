@@ -1,0 +1,24 @@
+# The gingerbread king's ice cone, as a strike lands it (W5b, K2c): a tick
+# later it puts the real marker (king_ice_cone_marker, 45 ticks of warning)
+# somewhere within 3 m of where it was aimed, so a pillar does not grow right
+# under the target every time. Nothing to show: Unity draws the marker.
+id: 68
+name: king_ice_cone_scatter
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 1
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_repeated
+    parameters:
+      template: king_ice_cone_marker
+      position: event.position
+      direction: event.direction
+      lifetime: 45
+      count: 1
+      scatter_radius: 3.0
+      lifetime_spread: 0
