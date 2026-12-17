@@ -1,6 +1,7 @@
 // W5b: the gingerbread king's boss phases (44_gingerbread_king.yaml
 // boss_phases) against two players, on flat ground:
 //   - full health: single spells, no phase status;
+//   - 50%: frozen ground, one door by the nearest player, fire balls only;
 //   - a blow past 80% stops on 80% (M5) and starts P2: king_advanced and a
 //     hold (king_hold) during which his health stays on the threshold;
 //   - P2's advanced casts share their commits between the players in sight
@@ -258,6 +259,65 @@ int main() {
     require(std::count(ice_casts.begin(), ice_casts.end(), 4u) > 0);
     require(std::count(lightning_casts.begin(), lightning_casts.end(), 6u) > 0);
     require(hits_near > 0u && hits_far > 0u);
+
+    // 50%: frozen ground about him (slip on everyone in 22 m but him, his
+    // gingerbread too), one door of three gingerbread 8-12 m from the player
+    // nearest him, and a 420-tick hold of single fire balls.
+    const std::uint32_t portal_template = template_id_of(config, "reinforcement_portal");
+    const std::uint32_t gingerbread_template = template_id_of(config, "gingerbread");
+    require(all_of(portal_template).empty() && all_of(gingerbread_template).empty());
+    place(king, {40.0f, 0.0f, 0.0f});
+    place(near_player, {25.0f, 0.0f, -5.0f});
+    place(far_player, {23.0f, 0.0f, 5.0f});
+    require(Kernel_ServerSetEntityHealth(kernel, king, 7000u));
+    keep_players();
+    step();
+    require(has_status(king, 1022u) && !has_status(king, 1021u));
+    const std::vector<KernelServerEntityState> doors = all_of(portal_template);
+    require(doors.size() == 1u);
+    const float door_near = flat_distance(doors[0].position, state_of(near_player).position);
+    std::printf("[phases] 50%%: door %.1f m from the nearest player\n", door_near);
+    require(door_near >= 7.5f && door_near <= 12.5f);
+    bool near_slipped = false, far_slipped = false, king_slipped = false, unit_slipped = false;
+    std::uint32_t units = 0;
+    std::array<std::uint32_t, KERNEL_MAX_WEAPON_SLOTS> hold_commits{};
+    for (int tick = 0; tick < 400; ++tick) {
+        keep_players();
+        step();
+        near_slipped = near_slipped || has_status(near_player, 1009u);
+        far_slipped = far_slipped || has_status(far_player, 1009u);
+        king_slipped = king_slipped || has_status(king, 1009u);
+        const std::vector<KernelServerEntityState> gingerbread = all_of(gingerbread_template);
+        units = std::max(units, static_cast<std::uint32_t>(gingerbread.size()));
+        for (const KernelServerEntityState& unit : gingerbread) {
+            if (flat_distance(unit.position, state_of(king).position) < 20.0f &&
+                has_status(unit.net_id, 1009u)) {
+                unit_slipped = true;
+            }
+        }
+        const KernelServerEntityState self = state_of(king);
+        hold_commits[self.active_weapon_slot] =
+            std::max(hold_commits[self.active_weapon_slot], self.action.commit_count);
+    }
+    std::printf("[phases] 50%%: slip near %d far %d king %d unit %d; units %u; hold commits "
+                "fire %u ice %u lightning %u slam %u triple %u cone %u bolts %u\n",
+                near_slipped, far_slipped, king_slipped, unit_slipped, units, hold_commits[0],
+                hold_commits[1], hold_commits[2], hold_commits[3], hold_commits[4],
+                hold_commits[5], hold_commits[6]);
+    require(near_slipped && far_slipped && !king_slipped && unit_slipped);
+    require(units == 3u);
+    require(has_status(king, 1022u));
+    for (std::size_t slot = 1; slot < hold_commits.size(); ++slot) require(hold_commits[slot] == 0u);
+    for (int tick = 0; tick < 60; ++tick) { keep_players(); step(); }
+    require(!has_status(king, 1022u));
+    require(!has_status(near_player, 1009u) && !has_status(far_player, 1009u));
+    // Clear the floor for P3.
+    for (const KernelServerEntityState& unit : all_of(gingerbread_template)) {
+        (void)Kernel_ServerDestroyEntity(kernel, unit.net_id, KernelDespawnReason_Expired);
+    }
+    place(king, {40.0f, 0.0f, 0.0f});
+    place(near_player, {25.0f, 0.0f, -5.0f});
+    place(far_player, {23.0f, 0.0f, 5.0f});
 
     // P3 (20%): king_phase_low, a hold, and he backs off past 20 m.
     require(Kernel_ServerSetEntityHealth(kernel, king, 2000u));

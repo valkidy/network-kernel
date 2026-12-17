@@ -124,6 +124,18 @@ boss_phases:
       status: king_advanced
       floor: true
       hold_ticks: 60
+    # 50%: frozen ground about him for 14 s (slip on all but him), a door of
+    # three gingerbread by the player nearest him, single fire balls only
+    # meanwhile. One frozen ground at a time over every king, 60 s apart.
+    - below: 0.5
+      item: fungible_king_frozen_ground
+      hold_ticks: 420
+      portals:
+        base: 1
+        max: 1
+        units:
+          - {entity_template: gingerbread, count: 3}
+      shared: {group: king_frozen_ground, max_active: 1, cooldown_ticks: 1800}
     - below: 0.2
       status: king_phase_low
       floor: true

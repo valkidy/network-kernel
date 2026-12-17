@@ -196,7 +196,7 @@ void AgentRuntimeManager::tick_boss_phases(const ActorStateView& actors) {
                               self.active_weapon_slot, KERNEL_MAX_WEAPON_SLOTS - 1u)]) !=
                     phases.quiet_weapon_ids.end();
             if (boss.portal_wave_due && !casting_quiet && !players.empty()) {
-                boss_open_portals(agent, phases, step, players);
+                boss_open_portals(agent, self, phases, step, players);
                 boss.portal_wave_due = false;
                 // M1: every warning is a hold, not only the step's first.
                 if (step.hold_ticks > 0u && boss.hold_ticks_left == 0u) {
@@ -236,6 +236,9 @@ void AgentRuntimeManager::boss_use_item(AgentRuntimeState* agent,
     request.domain_action = KernelDomainAction_Consume;
     request.selected_item_instance_id = item;
     request.requested_quantity = 1u;
+    // event.direction: a graph's spawn_projectile drops a zero direction, and
+    // what the item lays (frozen ground) stands still, so any way will do.
+    request.throw_direction = KernelVec3{0.0f, 0.0f, 1.0f};
     if (!Kernel_ServerSubmitGameplayRequest(kernel_, &request)) {
         spdlog::warn("boss phase: item {} refused for net_id={}", item_template_id,
                      agent->net_id);
@@ -247,6 +250,7 @@ void AgentRuntimeManager::boss_use_item(AgentRuntimeState* agent,
 // next player in turn, its front to them, its units going after them.
 void AgentRuntimeManager::boss_open_portals(
     const AgentRuntimeState& agent,
+    const KernelServerEntityState& self,
     const BossPhasesConfig& phases,
     const BossPhaseStepConfig& step,
     const std::vector<const KernelServerEntityState*>& players) {
@@ -262,9 +266,18 @@ void AgentRuntimeManager::boss_open_portals(
     for (const BossPortalUnitConfig& unit : step.portals.units) {
         template_ids.insert(template_ids.end(), unit.count, unit.entity_template_id);
     }
+    // Nearest the boss first: a one-door wave (50%) opens by whoever is
+    // closest to him; a bigger one goes round them all from there.
+    std::vector<const KernelServerEntityState*> by_distance = players;
+    const auto distance2 = [&self](const KernelServerEntityState* other) {
+        const float x = other->position.x - self.position.x;
+        const float z = other->position.z - self.position.z;
+        return x * x + z * z;
+    };
+    std::stable_sort(by_distance.begin(), by_distance.end(),
+                     [&](const auto* a, const auto* b) { return distance2(a) < distance2(b); });
     for (std::uint32_t door = 0; door < count; ++door) {
-        const KernelServerEntityState& target =
-            *players[boss.next_player++ % players.size()];
+        const KernelServerEntityState& target = *by_distance[door % by_distance.size()];
         KernelVec3 origin{};
         if (!place_door(navigation, step.portals, target.position, &boss.random_state,
                         &origin)) {

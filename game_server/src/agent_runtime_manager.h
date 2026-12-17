@@ -137,6 +137,7 @@ private:
     void boss_use_item(AgentRuntimeState* agent, std::uint32_t item_template_id);
     void boss_open_portals(
         const AgentRuntimeState& agent,
+        const KernelServerEntityState& self,
         const BossPhasesConfig& phases,
         const BossPhaseStepConfig& step,
         const std::vector<const KernelServerEntityState*>& players);
@@ -278,7 +279,6 @@ private:
         std::size_t portal_step = SIZE_MAX;
         bool portal_wave_due = false;
         std::uint32_t portal_every_left = 0;
-        std::uint32_t next_player = 0;
         std::uint64_t random_state = 0;
         KernelInventoryContainerId item_container = 0;
         std::uint32_t next_item_request = 1;
