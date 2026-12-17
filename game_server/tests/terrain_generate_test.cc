@@ -164,6 +164,43 @@ void layout_invariants() {
     for (double o : terrain::stamp_openness(lib.stamps[3])) require(o > 0.4);
 }
 
+// A 6 m stamp, half the placement grid, lays out like any other: corner on
+// the 12 m grid, claims apart, and compose writes its footprint at its base.
+void six_metre_stamp_lays_out() {
+    terrain::TerrainLibrary lib = terrain_test::load_library();
+    terrain::HeightGrid six;
+    six.samples_x = six.samples_z = 21;
+    six.cm.assign(21 * 21, 0);
+    terrain::StampAsset s;
+    std::string error;
+    require(terrain::parse_stamp(terrain::write_nkhf(six, 1), "six", &s, &error));
+    const std::uint32_t id = static_cast<std::uint32_t>(lib.stamps.size());
+    lib.stamps.push_back(s);
+    terrain::TerrainRecipe r = prototype_base(lib);
+    terrain::LayoutParams lp;
+    lp.stamp_count = 0;
+    lp.required.push_back({id, 4, 30.0});
+    terrain::LayoutReport report;
+    require(terrain::layout_stamps(&r, lib, lp, &report, &error));
+    int placed = 0;
+    for (const terrain::TerrainPlacement& p : r.placements) {
+        if (p.stamp != id) continue;
+        ++placed;
+        require(p.x_cells % terrain::kCellsPerGrid == 0 && p.z_cells % terrain::kCellsPerGrid == 0);
+        require(p.x_cells >= terrain::kCellsPerGrid && p.x_cells + 20 <= r.cells_x - terrain::kCellsPerGrid);
+    }
+    std::printf("six metre stamp: %d of 4 placed\n", placed);
+    require(placed == 4);
+    require(terrain::validate_recipe(r, lib, &error));
+    terrain::HeightGrid out;
+    require(terrain::compose(r, lib, &out, &error));
+    for (const terrain::TerrainPlacement& p : r.placements) {
+        if (p.stamp != id) continue;
+        for (int v = 0; v <= 20; v += 5)
+            for (int u = 0; u <= 20; u += 5) require(out.at(p.x_cells + u, p.z_cells + v) == p.base_cm);
+    }
+}
+
 terrain::HeightGrid synthetic(int cells, int (*cm)(int i, int j)) {
     terrain::HeightGrid g;
     g.samples_x = g.samples_z = cells + 1;
@@ -393,6 +430,7 @@ void ground_tiers_recover_on_the_next_ground() {
 
 int main() {
     layout_invariants();
+    six_metre_stamp_lays_out();
     navmesh_on_synthetic_ground();
     prototype_seeds();
     retry_then_fallback();

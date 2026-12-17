@@ -70,7 +70,7 @@ struct CliffLattice {
             return fields->no_stamp[static_cast<std::size_t>(j) * static_cast<std::size_t>(g.nx) + static_cast<std::size_t>(i)] != 0;
         };
         step = p.cliff_probe_m;
-        apron = p.max_ring_m + step;   // claims reach max_ring past a footprint that is >= 12 m in
+        apron = p.max_ring_m + step;   // claims reach max_ring past a footprint that is >= 6 m in
         nx = static_cast<std::int32_t>(std::ceil((size_x + 2 * apron) / step)) + 1;
         nz = static_cast<std::int32_t>(std::ceil((size_z + 2 * apron) / step)) + 1;
         sum.assign(static_cast<std::size_t>(nx + 1) * static_cast<std::size_t>(nz + 1), 0);
@@ -99,7 +99,7 @@ struct CliffLattice {
 
 // The ground at every 2 m lattice point of the map plus an 8 m apron: the
 // base / ring probes of a site on the 12 m grid always land on it (x - 8 + 2k,
-// z + e + 8 with e a multiple of 12), so they are lookups of the very values
+// z + e + 8 with e a multiple of 6, so even), so they are lookups of the very values
 // GroundSampler would compute.
 struct LatticeCache {
     double step = 2.0, apron = 8.0;
