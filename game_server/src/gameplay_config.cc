@@ -635,13 +635,13 @@ void hash_actor_template(
         hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
+        hash_string(hash, node.hold_reward_ref);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
     }
-    for (const std::string& reward : actor_template.game_rule_hold_reward_refs) {
-        hash_string(hash, reward);
-    }
+    hash_string(hash, actor_template.game_rule_hold_drop_ref);
+    hash_scalar(hash, actor_template.game_rule_hold_drop_count);
     hash_string(hash, actor_template.activated_trigger.action_graph_ref);
     for (const auto& parameter : actor_template.activated_trigger.parameters) {
         hash_string(hash, parameter.first);
@@ -7200,7 +7200,7 @@ EntityTemplateConfig entity_template_from_yaml(
         const YAML::Node graph = director["graph"];
         reject_unknown_keys(
             graph,
-            {"nodes", "hold_rewards", "assaults"},
+            {"nodes", "hold_drops", "assaults"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7211,8 +7211,25 @@ EntityTemplateConfig entity_template_from_yaml(
             throw std::runtime_error(
                 "game_rule graph requires 1..64 nodes: " + entity_template.name);
         }
-        for (const YAML::Node& reward : graph["hold_rewards"]) {
-            entity_template.game_rule_hold_reward_refs.push_back(reward.as<std::string>());
+        // graph.hold_drops: {item, count}, put down round every hold that
+        // completes, one of each apart, for the players to pick up.
+        if (const YAML::Node drops = graph["hold_drops"]) {
+            if (!drops.IsMap() || !drops["item"] || !drops["count"]) {
+                throw std::runtime_error("game_rule hold_drops needs item and count: " + entity_template.name);
+            }
+            reject_unknown_keys(
+                drops,
+                {"item", "count"},
+                path,
+                source_kind,
+                KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
+                entity_template.actor_template_id);
+            entity_template.game_rule_hold_drop_ref = drops["item"].as<std::string>();
+            entity_template.game_rule_hold_drop_count = drops["count"].as<std::uint32_t>();
+            if (entity_template.game_rule_hold_drop_count == 0u ||
+                entity_template.game_rule_hold_drop_count > kMaxGameRuleHoldDrops) {
+                throw std::runtime_error("game_rule hold_drops count must be 1..8: " + entity_template.name);
+            }
         }
         // graph.assaults: named assaults a node names instead of writing out.
         const YAML::Node assault_presets = graph["assaults"];
@@ -7254,7 +7271,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node condition = authored["condition"];
             reject_unknown_keys(
                 condition,
-                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius", "hold_offset"},
+                {"type", "group", "count", "ticks", "hold_ticks", "hold_radius", "hold_offset", "hold_reward"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7268,7 +7285,8 @@ EntityTemplateConfig entity_template_from_yaml(
             if (condition["ticks"] && condition_type != "countdown") {
                 throw std::runtime_error("only a countdown condition takes ticks");
             }
-            if (condition["hold_ticks"] || condition["hold_radius"] || condition["hold_offset"]) {
+            if (condition["hold_ticks"] || condition["hold_radius"] || condition["hold_offset"] ||
+                condition["hold_reward"]) {
                 if (condition_type != "group_activated" || !condition["hold_ticks"] ||
                     !condition["hold_radius"]) {
                     throw std::runtime_error(
@@ -7278,6 +7296,9 @@ EntityTemplateConfig entity_template_from_yaml(
                 node_config.hold_radius = condition["hold_radius"].as<float>();
                 if (condition["hold_offset"]) {
                     node_config.hold_offset = vec3_from_yaml(condition["hold_offset"]);
+                }
+                if (condition["hold_reward"]) {
+                    node_config.hold_reward_ref = condition["hold_reward"].as<std::string>();
                 }
                 if (node_config.hold_ticks == 0u || !std::isfinite(node_config.hold_radius) ||
                     node_config.hold_radius <= 0.0f) {
@@ -13968,20 +13989,33 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
+                if (!authored_node.hold_reward_ref.empty()) {
+                    const auto item = std::find_if(
+                        config->item_templates.begin(), config->item_templates.end(),
+                        [&authored_node](const ItemTemplateConfig& candidate) {
+                            return candidate.name == authored_node.hold_reward_ref &&
+                                candidate.definition.is_weapon != 0u;
+                        });
+                    if (item == config->item_templates.end()) {
+                        throw std::runtime_error(
+                            "game_rule hold_reward names no weapon item: " + authored_node.hold_reward_ref);
+                    }
+                    node.hold_reward_item_id = item->definition.item_template_id;
+                }
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
                 game_rule.nodes.push_back(std::move(node));
             }
-            for (const std::string& reward : entity_template->game_rule_hold_reward_refs) {
+            if (!entity_template->game_rule_hold_drop_ref.empty()) {
+                const std::string& drop = entity_template->game_rule_hold_drop_ref;
                 const auto item = std::find_if(
                     config->item_templates.begin(), config->item_templates.end(),
-                    [&reward](const ItemTemplateConfig& candidate) {
-                        return candidate.name == reward && candidate.definition.is_weapon != 0u;
-                    });
+                    [&drop](const ItemTemplateConfig& candidate) { return candidate.name == drop; });
                 if (item == config->item_templates.end()) {
-                    throw std::runtime_error("game_rule hold_rewards names no weapon item: " + reward);
+                    throw std::runtime_error("game_rule hold_drops names no item: " + drop);
                 }
-                game_rule.hold_reward_item_ids.push_back(item->definition.item_template_id);
+                game_rule.hold_drop_item_id = item->definition.item_template_id;
+                game_rule.hold_drop_count = entity_template->game_rule_hold_drop_count;
             }
             config->game_rules.push_back(std::move(game_rule));
             continue;
@@ -14706,10 +14740,10 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
+            hash_scalar(&hash, node.hold_reward_item_id);
         }
-        for (const std::uint32_t reward : rule.hold_reward_item_ids) {
-            hash_scalar(&hash, reward);
-        }
+        hash_scalar(&hash, rule.hold_drop_item_id);
+        hash_scalar(&hash, rule.hold_drop_count);
     }
     for (const WorldRuleSpawnConfig& rule : config.world_rule_spawns) {
         hash_scalar(&hash, rule.director_template_id);

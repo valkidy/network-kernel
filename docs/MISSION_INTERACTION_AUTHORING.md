@@ -16,7 +16,7 @@ entity template (prop, interaction, on_activated) ◄─┘ spawned by the game_
 GameServer::handle_event (UiOpened, code) ─► note_prop_activated ─► group_activated
         │
         ▼
-hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─► next nodes
+hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_reward + hold_drops ─► next nodes
 ```
 
 1. **The building** is an entity template, a prop with
@@ -32,8 +32,11 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─►
    `condition: {type: group_activated, group: <its group>}`. The condition can
    add a hold:
    - `hold_ticks`, `hold_radius`: the countdown runs only while a living
-     player is within `hold_radius` horizontally and 8 m vertically of the
-     hold centre.
+     player is within `hold_radius` horizontally of the hold centre. A node
+     the map puts on a canopy platform (`at:` a canopy site or `canopy:`) also
+     wants the player within 4 m of the centre's height, so one knocked off
+     the deck is out; on the ground height does not count.
+   - `hold_reward: <weapon item>` (optional): what the hold leaves (step 5).
    - `hold_offset: {x, y, z}` (optional): the hold centre is the spawn
      position plus this offset. Use it when the building's middle is not where
      it stands, for example an altar at the edge of its platform.
@@ -44,9 +47,11 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_rewards ─►
    A node may also say `patrol_stage: last`: from the moment it opens, patrol
    templates with `stages:` are in their last stage whatever the level time
    (`patrol_templates/8_patrol_gingerbread_demo_squad.yaml` documents them).
-5. **The reward.** When a hold completes, the next item in
-   `graph.hold_rewards` is put down beside the spawn position, in completion
-   order. Then the node's `next` nodes open.
+5. **The reward.** When a hold completes, the node's own weapon item
+   (`condition.hold_reward`, each altar its own staff) is put down beside the
+   spawn position, and `graph.hold_drops: {item, count}` puts that many of the
+   item, one each, round it for the players to pick up. Then the node's `next`
+   nodes open.
 6. **The HUD** reads every group node in `scene_flow.cc`, mission objectives:
    altar or kill, open, holding or paused, net id and position.
 

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <map>
 #include <utility>
@@ -421,9 +422,9 @@ void catalog_rules() {
     refused(yaml, with(seed2, level + "unknown_key: 1\n"), "unknown_key");
     const std::string boss = "14_scene_level_forest_boss.yaml";
     // It requires stamps 5-8; this library has 1-4 (four_stamps).
-    const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}";
+    const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}";
     const std::string boss_yaml = replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
-        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}", altars);
+        "{id: 8,", "{id: 2,"), "{id: 6,", "{id: 3,"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
@@ -435,6 +436,23 @@ void catalog_rules() {
         stage_why = e.what();
     }
     require(stage_why.find("patrol_stage must be last") != std::string::npos);
+    // An altar's own staff (K7-4) and the potions every hold leaves (issue 25).
+    for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
+             {"hold_drops: {item: fungible_demo_potion, count: 2}", "hold_rewards: [stateful_weapon_fire_ball]", "hold_rewards"},
+             {"hold_drops: {item: fungible_demo_potion, count: 2}", "hold_drops: {item: fungible_demo_potion, count: 0}", "count must be 1..8"},
+             {"hold_drops: {item: fungible_demo_potion, count: 2}", "hold_drops: {item: no_such_item, count: 2}", "hold_drops names no item"},
+             {"hold_drops: {item: fungible_demo_potion, count: 2}", "hold_drops: {item: fungible_demo_potion}", "needs item and count"},
+             {"hold_reward: stateful_weapon_fire_ball}", "hold_reward: fungible_demo_potion}", "hold_reward names no weapon item"}}) {
+        std::string rule_why;
+        try {
+            (void)gs::load_scene_template_config_from_catalog_file(
+                write_catalog(yaml, with(boss, replaced(boss_yaml, from, to))), "level_forest_boss");
+        } catch (const std::exception& e) {
+            rule_why = e.what();
+        }
+        if (rule_why.find(expected) == std::string::npos) std::fprintf(stderr, "game rule refusal: %s\n", rule_why.c_str());
+        require(rule_why.find(expected) != std::string::npos);
+    }
     // stamps.require: catalog stamps, each once, sane counts.
     for (const auto& [with_what, expected] : std::initializer_list<std::pair<const char*, const char*>>{
              {"{id: 99}", "stamp 99, which has no template"},
