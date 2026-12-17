@@ -109,7 +109,7 @@ int main() {
     require(spawner_config.trigger == gs::SpawnerTrigger::kOnRequest);
     require(spawner_config.first_wave_delay_ticks >= 180u &&
             spawner_config.first_wave_delay_ticks <= 240u);
-    require(spawner_config.entry.phasing_status_id == 1010u);
+    require(spawner_config.entry.phasing_status_id == 1012u);
     require(spawner_config.entry.exits.size() == 1u);
     const gs::SpawnerEntryExit& door = spawner_config.entry.exits.front();
     // Created behind the plane, released in front of it.
@@ -234,7 +234,7 @@ int main() {
         const KernelVec3 position = position_of(kernel, wave[index]);
         require(position.z < at.z - 0.25f);
         require(std::fabs(position.x - at.x) < 0.25f);
-        const std::uint32_t until = status_until(kernel, wave[index], 1010u);
+        const std::uint32_t until = status_until(kernel, wave[index], 1012u);
         std::printf("  unit %u z=%.2f phasing until %u\n", wave[index], position.z, until);
         require(until > last_until);
         last_until = until;
@@ -249,7 +249,7 @@ int main() {
         step();
         for (std::size_t index = 0; index < wave.size(); ++index) {
             if (crossed[index] || !alive(kernel, wave[index])) continue;
-            if (status_until(kernel, wave[index], 1010u) == 0u) {
+            if (status_until(kernel, wave[index], 1012u) == 0u) {
                 crossed[index] = true;
                 const KernelVec3 position = position_of(kernel, wave[index]);
                 std::printf("  unit %u out at z=%.2f\n", wave[index], position.z);
