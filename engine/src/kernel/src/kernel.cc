@@ -3689,7 +3689,8 @@ bool KernelEngine::load_gameplay_catalog(
                     std::holds_alternative<ActionApplySuspendMovementDefinition>(action) ||
                     std::holds_alternative<ActionApplyHoverMovementDefinition>(action) ||
                     std::holds_alternative<ActionApplySlipDefinition>(action) ||
-                    std::holds_alternative<ActionApplyUntargetableDefinition>(action);
+                    std::holds_alternative<ActionApplyUntargetableDefinition>(action) ||
+                    std::holds_alternative<ActionApplyDamageTakenDefinition>(action);
                 if (!damage_or_health && !(allow_speed_modifier && status_bound)) {
                     return false;
                 }
@@ -3723,7 +3724,9 @@ bool KernelEngine::load_gameplay_catalog(
                  trigger.action_type ==
                      KernelEntityTriggerActionType_ApplySlip ||
                  trigger.action_type ==
-                     KernelEntityTriggerActionType_ApplyUntargetable) &&
+                     KernelEntityTriggerActionType_ApplyUntargetable ||
+                 trigger.action_type ==
+                     KernelEntityTriggerActionType_ApplyDamageTaken) &&
                 trigger.target_source != KernelEntityRefSource_Self &&
                 trigger.target_source != KernelEntityRefSource_EventSubject) {
                 return false;
@@ -3754,7 +3757,9 @@ bool KernelEngine::load_gameplay_catalog(
                      action.action_type ==
                          KernelEntityTriggerActionType_ApplySlip ||
                      action.action_type ==
-                         KernelEntityTriggerActionType_ApplyUntargetable) &&
+                         KernelEntityTriggerActionType_ApplyUntargetable ||
+                     action.action_type ==
+                         KernelEntityTriggerActionType_ApplyDamageTaken) &&
                     action.target_source != KernelEntityRefSource_Self &&
                     action.target_source != KernelEntityRefSource_EventSubject) {
                     return false;
@@ -7584,6 +7589,31 @@ bool KernelEngine::server_apply_status_effect(
     return execute_action_graph_command_batch(
         *this,
         ActionGraphCommandBatch{event, provenance, 0u, {apply}},
+        current_server_time_us());
+}
+
+bool KernelEngine::server_remove_status_effect(
+    NetId net_id,
+    std::uint32_t status_effect_id) {
+    if (!running_ || !is_server_mode(config_.mode) || net_id == 0 ||
+        world_.find_status_effect_template(status_effect_id) == nullptr ||
+        !world_.find_entity(net_id).has_value()) {
+        return false;
+    }
+    // A remove_status as a graph would run it -- every instance of the
+    // status ends and runs its on_expire -- under a request id of the
+    // server's own, as Kernel_ServerApplyStatusEffect's are.
+    ActionExecutionProvenance provenance;
+    provenance.request_id = (std::uint64_t{1} << 63) | ++server_status_request_count_;
+    provenance.server_tick = tick_loop_.current_tick();
+    provenance.instigator = net_id;
+    const ActionRemoveStatusCommand remove{net_id, net_id, status_effect_id, provenance};
+    const TriggerEvent event{
+        TriggerEventType::kStatusExpired, net_id, net_id, net_id,
+        glm::vec3{0.0f}, glm::vec3{0.0f}};
+    return execute_action_graph_command_batch(
+        *this,
+        ActionGraphCommandBatch{event, provenance, 0u, {remove}},
         current_server_time_us());
 }
 

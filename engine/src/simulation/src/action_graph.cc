@@ -572,6 +572,31 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
             });
             continue;
         }
+        if (action.action_type == KernelEntityTriggerActionType_ApplyDamageTaken) {
+            // On the terms of apply_hover_movement below. Reads
+            // modifier_value (the multiplier) and reserve_refill_percent
+            // (the floor): no fields of its own, so no layout change.
+            if (event_type != TriggerEventType::kStatusApplied ||
+                (action.target_source != KernelEntityRefSource_Self &&
+                 action.target_source != KernelEntityRefSource_EventSubject) ||
+                !damage_taken_is_authorable(
+                    action.modifier_value, action.reserve_refill_percent)) {
+                return std::nullopt;
+            }
+            const std::string target_name = "target" + suffix;
+            binding.graph.parameters.push_back({target_name, std::monostate{}});
+            binding.graph.actions.push_back(ActionApplyDamageTakenDefinition{
+                target_name,
+                action.modifier_value,
+                action.reserve_refill_percent,
+                *condition});
+            binding.parameters.push_back({
+                target_name,
+                EntityRefExpression{static_cast<EntityRefSource>(
+                    action.target_source)},
+            });
+            continue;
+        }
         if (action.action_type == KernelEntityTriggerActionType_ApplySlip) {
             // On the terms of apply_hover_movement below.
             if (event_type != TriggerEventType::kStatusApplied ||
@@ -1247,6 +1272,23 @@ bool validate_action_graph_binding(
             }
             continue;
         }
+        if (const auto* damage_taken =
+                std::get_if<ActionApplyDamageTakenDefinition>(&action)) {
+            if (!damage_taken_is_authorable(
+                    damage_taken->multiplier, damage_taken->health_floor_percent)) {
+                return fail(
+                    error,
+                    "apply_damage_taken needs a finite multiplier in 0.." +
+                        std::to_string(KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER) +
+                        " and a floor of 0-100 percent, changing at least one");
+            }
+            if (!validate_action_parameter(
+                    binding, damage_taken->target_parameter,
+                    ParameterType::kEntityId, error)) {
+                return false;
+            }
+            continue;
+        }
         if (const auto* untargetable =
                 std::get_if<ActionApplyUntargetableDefinition>(&action)) {
             if (!validate_action_parameter(
@@ -1645,6 +1687,28 @@ bool evaluate_action_graph(
                 provenance.status_instance_id,
                 hover->height_meters,
                 hover->vertical_speed,
+                provenance,
+            });
+            continue;
+        }
+        if (const auto* damage_taken =
+                std::get_if<ActionApplyDamageTakenDefinition>(&action)) {
+            const ActionGraphParameterValue* target_value =
+                find_resolved_parameter(parameters, damage_taken->target_parameter);
+            if (target_value == nullptr ||
+                !std::holds_alternative<EntityIdValue>(*target_value)) {
+                return fail(error, "apply_damage_taken action input type mismatch");
+            }
+            const NetId target = std::get<EntityIdValue>(*target_value).value;
+            if (target == 0u) {
+                return fail(error, "apply_damage_taken target must not be null");
+            }
+            commands->push_back(ActionApplyDamageTakenCommand{
+                action_source(self, event),
+                target,
+                provenance.status_instance_id,
+                damage_taken->multiplier,
+                damage_taken->health_floor_percent,
                 provenance,
             });
             continue;

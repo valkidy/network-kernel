@@ -144,6 +144,14 @@ inline bool slip_ticks_are_authorable(std::uint32_t ticks) {
     return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
+// apply_damage_taken's numbers, checked where apply_slip's are. A pair that
+// changes nothing (x1, no floor) is refused as a mistake.
+inline bool damage_taken_is_authorable(float multiplier, std::uint32_t floor_percent) {
+    return std::isfinite(multiplier) && multiplier >= 0.0f &&
+        multiplier <= KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER && floor_percent <= 100u &&
+        (multiplier != 1.0f || floor_percent != 0u);
+}
+
 // The drift a suspension moves at: the horizontal of the status's direction,
 // at drift_speed. A direction with no horizontal to it -- straight down, or
 // none at all -- drifts nowhere.
@@ -462,6 +470,17 @@ struct ActionApplySlipCommand {
     ActionExecutionProvenance provenance;
 };
 
+// The damage the target takes is changed on these terms while status
+// instance status_instance_id stands.
+struct ActionApplyDamageTakenCommand {
+    NetId source = 0;
+    NetId target = 0;
+    std::uint32_t status_instance_id = 0;
+    float multiplier = 1.0f;
+    std::uint16_t health_floor_percent = 0;
+    ActionExecutionProvenance provenance;
+};
+
 // Nothing can strike the target while status instance status_instance_id
 // stands.
 struct ActionApplyUntargetableCommand {
@@ -501,7 +520,8 @@ using ActionGraphCommand = std::variant<
     ActionLockStrikeCommand,
     ActionApplyHoverMovementCommand,
     ActionApplySlipCommand,
-    ActionTeleportCommand>;
+    ActionTeleportCommand,
+    ActionApplyDamageTakenCommand>;
 
 struct ActionGraphQueuedTrigger {
     CompiledActionGraphBinding binding;
