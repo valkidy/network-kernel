@@ -33,6 +33,11 @@ struct AgentWeaponSkill {
     std::uint32_t weight = 1;
     // when / once / shared (W5b).
     AgentSkillCondition when;
+    // M2: see AgentSkillConfig::spread and shots.
+    bool spread = false;
+    std::uint32_t shots_base = 0;
+    std::uint32_t shots_per_player = 0;
+    std::uint32_t shots_max = 0;
 };
 
 // Whether net_id has status_id now; `scratch` holds the query between calls.

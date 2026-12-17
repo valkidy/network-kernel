@@ -131,6 +131,15 @@ private:
     // over the navmesh. Same timing as attach_pending_entries.
     void attach_pending_controllers();
     void use_item_skills();
+    // W5b: every boss's phases (BossPhasesConfig), after the game rules and
+    // before the spawner, so a door asked for here is ticked this tick.
+    void tick_boss_phases(const ActorStateView& actors);
+    void boss_use_item(AgentRuntimeState* agent, std::uint32_t item_template_id);
+    void boss_open_portals(
+        const AgentRuntimeState& agent,
+        const BossPhasesConfig& phases,
+        const BossPhaseStepConfig& step,
+        const std::vector<const KernelServerEntityState*>& players);
     // Whether a building that hides its occupants holds `net_id` now.
     bool hidden_in_shelter(std::uint32_t net_id) const;
     void update_hunters(const ActorStateView& actors);
@@ -254,6 +263,30 @@ private:
     PerceptionFrame perception_frame_;
     // M3: every agent's uses of a shared skill group (W5b).
     SharedSkillLedger shared_skills_;
+    // W5b: what each boss's phases have done (tick_boss_phases).
+    struct BossRuntime {
+        std::size_t next_step = 0;
+        std::uint32_t hold_ticks_left = 0;
+        // M5: health it is kept at or above while floor_ticks_left lasts.
+        std::uint32_t floor_hp = 0;
+        std::uint32_t floor_ticks_left = 0;
+        // Where its phase has it stop and back off (K5), apart from a hold.
+        float stop_meters = 0.0f;
+        float resume_meters = 0.0f;
+        float retreat_meters = 0.0f;
+        // The step whose doors it opens; a wave owed; ticks to the next.
+        std::size_t portal_step = SIZE_MAX;
+        bool portal_wave_due = false;
+        std::uint32_t portal_every_left = 0;
+        std::uint32_t next_player = 0;
+        std::uint64_t random_state = 0;
+        KernelInventoryContainerId item_container = 0;
+        std::uint32_t next_item_request = 1;
+    };
+    std::unordered_map<std::uint32_t, BossRuntime> bosses_;
+    // Doors a boss opened whose wave has not come out yet (M3: at most
+    // max_open_portals over every boss).
+    std::vector<std::uint32_t> boss_doors_;
     bool director_preload_attempted_ = false;
     bool director_preload_succeeded_ = false;
     bool despawn_pending_ = false;

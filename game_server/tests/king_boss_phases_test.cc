@@ -1,0 +1,282 @@
+// W5b: the gingerbread king's boss phases (44_gingerbread_king.yaml
+// boss_phases) against two players, on flat ground:
+//   - full health: single spells, no phase status;
+//   - a blow past 80% stops on 80% (M5) and starts P2: king_advanced and a
+//     hold (king_hold) during which his health stays on the threshold;
+//   - P2's advanced casts share their commits between the players in sight
+//     and count them by players (ice cone 2 + n, lightning 4 + n) (M2);
+//   - 20%: king_phase_low, a hold, and he keeps more than 18 m away (K5).
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "game_server/src/game_server.h"
+#include "game_server/src/gameplay_config.h"
+#include "kernel/public/kernel_api.h"
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace gs = network_example::game_server;
+
+void require_impl(bool condition, int line, const char* text) {
+    if (condition) return;
+    std::fprintf(stderr, "require failed at line %d: %s\n", line, text);
+    std::abort();
+}
+#define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
+
+constexpr float kTickSeconds = 1.0f / 30.0f;
+constexpr KernelQuat kIdentityRotation{0.0f, 0.0f, 0.0f, 1.0f};
+
+fs::path catalog_root() {
+    return fs::path(std::getenv("TEST_SRCDIR")) / std::getenv("TEST_WORKSPACE") / "game_server" /
+        "gameplay_catalog";
+}
+
+std::vector<std::uint8_t> read_ground_scene() {
+    const fs::path path = catalog_root() / "mesh_assets" / "jolt" / "plane_200x200.joltmesh";
+    std::ifstream file(path, std::ios::binary);
+    require(file.good());
+    return std::vector<std::uint8_t>(
+        std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+std::uint32_t template_id_of(const gs::GameServerGameplayConfig& config, const std::string& name) {
+    for (const auto& candidate : config.entity_templates) {
+        if (candidate.name == name) return candidate.actor_template_id;
+    }
+    return 0;
+}
+
+std::uint32_t create(KernelHandle* kernel, std::uint32_t template_id, const KernelVec3& position,
+                     std::uint32_t owner_peer = 0u) {
+    require(template_id != 0u);
+    KernelServerEntityCreateInfo create_info{};
+    create_info.struct_size = sizeof(create_info);
+    create_info.entity_template_id = template_id;
+    create_info.position = position;
+    create_info.owner_peer = owner_peer;
+    create_info.rotation = kIdentityRotation;
+    std::uint32_t net_id = 0;
+    require(Kernel_ServerCreateEntity(kernel, &create_info, &net_id));
+    require(net_id != 0u);
+    return net_id;
+}
+
+std::vector<KernelDamageRecord> query(KernelHandle* kernel) {
+    const std::uint32_t count = Kernel_ServerQueryDamageRecords(kernel, nullptr, 0u);
+    std::vector<KernelDamageRecord> records(count);
+    for (KernelDamageRecord& record : records) record.struct_size = sizeof(record);
+    require(Kernel_ServerQueryDamageRecords(kernel, records.data(), count) == count);
+    return records;
+}
+
+float flat_distance(const KernelVec3& a, const KernelVec3& b) {
+    return std::hypot(a.x - b.x, a.z - b.z);
+}
+
+}  // namespace
+
+int main() {
+    gs::GameServerGameplayConfig config =
+        gs::load_gameplay_config_from_catalog_file((catalog_root() / "gameplay_catalog.yaml").string());
+    config.game_rules.clear();
+    config.world_rule_spawns.clear();
+    config.patrols.clear();
+    config.preload_director_template_ids.clear();
+    KernelConfig kernel_config{};
+    kernel_config.mode = KernelMode_DedicatedServer;
+    kernel_config.tick.server_tick_rate = 30;
+    kernel_config.tick.snapshot_rate = 30;
+    kernel_config.max_events = 256;
+    kernel_config.max_render_states = 128;
+    KernelHandle* kernel = Kernel_Create(&kernel_config);
+    require(kernel != nullptr);
+    require(gs::load_kernel_gameplay_catalog(kernel, config));
+    const std::vector<std::uint8_t> scene = read_ground_scene();
+    KernelStaticCollisionSceneConfig scene_config{};
+    scene_config.struct_size = sizeof(scene_config);
+    scene_config.artifact_bytes = scene.data();
+    scene_config.artifact_size = static_cast<std::uint32_t>(scene.size());
+    scene_config.scene_id = config.static_collision_scene.scene_id;
+    scene_config.collider_id = config.static_collision_scene.collider_id;
+    scene_config.collision_layer = config.static_collision_scene.collision_layer;
+    require(Kernel_SetStaticCollisionScene(kernel, &scene_config));
+    require(Kernel_StartDedicatedServer(kernel, 7964));
+    gs::GameServer game_server(kernel, config);
+    std::array<KernelEvent, 256> events{};
+    const auto step = [&]() {
+        game_server.tick(kTickSeconds);
+        Kernel_Update(kernel, kTickSeconds);
+        const std::uint32_t count = Kernel_PollEvents(
+            kernel, events.data(), static_cast<std::uint32_t>(events.size()));
+        for (std::uint32_t index = 0; index < count; ++index) {
+            game_server.handle_event(events[index]);
+        }
+    };
+    const auto state_of = [&](std::uint32_t net_id) {
+        KernelServerEntityState state{};
+        state.struct_size = sizeof(state);
+        require(Kernel_ServerGetEntityState(kernel, net_id, &state));
+        return state;
+    };
+
+    const auto all_of = [&](std::uint32_t template_id) {
+        std::array<KernelServerEntityState, 128> states{};
+        for (KernelServerEntityState& state : states) state.struct_size = sizeof(state);
+        const std::uint32_t count = Kernel_ServerQueryEntities(
+            kernel, 0u, states.data(), static_cast<std::uint32_t>(states.size()));
+        std::vector<KernelServerEntityState> found;
+        for (std::uint32_t i = 0; i < std::min<std::uint32_t>(count, 128u); ++i) {
+            if (states[i].entity_template_id == template_id) found.push_back(states[i]);
+        }
+        return found;
+    };
+    const auto place = [&](std::uint32_t net_id, const KernelVec3& at) {
+        require(Kernel_ServerSetEntityTransform(kernel, net_id, &at, &kIdentityRotation));
+    };
+    std::uint32_t seq = 1;
+    const auto drive = [&](std::uint32_t net_id, KernelVec2 move) {
+        KernelPlayerInput input{};
+        input.input_seq = seq++;
+        input.move = move;
+        input.aim_dir = {1.0f, 0.0f, 0.0f};
+        require(Kernel_ServerSubmitEntityInput(kernel, net_id, &input));
+    };
+    const std::uint32_t king_template = template_id_of(config, "gingerbread_king");
+    const std::uint32_t player_template = template_id_of(config, "player");
+    const std::uint32_t king = create(kernel, king_template, {40.0f, 0.0f, 0.0f});
+    // Two players in his cone, 15 m and 18 m off, 10 m apart.
+    const std::uint32_t near_player = create(kernel, player_template, {25.0f, 0.0f, -5.0f}, 7u);
+    const std::uint32_t far_player = create(kernel, player_template, {23.0f, 0.0f, 5.0f}, 8u);
+    KernelAgentVisionConfig vision{};
+    vision.struct_size = sizeof(vision);
+    vision.camp = KernelAgentCamp_PlayerSide;
+    for (const std::uint32_t player : {near_player, far_player}) {
+        require(Kernel_ServerSetEntityVisionConfig(kernel, player, &vision));
+    }
+    const std::uint16_t full_hp = state_of(near_player).max_hp;
+    const auto has_status = [&](std::uint32_t net_id, std::uint32_t status_id) {
+        std::array<KernelStatusEffectView, 16> views{};
+        for (KernelStatusEffectView& view : views) view.struct_size = sizeof(view);
+        const std::uint32_t count = Kernel_QueryStatusEffects(
+            kernel, net_id, views.data(), static_cast<std::uint32_t>(views.size()));
+        for (std::uint32_t i = 0; i < std::min<std::uint32_t>(count, 16u); ++i) {
+            if (views[i].status_effect_id == status_id) return true;
+        }
+        return false;
+    };
+    const auto keep_players = [&]() {
+        for (const std::uint32_t player : {near_player, far_player}) {
+            require(Kernel_ServerSetEntityHealth(kernel, player, full_hp));
+        }
+    };
+    const std::uint16_t king_max = state_of(king).max_hp;
+    require(king_max == 15000u);
+
+    // P1: single spells, none of the phase statuses.
+    for (int tick = 0; tick < 60; ++tick) { keep_players(); step(); }
+    require(!has_status(king, 1020u) && !has_status(king, 1021u) && !has_status(king, 1022u));
+
+    // A blow from 85% to 70% stops on 80% (M5) and starts P2: king_advanced,
+    // and a 60-tick hold (king_hold) with his health floored.
+    require(Kernel_ServerSetEntityHealth(kernel, king, 10500u));
+    keep_players();
+    step();
+    std::printf("[phases] after the 70%% blow: hp %u\n", state_of(king).hp);
+    require(state_of(king).hp == 12000u);
+    require(has_status(king, 1020u) && has_status(king, 1022u));
+    require(Kernel_ServerSetEntityHealth(kernel, king, 11000u));
+    keep_players();
+    step();
+    require(state_of(king).hp == 12000u);
+    for (int tick = 0; tick < 70; ++tick) { keep_players(); step(); }
+    require(!has_status(king, 1022u));
+    // Past the hold, damage goes through again.
+    require(Kernel_ServerSetEntityHealth(kernel, king, 11000u));
+    keep_players();
+    step();
+    require(state_of(king).hp == 11000u);
+
+    // P2 with two players in sight (M2): each advanced cast shares its
+    // commits between them, ice cone 2 + 2 and lightning 4 + 2, and the far
+    // one is shot at too.
+    std::array<std::uint32_t, KERNEL_MAX_WEAPON_SLOTS> most_commits{};
+    std::uint32_t instance = 0, instance_slot = 0, instance_commits = 0;
+    std::uint32_t hits_near = 0, hits_far = 0;
+    std::vector<std::uint32_t> lightning_casts, ice_casts, fire_casts;
+    for (int tick = 0; tick < 3000; ++tick) {
+        keep_players();
+        if (tick % 300 == 0) {
+            place(king, {40.0f, 0.0f, 0.0f});
+            place(near_player, {25.0f, 0.0f, -5.0f});
+            place(far_player, {23.0f, 0.0f, 5.0f});
+        }
+        step();
+        const KernelServerEntityState self = state_of(king);
+        if (self.action.action_instance_id != instance) {
+            if (instance != 0u && instance_slot == 4u) fire_casts.push_back(instance_commits);
+            if (instance != 0u && instance_slot == 5u) ice_casts.push_back(instance_commits);
+            if (instance != 0u && instance_slot == 6u) lightning_casts.push_back(instance_commits);
+            instance = self.action.action_instance_id;
+            instance_slot = self.active_weapon_slot;
+            instance_commits = 0;
+        }
+        instance_commits = std::max(instance_commits, self.action.commit_count);
+        most_commits[self.active_weapon_slot] =
+            std::max(most_commits[self.active_weapon_slot], self.action.commit_count);
+        for (const KernelDamageRecord& record : query(kernel)) {
+            if (record.attacker_net_id != king) continue;
+            if (record.victim_net_id == near_player) ++hits_near;
+            if (record.victim_net_id == far_player) ++hits_far;
+        }
+    }
+    std::printf("[phases] P2: most commits fire %u triple %u ice %u lightning %u; hits near %u "
+                "far %u\n", most_commits[0], most_commits[4], most_commits[5], most_commits[6],
+                hits_near, hits_far);
+    for (const std::uint32_t commits : ice_casts) std::printf("[phases] ice cast %u\n", commits);
+    for (const std::uint32_t commits : lightning_casts) {
+        std::printf("[phases] lightning cast %u\n", commits);
+    }
+    require(most_commits[0] == 0u && most_commits[1] == 0u && most_commits[2] == 0u);
+    for (const std::uint32_t commits : fire_casts) std::printf("[phases] fire cast %u\n", commits);
+    // Two players, or one when a pillar hides the other at the cast.
+    require(!fire_casts.empty() && !ice_casts.empty() && !lightning_casts.empty());
+    for (const std::uint32_t commits : fire_casts) require(commits == 3u);
+    for (const std::uint32_t commits : ice_casts) require(commits == 3u || commits == 4u);
+    for (const std::uint32_t commits : lightning_casts) require(commits == 5u || commits == 6u);
+    require(std::count(ice_casts.begin(), ice_casts.end(), 4u) > 0);
+    require(std::count(lightning_casts.begin(), lightning_casts.end(), 6u) > 0);
+    require(hits_near > 0u && hits_far > 0u);
+
+    // P3 (20%): king_phase_low, a hold, and he backs off past 20 m.
+    require(Kernel_ServerSetEntityHealth(kernel, king, 2000u));
+    keep_players();
+    step();
+    require(state_of(king).hp == 3000u);
+    require(has_status(king, 1021u) && has_status(king, 1022u) && has_status(king, 1020u));
+    float nearest = 0.0f;
+    for (int tick = 0; tick < 200; ++tick) {
+        keep_players();
+        step();
+        const KernelServerEntityState self = state_of(king);
+        nearest = std::min(flat_distance(self.position, state_of(near_player).position),
+                           flat_distance(self.position, state_of(far_player).position));
+    }
+    std::printf("[phases] P3: nearest player %.1f m after the hold\n", nearest);
+    require(nearest > 18.0f);
+
+    Kernel_Destroy(kernel);
+    std::printf("king_boss_phases_test passed\n");
+    return 0;
+}

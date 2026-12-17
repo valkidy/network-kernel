@@ -2,7 +2,7 @@
 id: 146
 name: King Ice Cone Barrage
 weapon_type: targeted_strike
-magazine_size: 4
+magazine_size: 5
 reserve_magazines: 65535
 max_range: 30.0
 fire_action_template: king_ice_cone_barrage_cast

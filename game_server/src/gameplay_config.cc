@@ -547,6 +547,44 @@ void hash_actor_template(
         hash_scalar(hash, skill.when.shared_max_active);
         hash_scalar(hash, skill.when.shared_cooldown_ticks);
         hash_scalar(hash, skill.when.once);
+        hash_scalar(hash, skill.spread);
+        hash_scalar(hash, skill.shots_base);
+        hash_scalar(hash, skill.shots_per_player);
+        hash_scalar(hash, skill.shots_max);
+    }
+    const BossPhasesConfig& boss = actor_template.boss_phases;
+    hash_scalar(hash, static_cast<std::uint32_t>(boss.steps.size()));
+    hash_string(hash, boss.hold_status_ref);
+    hash_string(hash, boss.portal_ref);
+    hash_scalar(hash, boss.max_open_portals);
+    for (const std::uint32_t weapon : boss.quiet_weapon_ids) hash_scalar(hash, weapon);
+    const auto hash_locomotion = [&](const BossLocomotionConfig& locomotion) {
+        hash_float(hash, locomotion.stop_distance_meters);
+        hash_float(hash, locomotion.resume_distance_meters);
+        hash_float(hash, locomotion.retreat_trigger_meters);
+    };
+    hash_locomotion(boss.locomotion);
+    for (const BossPhaseStepConfig& step : boss.steps) {
+        hash_float(hash, step.below);
+        hash_string(hash, step.status_ref);
+        hash_scalar(hash, step.floor);
+        hash_scalar(hash, step.hold_ticks);
+        hash_float(hash, step.hold_retreat_meters);
+        hash_string(hash, step.item_ref);
+        hash_scalar(hash, step.portals.base);
+        hash_scalar(hash, step.portals.per_player);
+        hash_scalar(hash, step.portals.max);
+        hash_scalar(hash, step.portals.every_ticks);
+        hash_float(hash, step.portals.ring_min_meters);
+        hash_float(hash, step.portals.ring_max_meters);
+        for (const BossPortalUnitConfig& unit : step.portals.units) {
+            hash_string(hash, unit.entity_template_ref);
+            hash_scalar(hash, unit.count);
+        }
+        hash_locomotion(step.locomotion);
+        hash_string(hash, step.shared_group);
+        hash_scalar(hash, step.shared_max_active);
+        hash_scalar(hash, step.shared_cooldown_ticks);
     }
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.hunter.target_source));
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.hunter.on_target_lost));
@@ -4087,6 +4125,8 @@ MapConfig map_config_from_yaml(
     std::uint32_t source_kind);
 void apply_catalog_world_rule_config(GameServerGameplayConfig* config);
 void resolve_agent_skills(GameServerGameplayConfig* config);
+void resolve_boss_phases(GameServerGameplayConfig* config);
+BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string& name);
 void apply_catalog_population_budget_config(
     const YAML::Node& document,
     GameServerGameplayConfig* config,
@@ -4645,7 +4685,8 @@ void ai_role_from_yaml(
             fail("skills must list 1 to " + std::to_string(kMaxAgentSkills) + " skills");
         }
         for (const YAML::Node& node : skills) {
-            reject(node, {"use", "when", "cooldown_ticks", "weight", "once", "shared"});
+            reject(node, {"use", "when", "cooldown_ticks", "weight", "once", "shared",
+                          "spread", "shots"});
             const YAML::Node use = node["use"];
             if (!use || !use["type"] || !use["value"]) {
                 fail("skill requires use: {type, value}");
@@ -4715,6 +4756,24 @@ void ai_role_from_yaml(
                 }
                 if (!skill.when.status_ref.empty() && skill.when.status_ref == skill.when.missing_status_ref) {
                     fail("skill when.status and when.missing_status name the same status");
+                }
+            }
+            if ((node["spread"] || node["shots"]) && skill.type != AgentSkillType::kWeapon) {
+                fail("only a weapon skill may spread or count its shots");
+            }
+            if (node["spread"]) skill.spread = node["spread"].as<bool>();
+            if (const YAML::Node shots = node["shots"]) {
+                reject(shots, {"base", "per_player", "max"});
+                if (!shots["base"] || !shots["max"]) {
+                    fail("skill shots needs base and max");
+                }
+                skill.shots_base = shots["base"].as<std::uint32_t>();
+                if (shots["per_player"]) {
+                    skill.shots_per_player = shots["per_player"].as<std::uint32_t>();
+                }
+                skill.shots_max = shots["max"].as<std::uint32_t>();
+                if (skill.shots_base == 0u || skill.shots_max < skill.shots_base) {
+                    fail("skill shots needs 0 < base <= max");
                 }
             }
             if (const YAML::Node shared = node["shared"]) {
@@ -5634,6 +5693,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "skeleton",
             "locomotion",
             "spawner",
+            "boss_phases",
         },
         path,
         source_kind,
@@ -6445,10 +6505,127 @@ ActorTemplateConfig actor_template_from_yaml(
         path,
         source_kind,
         actor_template.actor_template_id);
+    if (node["boss_phases"]) {
+        actor_template.boss_phases =
+            boss_phases_from_yaml(node["boss_phases"], actor_template.name);
+    }
     // Last, since which kind of collider an actor needs depends on whether its
     // skeleton colliders are hit volumes.
     apply_actor_hit_collider(colliders, &actor_template);
     return actor_template;
+}
+
+void boss_reject_keys(const YAML::Node& node, std::initializer_list<const char*> keys,
+                      const std::string& what) {
+    if (!node || !node.IsMap()) {
+        throw std::runtime_error(what + " must be a map");
+    }
+    for (const auto& entry : node) {
+        const std::string key = entry.first.as<std::string>();
+        if (std::none_of(keys.begin(), keys.end(),
+                         [&](const char* known) { return key == known; })) {
+            throw std::runtime_error(what + " has an unknown key: " + key);
+        }
+    }
+}
+
+BossLocomotionConfig boss_locomotion_from_yaml(const YAML::Node& node) {
+    boss_reject_keys(node, {"stop_distance_meters", "resume_distance_meters",
+                               "retreat_trigger_meters"}, "boss_phases locomotion");
+    BossLocomotionConfig locomotion;
+    locomotion.stop_distance_meters = node["stop_distance_meters"].as<float>(0.0f);
+    locomotion.resume_distance_meters = node["resume_distance_meters"].as<float>(0.0f);
+    locomotion.retreat_trigger_meters = node["retreat_trigger_meters"].as<float>(0.0f);
+    if (locomotion.stop_distance_meters < 0.0f ||
+        locomotion.resume_distance_meters < locomotion.stop_distance_meters ||
+        locomotion.retreat_trigger_meters < 0.0f) {
+        throw std::runtime_error("boss_phases locomotion needs 0 <= stop <= resume");
+    }
+    return locomotion;
+}
+
+BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string& name) {
+    const auto fail = [&](const std::string& what) {
+        throw std::runtime_error("boss_phases " + what + ": " + name);
+    };
+    boss_reject_keys(node, {"hold_status", "portal", "quiet_weapons", "max_open_portals",
+                               "locomotion", "steps"}, "boss_phases");
+    BossPhasesConfig phases;
+    if (!node["hold_status"] || !node["steps"] || !node["steps"].IsSequence() ||
+        node["steps"].size() == 0u) {
+        fail("needs hold_status and steps");
+    }
+    phases.hold_status_ref = node["hold_status"].as<std::string>();
+    if (node["portal"]) phases.portal_ref = node["portal"].as<std::string>();
+    if (node["quiet_weapons"]) {
+        for (const YAML::Node& weapon : node["quiet_weapons"]) {
+            phases.quiet_weapon_ids.push_back(weapon.as<std::uint32_t>());
+        }
+    }
+    phases.max_open_portals = node["max_open_portals"].as<std::uint32_t>(4u);
+    if (node["locomotion"]) {
+        phases.locomotion = boss_locomotion_from_yaml(node["locomotion"]);
+        phases.has_locomotion = true;
+    }
+    float last_below = 1.0f + 1e-6f;
+    for (const YAML::Node& step_node : node["steps"]) {
+        boss_reject_keys(step_node, {"below", "status", "floor", "hold_ticks",
+                                        "hold_retreat_meters", "item", "portals",
+                                        "locomotion", "shared"}, "boss_phases step");
+        BossPhaseStepConfig step;
+        if (!step_node["below"]) fail("step needs below");
+        step.below = step_node["below"].as<float>();
+        if (!(step.below > 0.0f && step.below < last_below)) {
+            fail("steps must fall in (0, 1], each below the last");
+        }
+        last_below = step.below;
+        if (step_node["status"]) step.status_ref = step_node["status"].as<std::string>();
+        step.floor = step_node["floor"].as<bool>(false);
+        step.hold_ticks = step_node["hold_ticks"].as<std::uint32_t>(0u);
+        step.hold_retreat_meters = step_node["hold_retreat_meters"].as<float>(0.0f);
+        if (step.floor && step.hold_ticks == 0u) fail("a floor needs hold_ticks to last");
+        if (step_node["item"]) step.item_ref = step_node["item"].as<std::string>();
+        if (const YAML::Node portals = step_node["portals"]) {
+            boss_reject_keys(portals, {"base", "per_player", "max", "every_ticks",
+                                          "ring_meters", "units"}, "boss_phases portals");
+            step.portals.base = portals["base"].as<std::uint32_t>(0u);
+            step.portals.per_player = portals["per_player"].as<std::uint32_t>(0u);
+            step.portals.max = portals["max"].as<std::uint32_t>(0u);
+            step.portals.every_ticks = portals["every_ticks"].as<std::uint32_t>(0u);
+            if (const YAML::Node ring = portals["ring_meters"]) {
+                step.portals.ring_min_meters = ring["min"].as<float>();
+                step.portals.ring_max_meters = ring["max"].as<float>();
+            }
+            for (const YAML::Node& unit : portals["units"]) {
+                boss_reject_keys(unit, {"entity_template", "count"}, "boss_phases unit");
+                step.portals.units.push_back(BossPortalUnitConfig{
+                    unit["entity_template"].as<std::string>(), 0u,
+                    unit["count"].as<std::uint32_t>(1u)});
+            }
+            if (step.portals.max == 0u || step.portals.units.empty() ||
+                step.portals.ring_min_meters <= 0.0f ||
+                step.portals.ring_max_meters < step.portals.ring_min_meters) {
+                fail("portals need max > 0, units and 0 < ring min <= max");
+            }
+        }
+        if (step_node["locomotion"]) {
+            step.locomotion = boss_locomotion_from_yaml(step_node["locomotion"]);
+            step.has_locomotion = true;
+        }
+        if (const YAML::Node shared = step_node["shared"]) {
+            boss_reject_keys(shared, {"group", "max_active", "cooldown_ticks"},
+                                "boss_phases shared");
+            step.shared_group = shared["group"].as<std::string>();
+            step.shared_max_active = shared["max_active"].as<std::uint32_t>();
+            step.shared_cooldown_ticks = shared["cooldown_ticks"].as<std::uint32_t>();
+            if (step.shared_group.empty() || step.shared_max_active == 0u ||
+                step.shared_cooldown_ticks == 0u) {
+                fail("shared needs group, max_active > 0, cooldown_ticks > 0");
+            }
+        }
+        phases.steps.push_back(std::move(step));
+    }
+    return phases;
 }
 
 std::uint32_t projectile_template_id_from_ref(
@@ -12710,6 +12887,7 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
             source, source.resolve_path(base_path, document["sp_attack_template_dir"]));
     }
     resolve_agent_skills(&config);
+    resolve_boss_phases(&config);
     config.actor_templates =
         actor_templates_from_entity_templates(config.entity_templates);
 
@@ -12802,6 +12980,73 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
 // agent's own weapons. sentry.weapon_id is the first weapon skill, and
 // chase.attack_range_meters the reach from the stop distance -- what the
 // existing hold-band check needs.
+// boss_phases names (W5b): statuses, items, units and the door, to ids.
+void resolve_boss_phases(GameServerGameplayConfig* config) {
+    std::unordered_map<std::string, std::pair<std::uint32_t, std::uint32_t>> shared_groups;
+    for (EntityTemplateConfig& boss : config->entity_templates) {
+        BossPhasesConfig& phases = boss.boss_phases;
+        if (!phases.any()) continue;
+        const auto fail = [&](const std::string& what) {
+            throw std::runtime_error("boss_phases " + what + ": " + boss.name);
+        };
+        const auto status_named = [&](const std::string& name) {
+            const auto status = std::find_if(
+                config->status_effect_templates.begin(), config->status_effect_templates.end(),
+                [&](const StatusEffectTemplateConfig& candidate) {
+                    return candidate.name == name;
+                });
+            if (status == config->status_effect_templates.end()) {
+                fail("names an unknown status: " + name);
+            }
+            return status->status_effect_id;
+        };
+        if (boss.skills.empty()) fail("belong to an agent with ai.skills");
+        phases.hold_status_id = status_named(phases.hold_status_ref);
+        bool any_portals = false;
+        for (BossPhaseStepConfig& step : phases.steps) {
+            if (!step.status_ref.empty()) step.status_id = status_named(step.status_ref);
+            if (!step.item_ref.empty()) {
+                const auto item = std::find_if(
+                    config->item_templates.begin(), config->item_templates.end(),
+                    [&](const ItemTemplateConfig& candidate) {
+                        return candidate.name == step.item_ref;
+                    });
+                if (item == config->item_templates.end() ||
+                    (item->definition.capability_flags & KernelItemCapability_Consumable) == 0u) {
+                    fail("names an unknown or unusable item: " + step.item_ref);
+                }
+                step.item_template_id = item->definition.item_template_id;
+            }
+            for (BossPortalUnitConfig& unit : step.portals.units) {
+                unit.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(unit.entity_template_ref), config->entity_templates);
+            }
+            any_portals = any_portals || step.portals.any();
+            if (!step.shared_group.empty()) {
+                const auto [rule, inserted] = shared_groups.emplace(
+                    step.shared_group,
+                    std::make_pair(step.shared_max_active, step.shared_cooldown_ticks));
+                if (!inserted && rule->second != std::make_pair(
+                        step.shared_max_active, step.shared_cooldown_ticks)) {
+                    fail("shares group " + step.shared_group + " with another rule");
+                }
+            }
+        }
+        if (any_portals) {
+            if (phases.portal_ref.empty()) fail("open portals but name no portal");
+            phases.portal_template_id = entity_template_ref_from_yaml(
+                YAML::Node(phases.portal_ref), config->entity_templates);
+        }
+        for (const std::uint32_t weapon : phases.quiet_weapon_ids) {
+            const auto carried = boss.weapon_ids.begin() + boss.weapon_slot_count;
+            if (std::find(boss.weapon_ids.begin(), carried, weapon) == carried) {
+                fail("quiet_weapons names a weapon it does not carry: " +
+                     std::to_string(weapon));
+            }
+        }
+    }
+}
+
 void resolve_agent_skills(GameServerGameplayConfig* config) {
     std::unordered_map<std::string, std::pair<std::uint32_t, std::uint32_t>>
         shared_skill_groups;

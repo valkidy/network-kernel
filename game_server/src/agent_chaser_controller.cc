@@ -1078,6 +1078,52 @@ void update_retreat(
     }
 }
 
+// The players in sight of `agent`, its target first (W5b, M2).
+std::vector<std::uint32_t> players_in_sight(
+    const PerceptionFrame& frame,
+    std::uint32_t agent_net_id,
+    std::uint32_t target_id) {
+    std::vector<std::uint32_t> players;
+    if (target_id != 0u) players.push_back(target_id);
+    const KernelVisionStateView* vision = frame.vision_state(agent_net_id);
+    if (vision == nullptr || vision->valid == 0u) return players;
+    const std::uint32_t count =
+        std::min<std::uint32_t>(vision->visible_hostile_count, KERNEL_MAX_VISIBLE_HOSTILES);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const std::uint32_t id = vision->visible_hostiles[index];
+        const KernelServerEntityState* state = frame.actor_state(id);
+        if (id == target_id || state == nullptr || state->valid == 0u ||
+            state->actor_type != kActorTypePlayer || state->hp == 0u) {
+            continue;
+        }
+        players.push_back(id);
+    }
+    return players;
+}
+
+// A cast has just begun (M2): who it shares its commits between, and how
+// many it makes.
+void start_cast(
+    const PerceptionFrame& frame,
+    const AgentWeaponSkill& skill,
+    const KernelServerEntityState& self,
+    const SentryPerceptionSnapshot& perception,
+    AgentRuntimeState* agent) {
+    agent->cast_instance_id = self.action.action_instance_id;
+    agent->cast_skill = agent->weapon_skill;
+    agent->cast_targets.clear();
+    agent->cast_shots = 0;
+    if (!skill.spread && skill.shots_max == 0u) return;
+    agent->cast_targets = players_in_sight(
+        frame, agent->net_id, perception.has_visible_target ? perception.target_id : 0u);
+    if (skill.shots_max != 0u) {
+        const auto players = static_cast<std::uint32_t>(
+            std::max<std::size_t>(1u, agent->cast_targets.size()));
+        agent->cast_shots =
+            std::min(skill.shots_max, skill.shots_base + skill.shots_per_player * players);
+    }
+}
+
 // A new, loaded shot of a shared skill: what takes one of its group's places.
 // A reload, or input that only keeps an action going, takes none.
 bool starts_shared_shot(
@@ -1193,6 +1239,25 @@ void AgentChaserController::tick(
         for (std::uint32_t& cooldown : agent.skill_cooldown_ticks) {
             if (cooldown > 0u) --cooldown;
         }
+        // A boss's phase may move where it stops and when it backs off (K5).
+        AgentChaseTuning tuned_chase;
+        const bool chase_tuned = agent.chase_stop_override_meters > 0.0f ||
+            agent.chase_resume_override_meters > 0.0f ||
+            agent.retreat_trigger_override_meters > 0.0f;
+        if (chase_tuned) {
+            tuned_chase = config_.chase;
+            if (agent.chase_stop_override_meters > 0.0f) {
+                tuned_chase.stop_distance_meters = agent.chase_stop_override_meters;
+            }
+            if (agent.chase_resume_override_meters > 0.0f) {
+                tuned_chase.resume_distance_meters = agent.chase_resume_override_meters;
+            }
+            if (agent.retreat_trigger_override_meters > 0.0f) {
+                tuned_chase.retreat.trigger_distance_meters =
+                    agent.retreat_trigger_override_meters;
+            }
+        }
+        const AgentChaseTuning& chase = chase_tuned ? tuned_chase : config_.chase;
         if (agent.retreat_cooldown_ticks > 0u) {
             --agent.retreat_cooldown_ticks;
         }
@@ -1232,7 +1297,31 @@ void AgentChaserController::tick(
                 agent.choose_weapon = true;
                 const std::uint32_t bit = 1u << agent.weapon_skill;
                 agent.weapon_skills_armed &= ~bit;
+                start_cast(frame, fired, entity_state, perception, &agent);
                 if (fired.when.once) agent.weapon_skills_used_once |= bit;
+            }
+        }
+
+        // M2: a cast under way aims each commit at the next player it shares
+        // them with, while that player is in sight, and lets go once it has
+        // made its shots. Only the aim moves: the pursuit keeps its target.
+        SentryPerceptionSnapshot aim_perception = perception;
+        bool release_cast = false;
+        if (agent.cast_instance_id != 0u &&
+            entity_state.action.action_instance_id == agent.cast_instance_id &&
+            (entity_state.action.phase == KernelActionPhase_Windup ||
+             entity_state.action.phase == KernelActionPhase_Active) &&
+            agent.cast_skill < config_.weapon_skills.size()) {
+            const AgentWeaponSkill& casting = config_.weapon_skills[agent.cast_skill];
+            const std::uint32_t done = entity_state.action.commit_count;
+            if (agent.cast_shots != 0u && done >= agent.cast_shots) {
+                release_cast = true;
+            } else if (casting.spread && agent.cast_targets.size() > 1u) {
+                SentryPerceptionSnapshot next = perception;
+                AiPerceptionAdapter::focus_on_target(
+                    kernel, frame, agent.net_id,
+                    agent.cast_targets[done % agent.cast_targets.size()], &next);
+                if (next.has_visible_target) aim_perception = next;
             }
         }
 
@@ -1366,7 +1455,7 @@ void AgentChaserController::tick(
                 !agent.patrol.has_slot && !config_.hovers && !is_zero_move(step.move) &&
                 update_chase_route(navigation, 0u, agent.patrol.leash_anchor, &agent) ==
                     AgentChaseReach::kRoute) {
-                (void)chase_route_move(config_.chase.input_magnitude, &agent, &step.move);
+                (void)chase_route_move(chase.input_magnitude, &agent, &step.move);
             }
         }
 
@@ -1400,7 +1489,7 @@ void AgentChaserController::tick(
                 if (agent.seek_next < agent.seek_path.size()) {
                     const KernelVec3& corner = agent.seek_path[agent.seek_next];
                     move = agent_steering::horizontal_move_toward(
-                        agent.position, corner, config_.chase.input_magnitude);
+                        agent.position, corner, chase.input_magnitude);
                     should_update_rotation =
                         agent_steering::facing_rotation_from_vision_toward(
                             agent.position,
@@ -1434,7 +1523,7 @@ void AgentChaserController::tick(
                         &desired_rotation) ||
                     should_update_rotation;
                 move = chase_move(
-                    config_.chase, &agent, perception.target_position,
+                    chase, &agent, perception.target_position,
                     seen_velocity, gait_speed,
                     spacing[agent_index]);
                 // The alert walks too, for up to alert_ticks: the same check
@@ -1445,7 +1534,7 @@ void AgentChaserController::tick(
                     seen != nullptr &&
                     update_chase_route(navigation, agent.sentry.target, seen->position, &agent) !=
                         AgentChaseReach::kStraight) {
-                    (void)chase_route_move(config_.chase.input_magnitude, &agent, &move);
+                    (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
                 ++agent.sentry.state_ticks;
                 if (agent.sentry.state_ticks >=
@@ -1513,7 +1602,7 @@ void AgentChaserController::tick(
                 release_charge(kernel, config_, &agent, target_state->position);
             }
         } else if (is_pursuing(agent.sentry.state) && agent.retreating &&
-                   config_.chase.retreat.style == AgentRetreatStyle::kTurnAndRun) {
+                   chase.retreat.style == AgentRetreatStyle::kTurnAndRun) {
             // Running from the target with its back to it, then turning back
             // (§13). Out of sight is expected here, so the target is followed
             // by id rather than dropped into Search; a hit only moves its
@@ -1523,14 +1612,14 @@ void AgentChaserController::tick(
             agent.sentry.lost_target_ticks = 0;
             const KernelServerEntityState* fled_from = frame.actor_state(agent.sentry.target);
             if (fled_from == nullptr) {
-                end_retreat(config_.chase.retreat, &agent);
+                end_retreat(chase.retreat, &agent);
                 agent_steering::transition_to(&agent, AgentSentryState::kSearch);
             } else {
                 const KernelVec3 from = has_visible_target
                     ? perception.target_position
                     : fled_from->position;
                 update_retreat(
-                    config_.chase.retreat,
+                    chase.retreat,
                     behavior.leash_meters(config_),
                     gait_speed * delta_seconds,
                     config_.hovers ? nullptr : navigation,
@@ -1551,10 +1640,10 @@ void AgentChaserController::tick(
                     // that is out of sight is.
                     if (has_visible_target ||
                         agent.retreat_turn_ticks >= kRetreatTurnLimitTicks) {
-                        end_retreat(config_.chase.retreat, &agent);
+                        end_retreat(chase.retreat, &agent);
                     }
                 } else if (agent.retreating && !is_zero_move(move)) {
-                    sprint = config_.chase.retreat.sprint;
+                    sprint = chase.retreat.sprint;
                     should_update_rotation =
                         agent_steering::facing_rotation_from_vision_toward(
                             agent.position,
@@ -1578,11 +1667,11 @@ void AgentChaserController::tick(
                         &desired_rotation) ||
                     should_update_rotation;
                 move = chase_move(
-                    config_.chase, &agent, perception.target_position,
+                    chase, &agent, perception.target_position,
                     seen_velocity, gait_speed,
                     spacing[agent_index]);
                 update_retreat(
-                    config_.chase.retreat,
+                    chase.retreat,
                     behavior.leash_meters(config_),
                     gait_speed * delta_seconds,
                     config_.hovers ? nullptr : navigation,
@@ -1600,7 +1689,7 @@ void AgentChaserController::tick(
                     update_chase_route(
                         navigation, agent.sentry.target, target_state->position,
                         &agent) != AgentChaseReach::kStraight) {
-                    (void)chase_route_move(config_.chase.input_magnitude, &agent, &move);
+                    (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
                 // A charge is tried ahead of a leap: winding one up roots the
                 // agent from this tick, and a leap must not carry it off.
@@ -1622,16 +1711,16 @@ void AgentChaserController::tick(
                 // Now and then it stops short and sizes the target up
                 // (ai.locomotion.pause) -- only while it walks at it, never
                 // backing off, in a run-up, a charge or a leap.
-                step_chase_pause(config_.chase.pause, &agent, &move);
+                step_chase_pause(chase.pause, &agent, &move);
                 // Far off and closing, it sprints: not backing away, not in a
                 // ledge run-up (timed at the run), a charge or a leap.
-                sprint = config_.chase.sprint_beyond_meters > 0.0f && !agent.retreating &&
+                sprint = chase.sprint_beyond_meters > 0.0f && !agent.retreating &&
                     agent.leap_runup_ticks == 0u && agent.charge_windup_ticks == 0u &&
                     agent.charge_ticks_left == 0u && agent.leap_ticks_to_landing == 0u &&
                     !is_zero_move(move) &&
                     agent_steering::horizontal_distance(
                         agent.position, perception.target_position) >
-                        config_.chase.sprint_beyond_meters;
+                        chase.sprint_beyond_meters;
                 // Seeing a target is not the same as being able to hit one.
                 // Not attacking leaves submitted_input false, so the tail of
                 // the loop still sends exactly one input carrying `move` --
@@ -1658,7 +1747,7 @@ void AgentChaserController::tick(
                 const bool target_within_attack_range =
                     agent.leap_ticks_to_landing > 0u
                     ? agent.leap_ticks_to_landing <=
-                        config_.chase.leap.attack_lead_ticks
+                        chase.leap.attack_lead_ticks
                     : ((open >> agent.weapon_skill) & 1u) != 0u &&
                         in_reach(weapon, distance) &&
                         agent.skill_cooldown_ticks[agent.weapon_skill] == 0u;
@@ -1683,7 +1772,7 @@ void AgentChaserController::tick(
                     // Wound up this tick: no swing on top of it.
                 } else if (target_within_attack_range &&
                            (!agent.retreating ||
-                            config_.chase.retreat.fire_while_retreating) &&
+                            chase.retreat.fire_while_retreating) &&
                            !(starts_shared_shot(weapon, entity_state) &&
                              shared_skills != nullptr &&
                              !shared_skills->available(
@@ -1742,14 +1831,14 @@ void AgentChaserController::tick(
                 move = agent_steering::horizontal_move_toward(
                     agent.position,
                     agent.sentry.attention_point,
-                    config_.chase.input_magnitude);
+                    chase.input_magnitude);
                 // Round, as the pursuit goes; with no way on foot, back to
                 // where it was alerted.
                 if (!config_.hovers &&
                     update_chase_route(
                         navigation, agent.sentry.target, agent.sentry.attention_point, &agent) !=
                         AgentChaseReach::kStraight) {
-                    (void)chase_route_move(config_.chase.input_magnitude, &agent, &move);
+                    (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
                 should_update_rotation =
                     agent_steering::facing_rotation_from_vision_toward(
@@ -1791,15 +1880,15 @@ void AgentChaserController::tick(
             };
         }
         if (agent.charge_windup_ticks > 0u) {
-            agent.animation_state = config_.chase.charge.has_windup_animation
-                ? config_.chase.charge.windup_animation
+            agent.animation_state = chase.charge.has_windup_animation
+                ? chase.charge.windup_animation
                 : sentry_config.animation_idle;
         } else if (agent.charge_ticks_left > 0u) {
             agent.animation_state = sentry_config.animation_attack;
         }
 
         if (agent.retreating && !retreat_ran) {
-            end_retreat(config_.chase.retreat, &agent);
+            end_retreat(chase.retreat, &agent);
         }
 
         // Exactly one input per tick, always. An agent that submits none keeps
@@ -1823,7 +1912,13 @@ void AgentChaserController::tick(
             // out a ballistic retry, closing the last metres into range -- used
             // to turn the agent away from the target it is shooting at.
             input.aim_dir = ActorIntentExecutor(in_hand).input_aim_direction(
-                kernel, agent.net_id, perception);
+                kernel, agent.net_id, aim_perception);
+            // Shots counted out (M2): let go, which ends a cancel_on_release
+            // cast into its recovery.
+            if (release_cast) {
+                input.action_input = KernelActionInput{
+                    entity_state.action.action_instance_id, 0u, 0u, 0u};
+            }
             if (Kernel_ServerEnqueueEntityInput(
                     kernel,
                     KernelCommandSource_AI,

@@ -251,6 +251,10 @@ AgentRuntimeManager::AgentControllerBinding AgentRuntimeManager::make_binding(
                 weapon.cooldown_max_ticks = skill.cooldown_max_ticks;
                 weapon.weight = skill.weight;
                 weapon.when = skill.when;
+                weapon.spread = skill.spread;
+                weapon.shots_base = skill.shots_base;
+                weapon.shots_per_player = skill.shots_per_player;
+                weapon.shots_max = skill.shots_max;
                 chaser.weapon_skills.push_back(weapon);
             }
             chaser.gravity_y = actor_template.movement_gravity.y;
@@ -1573,6 +1577,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
 
     game_rule_director_.tick(kernel_, &patrol_navigation_, &agent_budget, &spawner_director_);
     take_controllers(game_rule_director_.take_spawned_controllers(), &pending_controllers_);
+    tick_boss_phases(actors);
     // Last tick's engagement: the controllers that produced it have all run,
     // and nothing has been created since.
     spawner_director_.tick(kernel_, alert_signals_, &agent_budget);

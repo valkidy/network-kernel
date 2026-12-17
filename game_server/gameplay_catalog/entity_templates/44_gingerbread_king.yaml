@@ -88,18 +88,48 @@ ai:
       cooldown_ticks: 60
       weight: 4
     # P2 / P3: advanced spells.
+    # M2: each shot at the next player in sight; ice cone and lightning
+    # count their shots by the players in sight.
     - use: {type: weapon, value: 145}
       when: {range_meters: {min: 7.8, max: 26.0}, status: king_advanced, missing_status: king_hold}
+      spread: true
       cooldown_ticks: 285
       weight: 3
     - use: {type: weapon, value: 146}
       when: {range_meters: {min: 7.8, max: 24.0}, status: king_advanced, missing_status: king_hold}
+      spread: true
+      shots: {base: 2, per_player: 1, max: 5}
       cooldown_ticks: 470
       weight: 3
     - use: {type: weapon, value: 147}
       when: {range_meters: {min: 10.0, max: 35.0}, status: king_advanced, missing_status: king_hold}
+      spread: true
+      shots: {base: 4, per_player: 1, max: 8}
       cooldown_ticks: 180
       weight: 2
+# W5b: what he does as his health falls (game_server boss phases). K5: keen
+# at first (stops 10-13 m off, backs off inside 6 m), keeping away below 20%
+# (20-24 m, inside 12 m), and backing off from anyone within 24 m while
+# reinforcements are on their way. M5: no hit takes him past 80% or 20%
+# until the step's hold is over.
+boss_phases:
+  hold_status: king_hold
+  portal: reinforcement_portal
+  # M1: no door opens while he calls down a lightning barrage.
+  quiet_weapons: [147]
+  max_open_portals: 4
+  locomotion: {stop_distance_meters: 10.0, resume_distance_meters: 13.0, retreat_trigger_meters: 6.0}
+  steps:
+    - below: 0.8
+      status: king_advanced
+      floor: true
+      hold_ticks: 60
+    - below: 0.2
+      status: king_phase_low
+      floor: true
+      hold_ticks: 210
+      hold_retreat_meters: 24.0
+      locomotion: {stop_distance_meters: 20.0, resume_distance_meters: 24.0, retreat_trigger_meters: 12.0}
 # Every 20 s of the fight, up to 6 alive.
 spawner:
   trigger: on_alert

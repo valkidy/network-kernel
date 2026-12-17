@@ -516,6 +516,17 @@ struct AgentRuntimeState {
     // have been fired once, which an event has armed (held until fired), and
     // what on_spawn / on_state_enter compare against.
     std::uint32_t weapon_skills_used_once = 0;
+    // The cast under way (W5b, M2): its action instance and weapon skill, the
+    // players it shares its commits between (its target first), and the
+    // commits it stops after (0: the action's own count).
+    std::uint32_t cast_instance_id = 0;
+    std::uint8_t cast_skill = 0;
+    std::vector<std::uint32_t> cast_targets;
+    std::uint32_t cast_shots = 0;
+    // Set by a boss's phases (W5b, K5); zero keeps the template's.
+    float chase_stop_override_meters = 0.0f;
+    float chase_resume_override_meters = 0.0f;
+    float retreat_trigger_override_meters = 0.0f;
     std::uint32_t weapon_skills_armed = 0;
     bool weapons_seen_spawn = false;
     AgentSentryState weapons_last_state = AgentSentryState::kIdle;

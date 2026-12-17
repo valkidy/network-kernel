@@ -311,6 +311,84 @@ struct AgentSkillConfig {
     std::uint32_t item_template_id = 0;
     // when, once and shared, the same for every skill type (W5b).
     AgentSkillCondition when;
+    // Weapon skills only (W5b, M2): each commit of a multi-commit cast aims
+    // at the next player in sight, in turn, starting with its target.
+    bool spread = false;
+    // Weapon skills only: `shots: {base, per_player, max}` ends a cast after
+    // base + per_player x players in sight commits, at most max (its action
+    // must cancel_on_release and allow max commits). Zero max: the action's.
+    std::uint32_t shots_base = 0;
+    std::uint32_t shots_per_player = 0;
+    std::uint32_t shots_max = 0;
+};
+
+// `boss_phases` (W5b, K1, M1, M5, K5): what a boss does as its health falls.
+// Steps fire in order, each once, the first tick its health is below
+// `below`; game_server's boss phase director runs them.
+struct BossLocomotionConfig {
+    // Zero keeps the template's ai.locomotion value.
+    float stop_distance_meters = 0.0f;
+    float resume_distance_meters = 0.0f;
+    float retreat_trigger_meters = 0.0f;
+};
+
+struct BossPortalUnitConfig {
+    std::string entity_template_ref;
+    std::uint32_t entity_template_id = 0;
+    std::uint32_t count = 0;
+};
+
+struct BossPortalsConfig {
+    // base + per_player x players in the fight, at most max, each by one of
+    // them (in turn); none while the boss casts one of quiet_weapons (M1).
+    std::uint32_t base = 0;
+    std::uint32_t per_player = 0;
+    std::uint32_t max = 0;
+    // Again this often for as long as the boss lives; 0: once.
+    std::uint32_t every_ticks = 0;
+    float ring_min_meters = 8.0f;
+    float ring_max_meters = 12.0f;
+    std::vector<BossPortalUnitConfig> units;
+    bool any() const { return max != 0u && !units.empty(); }
+};
+
+struct BossPhaseStepConfig {
+    float below = 0.0f;
+    // Put on for the rest of the fight.
+    std::string status_ref;
+    std::uint32_t status_id = 0;
+    // M5: no hit takes it under `below` until the step's hold is over.
+    bool floor = false;
+    // M1: the boss holds back (hold_status) this long from the step.
+    std::uint32_t hold_ticks = 0;
+    // While it holds: backs off from any player nearer than this (K5).
+    float hold_retreat_meters = 0.0f;
+    // Used on itself, once (50%: frozen ground).
+    std::string item_ref;
+    std::uint32_t item_template_id = 0;
+    BossPortalsConfig portals;
+    // From this step on (K5); all zero keeps what it had.
+    BossLocomotionConfig locomotion;
+    bool has_locomotion = false;
+    // M3, server-wide: with the group full the step waits.
+    std::string shared_group;
+    std::uint32_t shared_max_active = 0;
+    std::uint32_t shared_cooldown_ticks = 0;
+};
+
+struct BossPhasesConfig {
+    std::vector<BossPhaseStepConfig> steps;
+    // At full health, before any step (K5).
+    BossLocomotionConfig locomotion;
+    bool has_locomotion = false;
+    std::string hold_status_ref;
+    std::uint32_t hold_status_id = 0;
+    std::string portal_ref;
+    std::uint32_t portal_template_id = 0;
+    std::vector<std::uint32_t> quiet_weapon_ids;
+    // Doors open at once, over every boss (M3).
+    std::uint32_t max_open_portals = 4;
+    bool any() const { return !steps.empty(); }
 };
 
 struct ActorTemplateConfig {
@@ -397,6 +475,7 @@ struct ActorTemplateConfig {
     // ai.skills, as authored. Resolved into the weapon, attack range, leap and
     // charge above once every sp_attack template is known.
     std::vector<AgentSkillConfig> skills;
+    BossPhasesConfig boss_phases;
     // Authored on the template, run by game_server, never sent to the
     // kernel -- the same shape as the ai.* blocks above.
     SpawnerConfig spawner{};
