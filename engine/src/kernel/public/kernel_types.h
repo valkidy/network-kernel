@@ -631,6 +631,14 @@
  * itself, for as long as the catalog says or as long as the server says.
  * Additive within ABI 110: check this flag, not the version. */
 #define KERNEL_CAPABILITY_SERVER_APPLY_STATUS_EFFECT UINT64_C(0x0400000000000000)
+/* Kernel_ServerRemoveStatusEffect: ends a status on an entity when the server
+ * says, however long it had left. Additive within ABI 114: check this flag,
+ * not the version. */
+#define KERNEL_CAPABILITY_SERVER_REMOVE_STATUS_EFFECT UINT64_C(0x0800000000000000)
+/* KernelEntityTriggerActionType_ApplyDamageTaken: a status that multiplies
+ * the damage its subject takes and keeps its health above a floor. Additive
+ * within ABI 114: check this flag, not the version. */
+#define KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS UINT64_C(0x1000000000000000)
 
 #define KERNEL_SKELETON_RENDER_STATUS_SUCCESS UINT32_C(0)
 #define KERNEL_SKELETON_RENDER_STATUS_INSUFFICIENT_CAPACITY UINT32_C(1)
@@ -1268,7 +1276,25 @@ typedef enum KernelEntityTriggerActionType {
      * of the first wall; see the ABI 113 note. Not a portal (_Portal), and
      * not a status lifecycle action (ABI 113). */
     KernelEntityTriggerActionType_Teleport = 20,
+    /* While the status instance whose on_apply ran it stands, damage its
+     * target -- an actor -- takes is changed: multiplied by modifier_value
+     * (finite, 0 .. KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER; 0 is no damage at
+     * all), and kept from taking its health below reserve_refill_percent
+     * percent of its max (0-100; 0 is no floor). Several standing at once
+     * multiply their multipliers and keep the highest floor. It changes
+     * every hit that settles as damage -- apply_damage, a negative
+     * apply_health_change, damage over time, shots and blasts -- but not
+     * the kill floor (falling off the map) or the server setting health.
+     * A hit held at the floor still lands (its events, its stagger), it
+     * just takes nothing below it. At least one of the two must change
+     * something. Status on_apply graphs only, onto the status's own
+     * subject. Additive within ABI 114: check
+     * KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS before authoring it. */
+    KernelEntityTriggerActionType_ApplyDamageTaken = 21,
 } KernelEntityTriggerActionType;
+
+/* Ceiling on apply_damage_taken's multiplier. */
+#define KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER 10.0f
 
 /* The farthest one teleport moves its target, in metres. */
 #define KERNEL_MAX_TELEPORT_DISTANCE 32.0f

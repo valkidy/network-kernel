@@ -6,6 +6,57 @@
 
 namespace network_example {
 
+namespace {
+
+// What the actor's standing apply_damage_taken instances make of a hit of
+// `amount`: their multipliers multiplied together (rounded half up, capped at
+// what a hit can carry), then held so the hit takes health no lower than the
+// highest floor among them. A target already at or under that floor takes
+// nothing more.
+struct DamageTaken {
+    std::uint16_t amount = 0;      // after the multipliers
+    std::uint16_t health_loss = 0; // after the floor too
+};
+
+DamageTaken damage_taken(
+    const World& world,
+    entt::entity target,
+    const Health& health,
+    std::uint16_t amount) {
+    double multiplier = 1.0;
+    std::uint16_t floor_percent = 0u;
+    if (const StatusEffectState* state =
+            world.registry().try_get<StatusEffectState>(target)) {
+        for (const ActiveStatusEffect& active : state->active) {
+            if (!active.modifies_damage_taken) {
+                continue;
+            }
+            multiplier *= static_cast<double>(active.damage_taken_multiplier);
+            floor_percent = std::max(floor_percent, active.health_floor_percent);
+        }
+    }
+    DamageTaken result;
+    result.amount = multiplier == 1.0
+        ? amount
+        : static_cast<std::uint16_t>(std::min<double>(
+              std::floor(static_cast<double>(amount) * multiplier + 0.5),
+              static_cast<double>(UINT16_MAX)));
+    result.health_loss = std::min(result.amount, health.hp);
+    if (floor_percent != 0u) {
+        // Rounded up, so a floor of 80% of 15000 is 12000 and of 80% of 1001
+        // is 801: never a hair under what was authored.
+        const std::uint32_t floor_hp =
+            (static_cast<std::uint32_t>(health.max_hp) * floor_percent + 99u) / 100u;
+        const std::uint32_t room =
+            health.hp > floor_hp ? health.hp - floor_hp : 0u;
+        result.health_loss = static_cast<std::uint16_t>(
+            std::min<std::uint32_t>(result.health_loss, room));
+    }
+    return result;
+}
+
+}  // namespace
+
 bool damage_source_may_damage(
     const World& world,
     std::uint32_t attacker_collision_mask,
@@ -225,14 +276,23 @@ std::vector<ConfirmedDamage> apply_damage_applications(
         }
         const std::uint16_t hp_before =
             world.registry().get<Health>(*target).hp;
-        if (!world.apply_damage(damage.target_net_id, damage.damage)) {
+        // A status changing the damage this actor takes (apply_damage_taken):
+        // the hit as it lands is the multiplied one -- its events, its
+        // stagger, its record -- and the floor only limits the health it
+        // takes. Here, where every damage path meets, so a burn tick or a
+        // blast is held at the floor as surely as a shot.
+        const DamageTaken taken = damage_taken(
+            world, *target, world.registry().get<Health>(*target), damage.damage);
+        ConfirmedDamage landed = damage;
+        landed.damage = taken.amount;
+        if (!world.apply_damage(damage.target_net_id, taken.health_loss)) {
             continue;
         }
         if (hp_before > 0u && world.registry().get<Health>(*target).hp == 0u) {
-            health_depleted.push_back(damage);
+            health_depleted.push_back(landed);
         }
         if (applied != nullptr) {
-            applied->push_back(damage);
+            applied->push_back(landed);
         }
         if (events != nullptr) {
             events->push_back(KernelEvent{
@@ -249,7 +309,7 @@ std::vector<ConfirmedDamage> apply_damage_applications(
                 current_tick,
                 damage.target_net_id,
                 damage.source_peer,
-                damage.damage,
+                landed.damage,
                 damage.hit_time_us,
                 damage.hit_time_us,
             });
@@ -273,7 +333,7 @@ std::vector<ConfirmedDamage> apply_damage_applications(
         (void)apply_stagger(
             world,
             damage.target_net_id,
-            damage.damage,
+            landed.damage,
             damage.stagger,
             damage.source_peer,
             current_tick,
