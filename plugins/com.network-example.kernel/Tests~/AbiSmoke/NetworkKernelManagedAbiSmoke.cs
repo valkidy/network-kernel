@@ -550,12 +550,13 @@ public static class NetworkKernelManagedAbiSmoke
                     "Kernel_StartListenServer failed.");
                 RequireServerStatusEffects(kernel);
                 Require(
-                    gameServer.QueryWeaponTemplate(4, out GameServerWeaponTemplateInfo templateInfo),
+                    // 129 grenade launcher fires 7 grenade_shell (area effect).
+                    gameServer.QueryWeaponTemplate(129, out GameServerWeaponTemplateInfo templateInfo),
                     "GameServer_QueryWeaponTemplate failed.");
                 Require(templateInfo.valid != 0, "GameServer weapon template was not valid.");
                 Require(
                     templateInfo.mechanics.fire_mode == (byte)KernelWeaponFireMode.Projectile &&
-                    templateInfo.mechanics.projectile_template_id == 4,
+                    templateInfo.mechanics.projectile_template_id == 7,
                     "GameServer weapon template did not expose area-effect projectile mechanics.");
             }
 
@@ -660,24 +661,28 @@ public static class NetworkKernelManagedAbiSmoke
                 hostSyncStatus.manifest.content_namespace == "default",
                 "NetworkHost did not publish the loaded gameplay catalog bundle.");
             var hostEvents = new KernelEvent[16];
-            // How many depends on the shipped map; that any do shows GameServer ran.
-            for (int tick = 0; tick < 8 && host.EnemyCount == 0; ++tick)
+            var hostStates = new RenderEntityState[256];
+            // The start scene is the camp, which has no enemies; the camp props
+            // GameServer places beside the local player show that it ran.
+            uint hostStateCount = 0;
+            for (int tick = 0; tick < 8 && hostStateCount <= 1; ++tick)
             {
                 host.Update(1.0f / 30.0f, hostEvents);
+                hostStateCount = host.GetRenderStates(hostStates);
             }
             Require(
                 host.IsLocalClientReady &&
                 host.LocalPlayerNetId != 0 &&
-                host.EnemyCount > 0,
+                hostStateCount > 1,
                 $"NetworkHost smoke failed: ready={host.IsLocalClientReady} " +
-                $"localPlayer={host.LocalPlayerNetId} enemyCount={host.EnemyCount}.");
+                $"localPlayer={host.LocalPlayerNetId} renderStates={hostStateCount}.");
             Require(
-                host.GameServer.QueryWeaponTemplate(6, out GameServerWeaponTemplateInfo homingTemplate) &&
-                homingTemplate.valid != 0 &&
-                homingTemplate.mechanics.fire_mode ==
+                host.GameServer.QueryWeaponTemplate(3, out GameServerWeaponTemplateInfo rocketTemplate) &&
+                rocketTemplate.valid != 0 &&
+                rocketTemplate.mechanics.fire_mode ==
                     (byte)KernelWeaponFireMode.Projectile &&
-                homingTemplate.mechanics.projectile_template_id == 6,
-                "NetworkHost GameServer homing template query failed.");
+                rocketTemplate.mechanics.projectile_template_id == 3,
+                "NetworkHost GameServer rocket template query failed.");
         }
 
         RequireExternalGameplayCatalogSyncIfConfigured();
