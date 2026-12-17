@@ -7,6 +7,7 @@
 
 #include "game_server/src/agent_budget.h"
 #include "game_server/src/agent_runtime.h"
+#include "game_server/src/patrol_budget.h"
 #include "game_server/src/patrol_navigation.h"
 #include "game_server/src/scene_bounds.h"
 #include "game_server/src/spawn_sampling.h"
@@ -124,6 +125,10 @@ struct GameRuleNodeConfig {
     // `patrol_stage: last`: from the moment this node opens, staged patrols
     // are in their last stage whatever the time.
     bool patrols_last_stage = false;
+    // `patrol_combat: true`: while this node's hold runs, players inside it
+    // are fighting, and point-budget patrols pay their group less
+    // (patrol_combat_zones). Only on a node with a hold.
+    bool patrol_combat = false;
 };
 
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
@@ -174,6 +179,11 @@ public:
     // Whether a node marked `patrol_stage: last` has opened. It stays so once
     // the node completes: patrols do not ease off when the way home opens.
     bool patrols_at_last_stage() const;
+
+    // Where players are fighting the mission now: the hold of every
+    // `patrol_combat` node whose hold has begun and not completed. The king
+    // fight is meant to add its own here (W4b).
+    std::vector<PatrolCombatZone> patrol_combat_zones() const;
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
     // through a command queue, so a group could not know when it was fully

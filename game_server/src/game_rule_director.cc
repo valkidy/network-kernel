@@ -1,6 +1,7 @@
 #include "game_server/src/game_rule_director.h"
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -583,6 +584,32 @@ bool GameRuleDirector::patrols_at_last_stage() const {
         }
     }
     return false;
+}
+
+std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
+    std::vector<PatrolCombatZone> zones;
+    for (std::size_t rule = 0; rule < runtimes_.size(); ++rule) {
+        const RuleRuntime& runtime = runtimes_[rule];
+        for (std::size_t node = 0; node < runtime.node_states.size(); ++node) {
+            const GameRuleNodeConfig& config = rules_[rule].nodes[node];
+            if (!config.patrol_combat ||
+                runtime.node_states[node] != GameRuleNodeState::kActive ||
+                node >= runtime.hold_started.size() ||
+                runtime.hold_started[node] == 0u) {
+                continue;
+            }
+            // The same centre and reach the hold itself is judged by.
+            zones.push_back(PatrolCombatZone{
+                KernelVec3{
+                    config.spawn.position.x + config.hold_offset.x,
+                    config.spawn.position.y + config.hold_offset.y,
+                    config.spawn.position.z + config.hold_offset.z},
+                config.hold_radius,
+                config.hold_on_canopy ? kCanopyHoldHeightMeters
+                                      : std::numeric_limits<float>::infinity()});
+        }
+    }
+    return zones;
 }
 
 const std::vector<GameRuleConfig>& GameRuleDirector::rules() const {

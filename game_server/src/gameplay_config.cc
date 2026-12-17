@@ -634,6 +634,7 @@ void hash_actor_template(
         hash_controller_spec(hash, node.spawn_controller);
         hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
+        hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
         hash_string(hash, node.hold_reward_ref);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
@@ -7242,7 +7243,7 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "assault", "patrol_stage", "next"},
+                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7303,6 +7304,14 @@ EntityTemplateConfig entity_template_from_yaml(
                 if (node_config.hold_ticks == 0u || !std::isfinite(node_config.hold_radius) ||
                     node_config.hold_radius <= 0.0f) {
                     throw std::runtime_error("hold_ticks and hold_radius must be positive");
+                }
+            }
+            if (authored["patrol_combat"]) {
+                node_config.patrol_combat = authored["patrol_combat"].as<bool>();
+                // The zone is the hold's: without one there is nowhere to be.
+                if (node_config.patrol_combat && node_config.hold_ticks == 0u) {
+                    throw std::runtime_error(
+                        "game_rule patrol_combat needs a hold: " + node_config.id);
                 }
             }
             if (authored["assault"]) {
@@ -14011,6 +14020,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 }
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
+                node.patrol_combat = authored_node.patrol_combat;
                 game_rule.nodes.push_back(std::move(node));
             }
             if (!entity_template->game_rule_hold_drop_ref.empty()) {
@@ -14095,6 +14105,145 @@ std::vector<PatrolStageConfig> patrol_stages_from_yaml(
     return stages;
 }
 
+// `point_budget:` and `squad_cards:` (patrol_budget.h). Shape only; whether
+// the curve and the cards are usable is validate_patrol_point_budget's.
+PatrolPointBudgetConfig patrol_point_budget_from_yaml(
+    const YAML::Node& node,
+    const YAML::Node& cards,
+    const GameServerGameplayConfig& config,
+    const std::string& path,
+    std::uint32_t source_kind) {
+    const auto reject = [&](const YAML::Node& map, std::initializer_list<const char*> keys) {
+        reject_unknown_keys(
+            map, keys, path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+    };
+    // Read signed, so a negative tick count is refused rather than wrapped.
+    const auto ticks = [&path](const YAML::Node& value, const char* key) {
+        const std::int64_t read = value.as<std::int64_t>();
+        if (read < 0) {
+            throw std::runtime_error(
+                std::string("patrol ") + key + " must not be negative: " + path);
+        }
+        return static_cast<std::uint64_t>(read);
+    };
+    reject(node, {"income", "extra_member_share", "transfer_cap", "bank_points",
+                  "max_live_points", "combat"});
+    PatrolPointBudgetConfig budget;
+    const YAML::Node income = node["income"];
+    if (!income || !income.IsSequence() || income.size() == 0u) {
+        throw std::runtime_error(
+            "patrol point_budget income must be a non-empty sequence: " + path);
+    }
+    for (const YAML::Node& entry : income) {
+        reject(entry, {"at_ticks", "points_per_second", "live_points"});
+        if (!entry["at_ticks"] || !entry["points_per_second"] || !entry["live_points"]) {
+            throw std::runtime_error(
+                "patrol point_budget income key point requires at_ticks, "
+                "points_per_second and live_points: " + path);
+        }
+        budget.income.push_back(PatrolIncomeKeypoint{
+            ticks(entry["at_ticks"], "income at_ticks"),
+            entry["points_per_second"].as<float>(),
+            entry["live_points"].as<float>()});
+    }
+    const auto read_float = [](const YAML::Node& map, const char* key, float* out) {
+        if (map[key]) {
+            *out = map[key].as<float>();
+        }
+    };
+    read_float(node, "extra_member_share", &budget.extra_member_share);
+    read_float(node, "transfer_cap", &budget.transfer_cap);
+    read_float(node, "bank_points", &budget.bank_points);
+    read_float(node, "max_live_points", &budget.max_live_points);
+    if (const YAML::Node combat = node["combat"]) {
+        reject(combat, {"income_share", "exit_ticks", "store_points", "release_share"});
+        read_float(combat, "income_share", &budget.combat_income_share);
+        read_float(combat, "store_points", &budget.combat_store_points);
+        read_float(combat, "release_share", &budget.combat_release_share);
+        if (combat["exit_ticks"]) {
+            budget.combat_exit_ticks = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(
+                    ticks(combat["exit_ticks"], "combat exit_ticks"),
+                    std::numeric_limits<std::uint32_t>::max()));
+        }
+    }
+
+    if (!cards || !cards.IsSequence() || cards.size() == 0u) {
+        throw std::runtime_error(
+            "patrol point_budget needs squad_cards, a non-empty sequence: " + path);
+    }
+    std::unordered_set<std::string> names;
+    for (const YAML::Node& card_node : cards) {
+        reject(card_node, {"name", "weight", "from_ticks", "core", "core_points", "fill"});
+        if (!card_node["name"]) {
+            throw std::runtime_error("patrol squad card requires a name: " + path);
+        }
+        PatrolSquadCard card;
+        card.name = card_node["name"].as<std::string>();
+        if (card.name.empty() || !names.insert(card.name).second) {
+            throw std::runtime_error(
+                "patrol squad card names must be unique and not empty: " + path);
+        }
+        if (card_node["weight"]) {
+            card.weight = card_node["weight"].as<std::uint32_t>();
+        }
+        if (card_node["from_ticks"]) {
+            card.from_ticks = ticks(card_node["from_ticks"], "squad card from_ticks");
+        }
+        if (const YAML::Node core = card_node["core"]) {
+            if (!core.IsSequence()) {
+                throw std::runtime_error(
+                    "patrol squad card core must be a sequence: " + card.name);
+            }
+            for (const YAML::Node& entry_node : core) {
+                reject(entry_node, {"entity_template", "count"});
+                if (!entry_node["entity_template"] || !entry_node["count"]) {
+                    throw std::runtime_error(
+                        "patrol squad card core entry requires entity_template "
+                        "and count: " + card.name);
+                }
+                SpawnCompositionEntry entry;
+                entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
+                entry.entity_template_id = entity_template_ref_from_yaml(
+                    entry_node["entity_template"], config.entity_templates);
+                entry.min_count = entry_node["count"].as<std::uint32_t>();
+                entry.max_count = entry.min_count;
+                card.core.push_back(std::move(entry));
+            }
+            // A core without its price would be free.
+            if (!card.core.empty() && !card_node["core_points"]) {
+                throw std::runtime_error(
+                    "patrol squad card with a core requires core_points: " + card.name);
+            }
+        }
+        read_float(card_node, "core_points", &card.core_points);
+        if (const YAML::Node fill = card_node["fill"]) {
+            reject(fill, {"entity_template", "min", "max", "points_each"});
+            if (!fill["entity_template"] || !fill["min"] || !fill["max"] ||
+                !fill["points_each"]) {
+                throw std::runtime_error(
+                    "patrol squad card fill requires entity_template, min, max "
+                    "and points_each: " + card.name);
+            }
+            card.fill.entity_template_ref = fill["entity_template"].as<std::string>();
+            card.fill.entity_template_id = entity_template_ref_from_yaml(
+                fill["entity_template"], config.entity_templates);
+            card.fill.min_count = fill["min"].as<std::uint32_t>();
+            card.fill.max_count = fill["max"].as<std::uint32_t>();
+            card.fill_points_each = fill["points_each"].as<float>();
+        }
+        budget.cards.push_back(std::move(card));
+    }
+    // Unauthored, a wallet holds the dearest card full, so every card can be
+    // bought full by a lone player.
+    if (!node["bank_points"]) {
+        for (const PatrolSquadCard& card : budget.cards) {
+            budget.bank_points = std::max(budget.bank_points, patrol_card_full_cost(card));
+        }
+    }
+    return budget;
+}
+
 // One patrol definition, from one file under patrol_template_dir.
 PatrolDefinitionConfig patrol_definition_from_yaml(
     const YAML::Node& node,
@@ -14123,6 +14272,8 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
             "despawn_distance_meters",
             "max_detour_ratio",
             "route_attempts",
+            "point_budget",
+            "squad_cards",
         },
         path,
         source_kind,
@@ -14203,7 +14354,34 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
     if (node["route_attempts"]) {
         patrol.route_attempts = node["route_attempts"].as<std::uint32_t>();
     }
-    if (node["squad_by_group_size"]) {
+    if (node["point_budget"] || node["squad_cards"]) {
+        if (!node["point_budget"] || !node["squad_cards"]) {
+            throw std::runtime_error(
+                "patrol point_budget and squad_cards go together: " + path);
+        }
+        if (!node["where"]) {
+            throw std::runtime_error(
+                "patrol point_budget needs where mode around_players: " + path);
+        }
+        if (node["count"] || node["composition"] || node["squad_by_group_size"] ||
+            node["stages"] || node["level_time_ticks"] || node["interval_ticks"]) {
+            throw std::runtime_error(
+                "patrol point_budget replaces count, composition, "
+                "squad_by_group_size, stages, level_time_ticks and "
+                "interval_ticks: " + path);
+        }
+        patrol.trigger = PatrolSpawnTrigger::kPointBudget;
+        patrol.point_budget = patrol_point_budget_from_yaml(
+            node["point_budget"], node["squad_cards"], config, path, source_kind);
+        // The envelope across cards, for anything that reads the band.
+        patrol.count_min = std::numeric_limits<std::uint32_t>::max();
+        patrol.count_max = 0;
+        for (const PatrolSquadCard& card : patrol.point_budget.cards) {
+            const std::uint32_t core = patrol_card_core_count(card);
+            patrol.count_min = std::min(patrol.count_min, core + card.fill.min_count);
+            patrol.count_max = std::max(patrol.count_max, core + card.fill.max_count);
+        }
+    } else if (node["squad_by_group_size"]) {
         if (node["count"] || node["composition"]) {
             throw std::runtime_error(
                 "patrol takes squad_by_group_size or count and composition, "
@@ -14705,6 +14883,37 @@ std::uint64_t compute_gameplay_catalog_hash(
         hash_float(&hash, around.groups_per_member);
         hash_float(&hash, around.groups_per_player);
         hash_scalar(&hash, around.floor_interval_ticks);
+        const PatrolPointBudgetConfig& points = patrol.point_budget;
+        hash_scalar(&hash, static_cast<std::uint32_t>(points.income.size()));
+        for (const PatrolIncomeKeypoint& key : points.income) {
+            hash_scalar(&hash, key.at_ticks);
+            hash_float(&hash, key.points_per_second);
+            hash_float(&hash, key.live_points);
+        }
+        hash_float(&hash, points.extra_member_share);
+        hash_float(&hash, points.transfer_cap);
+        hash_float(&hash, points.bank_points);
+        hash_float(&hash, points.max_live_points);
+        hash_float(&hash, points.combat_income_share);
+        hash_scalar(&hash, points.combat_exit_ticks);
+        hash_float(&hash, points.combat_store_points);
+        hash_float(&hash, points.combat_release_share);
+        hash_scalar(&hash, static_cast<std::uint32_t>(points.cards.size()));
+        for (const PatrolSquadCard& card : points.cards) {
+            hash_string(&hash, card.name);
+            hash_scalar(&hash, card.weight);
+            hash_scalar(&hash, card.from_ticks);
+            hash_float(&hash, card.core_points);
+            hash_float(&hash, card.fill_points_each);
+            hash_scalar(&hash, static_cast<std::uint32_t>(card.core.size()));
+            for (const SpawnCompositionEntry& entry : card.core) {
+                hash_scalar(&hash, entry.entity_template_id);
+                hash_scalar(&hash, entry.min_count);
+            }
+            hash_scalar(&hash, card.fill.entity_template_id);
+            hash_scalar(&hash, card.fill.min_count);
+            hash_scalar(&hash, card.fill.max_count);
+        }
         hash_scalar(&hash, static_cast<std::uint32_t>(patrol.squad_tiers.size()));
         for (const PatrolSquadTier& tier : patrol.squad_tiers) {
             hash_scalar(&hash, tier.members_min);
@@ -14747,6 +14956,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
+            hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
             hash_scalar(&hash, node.hold_reward_item_id);
         }
         hash_scalar(&hash, rule.hold_drop_item_id);
@@ -15354,6 +15564,19 @@ std::vector<std::string> validate_gameplay_config(
             for (const SpawnCompositionEntry& entry : tier.composition) {
                 validate_controller_spec(
                     config, patrol_member, entry.entity_template_id,
+                    "patrol " + patrol.name, &errors);
+            }
+        }
+        // Point-budget, it is in the cards.
+        for (const PatrolSquadCard& card : patrol.point_budget.cards) {
+            for (const SpawnCompositionEntry& entry : card.core) {
+                validate_controller_spec(
+                    config, patrol_member, entry.entity_template_id,
+                    "patrol " + patrol.name, &errors);
+            }
+            if (card.fill.entity_template_id != 0u) {
+                validate_controller_spec(
+                    config, patrol_member, card.fill.entity_template_id,
                     "patrol " + patrol.name, &errors);
             }
         }

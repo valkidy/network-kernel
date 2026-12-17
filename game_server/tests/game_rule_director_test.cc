@@ -503,10 +503,52 @@ void a_marked_node_puts_patrols_at_their_last_stage() {
     Kernel_Destroy(kernel);
 }
 
+// `patrol_combat`: the hold is a combat zone from when it starts until it is
+// done, and only on a node marked so.
+void a_marked_hold_is_a_patrol_combat_zone() {
+    KernelHandle* kernel = start_server(7847);
+    GameRuleNodeConfig altar = wave_node(1, 10, 1);
+    altar.condition_type = GameRuleConditionType::kGroupActivated;
+    altar.spawn.radius = 0.0f;
+    altar.hold_ticks = 30;
+    altar.hold_radius = 10.0f;
+    altar.hold_offset = KernelVec3{1.0f, 0.0f, 0.0f};
+    GameRuleDirector unmarked({rule_of({altar})});
+    altar.patrol_combat = true;
+    GameRuleDirector director({rule_of({altar})});
+    const std::uint32_t player = create_player(kernel);
+    require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+    Kernel_Update(kernel, 1.0f / 30.0f);
+
+    for (int tick = 0; tick < 5; ++tick) {
+        director.tick(kernel);
+        unmarked.tick(kernel);
+    }
+    require(director.patrol_combat_zones().empty());
+    director.note_activated(director.runtimes()[0].groups[0].member_net_ids[0]);
+    unmarked.note_activated(unmarked.runtimes()[0].groups[0].member_net_ids[0]);
+    for (int tick = 0; tick < 5; ++tick) {
+        director.tick(kernel);
+        unmarked.tick(kernel);
+    }
+    const std::vector<network_example::game_server::PatrolCombatZone> zones =
+        director.patrol_combat_zones();
+    require(zones.size() == 1u);
+    require(zones[0].radius == 10.0f);
+    require(zones[0].center.x == altar.spawn.position.x + 1.0f);
+    require(unmarked.patrol_combat_zones().empty());
+
+    for (int tick = 0; tick < 60; ++tick) director.tick(kernel);
+    require(director.runtimes()[0].status == GameRuleStatus::kCompleted);
+    require(director.patrol_combat_zones().empty());
+    Kernel_Destroy(kernel);
+}
+
 }  // namespace
 
 int main() {
     a_marked_node_puts_patrols_at_their_last_stage();
+    a_marked_hold_is_a_patrol_combat_zone();
     a_hold_runs_only_with_someone_near();
     a_canopy_hold_wants_the_deck_height();
     a_wave_waits_for_its_player_gate();
