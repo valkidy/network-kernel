@@ -26,7 +26,7 @@ namespace NetworkExample.Kernel.Editor
             KernelAbi.ValidateNativeAbi();
             GameServerAbi.ValidateNativeAbi();
             KernelAbiInfo info = KernelAbi.GetInfo();
-            Require(KernelConstants.AbiVersion == 114, "Managed kernel ABI version was not v114.");
+            Require(KernelConstants.AbiVersion == 115, "Managed kernel ABI version was not v115.");
             Require(
                 KernelPlayerBarrierBox.StructSize == 28 &&
                 KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&
@@ -407,15 +407,15 @@ namespace NetworkExample.Kernel.Editor
                 KernelEntityTriggerActionType.ApplySlip == (KernelEntityTriggerActionType)19 && KernelEntityTriggerActionType.Teleport == (KernelEntityTriggerActionType)20 && KernelConstants.MaxTeleportDistance == 32.0f &&
                 KernelDespawnReason.AimedPickup == (KernelDespawnReason)6 && KernelConstants.GameplayRequestFlagAimedPickup == 0x01 &&
                 System.Runtime.InteropServices.Marshal.SizeOf<KernelEntityLifecycleEvent>() == 28 &&
-                KernelCombatStateDefinition.StructSize == 84 &&
-                KernelEntityTemplateDefinition.StructSize == 12264 &&
+                KernelCombatStateDefinition.StructSize == 116 &&
+                KernelEntityTemplateDefinition.StructSize == 12296 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_slide_distance_meters") == 176 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_grace_ticks") == 180 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_recover_ticks") == 182 &&
-                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("sprint_speed_meters_per_second") == 76 &&
-                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("stamina_sprint_ticks") == 80 &&
-                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("stamina_recover_ticks") == 82,
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("sprint_speed_meters_per_second") == 108 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("stamina_sprint_ticks") == 112 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("stamina_recover_ticks") == 114,
                 "Kernel ABI 112 sprint, stamina and slip layout mismatch.");
             Require(
                 KernelColliderShapeType.Capsule == (KernelColliderShapeType)5 &&
@@ -486,6 +486,7 @@ namespace NetworkExample.Kernel.Editor
                     Require(
                         kernel.StartListenServer(7777),
                         "Kernel_StartListenServer failed.");
+                    RequireServerStatusEffects(kernel);
                     Require(
                         gameServer.QueryWeaponTemplate(
                             4,
@@ -558,6 +559,7 @@ namespace NetworkExample.Kernel.Editor
                     enemyState.hp == 123 &&
                     enemyState.max_hp == 240,
                     "Kernel_ServerSetEntityHealth did not update hp only.");
+                RequireAbi115(kernel, enemyNetId);
                 RequireControlPlaneRpc(kernel, enemyNetId);
 
                 Require(
@@ -1500,6 +1502,71 @@ namespace NetworkExample.Kernel.Editor
             }
 
             throw new InvalidOperationException("Gameplay catalog bundle resource was missing.");
+        }
+
+        private static void RequireAbi115(Kernel kernel, uint enemyNetId)
+        {
+            // ABI 115: eight weapon slots. Offsets are the native offsetof values
+            // from kernel_types.h at network-kernel main a55c74ee.
+            Require(
+                KernelConstants.MaxWeaponSlots == 8 &&
+                KernelConstants.WeaponCategoryCount == 4 &&
+                System.Runtime.InteropServices.Marshal.SizeOf<KernelServerEntityState>() == 216 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("weapon_ids") == 80 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("ammo") == 112 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("reserve_magazines") == 128 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("is_reloading") == 144 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("action") == 152 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("aim_direction") == 176 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerEntityState>("item_template_id") == 188 &&
+                KernelCombatStateDefinition.StructSize == 116 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("weapon_ids") == 44 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("ammo") == 76 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("reserve_magazines") == 92 &&
+                KernelEntityTemplateDefinition.StructSize == 12296 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("combat") == 32,
+                "Kernel ABI 115 weapon slot layout mismatch.");
+            KernelAbiInfo info = KernelAbi.GetInfo();
+            Require(
+                KernelEntityTriggerActionType.ApplyDamageTaken == (KernelEntityTriggerActionType)21 &&
+                KernelConstants.MaxDamageTakenMultiplier == 10.0f &&
+                (info.capability_flags & KernelConstants.CapabilityServerApplyStatusEffect) != 0UL &&
+                (info.capability_flags & KernelConstants.CapabilityServerRemoveStatusEffect) != 0UL &&
+                (info.capability_flags & KernelConstants.CapabilityDamageTakenStatus) != 0UL,
+                "Kernel server status effect or damage-taken capability mismatch.");
+
+            // Four weapons configured; the other four slots marshal back empty.
+            Require(
+                kernel.ServerGetEntityState(enemyNetId, out KernelServerEntityState state) &&
+                state.weapon_ids != null && state.weapon_ids.Length == 8 &&
+                state.ammo != null && state.ammo.Length == 8 &&
+                state.reserve_magazines != null && state.reserve_magazines.Length == 8 &&
+                state.weapon_slot_count == 4 &&
+                state.weapon_ids[0] == 3 && state.weapon_ids[1] == 4 &&
+                state.weapon_ids[2] == 5 && state.weapon_ids[3] == 6 &&
+                state.weapon_ids[4] == 0 && state.weapon_ids[7] == 0 &&
+                state.reserve_magazines[0] == 6 && state.reserve_magazines[7] == 0 &&
+                state.actor_template_id == 404,
+                "Kernel_ServerGetEntityState weapon slots did not round-trip at ABI 115.");
+        }
+
+        // Needs the shipped catalog loaded (status 1003 is speed_up), so it runs
+        // while the GameServer bundle is live, before the smoke swaps in its
+        // hand-built catalog.
+        private static void RequireServerStatusEffects(Kernel kernel)
+        {
+            const uint speedUpStatus = 1003U;
+            Require(
+                kernel.TryGetLocalPlayerInfo(out KernelLocalPlayerInfo localInfo) &&
+                localInfo.player_net_id != 0 &&
+                kernel.ServerApplyStatusEffect(localInfo.player_net_id, speedUpStatus, 30U) &&
+                !kernel.ServerApplyStatusEffect(0U, speedUpStatus) &&
+                !kernel.ServerApplyStatusEffect(localInfo.player_net_id, 0xFFFFU) &&
+                kernel.ServerRemoveStatusEffect(localInfo.player_net_id, speedUpStatus) &&
+                kernel.ServerRemoveStatusEffect(localInfo.player_net_id, speedUpStatus) &&
+                !kernel.ServerRemoveStatusEffect(0U, speedUpStatus) &&
+                !kernel.ServerRemoveStatusEffect(localInfo.player_net_id, 0xFFFFU),
+                "Kernel_ServerApplyStatusEffect / Kernel_ServerRemoveStatusEffect validation failed.");
         }
 
         private static void ConfigureCombatAndWeapons(Kernel kernel, uint enemyNetId)

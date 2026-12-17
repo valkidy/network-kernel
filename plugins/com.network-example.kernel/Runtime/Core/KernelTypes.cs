@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 114;
+        public const uint AbiVersion = 115;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -24,7 +24,10 @@ namespace NetworkExample.Kernel
         public const uint StaticCollisionLayerTerrain = 1U;
         // Slot 0 is the SetStaticCollisionScene scene; 1 up are added at runtime.
         public const uint StaticSceneSlotCount = 8U;
-        public const int MaxWeaponSlots = 4;
+        // ABI 115: 4 -> 8, so a boss can carry more spells. Sizes the weapon
+        // arrays of KernelServerEntityState and KernelCombatStateDefinition. A
+        // player's weapon container stays WeaponCategoryCount (4).
+        public const int MaxWeaponSlots = 8;
         public const int MaxSkeletonLegs = 8;
         public const int MaxFootholdCandidates = 8;
         public const int MaxSkeletonColliders = 16;
@@ -42,6 +45,8 @@ namespace NetworkExample.Kernel
         public const float MaxSlipDistance = 20.0f;
         // ABI 113: the farthest one teleport moves its target, in metres.
         public const float MaxTeleportDistance = 32.0f;
+        // Ceiling on apply_damage_taken's multiplier (ABI 114 additive).
+        public const float MaxDamageTakenMultiplier = 10.0f;
         // ABI 114: KernelGameplayRequest.flags -- a pickup sent from aim
         // (aim + T). The prop then goes out as KernelDespawnReason.AimedPickup
         // naming the picker, so every client can fly it to their hand.
@@ -162,6 +167,12 @@ namespace NetworkExample.Kernel
         // Additive within ABI 110: ServerCreatePortalWithExitRotation (the exit
         // prop turned by a full rotation: a hatch lying flat or hanging face down).
         public const ulong CapabilityServerPortalExitRotation = 0x0200000000000000UL;
+        // Additive within ABI 110: ServerApplyStatusEffect.
+        public const ulong CapabilityServerApplyStatusEffect = 0x0400000000000000UL;
+        // Additive within ABI 114: ServerRemoveStatusEffect.
+        public const ulong CapabilityServerRemoveStatusEffect = 0x0800000000000000UL;
+        // Additive within ABI 114: KernelEntityTriggerActionType.ApplyDamageTaken.
+        public const ulong CapabilityDamageTakenStatus = 0x1000000000000000UL;
         public const uint MaxPlayerBarriersPerSlot = 256U;
         public const float MaxPlayerBarrierHalfExtent = 4096.0f;
         public const byte AgentCommandFlagPosition = 0x01;
@@ -587,6 +598,13 @@ namespace NetworkExample.Kernel
         // pull_distance metres along the level part of direction_source, short
         // of the first wall. Not a Portal: no destination of its own.
         Teleport = 20,
+        // Status on_apply only, onto the status's own subject: while the
+        // instance stands, damage the actor takes is multiplied by
+        // modifier_value (0 .. MaxDamageTakenMultiplier) and its health is
+        // kept at or above reserve_refill_percent percent of max (0 = no
+        // floor). Several multiply and keep the highest floor. Check
+        // CapabilityDamageTakenStatus before authoring it.
+        ApplyDamageTaken = 21,
     }
 
     // How a lock_strike strikes what it locks (ABI 107).

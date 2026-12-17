@@ -918,6 +918,42 @@ namespace NetworkExample.Kernel
             return KernelNative.Kernel_ServerSetEntityPortalBlocked(handle, netId, blocked ? 1U : 0U);
         }
 
+        /// <summary>
+        /// Puts statusEffectId on netId now, as an action graph's apply_status
+        /// would, with the entity as its own source: on_apply runs, it
+        /// replicates, and it expires (running on_expire) like any other.
+        /// durationTicks replaces the template's duration; zero keeps it. False
+        /// for an unknown entity or status, an untargetable entity, outside
+        /// server modes, or when the native library lacks
+        /// CapabilityServerApplyStatusEffect.
+        /// </summary>
+        public bool ServerApplyStatusEffect(uint netId, uint statusEffectId, uint durationTicks = 0U)
+        {
+            ThrowIfDisposed();
+            if ((KernelAbi.GetInfo().capability_flags & KernelConstants.CapabilityServerApplyStatusEffect) == 0UL)
+            {
+                return false;
+            }
+            return KernelNative.Kernel_ServerApplyStatusEffect(handle, netId, statusEffectId, durationTicks);
+        }
+
+        /// <summary>
+        /// Ends every instance of statusEffectId on netId now, as an action
+        /// graph's remove_status would (each runs its on_expire). True when the
+        /// entity and status template are known, whether or not the status was
+        /// on. False otherwise, outside server modes, or when the native
+        /// library lacks CapabilityServerRemoveStatusEffect.
+        /// </summary>
+        public bool ServerRemoveStatusEffect(uint netId, uint statusEffectId)
+        {
+            ThrowIfDisposed();
+            if ((KernelAbi.GetInfo().capability_flags & KernelConstants.CapabilityServerRemoveStatusEffect) == 0UL)
+            {
+                return false;
+            }
+            return KernelNative.Kernel_ServerRemoveStatusEffect(handle, netId, statusEffectId);
+        }
+
         public bool ServerCreateInventoryContainer(
             uint ownerEntityId,
             uint slotCapacity,
