@@ -1,0 +1,21 @@
+# A king phase gate (boss demo playtest 2026-12-14, M5): health cannot drop
+# below 80% of max while this stands. The server puts it on when the king
+# appears and takes it off when the phase transition at 80% is over
+# (Kernel_ServerRemoveStatusEffect). 1014 (80%) and 1015 (20%) can stand
+# together: the highest floor holds, so taking 1014 off lets damage through to
+# the 20% gate.
+#
+# duration_ticks is 24 h at 30 Hz: it lasts until removed, for any fight. A
+# server that wants it gone sooner removes it.
+id: 1014
+name: phase_gate_80
+kind: status_effect
+channel: phase_gate_80
+duration_ticks: 2592000
+interval_ticks: 0
+replace_policy: replace
+triggers:
+  on_apply:
+    action_graph: action_phase_gate_80_apply
+    parameters:
+      target: event.subject

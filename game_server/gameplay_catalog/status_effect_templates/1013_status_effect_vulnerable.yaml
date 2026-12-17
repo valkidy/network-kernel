@@ -1,0 +1,18 @@
+# The king's opening (boss demo playtest 2026-12-14, M4): after a staff slam or
+# an advanced spell it takes 1.5 times the damage for 2-3 s. 75 ticks is 2.5 s
+# at 30 Hz; the server can give its own length
+# (Kernel_ServerApplyStatusEffect). Putting it on again restarts it.
+#
+# Stacks with any other apply_damage_taken status by multiplying.
+id: 1013
+name: vulnerable
+kind: status_effect
+channel: damage_taken_vulnerable
+duration_ticks: 75
+interval_ticks: 0
+replace_policy: replace
+triggers:
+  on_apply:
+    action_graph: action_vulnerable_apply
+    parameters:
+      target: event.subject

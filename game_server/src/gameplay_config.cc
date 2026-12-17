@@ -91,6 +91,14 @@ bool slip_ticks_are_authorable(std::uint32_t ticks) {
     return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
+// Mirrors damage_taken_is_authorable in simulation/public/action_graph.h, for
+// the same reason.
+bool damage_taken_is_authorable(float multiplier, std::uint32_t floor_percent) {
+    return std::isfinite(multiplier) && multiplier >= 0.0f &&
+        multiplier <= KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER && floor_percent <= 100u &&
+        (multiplier != 1.0f || floor_percent != 0u);
+}
+
 // Mirrors pull_is_authorable in simulation/public/action_graph.h, which the
 // kernel's trigger validators use; the loader says so first, with a path.
 bool pull_is_authorable(
@@ -2395,6 +2403,8 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "slide_distance_meters",
                 "grace_ticks",
                 "recover_ticks",
+                "multiplier",
+                "health_floor_percent",
             },
             path,
             source_kind,
@@ -2451,6 +2461,12 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "run_distance_meters, slide_distance_meters, grace_ticks and "
                 "recover_ticks are only supported on apply_slip: " + path);
+        }
+        if ((action["multiplier"] || action["health_floor_percent"]) &&
+            compiled_action.action_type != "apply_damage_taken") {
+            throw std::runtime_error(
+                "multiplier and health_floor_percent are only supported on "
+                "apply_damage_taken: " + path);
         }
         if (action["ui_id"] && compiled_action.action_type != "open_ui") {
             throw std::runtime_error(
@@ -3070,6 +3086,41 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             }
             compiled_action.slip_grace_ticks = static_cast<std::uint16_t>(grace);
             compiled_action.slip_recover_ticks = static_cast<std::uint16_t>(recover);
+            compiled_action.target_parameter =
+                parameter_reference_from_yaml(action["target"], "target");
+            action_parameters = {&compiled_action.target_parameter};
+        } else if (compiled_action.action_type == "apply_damage_taken") {
+            // Whom it changes the damage of, by how much, and the share of
+            // its max health no hit takes it below; how long is the status's
+            // duration_ticks (or until the server removes it).
+            for (const auto& field : action) {
+                const std::string key = field.first.as<std::string>();
+                if (key != "type" && key != "target" && key != "when" &&
+                    key != "possibility" && key != "multiplier" &&
+                    key != "health_floor_percent") {
+                    throw std::runtime_error(
+                        "apply_damage_taken takes only target, multiplier and "
+                        "health_floor_percent: " + path);
+                }
+            }
+            if (action["multiplier"]) {
+                compiled_action.damage_taken_multiplier =
+                    action["multiplier"].as<float>();
+            }
+            std::uint32_t floor_percent = 0u;
+            if (action["health_floor_percent"]) {
+                floor_percent = action["health_floor_percent"].as<std::uint32_t>();
+            }
+            if (!damage_taken_is_authorable(
+                    compiled_action.damage_taken_multiplier, floor_percent)) {
+                throw std::runtime_error(
+                    "apply_damage_taken multiplier must be finite and in 0.." +
+                    std::to_string(KERNEL_MAX_DAMAGE_TAKEN_MULTIPLIER) +
+                    ", health_floor_percent 0-100, and at least one must change "
+                    "something: " + path);
+            }
+            compiled_action.health_floor_percent =
+                static_cast<std::uint16_t>(floor_percent);
             compiled_action.target_parameter =
                 parameter_reference_from_yaml(action["target"], "target");
             action_parameters = {&compiled_action.target_parameter};
@@ -10434,6 +10485,20 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             compiled_action.slip_recover_ticks = action.slip_recover_ticks;
             continue;
         }
+        if (action.action_type == "apply_damage_taken") {
+            if (trigger_name != "on_apply") {
+                throw std::runtime_error(
+                    "apply_damage_taken is only valid in status on_apply");
+            }
+            compiled_action.action_type =
+                KernelEntityTriggerActionType_ApplyDamageTaken;
+            compiled_action.target_source = entity_ref_source(
+                trigger_parameter_value(
+                    binding, graph_parameter(action.target_parameter)));
+            compiled_action.modifier_value = action.damage_taken_multiplier;
+            compiled_action.reserve_refill_percent = action.health_floor_percent;
+            continue;
+        }
         if (action.action_type == "apply_block_actions" ||
             action.action_type == "apply_block_movement" ||
             action.action_type == "apply_untargetable") {
@@ -14732,6 +14797,8 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_string(&hash, action.repeat_stagger_lifetime_ticks_parameter);
             hash_scalar(&hash, action.reserve_refill_count);
             hash_scalar(&hash, action.reserve_refill_percent);
+            hash_float(&hash, action.damage_taken_multiplier);
+            hash_scalar(&hash, action.health_floor_percent);
             hash_string(&hash, action.collider_parameter);
             hash_string(&hash, action.lock_mode);
             hash_string(&hash, action.lock_mode_parameter);
@@ -16962,7 +17029,8 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
                 action_type == KernelEntityTriggerActionType_ApplyHoverMovement ||
                 action_type == KernelEntityTriggerActionType_ApplySlip ||
                 action_type == KernelEntityTriggerActionType_ApplyBlockMovement ||
-                action_type == KernelEntityTriggerActionType_ApplyUntargetable;
+                action_type == KernelEntityTriggerActionType_ApplyUntargetable ||
+                action_type == KernelEntityTriggerActionType_ApplyDamageTaken;
             if (!damage_or_health && !speed_modifier && !block_actions) {
                 throw std::runtime_error(
                     "status lifecycle action graph only allows damage, health change, and on_apply speed modifiers or action blocks");
@@ -16974,8 +17042,9 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
             if (block_actions && std::string_view(trigger_name) != "on_apply") {
                 throw std::runtime_error(
                     "apply_block_actions, apply_block_movement, "
-                    "apply_suspend_movement, apply_hover_movement and "
-                    "apply_untargetable are only allowed in status on_apply");
+                    "apply_suspend_movement, apply_hover_movement, "
+                    "apply_untargetable and apply_damage_taken are only allowed "
+                    "in status on_apply");
             }
             if (block_actions &&
                 action.target_source != KernelEntityRefSource_Self &&

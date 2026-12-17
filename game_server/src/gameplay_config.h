@@ -639,6 +639,10 @@ struct ActionGraphActionConfig {
     float slip_slide_distance_meters = 0.0f;
     std::uint16_t slip_grace_ticks = 0;
     std::uint16_t slip_recover_ticks = 0;
+    // apply_damage_taken only: literals. Sent as KernelActionDefinition's
+    // modifier_value and reserve_refill_percent.
+    float damage_taken_multiplier = 1.0f;
+    std::uint16_t health_floor_percent = 0;
     // open_ui only: which interface the building offers, as a literal or
     // params.<name>; see KernelActionDefinition::ui_id.
     std::uint32_t ui_id = 0;

@@ -1,0 +1,10 @@
+# vulnerable's on_apply: the king's opening after a staff slam or an advanced
+# spell (boss demo playtest 2026-12-14, M4). Every hit it takes while the
+# status stands lands at 1.5 times, damage over time included.
+id: action_vulnerable_apply
+parameters:
+  target: null
+actions:
+  - type: apply_damage_taken
+    target: params.target
+    multiplier: 1.5
