@@ -112,6 +112,14 @@ struct GameRuleNodeConfig {
     std::uint32_t hold_ticks = 0;
     float hold_radius = 0.0f;
     KernelVec3 hold_offset{0.0f, 0.0f, 0.0f};
+    // Placed on a canopy platform (spawn_group.at, by the map): the hold also
+    // wants the player within kCanopyHoldHeightMeters of the centre's height,
+    // so one knocked off the deck is out of it. On the ground only the
+    // horizontal distance counts.
+    bool hold_on_canopy = false;
+    // condition.hold_reward: the weapon item put down beside the spawn
+    // position when the hold completes (K7-4: each altar its own staff). 0: none.
+    std::uint32_t hold_reward_item_id = 0;
     GameRuleAssaultConfig assault;
     // `patrol_stage: last`: from the moment this node opens, staged patrols
     // are in their last stage whatever the time.
@@ -125,9 +133,10 @@ struct GameRuleConfig {
     std::string name;
     std::uint32_t tick_interval = 1;
     std::vector<GameRuleNodeConfig> nodes;
-    // Weapon items, one put down beside each node whose hold completes, in
-    // the order they complete.
-    std::vector<std::uint32_t> hold_reward_item_ids;
+    // graph.hold_drops: this many of this item, one each, put down round
+    // every node whose hold completes, for the players to pick up (issue 25).
+    std::uint32_t hold_drop_item_id = 0;
+    std::uint32_t hold_drop_count = 0;
 };
 
 // Runs the authored mission flows.
@@ -209,6 +218,8 @@ public:
         };
         std::vector<Assault> assaults;
         std::vector<KernelItemInstanceId> reward_items;
+        // graph.hold_drops put down so far; not taken back.
+        std::vector<KernelItemInstanceId> drop_items;
         std::vector<GroupRuntime> groups;
     };
 
@@ -232,7 +243,7 @@ private:
         KernelHandle* kernel,
         const PatrolNavigation* navigation,
         const GameRuleConfig& rule,
-        const KernelVec3& position,
+        const GameRuleNodeConfig& node,
         RuleRuntime* runtime);
     void activate_node(
         KernelHandle* kernel,

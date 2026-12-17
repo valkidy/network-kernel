@@ -42,6 +42,7 @@ inline constexpr std::uint32_t kGameRuleConditionPlayerCountAtLeast = 2;
 inline constexpr std::uint32_t kGameRuleConditionGroupActivated = 3;
 inline constexpr std::uint32_t kGameRuleConditionCountdown = 4;
 inline constexpr std::size_t kMaxGameRuleNodes = 64;
+inline constexpr std::uint32_t kMaxGameRuleHoldDrops = 8;
 inline constexpr std::size_t kMaxGameRuleEdges = 256;
 inline constexpr std::size_t kMaxGameRuleEffects = 64;
 
@@ -451,14 +452,18 @@ struct ActorTemplateConfig {
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
+        // condition.hold_reward: the weapon item this hold leaves, resolved
+        // with the rule.
+        std::string hold_reward_ref;
         GameRuleAssaultConfig assault;
         bool patrols_last_stage = false;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };
     std::vector<GameRuleNodeConfig> game_rule_nodes;
-    // graph.hold_rewards: item templates, resolved with the rule.
-    std::vector<std::string> game_rule_hold_reward_refs;
+    // graph.hold_drops: {item, count}, resolved with the rule.
+    std::string game_rule_hold_drop_ref;
+    std::uint32_t game_rule_hold_drop_count = 0;
     TriggerBindingConfig activated_trigger;
     TriggerBindingConfig collision_trigger;
     std::uint32_t collision_trigger_mask = KERNEL_COLLISION_MASK_NONE;
@@ -1067,6 +1072,7 @@ struct GameServerGameplayConfig {
         std::string tag;
         KernelVec3 position{};
         float hold_radius = 0.0f;  // 0: the game_rule's own
+        bool on_canopy = false;    // a canopy platform's, not a stamp's
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

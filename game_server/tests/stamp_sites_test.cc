@@ -150,7 +150,9 @@ bool same(const Drawn& a, const Drawn& b) {
 
 // stamps.require on the boss demo: whatever the seed, the map holds its
 // entrance, exit, king arena and three altars, up to two of them on the
-// canopy's big platforms, as far apart as asked; and no way up to the canopy winds over 1.5 turns.
+// canopy's platforms (its big discs when they have room), as far apart as
+// asked, and those known for the canopy's tighter hold; and no way up to the
+// canopy winds over 1.5 turns.
 void required_stamps(const std::vector<std::uint8_t>& bundle) {
     int drawn[3] = {};
     for (int seed = 1; seed <= 10; ++seed) {
@@ -199,11 +201,12 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                 for (const KernelVec3& o : altars)
                     require(std::hypot(o.x - node.spawn.position.x, o.z - node.spawn.position.z) >= 49.9f);
                 altars.push_back(node.spawn.position);
-                bool wide = false;
+                bool platform = false;
                 for (const gs::terrain::CanopyNode& n : canopy.nodes)
-                    wide = wide || (n.kind == gs::terrain::CanopyNodeKind::kDisc && n.x_mm / 1000.0f == node.spawn.position.x &&
+                    platform = platform || (n.kind != gs::terrain::CanopyNodeKind::kAnchor && n.x_mm / 1000.0f == node.spawn.position.x &&
                         n.z_mm / 1000.0f == node.spawn.position.z && n.y_mm / 1000.0f == node.spawn.position.y);
-                up += wide ? 1 : 0;
+                require(platform == node.hold_on_canopy);
+                up += platform ? 1 : 0;
             }
         require(spawns == 4 && altars.size() == 3u);
         require(up <= 2 && on_ground == 3 - up);
