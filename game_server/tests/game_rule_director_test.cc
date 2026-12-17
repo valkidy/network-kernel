@@ -1,3 +1,4 @@
+#include "game_server/public/game_server_types.h"
 #include "game_server/src/game_rule_director.h"
 
 #include <algorithm>
@@ -585,6 +586,7 @@ void a_boss_altar_waits_for_the_hold_and_the_kill() {
     require(agent_count(kernel) == 2u);
     const GameRuleDirector::BossFight fight = director.boss_fights().at(0);
     require(fight.in_progress() && fight.net_id != 0u && fight.ticks_left > 280u);
+    require(GameRuleDirector::mission_objective_state(fight) == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
     // Out beyond the altar from the player, who stands on its -x side.
     const std::vector<KernelVec3> agents = agent_positions(kernel);
     require(std::any_of(agents.begin(), agents.end(), [](const KernelVec3& at) {
@@ -603,6 +605,10 @@ void a_boss_altar_waits_for_the_hold_and_the_kill() {
     Kernel_Update(kernel, 1.0f / 30.0f);
     run(2);
     require(director.boss_fights()[0].state == GameRuleDirector::BossState::kDefeated);
+    // Killed: DONE on the wire, with no time limit left to show.
+    require(GameRuleDirector::mission_objective_state(director.boss_fights()[0]) ==
+            GAME_SERVER_MISSION_OBJECTIVE_DONE);
+    require(director.boss_fights()[0].ticks_left == 0u);
     require(runtime.status == GameRuleStatus::kCompleted);
     require(director.patrol_combat_zones().empty());
 
@@ -644,6 +650,10 @@ void a_boss_altar_opens_on_its_time_limit() {
     require(director.boss_fights()[0].in_progress() && agent_count(kernel) == 2u);
     for (int tick = 0; tick < 20; ++tick) director.tick(kernel);
     require(director.boss_fights()[0].state == GameRuleDirector::BossState::kTimedOut);
+    // Timed out: TIMED_OUT on the wire, not DONE.
+    require(GameRuleDirector::mission_objective_state(director.boss_fights()[0]) ==
+            GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT);
+    require(director.boss_fights()[0].ticks_left == 0u);
     require(director.boss_fights()[0].net_id == boss);
     require(director.runtimes()[0].status == GameRuleStatus::kCompleted);
     require(director.runtimes()[0].hold_done[0] == 0u);
