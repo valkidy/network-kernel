@@ -183,11 +183,16 @@ void GameRuleDirector::tick_assault(
     KernelHandle* kernel,
     const PatrolNavigation* navigation,
     AgentBudget* budget,
+    SpawnerDirector* spawner,
     const std::vector<KernelServerEntityState>& targets,
     const GameRuleAssaultConfig& assault,
     RuleRuntime::Assault* runtime) {
     if (runtime->ticks_until_wave > 0u || targets.empty()) {
         return;
+    }
+    std::uint32_t coming = 0;
+    for (const RuleRuntime::Assault::Portal& portal : runtime->portals) {
+        coming += portal.count;
     }
     std::uint32_t near = 0;
     std::erase_if(runtime->member_net_ids, [&](std::uint32_t net_id) {
@@ -208,8 +213,10 @@ void GameRuleDirector::tick_assault(
     }
     std::uint64_t* random_state = &runtime->random_state;
     const std::uint32_t count = next_in_range(random_state, assault.count_min, assault.count_max);
-    // Whole waves only, as patrols and spawners.
-    if (near + count > assault.max_live || (budget != nullptr && budget->room() < count)) {
+    // Whole waves only, as patrols and spawners. A wave behind an open door
+    // counts as here already: it will be in a few seconds.
+    if (near + coming + count > assault.max_live ||
+        (budget != nullptr && budget->room() < count)) {
         runtime->ticks_until_wave = kAssaultRetryTicks;
         return;
     }
@@ -228,6 +235,43 @@ void GameRuleDirector::tick_assault(
     for (std::size_t entry = 0; entry < drawn.size(); ++entry) {
         template_ids.insert(
             template_ids.end(), drawn[entry], assault.composition[entry].entity_template_id);
+    }
+    if (assault.portal_template_id != 0u && spawner != nullptr) {
+        // A door where the wave would have appeared, its front to the
+        // target: the wave walks out of it towards them once the warning is
+        // over. Nothing is spent yet -- the spawner spends the budget when
+        // the units exist.
+        const float to_x = target.position.x - origin.x;
+        const float to_z = target.position.z - origin.z;
+        const float half_yaw = 0.5f * std::atan2(to_z, to_x);
+        KernelServerEntityCreateInfo portal_info{};
+        portal_info.struct_size = sizeof(portal_info);
+        portal_info.entity_template_id = assault.portal_template_id;
+        portal_info.position = origin;
+        // A turn about +y that brings the door's +x onto (to_x, to_z).
+        portal_info.rotation = KernelQuat{0.0f, -std::sin(half_yaw), 0.0f, std::cos(half_yaw)};
+        std::uint32_t portal = 0;
+        AgentControllerSpec controller;
+        controller.role = AgentControllerRole::kLockTarget;
+        controller.target_net_id = target.net_id;
+        const auto count_out = static_cast<std::uint32_t>(template_ids.size());
+        if (!Kernel_ServerCreateEntity(kernel, &portal_info, &portal) || portal == 0u ||
+            !spawner->request_wave(
+                kernel, SpawnerWaveRequest{portal, std::move(template_ids), controller})) {
+            spdlog::error("game rule assault portal failed template={}", assault.portal_template_id);
+            if (portal != 0u) {
+                (void)Kernel_ServerDestroyEntity(kernel, portal, KernelDespawnReason_Expired);
+            }
+            runtime->ticks_until_wave = kAssaultRetryTicks;
+            return;
+        }
+        runtime->portals.push_back(RuleRuntime::Assault::Portal{portal, count_out});
+        ++runtime->waves;
+        runtime->ticks_until_wave = assault.interval_ticks;
+        spdlog::info(
+            "game rule assault portal wave={} count={} target={} portal={}",
+            runtime->waves, count_out, target.net_id, portal);
+        return;
     }
     std::uint32_t spawned = 0;
     for (const std::uint32_t template_id : template_ids) {
@@ -303,9 +347,29 @@ void GameRuleDirector::note_activated(std::uint32_t net_id) {
 void GameRuleDirector::tick(
     KernelHandle* kernel,
     const PatrolNavigation* navigation,
-    AgentBudget* budget) {
+    AgentBudget* budget,
+    SpawnerDirector* spawner) {
     if (kernel == nullptr) {
         return;
+    }
+    // Every tick, not only on update ticks: what the doors put out last tick
+    // joins the assault that opened them, and a door that closed empty stops
+    // counting.
+    if (spawner != nullptr) {
+        for (RuleRuntime& runtime : runtimes_) {
+            for (RuleRuntime::Assault& assault : runtime.assaults) {
+                std::erase_if(assault.portals, [&](const RuleRuntime::Assault::Portal& portal) {
+                    SpawnerRequestOutcome outcome;
+                    if (!spawner->take_request_outcome(portal.carrier_net_id, &outcome)) {
+                        return false;
+                    }
+                    assault.member_net_ids.insert(
+                        assault.member_net_ids.end(),
+                        outcome.unit_net_ids.begin(), outcome.unit_net_ids.end());
+                    return true;
+                });
+            }
+        }
     }
     for (std::size_t rule_index = 0; rule_index < rules_.size(); ++rule_index) {
         const GameRuleConfig& rule = rules_[rule_index];
@@ -418,7 +482,7 @@ void GameRuleDirector::tick(
                             kernel, navigation, rule, node.spawn.position, &runtime);
                     } else if (node.assault.authored) {
                         tick_assault(
-                            kernel, navigation, budget, holders, node.assault,
+                            kernel, navigation, budget, spawner, holders, node.assault,
                             &runtime.assaults[offset]);
                     }
                 }
@@ -426,7 +490,7 @@ void GameRuleDirector::tick(
                 completed = runtime.countdown_ticks[offset] == 0u;
                 if (!completed && node.assault.authored) {
                     tick_assault(
-                        kernel, navigation, budget, players, node.assault,
+                        kernel, navigation, budget, spawner, players, node.assault,
                         &runtime.assaults[offset]);
                 }
             } else {
@@ -434,6 +498,15 @@ void GameRuleDirector::tick(
             }
             if (completed) {
                 runtime.node_states[offset] = GameRuleNodeState::kCompleted;
+                // The hold is over: a door still in its warning closes with
+                // nothing put out. What has already come out stays.
+                for (const RuleRuntime::Assault::Portal& portal :
+                     runtime.assaults[offset].portals) {
+                    if (spawner != nullptr) {
+                        (void)spawner->cancel_request(kernel, portal.carrier_net_id);
+                    }
+                }
+                runtime.assaults[offset].portals.clear();
             }
         }
 

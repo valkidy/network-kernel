@@ -47,10 +47,15 @@ game_rule:
   hold_rewards: [stateful_weapon_fire_ball, stateful_weapon_call_lightning, stateful_weapon_tornado]
   # Where each spawn_group stands comes from the map (spawn_group.at): the
   # place a required stamp carries that tag, or a platform of the canopy.
+  # Every assault comes through a reinforcement portal (item 17): a door opens
+  # where the wave would have appeared, stands empty for 7 s as the warning,
+  # then the wave walks out of it. A door still empty when its hold completes
+  # closes with nothing put out.
   assaults:
     # A lone player's patrol squad (patrol 8): these altars are where they learn
     # the warrior and the mage, mage shells and all.
     altar_squad:
+      portal: reinforcement_portal
       interval_ticks: 240
       max_live: 6
       ring: {min_meters: 20.0, max_meters: 28.0}
@@ -69,6 +74,7 @@ game_rule:
         - {type: spawn_group, group: altar_1, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 0}]}
       condition: {type: group_activated, group: altar_1, hold_ticks: 1350, hold_radius: 14.0}
       assault:
+        portal: reinforcement_portal
         interval_ticks: 240
         max_live: 5
         ring: {min_meters: 20.0, max_meters: 28.0}
@@ -103,6 +109,7 @@ game_rule:
       # Patrols at their densest (patrol 8's last stage) from here on.
       patrol_stage: last
       assault:
+        portal: reinforcement_portal
         interval_ticks: 180
         max_live: 8
         ring: {min_meters: 20.0, max_meters: 30.0}

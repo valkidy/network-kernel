@@ -135,8 +135,26 @@ AgentRuntimeManager::AgentRuntimeManager(
     // Not filtered by the preload list: a spawner is active because its
     // carrier is in the world, which is the whole point of putting the rule
     // on the carrier.
+    // How fast and how wide each unit is, for timing a walk out of a door
+    // (phasing, and when a requested door closes behind its last unit).
+    std::vector<SpawnerUnitBody> unit_bodies;
+    for (const std::vector<ActorTemplateConfig>* list : {&config_.actor_templates, &config_.entity_templates}) {
+        for (const ActorTemplateConfig& actor : *list) {
+            SpawnerUnitBody body;
+            body.entity_template_id = actor.actor_template_id;
+            body.move_speed_meters_per_second = actor.move_speed_meters_per_second;
+            for (const ColliderTemplateConfig& collider : config_.colliders.templates) {
+                // A capsule carries its radius in y (collider_template_radius).
+                if (collider.definition.template_id == actor.movement_collider_template_id) {
+                    body.radius_meters = collider.definition.shape_params.y;
+                }
+            }
+            unit_bodies.push_back(body);
+        }
+    }
     spawner_director_ = SpawnerDirector(
-        config_.spawner_carriers, config_.reinforce_budget.max_live_agents);
+        config_.spawner_carriers, config_.reinforce_budget.max_live_agents,
+        std::move(unit_bodies));
     alert_carrier_template_ids_.clear();
     for (const SpawnerCarrierConfig& carrier : config_.spawner_carriers) {
         if (carrier.spawner.trigger == SpawnerTrigger::kOnAlert) {
@@ -1563,7 +1581,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     agent_budget.spend(
         world_rule_director_.spawned_agent_count() - world_rule_spawned_before);
 
-    game_rule_director_.tick(kernel_, &patrol_navigation_, &agent_budget);
+    game_rule_director_.tick(kernel_, &patrol_navigation_, &agent_budget, &spawner_director_);
     take_controllers(game_rule_director_.take_spawned_controllers(), &pending_controllers_);
     // Last tick's engagement: the controllers that produced it have all run,
     // and nothing has been created since.
@@ -1680,6 +1698,10 @@ const GameRuleDirector& AgentRuntimeManager::game_rule_director() const {
 }
 
 const SpawnerDirector& AgentRuntimeManager::spawner_director() const {
+    return spawner_director_;
+}
+
+SpawnerDirector& AgentRuntimeManager::spawner_director() {
     return spawner_director_;
 }
 

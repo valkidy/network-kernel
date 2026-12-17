@@ -342,7 +342,7 @@ void misauthored_on_alert_is_refused(CatalogCopy* catalog) {
             catalog->grunt() +
                 replace_once(kGruntCallsForHelp, "on_alert", "on_sight"),
             nest),
-        "spawner trigger must be interval or on_alert"));
+        "spawner trigger must be interval, on_alert or on_request"));
 
     // A limit on calls means nothing on a clock.
     require(names(

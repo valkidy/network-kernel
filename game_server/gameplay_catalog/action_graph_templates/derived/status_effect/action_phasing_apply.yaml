@@ -1,0 +1,13 @@
+# phasing's on_apply: a unit still on the far side of a reinforcement portal is
+# somewhere else. Nothing may strike or pick it (its hit volume leaves every
+# query: shots pass through to whatever is behind it, lock-on weapons and area
+# effects skip it), and it may not act -- a precaution, since a unit walking out
+# of a door is not the AI's yet anyway. Its movement capsule stays.
+id: action_phasing_apply
+parameters:
+  target: null
+actions:
+  - type: apply_untargetable
+    target: params.target
+  - type: apply_block_actions
+    target: params.target

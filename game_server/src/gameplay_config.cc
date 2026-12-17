@@ -185,6 +185,8 @@ void hash_controller_spec(std::uint64_t* hash, const AgentControllerSpec& spec) 
     }
 }
 
+void hash_string(std::uint64_t* hash, const std::string& value);
+
 void hash_game_rule_hold(
     std::uint64_t* hash,
     std::uint32_t hold_ticks,
@@ -205,6 +207,7 @@ void hash_game_rule_hold(
         hash_scalar(hash, entry.min_count);
         hash_scalar(hash, entry.max_count);
     }
+    hash_string(hash, assault.portal_ref);
 }
 
 void hash_vec2(std::uint64_t* hash, const KernelVec2& value) {
@@ -566,6 +569,7 @@ void hash_actor_template(
     hash_vec3(hash, actor_template.spawner.offset);
     hash_scalar(hash, actor_template.spawner.seed);
     hash_scalar(hash, actor_template.spawner.interval_ticks);
+    hash_scalar(hash, actor_template.spawner.first_wave_delay_ticks);
     hash_scalar(hash, actor_template.spawner.max_live_agents);
     hash_float(hash, actor_template.spawner.radius);
     hash_scalar(hash, actor_template.spawner.count_min);
@@ -580,6 +584,7 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.spawner.entry.max_ticks);
     hash_scalar(hash, actor_template.spawner.entry.stagger_ticks);
     hash_scalar(hash, actor_template.spawner.entry.movement_collision_mask);
+    hash_string(hash, actor_template.spawner.entry.phasing_status_ref);
     for (const SpawnerEntryExit& door : actor_template.spawner.entry.exits) {
         hash_vec3(hash, door.start);
         hash_vec3(hash, door.exit);
@@ -6522,7 +6527,7 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
     };
     reject_unknown_keys(
         node,
-        {"interval_ticks", "max_live", "ring", "count", "seed", "composition"},
+        {"interval_ticks", "max_live", "ring", "count", "seed", "composition", "portal"},
         path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
     only(node, {"interval_ticks", "max_live", "ring", "count", "composition"});
     reject_unknown_keys(
@@ -6542,6 +6547,9 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
     assault.count_min = node["count"]["min"].as<std::uint32_t>();
     assault.count_max = node["count"]["max"].as<std::uint32_t>();
     assault.seed = node["seed"] ? node["seed"].as<std::uint32_t>() : 1u;
+    if (node["portal"]) {
+        assault.portal_ref = node["portal"].as<std::string>();
+    }
     for (const YAML::Node& entry_node : node["composition"]) {
         reject_unknown_keys(
             entry_node, {"entity_template", "min", "max"},
@@ -7746,6 +7754,10 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
             for (SpawnCompositionEntry& entry : node.assault.composition) {
                 entry.entity_template_id = entity_template_ref_from_yaml(
                     YAML::Node(entry.entity_template_ref), entity_templates);
+            }
+            if (!node.assault.portal_ref.empty()) {
+                node.assault.portal_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(node.assault.portal_ref), entity_templates);
             }
             if (!node.has_spawn_effect) {
                 continue;
@@ -13253,6 +13265,19 @@ SpawnerConfig spawner_from_yaml(
     if (!node) {
         return spawner;
     }
+    // A requested door has no wave of its own (SpawnerTrigger::kOnRequest):
+    // anything that would describe one is refused rather than ignored.
+    const bool on_request =
+        node["trigger"] && node["trigger"].as<std::string>() == "on_request";
+    if (on_request) {
+        reject_unknown_keys(
+            node,
+            {"trigger", "first_wave_delay_ticks", "entry"},
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+            template_id);
+    }
     reject_unknown_keys(
         node,
         {
@@ -13260,6 +13285,7 @@ SpawnerConfig spawner_from_yaml(
             "calls_per_alert",
             "seed",
             "interval_ticks",
+            "first_wave_delay_ticks",
             "max_live_agents",
             "radius",
             "offset",
@@ -13287,10 +13313,15 @@ SpawnerConfig spawner_from_yaml(
             spawner.trigger = SpawnerTrigger::kInterval;
         } else if (trigger == "on_alert") {
             spawner.trigger = SpawnerTrigger::kOnAlert;
+        } else if (trigger == "on_request") {
+            spawner.trigger = SpawnerTrigger::kOnRequest;
         } else {
             throw std::runtime_error(
-                "spawner trigger must be interval or on_alert: " + trigger);
+                "spawner trigger must be interval, on_alert or on_request: " + trigger);
         }
+    }
+    if (node["first_wave_delay_ticks"]) {
+        spawner.first_wave_delay_ticks = node["first_wave_delay_ticks"].as<std::uint32_t>();
     }
     if (node["calls_per_alert"]) {
         // Refused rather than ignored: on a clock it would read as a limit that
@@ -13316,44 +13347,47 @@ SpawnerConfig spawner_from_yaml(
     if (node["radius"]) {
         spawner.radius = node["radius"].as<float>();
     }
-    const YAML::Node count = node["count"];
-    if (!count || !count["min"] || !count["max"]) {
-        throw std::runtime_error("spawner requires count with min and max");
-    }
-    reject_unknown_keys(
-        count,
-        {"min", "max"},
-        path,
-        source_kind,
-        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
-        template_id);
-    spawner.count_min = count["min"].as<std::uint32_t>();
-    spawner.count_max = count["max"].as<std::uint32_t>();
-    const YAML::Node composition = node["composition"];
-    if (!composition || !composition.IsSequence()) {
-        throw std::runtime_error("spawner composition must be a sequence");
-    }
-    for (const YAML::Node& entry_node : composition) {
+    // A requested door has nothing of a wave to read; the door is all there is.
+    if (!on_request) {
+        const YAML::Node count = node["count"];
+        if (!count || !count["min"] || !count["max"]) {
+            throw std::runtime_error("spawner requires count with min and max");
+        }
         reject_unknown_keys(
-            entry_node,
-            {"entity_template", "min", "max"},
+            count,
+            {"min", "max"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
             template_id);
-        if (!entry_node["entity_template"] || !entry_node["min"] ||
-            !entry_node["max"]) {
-            throw std::runtime_error(
-                "spawner composition entry requires entity_template, min and max");
+        spawner.count_min = count["min"].as<std::uint32_t>();
+        spawner.count_max = count["max"].as<std::uint32_t>();
+        const YAML::Node composition = node["composition"];
+        if (!composition || !composition.IsSequence()) {
+            throw std::runtime_error("spawner composition must be a sequence");
         }
-        SpawnCompositionEntry entry;
-        // Ref only. The template it names may not be loaded yet, so ids are
-        // resolved in apply_catalog_spawner_config once every template exists --
-        // the same reason the patrol composition resolves in a catalog pass.
-        entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
-        entry.min_count = entry_node["min"].as<std::uint32_t>();
-        entry.max_count = entry_node["max"].as<std::uint32_t>();
-        spawner.composition.push_back(std::move(entry));
+        for (const YAML::Node& entry_node : composition) {
+            reject_unknown_keys(
+                entry_node,
+                {"entity_template", "min", "max"},
+                path,
+                source_kind,
+                KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+                template_id);
+            if (!entry_node["entity_template"] || !entry_node["min"] ||
+                !entry_node["max"]) {
+                throw std::runtime_error(
+                    "spawner composition entry requires entity_template, min and max");
+            }
+            SpawnCompositionEntry entry;
+            // Ref only. The template it names may not be loaded yet, so ids are
+            // resolved in apply_catalog_spawner_config once every template exists --
+            // the same reason the patrol composition resolves in a catalog pass.
+            entry.entity_template_ref = entry_node["entity_template"].as<std::string>();
+            entry.min_count = entry_node["min"].as<std::uint32_t>();
+            entry.max_count = entry_node["max"].as<std::uint32_t>();
+            spawner.composition.push_back(std::move(entry));
+        }
     }
     // `entry:` -- how a unit gets out of the carrier. Absent, a wave appears
     // around it the way it always did.
@@ -13361,7 +13395,7 @@ SpawnerConfig spawner_from_yaml(
     if (entry_node) {
         reject_unknown_keys(
             entry_node,
-            {"max_ticks", "stagger_ticks", "movement_collision_mask", "exits"},
+            {"max_ticks", "stagger_ticks", "movement_collision_mask", "exits", "phasing"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
@@ -13378,6 +13412,10 @@ SpawnerConfig spawner_from_yaml(
             spawner.entry.movement_collision_mask =
                 movement_collision_mask_from_yaml(
                     entry_node["movement_collision_mask"]);
+        }
+        if (entry_node["phasing"]) {
+            // A status name, resolved once the statuses are all loaded.
+            spawner.entry.phasing_status_ref = entry_node["phasing"].as<std::string>();
         }
         const YAML::Node exits = entry_node["exits"];
         if (!exits || !exits.IsSequence() || exits.size() == 0) {
@@ -13685,7 +13723,8 @@ std::vector<PatrolSquadTier> patrol_squad_tiers_from_yaml(
 // metres here by naming it.
 std::string validate_spawner_entry_placement(
     const GameServerGameplayConfig& config,
-    const EntityTemplateConfig& carrier) {
+    const EntityTemplateConfig& carrier,
+    const std::vector<SpawnCompositionEntry>& units) {
     constexpr float kServerTicksPerSecond = 30.0f;
     const SpawnerEntryConfig& entry = carrier.spawner.entry;
     KernelVec3 carrier_center{};
@@ -13704,7 +13743,7 @@ std::string validate_spawner_entry_placement(
     // through the gap, and the slowest has to cover the distance in time.
     float widest_radius = 0.0f;
     float slowest_speed = 0.0f;
-    for (const SpawnCompositionEntry& composition : carrier.spawner.composition) {
+    for (const SpawnCompositionEntry& composition : units) {
         const auto unit = std::find_if(
             config.entity_templates.begin(),
             config.entity_templates.end(),
@@ -13813,6 +13852,21 @@ void apply_catalog_spawner_config(
         if (!error.empty()) {
             throw std::runtime_error(error + ": " + entity_template.name);
         }
+        SpawnerEntryConfig& entry = entity_template.spawner.entry;
+        if (!entry.phasing_status_ref.empty()) {
+            const auto status = std::find_if(
+                config->status_effect_templates.begin(),
+                config->status_effect_templates.end(),
+                [&entry](const StatusEffectTemplateConfig& candidate) {
+                    return candidate.name == entry.phasing_status_ref;
+                });
+            if (status == config->status_effect_templates.end()) {
+                throw std::runtime_error(
+                    "spawner entry phasing names an unknown status: " +
+                    entry.phasing_status_ref);
+            }
+            entry.phasing_status_id = status->status_effect_id;
+        }
         if (entity_template.spawner.trigger == SpawnerTrigger::kOnAlert) {
             // The trigger reads the carrier's sentry state, which only the
             // sentry and chaser controllers keep.
@@ -13840,11 +13894,15 @@ void apply_catalog_spawner_config(
                     entity_template.name);
             }
         }
-        if (entity_template.spawner.entry.authored) {
+        // A requested door's wave is its requester's: each assault that names
+        // it is checked against it (validate_gameplay_config).
+        if (entity_template.spawner.entry.authored &&
+            entity_template.spawner.trigger != SpawnerTrigger::kOnRequest) {
             // Only once the composition's ids are resolved above: this reads the
             // templates the wave is made of.
             const std::string entry_error =
-                validate_spawner_entry_placement(*config, entity_template);
+                validate_spawner_entry_placement(
+                    *config, entity_template, entity_template.spawner.composition);
             if (!entry_error.empty()) {
                 throw std::runtime_error(
                     entry_error + ": " + entity_template.name);
@@ -15201,6 +15259,30 @@ std::vector<std::string> validate_gameplay_config(
                 validate_controller_spec(
                     config, charge, entry.entity_template_id,
                     "game_rule " + rule.name + " assault", &errors);
+            }
+            if (node.assault.portal_template_id != 0u) {
+                const auto portal = std::find_if(
+                    config.entity_templates.begin(), config.entity_templates.end(),
+                    [&](const EntityTemplateConfig& candidate) {
+                        return candidate.actor_template_id == node.assault.portal_template_id;
+                    });
+                if (portal == config.entity_templates.end() ||
+                    !portal->spawner.authored ||
+                    portal->spawner.trigger != SpawnerTrigger::kOnRequest) {
+                    errors.push_back(
+                        "game_rule " + rule.name + " assault portal is not a spawner "
+                        "with trigger on_request: " + node.assault.portal_ref);
+                } else {
+                    // The door is the portal's, the units the assault's: only
+                    // together can they say whether every unit gets out.
+                    const std::string placement = validate_spawner_entry_placement(
+                        config, *portal, node.assault.composition);
+                    if (!placement.empty()) {
+                        errors.push_back(
+                            "game_rule " + rule.name + " assault portal " +
+                            node.assault.portal_ref + ": " + placement);
+                    }
+                }
             }
         }
     }
