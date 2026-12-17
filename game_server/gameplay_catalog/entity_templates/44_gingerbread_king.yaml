@@ -142,18 +142,13 @@ boss_phases:
       hold_ticks: 210
       hold_retreat_meters: 24.0
       locomotion: {stop_distance_meters: 20.0, resume_distance_meters: 24.0, retreat_trigger_meters: 12.0}
-# Every 20 s of the fight, up to 6 alive.
-spawner:
-  trigger: on_alert
-  calls_per_alert: 0
-  interval_ticks: 600
-  max_live_agents: 6
-  radius: 5.0
-  count: {min: 3, max: 4}
-  composition:
-    - entity_template: gingerbread
-      min: 2
-      max: 2
-    - entity_template: gingerbread_warrior
-      min: 1
-      max: 2
+      # 20%: a door by each player and one more (at most 4), then a wave
+      # every 30 s; each wave holds him again (M1). His only reinforcements.
+      portals:
+        base: 1
+        per_player: 1
+        max: 4
+        every_ticks: 900
+        units:
+          - {entity_template: gingerbread, count: 2}
+          - {entity_template: gingerbread_warrior, count: 1}

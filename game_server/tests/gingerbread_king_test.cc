@@ -5,7 +5,8 @@
 //   - his marker expires into king_ice_cone (a projectile's on_expired
 //     spawn_entity), which stands 150 ticks (W5b);
 //   - a cone that grows on a player does not hold it;
-//   - he keeps calling reinforcements, never more than 6 alive;
+//   - at full health he calls no reinforcements (boss_phases doors open at
+//     20%: king_boss_phases_test);
 //   - crowded, he swings his staff or runs;
 //   - a warrior's charge ends at a cone in its way and staggers it.
 
@@ -253,7 +254,7 @@ int main() {
     require(cone_min >= 149 && cone_max <= 152);
     require(walked > 2.0f);
     require(player_hits > 0u && king_side_hits == 0u);
-    require(most_live >= 3u && most_live <= 6u);
+    require(most_live == 0u);
 
     // Fight 2: the player stays at his side.
     int slams = 0;

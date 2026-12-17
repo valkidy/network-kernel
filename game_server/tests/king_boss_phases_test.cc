@@ -2,6 +2,7 @@
 // boss_phases) against two players, on flat ground:
 //   - full health: single spells, no phase status;
 //   - 50%: frozen ground, one door by the nearest player, fire balls only;
+//   - 20%: three doors round the two players, another wave 900 ticks on;
 //   - a blow past 80% stops on 80% (M5) and starts P2: king_advanced and a
 //     hold (king_hold) during which his health stays on the threshold;
 //   - P2's advanced casts share their commits between the players in sight
@@ -325,6 +326,31 @@ int main() {
     step();
     require(state_of(king).hp == 3000u);
     require(has_status(king, 1021u) && has_status(king, 1022u) && has_status(king, 1020u));
+    // Doors: 1 + 2 players, the nearest player's first, then the other's.
+    std::vector<std::uint32_t> door_ids;
+    const auto count_doors = [&]() {
+        std::uint32_t fresh = 0;
+        for (const KernelServerEntityState& door : all_of(portal_template)) {
+            if (std::find(door_ids.begin(), door_ids.end(), door.net_id) != door_ids.end()) continue;
+            door_ids.push_back(door.net_id);
+            ++fresh;
+        }
+        return fresh;
+    };
+    {
+        const std::vector<KernelServerEntityState> low_doors = all_of(portal_template);
+        require(low_doors.size() == 3u);
+        std::uint32_t by_near = 0, by_far = 0;
+        for (const KernelServerEntityState& door : low_doors) {
+            const float to_near = flat_distance(door.position, state_of(near_player).position);
+            const float to_far = flat_distance(door.position, state_of(far_player).position);
+            std::printf("[phases] 20%%: door %.1f m from near, %.1f m from far\n", to_near, to_far);
+            by_near += to_near >= 7.5f && to_near <= 12.5f ? 1u : 0u;
+            by_far += to_far >= 7.5f && to_far <= 12.5f ? 1u : 0u;
+        }
+        require(by_near >= 1u && by_far >= 1u);
+        (void)count_doors();
+    }
     float nearest = 0.0f;
     for (int tick = 0; tick < 200; ++tick) {
         keep_players();
@@ -335,6 +361,22 @@ int main() {
     }
     std::printf("[phases] P3: nearest player %.1f m after the hold\n", nearest);
     require(nearest > 18.0f);
+    // P3 waves: another every 900 ticks (lightning casts may put one off),
+    // each holding him again.
+    std::uint32_t waves = 0, wave_doors = 0;
+    bool held_at_wave = false;
+    for (int tick = 200; tick < 1500; ++tick) {
+        keep_players();
+        step();
+        const std::uint32_t fresh = count_doors();
+        if (fresh > 0u) {
+            ++waves;
+            wave_doors += fresh;
+            held_at_wave = has_status(king, 1022u);
+            std::printf("[phases] P3 wave at tick %d: %u doors\n", tick, fresh);
+        }
+    }
+    require(waves == 1u && wave_doors >= 1u && wave_doors <= 3u && held_at_wave);
 
     Kernel_Destroy(kernel);
     std::printf("king_boss_phases_test passed\n");
