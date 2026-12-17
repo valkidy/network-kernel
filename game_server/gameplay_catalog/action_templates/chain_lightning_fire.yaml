@@ -1,5 +1,5 @@
 # Chain Lightning: two locks a second while held. Each commit spends a whole
-# lock (the bolt's max_hit_count), found or not, so a 24-round magazine is four
+# lock (the bolt's max_hit_count), found or not, so the 90-round magazine is 15
 # commits.
 #
 # Its own fire action, not shared with any other weapon: a client tells a
