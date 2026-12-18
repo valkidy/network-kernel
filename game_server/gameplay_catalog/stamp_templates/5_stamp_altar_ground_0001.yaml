@@ -12,7 +12,7 @@ mesh: 5_stamp_altar_ground_0001.nksm
 # share of a 3 m band inside each edge at border height: S 1, E 1, N 1, W 1
 # Sites: each draws one option per placed stamp (stamp frame, metres; y from the border).
 sites:
-  - name: "alter"
+  - name: "altar"
     options:
       - {weight: 1, tag: altar_ground, position: {x: 3, y: 0.5, z: 3}, hold_radius: 13}
 # Where it may stand: biome, and which of its features.
