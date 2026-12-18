@@ -185,6 +185,7 @@ namespace NetworkExample.Kernel.Editor
                 GameServerConstants.MissionObjectiveDone == 1 &&
                 GameServerConstants.MissionObjectiveHolding == 2 &&
                 GameServerConstants.MissionObjectiveHoldPaused == 3 &&
+                GameServerConstants.MissionObjectiveTimedOut == 4 &&
                 GameServerConstants.UiMissionAltar == 6,
                 "GameServer mission protocol constants mismatch.");
             Require(

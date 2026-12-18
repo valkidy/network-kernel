@@ -104,6 +104,8 @@ namespace NetworkExample.Kernel
         public const byte MissionObjectiveDone = 1;
         public const byte MissionObjectiveHolding = 2;
         public const byte MissionObjectiveHoldPaused = 3;
+        // The boss left when its fight time limit expired; the mission continues.
+        public const byte MissionObjectiveTimedOut = 4;
 
         // The interface a prop's open_ui names when it means the level list.
         public const uint UiLevelSelect = 4;

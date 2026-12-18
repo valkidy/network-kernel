@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- exposes boss mission timeout state in C#
+- updates boss demo stamps and preserves stamp collision meshes in catalog bundles
+
+
+0.7.0 release notes:
+
 - aligns ABI 115 eight-slot actor weapon layouts while retaining four player weapon categories
 - adds server status apply/remove bindings and damage-taken status support
 
