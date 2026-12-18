@@ -2,8 +2,8 @@
 id: 7
 name: level_entrance_0001
 heights: 7_stamp_level_entrance_0001.hf
-# source: Assets/LevelEditor/Content/Stamps/12x12_Level_entrance_0001.asset (TerrainData 12x12_Level_entrance_0001), resolution 513, height range 20 m
-# format nkhf/1; size 12 x 12 m; spacing 0.3 m; samples 41 x 41
+# source: Assets/LevelEditor/Content/Stamps/6x6_Level_entrance_0001.asset (TerrainData 6x6_Level_entrance_0001), resolution 513, height range 20 m
+# format nkhf/1; size 6 x 6 m; spacing 0.3 m; samples 21 x 21
 # datum 10 m subtracted: the border sits on 0; height 0..0 cm; border off by at most 0 m
 # narrowest flat band inside each edge (null: flat across): S null, E null, N null, W null m
 # share of a 3 m band inside each edge at border height: S 1, E 1, N 1, W 1
@@ -11,6 +11,6 @@ heights: 7_stamp_level_entrance_0001.hf
 sites:
   - name: "level_entrance"
     options:
-      - {weight: 1, entity_template: level_gate_exit, position: {x: 6, y: 0, z: 6}, rotation: {x: 0, y: 0, z: 0, w: 1}, grounded: true}
+      - {weight: 1, entity_template: level_gate_exit, position: {x: 3, y: 0, z: 3}, rotation: {x: 0, y: 0, z: 0, w: 1}, grounded: true}
 # Where it may stand: biome, and which of its features.
 biomes: {desert: [plain, dunes, rock], forest: [plain, rock], forest_demo: [plain], forest_solo: [plain], highland: [plain, ridge, rock]}

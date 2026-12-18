@@ -220,7 +220,9 @@
  * it, and once with phase NONE when it ends. The whole state every time.
  *   u8  phase                GAME_SERVER_MISSION_PHASE_*
  *   u32 elapsed_ms           since the party entered the level
- *   u32 countdown_ms         left of the extraction countdown; 0 otherwise
+ *   u32 countdown_ms         left of the extraction countdown while one runs;
+ *                            else, while a boss fight is on, of its time
+ *                            limit; 0 otherwise
  *   i32 remaining_revives    the party's; -1 for unlimited
  *   u8  objective_count
  *   objective_count x {      those the mission has opened so far
@@ -265,6 +267,9 @@
  * player is near enough. */
 #define GAME_SERVER_MISSION_OBJECTIVE_HOLDING 2u
 #define GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED 3u
+/* A boss whose fight's time limit ran out before it was killed: it left, and
+ * the mission goes on as for a kill. */
+#define GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT 4u
 
 /* The interface a prop's open_ui names (1 rest, 2 loadout and 3 camp are the
  * buildings'): the level list. Answered with OPEN_UI, not by going inside. */

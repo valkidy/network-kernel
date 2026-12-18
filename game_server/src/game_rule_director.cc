@@ -1,4 +1,5 @@
 #include "game_server/src/game_rule_director.h"
+#include "game_server/public/game_server_types.h"
 
 #include <algorithm>
 #include <limits>
@@ -696,6 +697,16 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
         }
     }
     return zones;
+}
+
+std::uint8_t GameRuleDirector::mission_objective_state(const BossFight& fight) {
+    switch (fight.state) {
+        case BossState::kDefeated: return GAME_SERVER_MISSION_OBJECTIVE_DONE;
+        case BossState::kTimedOut: return GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT;
+        case BossState::kNone:
+        case BossState::kFighting: break;
+    }
+    return GAME_SERVER_MISSION_OBJECTIVE_OPEN;
 }
 
 std::vector<GameRuleDirector::BossFight> GameRuleDirector::boss_fights() const {
