@@ -186,7 +186,7 @@ const BiomeTemplate kForest = [] {
     t.rock_top_q16 = pq(75, 95);
     t.forest_share_pct = {30, 45};
     t.stamps_tagged_only = true;   // forest-only stamps (user 2026-12-03)
-    t.canopy.spiral_grade_q16 = 13107;  // 20%: 24 m in ~120 m of walk (user 2026-12-04)
+    t.canopy.spiral_grade_q16 = t.canopy.ramp_grade_q16 = 32768;  // 50%: 24 m in ~50 m of walk (user 2026-12-22)
     return t;
 }();
 std::int64_t tan_q16(double deg) { return static_cast<std::int64_t>(std::llround(std::tan(deg * 3.14159265358979323846 / 180.0) * Q)); }
@@ -311,7 +311,7 @@ bool validate_biome_template(const BiomeTemplate& t, std::string* error) {
         if (canyon) return bad("forest: no canyons (they would cut the forest floor under the canopy)");
         const CanopyParams& c = t.canopy;
         if (c.forest_zone != 0 || c.layer1_mm <= 0 || c.layer2_mm <= c.layer1_mm || c.road_width_mm <= 0 || c.deck_mm <= 0 ||
-            c.trunk_radius_mm <= 0 || c.ring_band_mm <= 0 || c.spiral_grade_q16 <= 0 || c.link_grade_q16 <= 0 || c.road_grade_cap_q16 <= 0 ||
+            c.trunk_radius_mm <= 0 || c.ring_band_mm <= 0 || c.spiral_grade_q16 <= 0 || c.link_grade_q16 <= 0 || c.ramp_grade_q16 <= 0 || c.road_grade_cap_q16 <= 0 ||
             c.flare_q16 < 65536 || c.node_spacing1_mm <= 0 || c.node_spacing2_mm <= 0 || c.max_edge_mm <= 0 || c.entrance_min < 1 ||
             c.entrance_cap < c.entrance_min)
             return bad("forest canopy: layers 0 < layer1 < layer2, positive widths, grades and spacings, flare from 100%, entrances 1 <= min <= cap");

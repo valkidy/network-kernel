@@ -96,15 +96,17 @@ std::uint64_t static_extras_hash(const StaticExtras& extras) {
 }
 
 bool check_static_extras(const StaticExtras& extras, std::string* error) {
-    const std::size_t vertices = extras.mesh.vertices_mm.size() / 3;
-    if (extras.mesh.vertices_mm.size() % 3 != 0 || extras.mesh.indices.size() % 3 != 0) {
-        *error = "static mesh: vertex or index count is not a multiple of 3";
-        return false;
-    }
-    for (const std::uint32_t i : extras.mesh.indices) {
-        if (i >= vertices) {
-            *error = "static mesh: index " + std::to_string(i) + " past " + std::to_string(vertices) + " vertices";
+    for (const StaticMesh* mesh : {&extras.mesh, &extras.nav_fill}) {
+        const std::size_t vertices = mesh->vertices_mm.size() / 3;
+        if (mesh->vertices_mm.size() % 3 != 0 || mesh->indices.size() % 3 != 0) {
+            *error = "static mesh: vertex or index count is not a multiple of 3";
             return false;
+        }
+        for (const std::uint32_t i : mesh->indices) {
+            if (i >= vertices) {
+                *error = "static mesh: index " + std::to_string(i) + " past " + std::to_string(vertices) + " vertices";
+                return false;
+            }
         }
     }
     for (const StaticCylinder& c : extras.cylinders) {

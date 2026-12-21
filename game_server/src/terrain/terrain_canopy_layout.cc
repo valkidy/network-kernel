@@ -84,6 +84,9 @@ private:
     double lower_slope() const { return (static_cast<std::int64_t>(p_.road_grade_cap_q16) * kLowerSlopeShareQ16 >> 16) / 65536.0; }
     bool room(int layer, double x, double z) const { return f_.room(layer, mm(x), mm(z), p_); }
     V2 at(std::int32_t k) const { return {m(L_.nodes[k].x_mm), m(L_.nodes[k].z_mm)}; }
+    // Gaps in height are set for a 1 m deck; a deeper underside adds to them,
+    // so the room under a road stays what it was.
+    double deck_extra() const { return std::max(0.0, m(p_.deck_mm) - 1.0); }
     double ring() const { return m(p_.trunk_radius_mm) + m(p_.ring_band_mm); }
     // More than r from every keep-out box (field.keep_out).
     bool off_stamps(double x, double z, double r) const {
@@ -202,7 +205,8 @@ void Builder::anchors(const CanopyAsk& ask) {
 // surface lowered to that height at its centre, in a cone that rises at the
 // lowering slope (a min of two surfaces within the grade cap stays within it).
 // The cone is kept off the forest's ground, so layer 1 stays a layer height
-// over it (the 21 m giant clearance); where forest hills stop the cone, the
+// over it (the giant clearance: 21 m under the old 1 m slabs, 18 m under the
+// half tubes); where forest hills stop the cone, the
 // entrance stays higher (entrances_over_turns). Measured 2026-12-04 on 13
 // level_forest_648 seeds: 103 of 107 entrances over 3 turns -> none (2.55-
 // 2.99), every map accepted at the first attempt.
@@ -254,9 +258,8 @@ std::int32_t Builder::surface_y(int layer, std::int64_t x_mm, std::int64_t z_mm)
 
 // A spiral's rings keep one sector free of roads: the mouth cut out of its
 // upper ring, and on a layer spiral's lower ring the stretch it climbs too low
-// over to join (geometry: Builder::spiral). The sector is (deck + 3 m) of rise
-// long; a road meeting the ring covers about half its width either side, plus
-// a margin. Four layer-2 roads on one upper ring left its widest gap at 0.339
+// over to join (canopy_spiral_mouth_q24); a road meeting the ring covers about
+// half its width either side, plus a margin. Four layer-2 roads on one upper ring left its widest gap at 0.339
 // turn against a 0.377 turn mouth: a road met the ring inside the mouth and
 // the node beyond it was cut off (2026-12-04).
 double Builder::ring_need_turns(std::int32_t k) const {
@@ -264,9 +267,7 @@ double Builder::ring_need_turns(std::int32_t k) const {
     if (n.kind != CanopyNodeKind::kAnchor) return 0.0;
     const CanopyAnchor& an = L_.anchors[static_cast<std::size_t>(n.anchor)];
     if (n.layer != an.high && (n.layer != an.low || an.low == 0)) return 0.0;
-    const double rm = m(p_.trunk_radius_mm) + m(p_.ring_band_mm) / 2.0;
-    const double rise_per_turn = p_.spiral_grade_q16 / 65536.0 * 2.0 * kPi * rm;
-    const double sector = std::clamp(m(p_.deck_mm + 3000) / rise_per_turn, 0.3, 0.75);
+    const double sector = static_cast<double>(canopy_spiral_mouth_q24(p_)) / (1 << 24);
     const double half_road = std::asin(std::min(1.0, m(p_.road_width_mm) / 2.0 / (ring() - 0.5))) / (2.0 * kPi);
     return sector + 2.0 * (half_road + kRingRoomMarginTurns);
 }
@@ -558,7 +559,7 @@ void Builder::links() {
         for (int i = 0; i < kCanopyRoadSamples; ++i)
             road.y_mm[i] = static_cast<std::int32_t>(ya + std::llround(static_cast<double>(yb - ya) * i / (kCanopyRoadSamples - 1)));
         const std::vector<P3> pts = dense(road);
-        if (!clear_of_anchors(pts) || !vertical_ok(pts, m(p_.crossing_gap_mm))) continue;
+        if (!clear_of_anchors(pts) || !vertical_ok(pts, m(p_.crossing_gap_mm) + deck_extra())) continue;
         add_road(road);
         ++L_.links;
     }
@@ -568,7 +569,7 @@ void Builder::links() {
 // apart; each checked for its real grade and for not digging into a hill.
 void Builder::ground_ramps() {
     ProgramRng r = rng(kRamps);
-    const double grade = p_.link_grade_q16 / 65536.0, need = m(p_.layer1_mm) / grade;
+    const double grade = p_.ramp_grade_q16 / 65536.0, need = m(p_.layer1_mm) / grade;
     std::vector<std::int32_t> order;
     for (std::size_t k = 0; k < L_.nodes.size(); ++k)
         if (L_.nodes[k].layer == 1) order.push_back(static_cast<std::int32_t>(k));
@@ -617,7 +618,8 @@ void Builder::ground_ramps() {
             bool digs = false;
             for (std::size_t i = 0; i < upper && !digs; ++i) digs = pts[i].y < gnd(pts[i].x, pts[i].z) + 0.5;
             if (digs) continue;
-            // Low over the ground (under 10 m of headroom): off the stamps.
+            // Low over the ground (its surface under 10 m, so under 6 m of
+            // headroom below the middle of a 4 m deep road): off the stamps.
             bool over_stamp = false;
             for (std::size_t i = 0; i < pts.size() && !over_stamp; ++i)
                 over_stamp = pts[i].y - gnd(pts[i].x, pts[i].z) < 10.0 && !off_stamps(pts[i].x, pts[i].z, m(p_.road_width_mm) / 2);
@@ -626,7 +628,7 @@ void Builder::ground_ramps() {
             for (std::size_t i = 1; i < pts.size(); ++i) len += std::hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
             const double drop = m(yb - yg);
             if (drop / std::max(1.0, len) > grade * 1.1 || drop < 5.0) continue;
-            if (!clear_of_anchors(pts) || !vertical_ok(pts, m(p_.ramp_crossing_gap_mm))) continue;
+            if (!clear_of_anchors(pts) || !vertical_ok(pts, m(p_.ramp_crossing_gap_mm) + deck_extra())) continue;
             add_road(road);
             ramp_feet_.push_back(g);
             ++L_.ground_ramps;
@@ -745,7 +747,7 @@ void Builder::trees() {
 }
 
 bool Builder::run(const CanopyAsk& ask, std::string* error) {
-    if (p_.node_spacing1_mm <= 0 || p_.node_spacing2_mm <= 0 || p_.link_grade_q16 <= 0 || p_.max_edge_mm <= 0) {
+    if (p_.node_spacing1_mm <= 0 || p_.node_spacing2_mm <= 0 || p_.link_grade_q16 <= 0 || p_.ramp_grade_q16 <= 0 || p_.max_edge_mm <= 0) {
         *error = "canopy layout: parameters out of range";
         return false;
     }

@@ -5,7 +5,7 @@
 // The client never re-runs the generation (spec §19.7); it builds geometry
 // from these blocks (K4).
 //
-// Parameter block, version 1: CanopyParams as consecutive little-endian i32.
+// Parameter block, version 2 (ramp_grade added): CanopyParams as consecutive little-endian i32.
 #pragma once
 
 #include <cstdint>
@@ -19,7 +19,7 @@
 namespace network_example::game_server::terrain {
 
 inline constexpr std::uint8_t kModuleCanopy = 8;
-inline constexpr std::uint8_t kCanopyVersion = 1;
+inline constexpr std::uint8_t kCanopyVersion = 2;
 
 // Defaults are the prototype's (spec §19.2-§19.4, §19.8). Grades in Q16.
 struct CanopyParams {
@@ -29,7 +29,10 @@ struct CanopyParams {
     std::int32_t undulation_mm = 2000;         // +- within a layer
     std::int32_t undulation_wl_mm = 220000;
     std::int32_t road_width_mm = 8000;
-    std::int32_t deck_mm = 1000;
+    // How deep a road, ring or spiral hangs under the middle of its walking
+    // surface: they are half cylinders, flat side up (user 2026-12-21; a flat
+    // slab of 1000 before). Half of road_width_mm makes the section round.
+    std::int32_t deck_mm = 4000;
     std::int32_t layer1_depth_mm = 28000;      // room: forest depth a layer needs
     std::int32_t layer2_depth_mm = 75000;
     std::int32_t grade_check_depth1_mm = 20000;  // where the smoothed surface's grade is checked
@@ -42,7 +45,8 @@ struct CanopyParams {
     std::int32_t layer2_piece_min_m2 = 1000;   // 0.1 ha
     std::int32_t layer2_min_total_m2 = 20000;  // below: layer 1 only (2 ha, impl plan D2)
     std::int32_t spiral_grade_q16 = 8520;      // 13%
-    std::int32_t link_grade_q16 = 13107;       // 20%
+    std::int32_t link_grade_q16 = 13107;       // 20%, roads between the layers
+    std::int32_t ramp_grade_q16 = 13107;       // 20%, ground ramps
     std::int32_t node_spacing1_mm = 45000;
     std::int32_t node_spacing2_mm = 52000;
     std::int32_t max_edge_mm = 95000;
@@ -55,7 +59,7 @@ struct CanopyParams {
     std::int32_t disc_max_mm = 22000;
     std::int32_t disc_count_max = 6;
     std::int32_t trunk_radius_mm = 10000;      // spiral and entrance trunks
-    std::int32_t ring_band_mm = 6000;          // ring platform width
+    std::int32_t ring_band_mm = 6000;          // from the trunk to the ring's nominal edge; built kCanopyRingOverlapMm past both
     std::int32_t entrance_width_mm = 6000;
     std::int32_t spiral_gap_mm = 140000;       // layer spirals apart
     std::int32_t spiral_depth_mm = 110000;
@@ -161,6 +165,27 @@ void mark_canopy_blocked(std::span<const CanopyTrunk> trunks, std::int32_t flare
 // an anchor's ring outer edge, a disc, else a pad half a road wide + 0.6 m.
 inline constexpr std::int32_t kCanopyPadMarginMm = 600;
 std::int64_t canopy_platform_radius_mm(const CanopyNode& n, const CanopyParams& p);
+
+// Rings and spirals are built this much past their band on both sides: into
+// the trunk, so no gap shows against its facets, and out, so that a 3 m
+// radius body fits between the trunk and the rim (band 6 m: 8 m wide, as the
+// roads; at 0 such bodies cannot use a spiral).
+inline constexpr std::int32_t kCanopyRingOverlapMm = 1000;
+
+// What a spiral climbs in one turn at the spiral grade, along its middle.
+std::int64_t canopy_spiral_rise_per_turn_mm(const CanopyParams& p);
+// Where one turn of a spiral, its rings or a road at them passes over another
+// with less than deck_mm + 3 m between, the upper one is built thinner, down to
+// this, to leave 3 m to walk in. (Keeping the full depth took a mouth of 0.43
+// turn at 20%: no room was left on a ring for its roads, and 4 of 16 648 m
+// forests lost their whole layer 2, 2026-12-21.)
+inline constexpr std::int32_t kCanopyThinMm = 1000;
+inline constexpr std::int32_t kCanopyHeadroomMm = 3000;
+// How much of a turn (1/2^24) a spiral is too low under the ring over it even
+// for that: the mouth cut out of the upper ring, and on a layer spiral's lower
+// ring the stretch roads must not join. The layout keeps roads out of it, the
+// geometry cuts it.
+std::int64_t canopy_spiral_mouth_q24(const CanopyParams& p);
 
 // A point on a road's centre line, t in [0, 1] (what K4 builds from).
 void canopy_road_point(const CanopyRoad& road, double t, double* x_mm, double* z_mm);
