@@ -764,6 +764,10 @@ struct ItemTemplateConfig {
     std::string weapon_ref;
     std::string charge_field_ref;
     TriggerBindingConfig item_used_trigger;
+    // `capabilities: [healing]` -- the item restores health when used, so a
+    // client's heal key and potion slot pick it. Read by the client from the
+    // catalog only: no kernel capability bit.
+    bool healing = false;
     KernelItemTemplateDefinition definition{};
 };
 
