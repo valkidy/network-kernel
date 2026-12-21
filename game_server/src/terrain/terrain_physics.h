@@ -57,6 +57,11 @@ struct StaticCylinder {                      // upright
 struct StaticExtras {
     StaticMesh mesh;
     std::vector<StaticCylinder> cylinders;
+    // For the navmesh bake only: sheets inside the mesh's thick closed bodies.
+    // Recast sees surfaces, not solids, so the ground inside a buried ramp
+    // would be a room to stand in. Nothing collides with or draws them and
+    // static_extras_hash leaves them out: only the server bakes.
+    StaticMesh nav_fill;
 
     bool empty() const { return mesh.indices.empty() && cylinders.empty(); }
 };
@@ -65,7 +70,7 @@ struct StaticExtras {
 // The value a recipe records and a client compares (K4).
 std::uint64_t static_extras_hash(const StaticExtras& extras);
 
-// Counts, index range, cylinder sizes. Empty is valid.
+// Counts, index ranges, cylinder sizes. Empty is valid.
 bool check_static_extras(const StaticExtras& extras, std::string* error);
 
 struct TerrainArtifactOptions {

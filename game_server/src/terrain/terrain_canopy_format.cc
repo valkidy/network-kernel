@@ -346,6 +346,17 @@ std::int64_t canopy_param_value(CanopyParamUnit unit, double v) {
     }
 }
 
+std::int64_t canopy_spiral_rise_per_turn_mm(const CanopyParams& p) {
+    constexpr std::int64_t kTwoPiQ32 = 26986075409;   // round(2 pi 2^32)
+    const std::int64_t middle = (2 * static_cast<std::int64_t>(p.trunk_radius_mm) + p.ring_band_mm) / 2;
+    return std::max<std::int64_t>(1, p.spiral_grade_q16 * ((middle * kTwoPiQ32) >> 32) / 65536);
+}
+
+std::int64_t canopy_spiral_mouth_q24(const CanopyParams& p) {
+    constexpr std::int64_t kTurn = 1 << 24;
+    return std::clamp<std::int64_t>((kCanopyThinMm + kCanopyHeadroomMm) * kTurn / canopy_spiral_rise_per_turn_mm(p), kTurn * 30 / 100, kTurn * 3 / 4);
+}
+
 std::int64_t canopy_platform_radius_mm(const CanopyNode& n, const CanopyParams& p) {
     switch (n.kind) {
     case CanopyNodeKind::kAnchor: return static_cast<std::int64_t>(p.trunk_radius_mm) + p.ring_band_mm;

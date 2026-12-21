@@ -455,7 +455,7 @@ typedef struct GameServerTerrainCanopyInfo {
     float layer1_height;     /* metres above the smoothed ground */
     float layer2_height;
     float road_width;
-    float deck_thickness;
+    float deck_thickness;    /* how deep a road hangs under the middle of its walking surface */
 } GameServerTerrainCanopyInfo;
 
 /* One trunk (GameServer_CopySceneTerrainCanopyTrunks), as the kernel collides

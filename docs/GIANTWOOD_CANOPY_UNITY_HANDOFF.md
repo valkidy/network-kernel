@@ -64,7 +64,7 @@ uint32_t GameServer_CopySceneTerrainCanopyTrunks(KernelHandle*, uint32_t slot,
 - Mesh 的 buffer 不夠大時回傳 false，什麼都不寫。
 - 座標是世界座標，單位公尺，已經加上 slot 的 offset，軸向和 kernel 一樣。
 - 三角形的正面和 `GameServerStaticSceneMeshInfo` 相同：`cross(b - a, c - a)` 朝外，走得上去的面朝上。
-- 這份 mesh 包含道路、連結、地面坡道、圓盤、小平台、環形平台和螺旋坡道，都是 1 m 厚的板子。樹幹不在 mesh 裡，用 trunk 記錄另外取得。
+- 這份 mesh 包含道路、連結、地面坡道、圓盤、小平台、環形平台和螺旋坡道，都是封閉的實體：上面是平的，下面是圓的（道路、環和螺旋是寬 8 m、深 4 m 的半圓柱，圓盤和小平台是半橢球；2026-12-21 以前是 1 m 厚的板子）。樹幹不在 mesh 裡，用 trunk 記錄另外取得。
 
 ### 結構（C 的 layout；C# 用 `StructLayout(Sequential)`，沒有 padding）
 
@@ -80,7 +80,7 @@ typedef struct GameServerTerrainCanopyInfo {   /* 36 bytes */
     float    layer1_height;   /* 平滑地面以上幾公尺（catalog 參數） */
     float    layer2_height;
     float    road_width;
-    float    deck_thickness;
+    float    deck_thickness;  /* 道路底面最深處在路面下幾公尺（4.0；以前的板子是 1.0） */
 } GameServerTerrainCanopyInfo;
 
 typedef struct GameServerTerrainCanopyTrunk {  /* 40 bytes */
@@ -178,5 +178,6 @@ typedef struct GameServerTerrainCanopyTrunk {  /* 40 bytes */
   - agent 在地面時，樹海不增加成本。agent 在樹上時，比在裸地面還便宜。
 - **guard 生成在樹幹裡會一直卡著走：**guard 的 anchor 就是生成點。生成點如果落在樹幹或根部外擴的範圍裡，Jolt 會把它推出圓柱，之後它每個 tick 都往 anchor 走，一直頂著樹幹。bench 裡有 8% 的 agent 這樣，所以 bench 現在會把地面上的位置推到樹幹外面。遊戲裡的 spawner（巢穴、巡邏）會不會也把 agent 放進樹幹，還沒有查。
 - **大地形起伏時上層 1 可能走不到：**起伏 ±30–40 m 時，偶爾有上層 1 的節點走不到（K6 D2 量測，16 張圖中 2 張）。accept 檢查會把這種圖退回、重試，所以不會出貨。原因沒有查。生態 3 的地面很平緩，目前碰不到。
-- **寬體單位：**半徑 3 m 的寬體單位在樹海上只走得到一部分，因為 6 m 的螺旋和環形平台被 navmesh 侵蝕掉了（K5）。巨人要不要上樹是設計問題（§19.5）。
+- **寬體單位：**半徑 3 m 的寬體單位現在走得到樹海的每個節點，因為螺旋和環形平台從 6 m 加寬到 8 m（`kCanopyRingOverlapMm`，2026-12-21）。以前 6 m 的螺旋被 navmesh 侵蝕掉，寬體單位只能從地面坡道上去。巨人要不要上樹是設計問題（§19.5）。
+- **底面淨空：**道路底面中間現在離地最少約 18 m（板子時約 21 m），圓盤底下約 16 m。21 m 高的巨人在樹海下面走時，頭可能會碰到底面。
 - **地面坡道兩側沒有碰撞，掉落規則 E 也還沒定**（實作計畫第 0 節，之後另開單）。

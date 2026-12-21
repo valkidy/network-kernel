@@ -223,6 +223,16 @@ void check_extras() {
     fat.cylinders[0].radius_mm += 1;
     require(terrain::static_extras_hash(fat) != terrain::static_extras_hash(e));
 
+    // nav_fill is for the navmesh bake: neither the hash nor the collision knows it.
+    terrain::StaticExtras filled = canopy_sample();
+    quad(&filled.nav_fill, {-20000, 23000, 4000}, {20000, 23000, 4000}, {20000, 23000, -4000}, {-20000, 23000, -4000});
+    require(terrain::static_extras_hash(filled) == terrain::static_extras_hash(e));
+    terrain::TerrainArtifactOptions of;
+    of.extras = &filled;
+    require(artifact_for(g, of) == a);
+    filled.nav_fill.indices.back() = 99;
+    require(!terrain::check_static_extras(filled, &error));
+
     // Malformed extras are refused, not built.
     terrain::StaticExtras bad = canopy_sample();
     bad.mesh.indices.back() = 99;
