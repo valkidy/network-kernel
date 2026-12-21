@@ -902,7 +902,13 @@ void GameServer::tick_scene_flow(float delta_seconds) {
             ++inside;
         }
         if (inside == 0u) {
-            finish_level(GAME_SERVER_SCENE_OUTCOME_COMPLETED);
+            // Defeat the King: home without the kill is a failed mission,
+            // the way out open or not (2026-12-18 issue 24).
+            const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
+            const bool failed = level_ai != nullptr &&
+                level_ai->game_rule_director().required_boss_undefeated();
+            if (failed) spdlog::info("party went home with a must_defeat boss not defeated; mission failed");
+            finish_level(failed ? GAME_SERVER_SCENE_OUTCOME_FAILED : GAME_SERVER_SCENE_OUTCOME_COMPLETED);
         }
     }
 }

@@ -47,7 +47,8 @@ void require_impl(bool condition, int line, const char* text) {
 }
 #define require(condition) require_impl((condition), __LINE__, #condition)
 
-constexpr const char* kEntry = "gameplay_catalog.yaml";
+// The initial camp lists two levels only (demo.levels); 104 is it with all.
+constexpr const char* kEntry = "gameplay_catalog.scene_104.yaml";
 constexpr const char* kLevel = "level_composed_mission";
 constexpr float kDt = 1.0f / 30.0f;
 
@@ -360,13 +361,13 @@ void listen_host(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP);
 
     // A client can list the levels from its own synced catalog.
-    require(GameServer_GetSceneTemplateCount(a->kernel) == 10u);  // levels 1-3 and 8-14
+    require(GameServer_GetSceneTemplateCount(a->kernel) == 11u);  // levels 1-3, 8-14 and 16
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
     require(GameServer_GetSceneTemplate(a->kernel, 1u, &info));
     require(info.template_id == index && std::string(info.name) == kLevel);
     require(std::string(info.display_name) == "Mission test");
-    require(!GameServer_GetSceneTemplate(a->kernel, 10u, &info));
+    require(!GameServer_GetSceneTemplate(a->kernel, 11u, &info));
 
     // The camp (0) and the test maps (100, and 103 the retired random level)
     // are scene templates but not levels: none is listed above, and asking
@@ -644,7 +645,7 @@ void joiner_with_level_out_of_revives(const std::vector<std::uint8_t>& bundle_by
 // The real camp: its level terminal, activated the way a player would.
 void camp_level_terminal(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     World world;
-    const CApiServer server = start_c_api(&world, true, 8244, bundle, "gameplay_catalog.yaml");
+    const CApiServer server = start_c_api(&world, true, 8244, bundle, kEntry);
     Follower host{server.kernel, false, &bundle};
     world.followers.push_back(&host);
     Follower* a = world.join();
@@ -661,7 +662,7 @@ void camp_level_terminal(const std::vector<std::uint8_t>& bundle, std::uint16_t 
     require(terminal != props.end());
     // The camp's own ground, whatever its exported name.
     const gs::GameServerGameplayConfig camp = gs::load_gameplay_config_from_bundle_memory(
-        bundle.data(), static_cast<std::uint32_t>(bundle.size()), "gameplay_catalog.yaml");
+        bundle.data(), static_cast<std::uint32_t>(bundle.size()), kEntry);
     const std::vector<std::uint8_t> artifact = gs::load_gameplay_bundle_entry_bytes(
         bundle.data(), static_cast<std::uint32_t>(bundle.size()), camp.static_collision_scene.entry_path);
     std::vector<float> positions;
@@ -808,8 +809,10 @@ void level_as_start_scene(const std::vector<std::uint8_t>& bundle) {
 }  // namespace
 
 // The boss demo start to finish, from demo_camp's entry (gameplay_catalog.
-// scene_15.yaml): its loadout and level list, three altars, the king's altar
-// and the king, the gate home -- followed by MISSION_STATE all the way.
+// scene_15.yaml): its loadout and level list, Defeat the King's optional
+// altars (two of the three held, one left), the king's altar and the king, the
+// gate home beside it once charged -- taken with the king still alive, which
+// fails the mission -- followed by MISSION_STATE all the way.
 void boss_demo(const std::vector<std::uint8_t>& bundle) {
     World world;
     const char* entry = "gameplay_catalog.scene_15.yaml";
@@ -851,8 +854,11 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         return out;
     };
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
-    const std::vector<Objective> altars = objectives();
-    require(altars.size() == 3u);
+    // Every altar from the start, the king's (last) among them (issue 19).
+    std::vector<Objective> altars = objectives();
+    require(altars.size() == 4u);
+    const Objective king_altar = altars[3];
+    altars.pop_back();
     // This seed draws one for the canopy, and those come last.
     require(std::abs(altars[0].at.y - altars[1].at.y) < 8.0f);
     require(altars[2].at.y > altars[0].at.y + 15.0f);
@@ -863,6 +869,8 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     }
     std::uint64_t request = 1;
     for (const Objective& altar : altars) {
+        // Optional: the second is left unlit, and nothing waits on it.
+        if (&altar == &altars[1]) continue;
         require(phase() == GAME_SERVER_MISSION_PHASE_ALTARS);
         require(altar.kind == GAME_SERVER_MISSION_OBJECTIVE_ALTAR && altar.done == 0u);
         const KernelVec3 beside{altar.at.x + 1.2f, altar.at.y + 0.5f, altar.at.z};
@@ -996,11 +1004,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         }
         require(armed);
     }
-    // The king's altar (R3) opens once the three are done: lit, it brings the
-    // king out beside it and starts a 90 s hold; both done, the gate opens at
-    // once (issue 5: no countdown).
-    require(world.until([&] { return objectives().size() == 4u; }, 5.0));
-    const Objective king_altar = objectives()[3];
+    // The king's altar: lit, it brings the king out beside it and starts a
+    // 90 s charge; the charge done, the gate opens beside it, king or not.
+    require(objectives()[1].done == 0u);
     require(king_altar.kind == GAME_SERVER_MISSION_OBJECTIVE_ALTAR && king_altar.done == 0u);
     require(phase() == GAME_SERVER_MISSION_PHASE_ALTARS);
     const KernelVec3 at_king{king_altar.at.x - 1.2f, king_altar.at.y + 0.5f, king_altar.at.z};
@@ -1028,20 +1034,13 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(king.net_id != 0u && king.hp == 15000u);
     require(king.done == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
     require(king_from_altar > 8.0f && king_from_altar < 20.0f);
-    // In BOSS, countdown_ms is the fight's 5 min time limit left, and runs down.
+    // In BOSS, countdown_ms is the fight's 6:30 time limit left, and runs down.
     const auto countdown_ms = [&] { return u32_at(host.mission.data() + 5); };
     const std::uint32_t limit_left = countdown_ms();
     std::printf("demo: king fight %u ms left\n", limit_left);
-    require(limit_left > 290000u && limit_left <= 300000u);
+    require(limit_left > 380000u && limit_left <= 390000u);
     require(world.until([&] { return countdown_ms() < limit_left; }, 2.0));
     require(phase() == GAME_SERVER_MISSION_PHASE_BOSS && countdown_ms() + 2000u >= limit_left);
-    require(Kernel_ServerDestroyEntity(server.kernel, king.net_id, KernelDespawnReason_Destroyed));
-    // The king down, the hold still runs: no gate yet, and no time limit.
-    require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 2.0));
-    require(countdown_ms() == 0u);
-    for (const Objective& o : objectives()) {
-        if (o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL) require(o.done == GAME_SERVER_MISSION_OBJECTIVE_DONE);
-    }
     require(host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN);
     const gs::SceneBounds slot = gs::scene_slot_bounds(1u);
     std::size_t most = 0;
@@ -1055,17 +1054,22 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         world.frame(false);
         ++frames;
     }
-    std::printf("demo: return gate open %d ticks after the king, %zu enemies out at most\n", frames, most);
-    require(frames > 2500 && frames < 2900);
+    std::printf("demo: return gate open %d ticks after the lighting, %zu enemies out at most\n", frames, most);
+    require(frames > 2500 && frames < 3200);
     require(most <= 50u);
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_EXTRACT; }, 5.0));
-    // The gate on the exit stamp, 40-70 m from the king's altar (issue 5).
+    // The king is still out, his time still running.
+    for (const Objective& o : objectives()) {
+        if (o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL) require(o.done == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
+    }
+    // The gate beside the king's altar, no exit stamp (issue 24).
     const float gate_from_king = std::hypot(host.state.gate.x - king_altar.at.x, host.state.gate.z - king_altar.at.z);
     std::printf("demo: return gate %.1f m from the king's altar\n", gate_from_king);
-    require(gate_from_king >= 39.0f && gate_from_king <= 71.0f);
+    require(gate_from_king <= 20.0f);
+    // Home with the king alive: Defeat the King is failed.
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
-    require(host.state.outcome == GAME_SERVER_SCENE_OUTCOME_COMPLETED);
+    require(host.state.outcome == GAME_SERVER_SCENE_OUTCOME_FAILED);
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_NONE; }, 5.0));
     // The staffs stayed in the level: the demo's own weapons again.
     const KernelServerEntityState home = world.state_of(player);

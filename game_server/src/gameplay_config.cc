@@ -218,6 +218,19 @@ void hash_game_rule_hold(
     hash_string(hash, assault.portal_ref);
 }
 
+// What the ROR2 rules (2026-12-22) added to a boss node.
+void hash_game_rule_boss_extra(std::uint64_t* hash, const GameRuleBossConfig& boss) {
+    hash_scalar(hash, boss.must_defeat ? 1u : 0u);
+    hash_float(hash, boss.exit_gate_distance_meters);
+    const GameRuleIncomeRampConfig& ramp = boss.after_charge_income;
+    hash_scalar(hash, ramp.authored ? 1u : 0u);
+    hash_float(hash, ramp.start);
+    hash_float(hash, ramp.step);
+    hash_scalar(hash, ramp.every_ticks);
+    hash_float(hash, ramp.max);
+    hash_game_rule_hold(hash, 0u, 0.0f, boss.after_charge_assault);
+}
+
 void hash_vec2(std::uint64_t* hash, const KernelVec2& value) {
     hash_float(hash, value.x);
     hash_float(hash, value.y);
@@ -565,6 +578,7 @@ void hash_actor_template(
     hash_string(hash, boss.hold_status_ref);
     hash_string(hash, boss.portal_ref);
     hash_scalar(hash, boss.max_open_portals);
+    hash_scalar(hash, boss.max_live_units);
     for (const std::uint32_t weapon : boss.quiet_weapon_ids) hash_scalar(hash, weapon);
     hash_string(hash, boss.opening_status_ref);
     for (const std::uint32_t weapon : boss.opening_weapon_ids) hash_scalar(hash, weapon);
@@ -693,6 +707,8 @@ void hash_actor_template(
         hash_float(hash, node.boss.distance_meters);
         hash_scalar(hash, node.boss.time_limit_ticks);
         hash_float(hash, node.boss.combat_radius);
+        hash_game_rule_boss_extra(hash, node.boss);
+        hash_scalar(hash, node.optional ? 1u : 0u);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
@@ -6607,7 +6623,7 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
         throw std::runtime_error("boss_phases " + what + ": " + name);
     };
     boss_reject_keys(node, {"hold_status", "portal", "quiet_weapons", "opening",
-                               "max_open_portals", "locomotion", "steps"}, "boss_phases");
+                               "max_open_portals", "max_live_units", "locomotion", "steps"}, "boss_phases");
     BossPhasesConfig phases;
     if (!node["hold_status"] || !node["steps"] || !node["steps"].IsSequence() ||
         node["steps"].size() == 0u) {
@@ -6632,6 +6648,7 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
         }
     }
     phases.max_open_portals = node["max_open_portals"].as<std::uint32_t>(4u);
+    phases.max_live_units = node["max_live_units"].as<std::uint32_t>(0u);
     if (node["locomotion"]) {
         phases.locomotion = boss_locomotion_from_yaml(node["locomotion"]);
         phases.has_locomotion = true;
@@ -7520,7 +7537,8 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "next"},
+                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "optional",
+                 "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7591,6 +7609,9 @@ EntityTemplateConfig entity_template_from_yaml(
                         "game_rule patrol_combat needs a hold: " + node_config.id);
                 }
             }
+            if (authored["optional"]) {
+                node_config.optional = authored["optional"].as<bool>();
+            }
             if (const YAML::Node boss = authored["boss"]) {
                 // The king altar (R3): the fight runs beside a hold.
                 if (node_config.hold_ticks == 0u) {
@@ -7598,7 +7619,8 @@ EntityTemplateConfig entity_template_from_yaml(
                 }
                 reject_unknown_keys(
                     boss,
-                    {"entity_template", "distance", "time_limit_ticks", "combat_radius"},
+                    {"entity_template", "distance", "time_limit_ticks", "combat_radius", "must_defeat",
+                     "exit_gate", "after_charge"},
                     path,
                     source_kind,
                     KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7621,6 +7643,51 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(
                         "game_rule boss needs a template, positive time_limit_ticks, and distance and combat_radius of 0 or more: " +
                         node_config.id);
+                }
+                node_config.boss.must_defeat = boss["must_defeat"] && boss["must_defeat"].as<bool>();
+                if (const YAML::Node gate = boss["exit_gate"]) {
+                    reject_unknown_keys(
+                        gate, {"distance"}, path, source_kind,
+                        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+                    if (!gate["distance"] || !std::isfinite(gate["distance"].as<float>()) ||
+                        gate["distance"].as<float>() < 0.0f) {
+                        throw std::runtime_error("game_rule boss exit_gate needs a distance of 0 or more: " +
+                            node_config.id);
+                    }
+                    node_config.boss.exit_gate_distance_meters = gate["distance"].as<float>();
+                }
+                if (const YAML::Node late = boss["after_charge"]) {
+                    reject_unknown_keys(
+                        late, {"income_share", "assault"}, path, source_kind,
+                        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+                    if (const YAML::Node income = late["income_share"]) {
+                        reject_unknown_keys(
+                            income, {"start", "step", "every_ticks", "max"}, path, source_kind,
+                            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+                        GameRuleIncomeRampConfig& ramp = node_config.boss.after_charge_income;
+                        ramp.authored = true;
+                        ramp.start = income["start"] ? income["start"].as<float>() : 0.5f;
+                        ramp.step = income["step"] ? income["step"].as<float>() : 0.0f;
+                        ramp.every_ticks = income["every_ticks"] ? income["every_ticks"].as<std::uint32_t>() : 0u;
+                        ramp.max = income["max"] ? income["max"].as<float>() : ramp.start;
+                        if (!std::isfinite(ramp.start) || !std::isfinite(ramp.step) ||
+                            !std::isfinite(ramp.max) || ramp.start < 0.0f || ramp.step < 0.0f ||
+                            ramp.max < ramp.start || ramp.max > 4.0f ||
+                            (ramp.step > 0.0f && ramp.every_ticks == 0u)) {
+                            throw std::runtime_error(
+                                "game_rule boss after_charge.income_share needs 0 <= start <= max <= 4, "
+                                "step >= 0 and every_ticks with a step: " + node_config.id);
+                        }
+                        if (!node_config.patrol_combat) {
+                            throw std::runtime_error(
+                                "game_rule boss after_charge.income_share needs patrol_combat: " +
+                                node_config.id);
+                        }
+                    }
+                    if (late["assault"]) {
+                        node_config.boss.after_charge_assault = game_rule_assault_from_yaml(
+                            late["assault"], path, source_kind, entity_template.actor_template_id);
+                    }
                 }
             }
             if (authored["assault"]) {
@@ -8097,6 +8164,15 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
             if (!node.assault.portal_ref.empty()) {
                 node.assault.portal_template_id = entity_template_ref_from_yaml(
                     YAML::Node(node.assault.portal_ref), entity_templates);
+            }
+            GameRuleAssaultConfig& late = node.boss.after_charge_assault;
+            for (SpawnCompositionEntry& entry : late.composition) {
+                entry.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(entry.entity_template_ref), entity_templates);
+            }
+            if (!late.portal_ref.empty()) {
+                late.portal_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(late.portal_ref), entity_templates);
             }
             if (!node.boss_entity_template_ref.empty()) {
                 node.boss.entity_template_id = entity_template_ref_from_yaml(
@@ -14489,6 +14565,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
                 node.patrol_combat = authored_node.patrol_combat;
+                node.optional = authored_node.optional;
                 node.boss = authored_node.boss;
                 game_rule.nodes.push_back(std::move(node));
             }
@@ -15433,6 +15510,11 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, node.boss.distance_meters);
             hash_scalar(&hash, node.boss.time_limit_ticks);
             hash_float(&hash, node.boss.combat_radius);
+            hash_game_rule_boss_extra(&hash, node.boss);
+            hash_scalar(&hash, node.optional ? 1u : 0u);
+            for (const SpawnCompositionEntry& entry : node.boss.after_charge_assault.composition) {
+                hash_scalar(&hash, entry.entity_template_id);
+            }
         }
         hash_scalar(&hash, rule.hold_drop_item_id);
         hash_scalar(&hash, rule.hold_drop_count);

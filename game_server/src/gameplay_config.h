@@ -396,6 +396,10 @@ struct BossPhasesConfig {
     std::vector<std::uint32_t> opening_weapon_ids;
     // Doors open at once, over every boss (M3).
     std::uint32_t max_open_portals = 4;
+    // Units the doors of every boss have out and alive at once, those still
+    // behind an open door counted; a wave that would go past it opens fewer
+    // doors, or none. 0: no ceiling (2026-12-18 issue 24: 20% had none).
+    std::uint32_t max_live_units = 0;
     bool any() const { return !steps.empty(); }
 };
 
@@ -539,6 +543,8 @@ struct ActorTemplateConfig {
         // see GameRuleBossConfig; the template resolved with the rule.
         std::string boss_entity_template_ref;
         GameRuleBossConfig boss;
+        // `optional: true`: the mission is done without this node.
+        bool optional = false;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };

@@ -291,6 +291,10 @@ private:
     // Doors a boss opened whose wave has not come out yet (M3: at most
     // max_open_portals over every boss).
     std::vector<std::uint32_t> boss_doors_;
+    // How many units each of boss_doors_ will put out, by door.
+    std::unordered_map<std::uint32_t, std::uint32_t> boss_door_counts_;
+    // What the boss doors put out, while alive (boss_phases.max_live_units).
+    std::vector<std::uint32_t> boss_door_units_;
     bool director_preload_attempted_ = false;
     bool director_preload_succeeded_ = false;
     bool despawn_pending_ = false;

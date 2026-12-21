@@ -268,6 +268,9 @@ private:
         float wallet = 0.0f;
         bool seen_in_combat = false;
         std::uint64_t last_combat_tick = 0;
+        // The zone's income_share when last seen in one; negative: the
+        // budget's own.
+        float combat_share = -1.0f;
         // The card this player's group saves for, when they lead it (lowest
         // net id); -1 is none drawn yet.
         std::int32_t next_card = -1;

@@ -57,6 +57,8 @@ player:
 # cooldown, as in the demo camp, so no reserve ever runs out.
 demo:
   unlimited_reserve: true
+  # The level selector lists these two only (2026-12-18 issue 13).
+  levels: [level_forest_boss, level_forest_boss_random]
 # forward: the way one walks, out of the arrival and into the entrance, whose
 # back is solid.
 level_gate:

@@ -75,6 +75,21 @@ bool in_patrol_combat_zone(
     });
 }
 
+float patrol_combat_zone_share(
+    const std::vector<PatrolCombatZone>& zones,
+    const KernelVec3& position) {
+    float share = -1.0f;
+    for (const PatrolCombatZone& zone : zones) {
+        const float dx = position.x - zone.center.x;
+        const float dz = position.z - zone.center.z;
+        if (dx * dx + dz * dz <= zone.radius * zone.radius &&
+            std::fabs(position.y - zone.center.y) <= zone.half_height) {
+            share = std::max(share, zone.income_share);
+        }
+    }
+    return share;
+}
+
 std::string validate_patrol_point_budget(const PatrolPointBudgetConfig& budget) {
     if (budget.income.empty()) {
         return "point_budget income needs at least one key point";
@@ -268,8 +283,11 @@ std::vector<float> distribute_patrol_income(
     for (std::size_t index = 0; index < groups.size(); ++index) {
         const PatrolIncomeShare& group = groups[index];
         if (group.in_combat) {
-            incomes[index] = group.own * budget.combat_income_share;
-            given_up += group.own - incomes[index];
+            const float share = group.combat_share >= 0.0f
+                ? group.combat_share : budget.combat_income_share;
+            incomes[index] = group.own * share;
+            // A share over 1 gives nothing up: it is paid on top.
+            given_up += std::max(0.0f, group.own - incomes[index]);
         } else {
             incomes[index] = group.own;
         }

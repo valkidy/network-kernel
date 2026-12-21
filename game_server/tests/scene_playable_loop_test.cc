@@ -40,7 +40,8 @@ void require_impl(bool condition, int line, const char* text) {
 }
 #define require(condition) require_impl((condition), __LINE__, #condition)
 
-constexpr const char* kEntry = "gameplay_catalog.yaml";
+// The initial camp lists two levels only (demo.levels); 104 is it with all.
+constexpr const char* kEntry = "gameplay_catalog.scene_104.yaml";
 constexpr std::uint16_t kRandomLevel = 8u;  // level_desert_648, rolled anew each open
 constexpr std::uint32_t kTerminalTemplate = 231u;
 constexpr float kDt = 1.0f / 30.0f;
