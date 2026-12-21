@@ -603,9 +603,12 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
                 (action.target_source != KernelEntityRefSource_Self &&
                  action.target_source != KernelEntityRefSource_EventSubject) ||
                 !slip_distance_is_authorable(action.slip_run_distance_meters) ||
-                !slip_distance_is_authorable(action.slip_slide_distance_meters) ||
+                !slip_slide_is_authorable(
+                    action.slip_slide_distance_meters, action.slip_slide_ticks) ||
                 !slip_ticks_are_authorable(action.slip_grace_ticks) ||
-                !slip_ticks_are_authorable(action.slip_recover_ticks)) {
+                !slip_ticks_are_authorable(action.slip_recover_ticks) ||
+                !slip_ticks_are_authorable(action.slip_fall_ticks) ||
+                !slip_ticks_are_authorable(action.slip_immune_ticks)) {
                 return std::nullopt;
             }
             const std::string target_name = "target" + suffix;
@@ -616,6 +619,9 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
                 action.slip_slide_distance_meters,
                 action.slip_grace_ticks,
                 action.slip_recover_ticks,
+                action.slip_fall_ticks,
+                action.slip_slide_ticks,
+                action.slip_immune_ticks,
                 *condition});
             binding.parameters.push_back({
                 target_name,
@@ -1232,13 +1238,16 @@ bool validate_action_graph_binding(
         }
         if (const auto* slip = std::get_if<ActionApplySlipDefinition>(&action)) {
             if (!slip_distance_is_authorable(slip->run_distance_meters) ||
-                !slip_distance_is_authorable(slip->slide_distance_meters) ||
+                !slip_slide_is_authorable(slip->slide_distance_meters, slip->slide_ticks) ||
                 !slip_ticks_are_authorable(slip->grace_ticks) ||
-                !slip_ticks_are_authorable(slip->recover_ticks)) {
+                !slip_ticks_are_authorable(slip->recover_ticks) ||
+                !slip_ticks_are_authorable(slip->fall_ticks) ||
+                !slip_ticks_are_authorable(slip->immune_ticks)) {
                 return fail(
                     error,
                     "apply_slip distances must be finite, above 0 and at most "
-                    "20 m, and its grace and recovery at most 300 ticks");
+                    "20 m, its ticks at most 300, its slide at least a tick "
+                    "and starting at most 1 m a tick");
             }
             if (!validate_action_parameter(
                     binding, slip->target_parameter, ParameterType::kEntityId,
@@ -1665,6 +1674,9 @@ bool evaluate_action_graph(
                 slip->slide_distance_meters,
                 slip->grace_ticks,
                 slip->recover_ticks,
+                slip->fall_ticks,
+                slip->slide_ticks,
+                slip->immune_ticks,
                 provenance,
             });
             continue;

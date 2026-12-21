@@ -144,6 +144,16 @@ inline bool slip_ticks_are_authorable(std::uint32_t ticks) {
     return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
+// The slide (ABI 116): at least a tick long, and its start speed -- twice the
+// average, as it slows linearly to a stop -- at most
+// KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK a tick.
+inline bool slip_slide_is_authorable(float meters, std::uint32_t ticks) {
+    return slip_distance_is_authorable(meters) && ticks >= 1u &&
+        ticks <= KERNEL_MAX_SLIP_TICKS &&
+        2.0f * meters / static_cast<float>(ticks) <=
+            KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK;
+}
+
 // apply_damage_taken's numbers, checked where apply_slip's are. A pair that
 // changes nothing (x1, no floor) is refused as a mistake.
 inline bool damage_taken_is_authorable(float multiplier, std::uint32_t floor_percent) {
@@ -467,6 +477,9 @@ struct ActionApplySlipCommand {
     float slide_distance_meters = 0.0f;
     std::uint16_t grace_ticks = 0;
     std::uint16_t recover_ticks = 0;
+    std::uint16_t fall_ticks = 0;
+    std::uint16_t slide_ticks = 0;
+    std::uint16_t immune_ticks = 0;
     ActionExecutionProvenance provenance;
 };
 

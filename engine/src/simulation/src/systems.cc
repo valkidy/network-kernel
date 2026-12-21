@@ -959,9 +959,11 @@ bool execute_action_graph_commands(
             if (slip->source == 0u || slip->status_instance_id == 0u ||
                 !world.find_entity(slip->target).has_value() ||
                 !slip_distance_is_authorable(slip->run_distance_meters) ||
-                !slip_distance_is_authorable(slip->slide_distance_meters) ||
+                !slip_slide_is_authorable(slip->slide_distance_meters, slip->slide_ticks) ||
                 !slip_ticks_are_authorable(slip->grace_ticks) ||
-                !slip_ticks_are_authorable(slip->recover_ticks)) {
+                !slip_ticks_are_authorable(slip->recover_ticks) ||
+                !slip_ticks_are_authorable(slip->fall_ticks) ||
+                !slip_ticks_are_authorable(slip->immune_ticks)) {
                 return false;
             }
             continue;
@@ -1572,6 +1574,9 @@ bool execute_action_graph_commands(
             active->slip_slide_distance_meters = slip->slide_distance_meters;
             active->slip_grace_ticks = slip->grace_ticks;
             active->slip_recover_ticks = slip->recover_ticks;
+            active->slip_fall_ticks = slip->fall_ticks;
+            active->slip_slide_ticks = slip->slide_ticks;
+            active->slip_immune_ticks = slip->immune_ticks;
             world.registry().get_or_emplace<SlipState>(target);
             continue;
         }

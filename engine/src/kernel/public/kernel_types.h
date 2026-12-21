@@ -5,6 +5,18 @@
 #include <stdint.h>
 
 /*
+ * 116: a slip falls, then slides, then is down (BOSS playtest 2026-12-18
+ *     item 16). KernelActionDefinition appends slip_fall_ticks,
+ *     slip_slide_ticks, slip_immune_ticks and reserved_slip0 after
+ *     slip_recover_ticks: apply_slip falls in place for slip_fall_ticks,
+ *     then slides along the way it was moving for slip_slide_ticks, slowing
+ *     linearly to a stop over slip_slide_distance_meters (it no longer keeps
+ *     the speed it had), and after getting up cannot slip again for
+ *     slip_immune_ticks (limit KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK on the
+ *     slide's start speed). KERNEL_VISUAL_FLAG_SLIP_FALLING (0x40000) and
+ *     _SLIP_DOWN (0x80000) say which part, with SLIPPING. Snapshot schema
+ *     37 appends the slide's start tick and length, the immunity and the
+ *     phase to the owner's slip state.
  * 115: KERNEL_MAX_WEAPON_SLOTS 4 -> 8, so a boss can carry its single and
  *     advanced spells at once (gingerbread king, BOSS playtest 2026-12-14
  *     W5b). The weapon arrays of KernelServerEntityState and
@@ -471,7 +483,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 115u
+#define KERNEL_ABI_VERSION 116u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -766,7 +778,9 @@ typedef enum KernelFootholdQueryType {
  * Sprinting             visual_flags & KERNEL_VISUAL_FLAG_SPRINTING (moving
  *                       at its sprint speed; ABI 111)
  * Slipping              visual_flags & KERNEL_VISUAL_FLAG_SLIPPING (a slip
- *                       slide, or down after one; ABI 112)
+ *                       slide, or down after one; ABI 112). Its fall and its
+ *                       down add KERNEL_VISUAL_FLAG_SLIP_FALLING and
+ *                       _SLIP_DOWN (ABI 116)
  * Firing                visual_flags & KERNEL_VISUAL_FLAG_FIRING, or
  *                       action.phase == KernelActionPhase_Active
  * Windup                action.phase == KernelActionPhase_Windup
@@ -814,6 +828,10 @@ typedef enum KernelFootholdQueryType {
  * after the slide. Not set for a slide that left the ground: that is a
  * knockback's fall. */
 #define KERNEL_VISUAL_FLAG_SLIPPING UINT32_C(0x00020000)
+/* Which part of a slip (ABI 116), only with SLIPPING: falling in place before
+ * the slide, or down after it. SLIPPING with neither is the slide. */
+#define KERNEL_VISUAL_FLAG_SLIP_FALLING UINT32_C(0x00040000)
+#define KERNEL_VISUAL_FLAG_SLIP_DOWN UINT32_C(0x00080000)
 
 #define KERNEL_MAX_VISIBLE_HOSTILES 16u
 #define KERNEL_MAX_VISIBLE_ALLIES 16u
@@ -1396,6 +1414,8 @@ typedef enum KernelActionConditionType {
  * ticks. */
 #define KERNEL_MAX_SLIP_DISTANCE 20.0f
 #define KERNEL_MAX_SLIP_TICKS 300u
+/* The fastest a slide may start (ABI 116), metres a tick: 30 m/s at 30 Hz. */
+#define KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK 1.0f
 
 /* Ceiling on an actor's stagger duration_ticks and immunity_ticks, for the
  * same reason and checked by the same two parties as the lockout above. */
@@ -1584,6 +1604,16 @@ typedef struct KernelActionDefinition {
     float slip_slide_distance_meters;
     uint16_t slip_grace_ticks;
     uint16_t slip_recover_ticks;
+    /* apply_slip only (ABI 116). The ticks it falls in place before the
+     * slide, at most KERNEL_MAX_SLIP_TICKS. The slide's length, ticks: at
+     * least 1 and at most KERNEL_MAX_SLIP_TICKS; it slows linearly to a stop
+     * from twice slip_slide_distance_meters / slip_slide_ticks, which may be
+     * at most KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK. The ticks after getting
+     * up in which it cannot slip again, at most KERNEL_MAX_SLIP_TICKS. */
+    uint16_t slip_fall_ticks;
+    uint16_t slip_slide_ticks;
+    uint16_t slip_immune_ticks;
+    uint16_t reserved_slip0;
 } KernelActionDefinition;
 
 typedef struct KernelActionTriggerDefinition {

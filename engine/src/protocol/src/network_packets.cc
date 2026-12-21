@@ -64,7 +64,9 @@ constexpr std::size_t kActorHoverPayloadSize = 12u;
 constexpr std::size_t kActorStaminaPayloadSize = 3u;
 // Schema 35: meter f32 + locked u8 + velocity x, z (two f32) + remaining f32 +
 // until tick u32 + recover-until tick u32 + recover ticks u16.
-constexpr std::size_t kActorSlipPayloadSize = 27u;
+// Schema 37 appends the slide's start tick and length, the immunity and the
+// phase: 13 bytes.
+constexpr std::size_t kActorSlipPayloadSize = 40u;
 // Schema 35: visual flags 16-31 (u16), only while one of them is set.
 constexpr std::size_t kAgentHighFlagsPayloadSize = 2u;
 constexpr std::size_t kActorShelterPayloadSize = 5;
@@ -776,6 +778,11 @@ std::vector<std::uint8_t> encode_snapshot_packet(
                         payload.write_u32(entity->slip_until_tick);
                         payload.write_u32(entity->slip_recover_until_tick);
                         payload.write_u16(entity->slip_recover_ticks);
+                        payload.write_u32(entity->slip_slide_start_tick);
+                        payload.write_u16(entity->slip_slide_ticks);
+                        payload.write_u16(entity->slip_immune_ticks);
+                        payload.write_u32(entity->slip_immune_until_tick);
+                        payload.write_u8(entity->slip_phase);
                     }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         payload.write_u8(entity->player_number);
@@ -1198,6 +1205,12 @@ bool decode_snapshot_packet(
                             !reader.read_u32(&entity.slip_until_tick) ||
                             !reader.read_u32(&entity.slip_recover_until_tick) ||
                             !reader.read_u16(&entity.slip_recover_ticks) ||
+                            !reader.read_u32(&entity.slip_slide_start_tick) ||
+                            !reader.read_u16(&entity.slip_slide_ticks) ||
+                            !reader.read_u16(&entity.slip_immune_ticks) ||
+                            !reader.read_u32(&entity.slip_immune_until_tick) ||
+                            !reader.read_u8(&entity.slip_phase) ||
+                            entity.slip_phase > 3u ||
                             !std::isfinite(entity.slip_meter_meters) ||
                             !std::isfinite(velocity_x) ||
                             !std::isfinite(velocity_z) ||

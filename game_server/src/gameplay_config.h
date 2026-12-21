@@ -714,6 +714,9 @@ struct ActionGraphActionConfig {
     float slip_slide_distance_meters = 0.0f;
     std::uint16_t slip_grace_ticks = 0;
     std::uint16_t slip_recover_ticks = 0;
+    std::uint16_t slip_fall_ticks = 0;
+    std::uint16_t slip_slide_ticks = 0;
+    std::uint16_t slip_immune_ticks = 0;
     // apply_damage_taken only: literals. Sent as KernelActionDefinition's
     // modifier_value and reserve_refill_percent.
     float damage_taken_multiplier = 1.0f;
