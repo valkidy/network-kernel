@@ -57,6 +57,9 @@ private:
     // anything else.
     std::uint32_t weapon_id_of(std::uint32_t item_template_id) const;
     std::uint8_t weapon_category_of(std::uint32_t item_template_id) const;
+    // The item template ids in the player's weapon container, in slot order;
+    // false when the player has no weapon container.
+    bool held_weapon_items(std::uint32_t player, std::vector<std::uint32_t>* out) const;
 
     KernelHandle* kernel_ = nullptr;
     const GameServerGameplayConfig& config_;
