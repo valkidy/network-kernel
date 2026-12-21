@@ -304,6 +304,7 @@ const CanopyParamField kCanopyParamFields[] = {
     {"layer2_min_total_m2", &CanopyParams::layer2_min_total_m2, CanopyParamUnit::kWhole},
     {"spiral_grade_percent", &CanopyParams::spiral_grade_q16, CanopyParamUnit::kPercent},
     {"link_grade_percent", &CanopyParams::link_grade_q16, CanopyParamUnit::kPercent},
+    {"ramp_grade_percent", &CanopyParams::ramp_grade_q16, CanopyParamUnit::kPercent},
     {"node_spacing1", &CanopyParams::node_spacing1_mm, CanopyParamUnit::kMetres},
     {"node_spacing2", &CanopyParams::node_spacing2_mm, CanopyParamUnit::kMetres},
     {"max_edge", &CanopyParams::max_edge_mm, CanopyParamUnit::kMetres},

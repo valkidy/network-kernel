@@ -405,13 +405,15 @@ struct Golden {
 // gained the canopy (8), which renames program_hash; every heights hash held.
 // 2026-12-04 (issue_20261204_090515): highland 216 rolls only {ridge} now (no
 // {plain} set), so its pick draws differently; still ridge only. 648 and 1440 held.
+// 2026-12-22: program hashes only -- the canopy module is version 2 (its
+// ramp_grade), which renames program_hash; every heights hash held.
 const Golden kGolden[] = {
-    {terrain::kBiomeDesert, 216, 101, 0xb2ee60a7873b2fdfull, 0xf16d72a7004cbd7full},
-    {terrain::kBiomeDesert, 648, 102, 0x1d6f2d88e7e29276ull, 0x7c032824a6489f4bull},
-    {terrain::kBiomeDesert, 1440, 103, 0x9ea6591674590539ull, 0xdaa8ab099623e234ull},
-    {terrain::kBiomeHighland, 216, 201, 0xdfdb89ca8ffc1786ull, 0x2d570f3d29c34a1aull},
-    {terrain::kBiomeHighland, 648, 202, 0x806eb6412411a78eull, 0x37eb1d7cca8ee6a6ull},
-    {terrain::kBiomeHighland, 1440, 203, 0xe16b780ea3c44729ull, 0x1c9a8f06a5bfc717ull},
+    {terrain::kBiomeDesert, 216, 101, 0x7eebf295bd07ef4cull, 0xf16d72a7004cbd7full},
+    {terrain::kBiomeDesert, 648, 102, 0x0acd9d623559569full, 0x7c032824a6489f4bull},
+    {terrain::kBiomeDesert, 1440, 103, 0x07483414d810e258ull, 0xdaa8ab099623e234ull},
+    {terrain::kBiomeHighland, 216, 201, 0xfa1a961ca51b5f19ull, 0x2d570f3d29c34a1aull},
+    {terrain::kBiomeHighland, 648, 202, 0x163daa28981aa8b1ull, 0x37eb1d7cca8ee6a6ull},
+    {terrain::kBiomeHighland, 1440, 203, 0x97cd9f6a616e7caaull, 0x1c9a8f06a5bfc717ull},
 };
 
 void golden_hashes() {

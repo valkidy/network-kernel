@@ -5,7 +5,7 @@
 // The client never re-runs the generation (spec §19.7); it builds geometry
 // from these blocks (K4).
 //
-// Parameter block, version 1: CanopyParams as consecutive little-endian i32.
+// Parameter block, version 2 (ramp_grade added): CanopyParams as consecutive little-endian i32.
 #pragma once
 
 #include <cstdint>
@@ -19,7 +19,7 @@
 namespace network_example::game_server::terrain {
 
 inline constexpr std::uint8_t kModuleCanopy = 8;
-inline constexpr std::uint8_t kCanopyVersion = 1;
+inline constexpr std::uint8_t kCanopyVersion = 2;
 
 // Defaults are the prototype's (spec §19.2-§19.4, §19.8). Grades in Q16.
 struct CanopyParams {
@@ -45,7 +45,8 @@ struct CanopyParams {
     std::int32_t layer2_piece_min_m2 = 1000;   // 0.1 ha
     std::int32_t layer2_min_total_m2 = 20000;  // below: layer 1 only (2 ha, impl plan D2)
     std::int32_t spiral_grade_q16 = 8520;      // 13%
-    std::int32_t link_grade_q16 = 13107;       // 20%
+    std::int32_t link_grade_q16 = 13107;       // 20%, roads between the layers
+    std::int32_t ramp_grade_q16 = 13107;       // 20%, ground ramps
     std::int32_t node_spacing1_mm = 45000;
     std::int32_t node_spacing2_mm = 52000;
     std::int32_t max_edge_mm = 95000;

@@ -567,7 +567,7 @@ void short_ways() {
     terrain::HeightGrid ground = noise_ground(0, 1);
     std::fill(ground.cm.begin(), ground.cm.end(), std::int16_t{0});
     terrain::CanopyParams p;
-    p.spiral_grade_q16 = p.link_grade_q16 = 32768;   // 50%
+    p.spiral_grade_q16 = p.ramp_grade_q16 = 32768;   // 50%
     terrain::CanopyStructures s;
     s.anchors.push_back({0, 0, 0, 1});
     terrain::CanopyNode tree, pad;

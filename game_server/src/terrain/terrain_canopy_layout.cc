@@ -569,7 +569,7 @@ void Builder::links() {
 // apart; each checked for its real grade and for not digging into a hill.
 void Builder::ground_ramps() {
     ProgramRng r = rng(kRamps);
-    const double grade = p_.link_grade_q16 / 65536.0, need = m(p_.layer1_mm) / grade;
+    const double grade = p_.ramp_grade_q16 / 65536.0, need = m(p_.layer1_mm) / grade;
     std::vector<std::int32_t> order;
     for (std::size_t k = 0; k < L_.nodes.size(); ++k)
         if (L_.nodes[k].layer == 1) order.push_back(static_cast<std::int32_t>(k));
@@ -747,7 +747,7 @@ void Builder::trees() {
 }
 
 bool Builder::run(const CanopyAsk& ask, std::string* error) {
-    if (p_.node_spacing1_mm <= 0 || p_.node_spacing2_mm <= 0 || p_.link_grade_q16 <= 0 || p_.max_edge_mm <= 0) {
+    if (p_.node_spacing1_mm <= 0 || p_.node_spacing2_mm <= 0 || p_.link_grade_q16 <= 0 || p_.ramp_grade_q16 <= 0 || p_.max_edge_mm <= 0) {
         *error = "canopy layout: parameters out of range";
         return false;
     }
