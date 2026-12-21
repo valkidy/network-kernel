@@ -655,11 +655,13 @@ void hit_damage_and_stagger_live_on_the_projectile() {
     const KernelProjectileMechanicsDefinition& frag = compiled_projectile(storage, 17u);
     require(frag.stagger_authored == 1u && frag.stagger == 0.0f);
     require(frag.projectile_impact_trigger.action_count == 0u);
-    for (const std::uint32_t shove : {27u, 29u}) {
-        const KernelProjectileMechanicsDefinition& field = compiled_projectile(storage, shove);
+    {
+        const KernelProjectileMechanicsDefinition& field = compiled_projectile(storage, 27u);
         require(field.damage == 0u);
         require(field.damage_shape == KernelProjectileDamageShape_None);
     }
+    // The tornado pulls and deals 2 with each pull.
+    require(compiled_projectile(storage, 29u).damage == 2u);
     // The impulse the rocket's explosion binds keeps its lift.
     const KernelActionDefinition& rocket_push = rocket.projectile_impact_trigger.actions[0];
     require(rocket_push.action_type == KernelEntityTriggerActionType_ApplyImpulse);
@@ -744,7 +746,7 @@ void bound_status_strength_and_refill_percent_are_range_checked() {
 }
 
 // spawn_projectile's lifetime and repeat from the binding: the meteor storm
-// marker's 8-12 fuses, 9 m scatter, 10 + 90 ticks.
+// marker's 16-20 fuses, 9 m scatter, 10 + 90 ticks.
 void spawn_repeat_comes_from_the_binding() {
     const gs::KernelGameplayCatalogStorage storage =
         built(shipped_catalog() / "gameplay_catalog.yaml");
@@ -752,7 +754,7 @@ void spawn_repeat_comes_from_the_binding() {
         compiled_projectile(storage, 21u).expired_trigger.actions[0];
     require(spawn.action_type == KernelEntityTriggerActionType_SpawnProjectile);
     require(spawn.spawn_lifetime_ticks == 10u);
-    require(spawn.repeat_count_min == 8u && spawn.repeat_count_max == 12u);
+    require(spawn.repeat_count_min == 16u && spawn.repeat_count_max == 20u);
     require(spawn.repeat_scatter_radius == 9.0f);
     require(spawn.repeat_stagger_lifetime_ticks == 90u);
 
@@ -762,14 +764,14 @@ void spawn_repeat_comes_from_the_binding() {
     require(load_error(catalog_with(
                 "repeat_count_at_cap",
                 {{"projectile_templates/21_projectile_meteor_storm_barrage_marker.yaml",
-                  with_replaced(marker, "count: [8, 12]", "count: [8, 32]")}}))
+                  with_replaced(marker, "count: [16, 20]", "count: [8, 32]")}}))
                 .empty());
     for (const char* count : {"count: [12, 8]", "count: 0", "count: 33"}) {
         require(refused_for(
             catalog_with(
                 "repeat_count_out_of_range",
                 {{"projectile_templates/21_projectile_meteor_storm_barrage_marker.yaml",
-                  with_replaced(marker, "count: [8, 12]", count)}}),
+                  with_replaced(marker, "count: [16, 20]", count)}}),
             {"spawn_projectile repeat count must satisfy"}));
     }
     require(refused_for(

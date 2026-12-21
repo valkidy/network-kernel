@@ -1,5 +1,6 @@
-# Throws its holder into the air: 5 m/s along the aim (level), 8 m/s up --
-# about 3.3 m high, 1.6 s in the air and 8 m forward on flat ground. The
+# Throws its holder into the air: 5 m/s along the aim (level), 9.2 m/s up --
+# about 4.15 m high (onto a 4 m ledge), 1.9 s in the air and 9.4 m forward
+# on flat ground. The
 # angle is fixed; only the heading is aimed. A first cut for play: the
 # server applies the lift, so it starts a round trip after the press.
 id: 30

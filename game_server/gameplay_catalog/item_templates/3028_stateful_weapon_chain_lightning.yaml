@@ -7,10 +7,10 @@ mode: stateful
 max_stack: 1
 capabilities: [pickupable, deployable]
 entity_template: weapon_pickup
-# 10 m, in sight: reached from where the player aims (aim + T). The client
+# 18 m, in sight: reached from where the player aims (aim + T). The client
 # keeps an ordinary T press to 3 m.
 world_interaction:
-  range: 10.0
+  range: 18.0
   line_of_sight_required: true
   blocking_mask: terrain | static_obstacle
 weapon: Chain Lightning
