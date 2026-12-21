@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 115;
+        public const uint AbiVersion = 116;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -55,6 +55,8 @@ namespace NetworkExample.Kernel
         // Zero is the Teleport staff; other codes identify portal templates.
         public const uint ActorTeleportCodePlaced = 0xFFFFFFFFU;
         public const uint MaxSlipTicks = 300U;
+        // The fastest a slide may start (ABI 116), metres a tick.
+        public const float MaxSlipSlideMetersPerTick = 1.0f;
         public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
         public const uint ImpulseStrengthModeSplit = 1U;
@@ -294,6 +296,11 @@ namespace NetworkExample.Kernel
         public const uint VisualFlagDowned = 0x00008000U;
         public const uint VisualFlagSprinting = 0x00010000U;
         public const uint VisualFlagSlipping = 0x00020000U;
+        // Which part of a slip (ABI 116), only with VisualFlagSlipping: the
+        // fall in place before the slide, or down after it. Slipping with
+        // neither is the slide.
+        public const uint VisualFlagSlipFalling = 0x00040000U;
+        public const uint VisualFlagSlipDown = 0x00080000U;
         public const uint MaxVisibleHostiles = 16;
         public const uint MaxVisibleAllies = 16;
         public const uint MaxVisibleNeutrals = 16;
@@ -1389,6 +1396,15 @@ namespace NetworkExample.Kernel
         public float slip_slide_distance_meters;
         public ushort slip_grace_ticks;
         public ushort slip_recover_ticks;
+        // apply_slip only (ABI 116): the fall in place before the slide, the
+        // slide's length (at least 1; it slows linearly to a stop, starting
+        // at 2 x slip_slide_distance_meters / slip_slide_ticks, at most
+        // MaxSlipSlideMetersPerTick), and the immunity after getting up.
+        // Ticks, at most MaxSlipTicks.
+        public ushort slip_fall_ticks;
+        public ushort slip_slide_ticks;
+        public ushort slip_immune_ticks;
+        public ushort reserved_slip0;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelActionDefinition>();
     }
