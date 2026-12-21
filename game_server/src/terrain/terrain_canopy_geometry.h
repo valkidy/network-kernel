@@ -9,7 +9,7 @@
 //   - roads, links and ground ramps: half cylinders along their curves, the
 //     flat side up (8 m wide, 4 m deep: a branch, user 2026-12-21); level on
 //     the platforms they join and 3 m past them, the rise spread over the span
-//     between (a ramp fades into its platform over 20 m); at a tree the road
+//     between them or down to a ramp's foot; at a tree the road
 //     runs on under the ring into the trunk;
 //   - platforms: discs and a pad at every other node (two roads meeting at a
 //     bend leave a wedge open on the outside without one), flat on top, half

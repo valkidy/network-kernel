@@ -47,7 +47,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr std::int32_t kN = 2161;   // 648 m
 // static_extras_hash of the seed-3, +-20 m canopy (K4). macOS arm64; Linux / Windows: the user's to check.
-constexpr std::uint64_t kGeometryGolden = 0xf31a295e3eaaf6f0ull;
+constexpr std::uint64_t kGeometryGolden = 0x17df38b0a1ea5fcaull;
 
 terrain::HeightGrid noise_ground(std::int32_t relief_m, std::int32_t seed) {
     terrain::HeightGrid g;
@@ -560,6 +560,55 @@ void shape() {
         volume.size(), roads, s.roads.size(), ring_sides);
 }
 
+// Short ways up (user 2026-12-22): a steep spiral takes less than a turn (one
+// was the least it could), and a ground ramp comes down at one grade (a fade at
+// its top was twice as steep as the rest).
+void short_ways() {
+    terrain::HeightGrid ground = noise_ground(0, 1);
+    std::fill(ground.cm.begin(), ground.cm.end(), std::int16_t{0});
+    terrain::CanopyParams p;
+    p.spiral_grade_q16 = p.link_grade_q16 = 32768;   // 50%
+    terrain::CanopyStructures s;
+    s.anchors.push_back({0, 0, 0, 1});
+    terrain::CanopyNode tree, pad;
+    tree.kind = terrain::CanopyNodeKind::kAnchor;
+    tree.anchor = 0;
+    tree.y_mm = pad.y_mm = 24000;
+    pad.x_mm = 60000;
+    s.nodes = {tree, pad};
+    terrain::CanopyRoad ramp;
+    ramp.kind = terrain::CanopyRoadKind::kGroundRamp;
+    ramp.from = 1;
+    for (int i = 0; i < 4; ++i) ramp.ctrl_mm[i][0] = 60000 + 18000 * i;   // 54 m
+    for (int i = 0; i < terrain::kCanopyRoadSamples; ++i) ramp.y_mm[i] = 24000 - 3000 * i;
+    s.roads.push_back(ramp);
+    terrain::StaticExtras g;
+    terrain::CanopyGeometryStats stats;
+    std::string error;
+    require(terrain::build_canopy_geometry(s, p, ground, &g, &stats, &error));
+    const double steepest = stats.max_road_grade_q16 / 65536.0;
+    require(steepest > 24.0 / 54.0 && steepest < 24.0 / (54.0 - 9.0) * 1.02);   // level on its pad and 3 m past it
+    int climbing = 0;
+    for (int k = 0; k < 720; ++k) {
+        const double x = 13000.0 * std::cos(k * 0.00872665), z = 13000.0 * std::sin(k * 0.00872665);
+        bool on = false;
+        for (std::size_t t = 0; t < g.mesh.indices.size() && !on; t += 3) {
+            const std::int32_t *a = &g.mesh.vertices_mm[3 * g.mesh.indices[t]], *b = &g.mesh.vertices_mm[3 * g.mesh.indices[t + 1]], *c = &g.mesh.vertices_mm[3 * g.mesh.indices[t + 2]];
+            const double d = static_cast<double>(b[2] - a[2]) * (c[0] - a[0]) - static_cast<double>(b[0] - a[0]) * (c[2] - a[2]);
+            if (d <= 0) continue;   // up faces only
+            const double w1 = ((x - a[0]) * (c[2] - a[2]) - (z - a[2]) * (c[0] - a[0])) / -d;
+            const double w2 = ((z - a[2]) * (b[0] - a[0]) - (x - a[0]) * (b[2] - a[2])) / -d;
+            if (w1 < 0 || w2 < 0 || w1 + w2 > 1) continue;
+            const double y = a[1] + w1 * (b[1] - a[1]) + w2 * (c[1] - a[1]);
+            on = y > 1000.0 && y < 23000.0;
+        }
+        climbing += on;
+    }
+    const double turns = climbing / 720.0 * 24.0 / 22.0;
+    std::printf("short ways at 50%%: 24 m up in %.2f turns, %.0f m; a 54 m ramp at most %.1f%% steep\n", turns, turns * 81.68, steepest * 100.0);
+    require(std::abs(turns - 24000.0 / static_cast<double>(terrain::canopy_spiral_rise_per_turn_mm(p))) < 0.02);
+}
+
 struct NavResult {
     int found[3] = {}, reached[3] = {}, total[3] = {};
     std::uint32_t polys = 0;
@@ -1023,6 +1072,7 @@ int main() {
     entrance_turns();
     geometry();
     shape();
+    short_ways();
     navmesh();
     flare_walkable();
     accept_check();

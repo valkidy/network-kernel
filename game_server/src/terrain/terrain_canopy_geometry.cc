@@ -431,17 +431,23 @@ void Builder::road(const CanopyRoad& r) {
             else if (i > ib) pt.y = yb;
             else pt.y += ca + rdiv((cb - ca) * (len[static_cast<std::size_t>(i)] - len[static_cast<std::size_t>(ia)]), span);
         }
+    } else if (r.to < 0) {
+        // A ground ramp: level a little past its platform, then one grade down
+        // to its foot. (Fading into the curve's own heights over 20 m made its
+        // top twice as steep as the rest: 146 m of ramp at 18% with 35% in it.)
+        std::size_t top = 0;
+        while (top + 1 < pts.size() && distance(r.from, pts[top]) <= platform_radius(r.from) + past) ++top;
+        const std::int64_t ya = s_.nodes[static_cast<std::size_t>(r.from)].y_mm, yb = pts.back().y;
+        const std::int64_t down = std::max<std::int64_t>(1, len.back() - len[top]);
+        for (std::size_t i = 0; i < pts.size(); ++i) pts[i].y = i <= top ? ya : ya + rdiv((yb - ya) * (len[i] - len[top]), down);
     } else {
-        // A ground ramp (its foot has no platform), or platforms that overlap
-        // along the curve: level within each, fading back to the curve's own
-        // heights over 20 m (at most half of what lies between them).
-        std::int64_t fade = kBlendFadeMm;
-        if (r.to >= 0) {
-            const CanopyNode& nb = s_.nodes[static_cast<std::size_t>(r.to)];
-            const std::int64_t between = distance(r.from, {nb.x_mm, 0, nb.z_mm}) - std::max<std::int64_t>(0, platform_radius(r.from)) -
-                std::max<std::int64_t>(0, platform_radius(r.to));
-            fade = std::clamp<std::int64_t>(between / 2, 1, kBlendFadeMm);
-        }
+        // Platforms that overlap along the curve: level within each, fading
+        // back to the curve's own heights over 20 m (at most half of what lies
+        // between them).
+        const CanopyNode& nb = s_.nodes[static_cast<std::size_t>(r.to)];
+        const std::int64_t between = distance(r.from, {nb.x_mm, 0, nb.z_mm}) - std::max<std::int64_t>(0, platform_radius(r.from)) -
+            std::max<std::int64_t>(0, platform_radius(r.to));
+        const std::int64_t fade = std::clamp<std::int64_t>(between / 2, 1, kBlendFadeMm);
         for (P& pt : pts) {
             std::int64_t dy = 0;
             for (const std::int32_t node : {r.from, r.to}) {
@@ -546,7 +552,10 @@ Climb Builder::plan_climb(std::size_t a) const {
     const std::int64_t rm = ring_middle();
     const std::int64_t yhi = s_.nodes[static_cast<std::size_t>(node[an.high])].y_mm;
     const std::int64_t ylo0 = an.low > 0 ? s_.nodes[static_cast<std::size_t>(node[an.low])].y_mm : ground_mm(g_, cx, cz);
-    const std::int64_t span = std::max<std::int64_t>(kTurn, (yhi - ylo0) * kTurn / canopy_spiral_rise_per_turn_mm(p_));
+    // A layer spiral takes a turn at least: with less, a road on its upper ring
+    // more often hung low over its last stretch (648 m maps, seeds 1-12: 5 of
+    // 138 spirals cut there, 3 of 142 with a full turn).
+    const std::int64_t span = std::max<std::int64_t>(an.low > 0 ? kTurn : kTurn / 4, (yhi - ylo0) * kTurn / canopy_spiral_rise_per_turn_mm(p_));
     // Where the spiral is too low under a ring: the mouth cut out of the upper
     // ring, and on the lower ring the stretch roads should not join (spec
     // §19.4; a 0.3 turn mouth left 2.2 m, which Recast's voxels cut below the
