@@ -132,14 +132,12 @@ public:
 
     // Turning back with the player in plain sight reads as a bug. The authored
     // leash is measured from where it broke off and its eyes go with it, so at
-    // 18 m out it can still see 26 m further on. It lets go when it loses sight
-    // past the leash, or here: the squad holds for as long as it is out, and a
-    // player must not be able to drag it across the map. The kernel's relevance
-    // radius, which is about as far as a player can see it anyway.
+    // the end of it a member can still see well beyond. It lets go when it
+    // loses sight past the leash, or here: the squad holds for as long as it is
+    // out, and a player must not be able to drag it across the map.
     float leash_in_sight_meters(const AgentChaserConfig& config) const override {
-        constexpr float kSquadLeashInSightMeters = 40.0f;
         return config.squad.leash_meters > 0.0f
-            ? std::max(config.squad.leash_meters, kSquadLeashInSightMeters)
+            ? std::max(config.squad.leash_meters, config.squad.leash_in_sight_meters)
             : 0.0f;
     }
 

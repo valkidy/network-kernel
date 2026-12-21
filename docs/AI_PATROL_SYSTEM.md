@@ -130,10 +130,18 @@ one told, with no target of its own, tells nobody else. Two of them forgetting a
 apart would otherwise re-alert each other for good and hold the squad with nobody there.
 
 **The leash only binds once it has lost sight.** With its target in view a member
-keeps going to 40 m from where it broke off (the relevance radius; a code constant,
-not authored), since its eyes go with it and at 18 m out it can still see 26 m on.
-Turning back in front of a player read as a bug. Guards and route patrols keep their
-leash as authored.
+keeps going to `leash_in_sight_meters` from where it broke off (40 m unless
+authored), since its eyes go with it. Turning back in front of a player read as a
+bug. Past `leash_meters` one tick without sight ends the pursuit with no search, so
+a short leash is felt as giving up at the first pillar. Guards and route patrols
+keep their leash as authored.
+
+The gingerbread, warrior, mage and archer author 40 m and 60 m. In the 2026-11-24
+trace, at 18 and 40, six of eight pursuits ended on a leash, four of them with the
+player in view 3.7-10 m away. Going past 60 m has a price: the patrol budget counts
+a squad as near its players by the squad's own position within the ring (60 m), and
+retires it by that position too (120 m), so a chase that far out looks like no
+threat and can end with its members despawned beside the player.
 
 **A target up a ledge gets leapt at.** Target 1.5-10 m higher, the navmesh line to it
 cut, inside or under the leap's distance band: it leaps, whatever the band's minimum
@@ -225,7 +233,8 @@ ai:
   patrol:
     slot_radius_meters: 1.2
     input_magnitude: 0.5
-    leash_meters: 18.0
+    leash_meters: 40.0
+    leash_in_sight_meters: 60.0
     leash_resume_meters: 6.0
 ```
 
