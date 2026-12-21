@@ -7,7 +7,8 @@
 //     stamp_count more from the pool (repeats allowed), biggest first;
 //   - for each, try every site on the 12 m grid that keeps the footprint one
 //     grid cell in from the map edge: base = midway between the lowest and
-//     highest ground 8 m out, rounded to base_step (and high enough that the
+//     highest ground 8 m out, snapped to the nearest terrace level, plus
+//     edge_raise so the border is a ridge rather than a dent (and high enough that the
 //     stamp's lowest point stays 1 m above zero); ring = how far a ring_slope
 //     cone needs to reach that ground (at least min_ring, at most max_ring);
 //     the claim (footprint + ring) may not overlap an earlier claim nor cross a
@@ -51,7 +52,8 @@ struct LayoutParams {
     std::int32_t stamp_count = 12;           // drawn at random, besides the required ones
     std::vector<RequiredStamp> required;
     std::vector<std::uint32_t> stamp_pool;   // indices into the library; empty = all
-    double base_step_m = 1.5;
+    double base_step_m = 1.5;                // unused since issue 18: the base snaps to the terrace levels
+    double edge_raise_m = 0.3;               // a stamp's border stands this far above its level (a ridge, not a dent)
     double ring_slope_deg = 30.0;
     double min_ring_m = 4.0;
     double max_ring_m = 24.0;

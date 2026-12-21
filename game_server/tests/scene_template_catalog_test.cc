@@ -868,9 +868,9 @@ void placement_keys() {
     require(load(levels, &why) == 12);
     const gs::GameServerGameplayConfig placed =
         gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "placed_terrain_test");
-    // Centre (78, 54) of a 36 m stamp on a 216 m map: low corner at 168 m, 144 m.
+    // Centre (-30, -54) of a 36 m stamp on a 216 m map: low corner at 60 m, 36 m.
     const gs::terrain::FixedPlacement& first = placed.terrain.fixed_placements->front();
-    require(first.x_cells == 560 && first.z_cells == 480 && first.turns == 1 && first.mirror && !first.has_base);
+    require(first.x_cells == 200 && first.z_cells == 120 && first.turns == 3 && first.mirror && !first.has_base);
     std::printf("placements: 12 load, centres become low corners\n");
 
     const auto refused_with = [&](const std::string& changed, const std::string& expected) {
@@ -883,8 +883,8 @@ void placement_keys() {
     refused_with(replaced(text, "  ground_maps:", "  max_retries: 2\n  ground_maps:"), "do not apply");
     refused_with(replaced(text, "{stamp: depression_0001,", "{stamp: no_such_stamp,"), "has no template");
     refused_with(replaced(text, "turns: 1, mirror: true}", "turns: 5, mirror: true}"), "turns must be 0..3");
-    refused_with(replaced(text, "{stamp: depression_0001, position: {x: 78.0, z: 54.0},",
-        "{stamp: depression_0001, position: {x: 78.0, y: 1.0, z: 54.0},"), "y");
+    refused_with(replaced(text, "{stamp: depression_0001, position: {x: -30.0, z: -54.0},",
+        "{stamp: depression_0001, position: {x: -30.0, y: 1.0, z: -54.0},"), "y");
     refused_with(replaced(replaced(text, "  seed: 1\n", "  seed: -1\n"), "  recipe: terrain/placed_terrain_test.nktr\n", ""),
         "seed -1 does not apply");
 }
