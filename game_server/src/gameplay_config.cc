@@ -511,6 +511,31 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.chaser.retreat.run_ticks);
     hash_scalar(hash, actor_template.chaser.retreat.sprint);
     hash_float(hash, actor_template.chaser.sprint_beyond_meters);
+    {
+        const AgentApproachTuning& approach = actor_template.chaser.approach;
+        hash_scalar(hash, approach.weight_direct);
+        hash_scalar(hash, approach.weight_sidestep);
+        hash_scalar(hash, approach.weight_flank);
+        hash_float(hash, approach.direct_within_meters);
+        const AgentSidestepTuning& sidestep = approach.sidestep;
+        hash_float(hash, sidestep.distance_min_meters);
+        hash_float(hash, sidestep.distance_max_meters);
+        hash_float(hash, sidestep.apex_meters);
+        hash_float(hash, sidestep.within_meters);
+        hash_float(hash, sidestep.aim_miss_meters);
+        hash_float(hash, sidestep.aim_min_degrees);
+        hash_float(hash, sidestep.aim_max_degrees);
+        hash_scalar(hash, sidestep.reaction_ticks);
+        hash_float(hash, sidestep.chance);
+        hash_scalar(hash, sidestep.cooldown_ticks);
+        hash_scalar(hash, sidestep.cooldown_max_ticks);
+        hash_scalar(hash, sidestep.max_per_approach);
+        hash_scalar(hash, sidestep.firing_grace_ticks);
+        hash_float(hash, approach.flank.radius_meters);
+        hash_float(hash, approach.flank.angle_min_degrees);
+        hash_float(hash, approach.flank.angle_max_degrees);
+        hash_float(hash, approach.flank.arrive_meters);
+    }
     hash_float(hash, actor_template.chaser.leap.min_distance_meters);
     hash_float(hash, actor_template.chaser.leap.max_distance_meters);
     hash_float(hash, actor_template.chaser.leap.landing_distance_meters);
@@ -3661,6 +3686,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "reload_action_template",
             "category",
             "strike_target",
+            "harmless",
         },
         path,
         source_kind,
@@ -5026,6 +5052,112 @@ AgentSquadTuning squad_tuning_from_yaml(
     return patrol;
 }
 
+// ai.locomotion.approach (playtest 2026-12-18 item 21).
+void parse_approach(
+    const YAML::Node& approach,
+    const ActorTemplateConfig& actor_template,
+    const std::string& path,
+    std::uint32_t source_kind,
+    AgentApproachTuning* out) {
+    const auto refuse = [&](const std::string& what) {
+        throw std::runtime_error(
+            "actor template ai.locomotion.approach " + what + ": " + actor_template.name);
+    };
+    const auto keys = [&](const YAML::Node& node, std::initializer_list<const char*> allowed) {
+        if (!node.IsMap()) refuse("blocks must be maps");
+        reject_unknown_keys(
+            node, allowed, path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+            actor_template.actor_template_id);
+    };
+    const auto positive = [&](const YAML::Node& node, const char* key, float* value) {
+        if (!node[key]) return;
+        *value = node[key].as<float>();
+        if (!(*value > 0.0f)) refuse(std::string(key) + " must be above zero");
+    };
+    const auto float_range = [&](const YAML::Node& node, const char* key, float* min, float* max) {
+        if (!node[key]) return;
+        const YAML::Node range = node[key];
+        if (!range.IsMap() || !range["min"] || !range["max"] || range.size() != 2u) {
+            refuse(std::string("needs ") + key + ": {min, max}");
+        }
+        *min = range["min"].as<float>();
+        *max = range["max"].as<float>();
+        if (!(*min > 0.0f) || *max < *min) refuse(std::string(key) + " needs 0 < min <= max");
+    };
+    const auto tick_range = [&](const YAML::Node& node, const char* key,
+                                std::uint32_t* min, std::uint32_t* max) {
+        if (!node[key]) return;
+        const YAML::Node range = node[key];
+        if (!range.IsMap() || !range["min"] || !range["max"] || range.size() != 2u) {
+            refuse(std::string("needs ") + key + ": {min, max}");
+        }
+        *min = range["min"].as<std::uint32_t>();
+        *max = range["max"].as<std::uint32_t>();
+        if (*max < *min) refuse(std::string(key) + " needs min <= max");
+    };
+    keys(approach, {"weights", "direct_within_meters", "sidestep", "flank"});
+    const YAML::Node weights = approach["weights"];
+    if (!weights) refuse("needs weights");
+    keys(weights, {"direct", "sidestep", "flank"});
+    if (weights["direct"]) out->weight_direct = weights["direct"].as<std::uint32_t>();
+    if (weights["sidestep"]) out->weight_sidestep = weights["sidestep"].as<std::uint32_t>();
+    if (weights["flank"]) out->weight_flank = weights["flank"].as<std::uint32_t>();
+    if (out->weight_direct + out->weight_sidestep + out->weight_flank == 0u) {
+        refuse("weights must not all be zero");
+    }
+    positive(approach, "direct_within_meters", &out->direct_within_meters);
+    if (const YAML::Node sidestep = approach["sidestep"]) {
+        keys(sidestep, {"distance_meters", "apex_meters", "within_meters", "aim_miss_meters",
+                        "aim_degrees", "reaction_ticks", "chance", "cooldown_ticks",
+                        "max_per_approach", "firing_grace_ticks"});
+        AgentSidestepTuning& tuning = out->sidestep;
+        float_range(sidestep, "distance_meters", &tuning.distance_min_meters,
+                    &tuning.distance_max_meters);
+        positive(sidestep, "apex_meters", &tuning.apex_meters);
+        positive(sidestep, "within_meters", &tuning.within_meters);
+        positive(sidestep, "aim_miss_meters", &tuning.aim_miss_meters);
+        float_range(sidestep, "aim_degrees", &tuning.aim_min_degrees, &tuning.aim_max_degrees);
+        if (tuning.aim_max_degrees >= 90.0f) refuse("aim_degrees must stay under 90");
+        if (sidestep["reaction_ticks"]) {
+            tuning.reaction_ticks = sidestep["reaction_ticks"].as<std::uint32_t>();
+            if (tuning.reaction_ticks == 0u) refuse("reaction_ticks must be above zero");
+        }
+        if (sidestep["chance"]) {
+            tuning.chance = sidestep["chance"].as<float>();
+            if (!(tuning.chance > 0.0f && tuning.chance <= 1.0f)) {
+                refuse("chance must be in (0, 1]");
+            }
+        }
+        tick_range(sidestep, "cooldown_ticks", &tuning.cooldown_ticks,
+                   &tuning.cooldown_max_ticks);
+        if (sidestep["max_per_approach"]) {
+            tuning.max_per_approach = sidestep["max_per_approach"].as<std::uint32_t>();
+        }
+        if (sidestep["firing_grace_ticks"]) {
+            tuning.firing_grace_ticks = sidestep["firing_grace_ticks"].as<std::uint32_t>();
+            if (tuning.firing_grace_ticks > FiringPlayerTracker::kKeepTicks) {
+                refuse("firing_grace_ticks must be at most " +
+                       std::to_string(FiringPlayerTracker::kKeepTicks));
+            }
+        }
+    } else if (out->weight_sidestep > 0u) {
+        refuse("weights.sidestep needs a sidestep block");
+    }
+    if (const YAML::Node flank = approach["flank"]) {
+        keys(flank, {"radius_meters", "angle_degrees", "arrive_meters"});
+        AgentFlankTuning& tuning = out->flank;
+        positive(flank, "radius_meters", &tuning.radius_meters);
+        float_range(flank, "angle_degrees", &tuning.angle_min_degrees, &tuning.angle_max_degrees);
+        if (tuning.angle_max_degrees > 180.0f) refuse("angle_degrees must stay at most 180");
+        positive(flank, "arrive_meters", &tuning.arrive_meters);
+    } else if (out->weight_flank > 0u) {
+        refuse("weights.flank needs a flank block");
+    }
+    if (out->weight_flank > 0u && !(out->flank.radius_meters > out->direct_within_meters)) {
+        refuse("flank.radius_meters must lie past direct_within_meters");
+    }
+}
+
 AgentChaseTuning chaser_config_from_yaml(
     const YAML::Node& node,
     const ActorTemplateConfig& actor_template,
@@ -5055,6 +5187,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "sprint_beyond_meters",
             "retreat",
             "pause",
+            "approach",
         },
         path,
         source_kind,
@@ -5174,6 +5307,9 @@ AgentChaseTuning chaser_config_from_yaml(
         } else {
             refuse("style must be backpedal or turn_and_run, not " + style);
         }
+    }
+    if (const YAML::Node approach = chaser_node["approach"]) {
+        parse_approach(approach, actor_template, path, source_kind, &chaser.approach);
     }
     return chaser;
 }
@@ -11267,6 +11403,9 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
             weapons.categories[weapon.weapon_id] =
                 static_cast<std::uint8_t>(category);
         }
+        if (document["harmless"]) {
+            weapons.harmless[weapon.weapon_id] = document["harmless"].as<bool>();
+        }
     }
     return weapons;
 }
@@ -15017,6 +15156,7 @@ std::uint64_t compute_gameplay_catalog_hash(const WeaponCatalogConfig& weapons) 
         hash_scalar(&hash, weapons.collider_template_ids[index]);
         hash_scalar(&hash, weapons.has_category[index]);
         hash_scalar(&hash, weapons.categories[index]);
+        hash_scalar(&hash, weapons.harmless[index]);
         hash_weapon(&hash, weapons.definitions[index]);
     }
     return hash == 0 ? kFnvOffsetBasis : hash;

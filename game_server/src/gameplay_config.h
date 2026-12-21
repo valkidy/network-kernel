@@ -583,6 +583,9 @@ struct WeaponCatalogConfig {
     // slots serve wands and guns. Needed only by weapons a weapon item names.
     std::array<bool, kWeaponIdCount> has_category{};
     std::array<std::uint8_t, kWeaponIdCount> categories{};
+    // `harmless: true`: it hurts nobody (Jump, Teleport), so a player using
+    // it is not firing at anyone (playtest 2026-12-18 item 21).
+    std::array<bool, kWeaponIdCount> harmless{};
 };
 
 struct ActionTemplateConfig {

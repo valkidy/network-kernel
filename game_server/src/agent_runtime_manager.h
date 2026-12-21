@@ -262,6 +262,9 @@ private:
     // Kept across ticks for the same reason the buffer above is: its vision
     // buffer and net_id indices are re-filled every tick, not re-allocated.
     PerceptionFrame perception_frame_;
+    // Who is firing at what, for the sidestep (item 21); fed the frame's
+    // actors each tick.
+    FiringPlayerTracker player_threats_;
     // M3: every agent's uses of a shared skill group (W5b).
     SharedSkillLedger shared_skills_;
     // W5b: what each boss's phases have done (tick_boss_phases).

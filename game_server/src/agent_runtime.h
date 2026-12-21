@@ -507,6 +507,29 @@ struct AgentRuntimeState {
     // next pause (zero: not drawn yet), and ticks left of the one under way.
     std::uint32_t chase_pause_countdown = 0;
     std::uint32_t chase_pause_ticks_left = 0;
+    // ai.locomotion.approach (playtest 2026-12-18 item 21). The style, drawn
+    // once (0: not yet; AgentApproachStyle), off a stream of its own so the
+    // skill draws above stay what they were.
+    std::uint8_t approach_style = 0;
+    std::uint32_t approach_random = 0;
+    // Sidestep: ticks in a row it has been aimed at by a firing player, ticks
+    // until another may start, and how many this approach has had. A leap
+    // under way that is a sidestep swings nothing on landing.
+    std::uint32_t sidestep_aimed_ticks = 0;
+    std::uint32_t sidestep_cooldown_ticks = 0;
+    std::uint32_t sidesteps_this_approach = 0;
+    bool leap_is_sidestep = false;
+    // Flank: which way round (+1 / -1, 0: not drawn) and how far, drawn once;
+    // this approach's phase (0 not started, 1 heading for the point, 2 cut in
+    // or given up); the bearing from the target to the point; ticks left on
+    // it; when the way is next checked, and where the target stood then.
+    std::int8_t flank_side = 0;
+    float flank_angle_degrees = 0.0f;
+    std::uint8_t flank_phase = 0;
+    KernelVec3 flank_bearing{0.0f, 0.0f, 0.0f};
+    std::uint32_t flank_ticks_left = 0;
+    std::uint32_t flank_recheck_ticks = 0;
+    KernelVec3 flank_checked_target{0.0f, 0.0f, 0.0f};
     // The last action instance it saw start: a new one that is not a reload is
     // the weapon in hand going off, which is when its cooldown starts and the
     // next draw is due -- not when the input asking for it was sent, which an
