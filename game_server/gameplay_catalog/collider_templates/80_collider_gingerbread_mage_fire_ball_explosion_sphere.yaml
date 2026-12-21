@@ -1,0 +1,8 @@
+# The fire mage's explosion: half the king's 4 m (fire_ball_explosion_sphere).
+id: 80
+name: gingerbread_mage_fire_ball_explosion_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 2.0
+purpose: damage
+layer: area_effect

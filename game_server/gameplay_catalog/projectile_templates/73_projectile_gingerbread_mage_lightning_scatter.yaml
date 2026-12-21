@@ -1,0 +1,23 @@
+# Each of the lightning mage's three bolts: its warning lands within 3 m of
+# where the player is at that commit, so the three come down round them
+# rather than on them. Server only, as king_ice_cone_scatter.
+id: 73
+name: gingerbread_mage_lightning_scatter
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 1
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_repeated
+    parameters:
+      template: gingerbread_mage_lightning_marker
+      position: event.position
+      direction: event.direction
+      lifetime: 30
+      count: 1
+      scatter_radius: 3.0
+      lifetime_spread: 0

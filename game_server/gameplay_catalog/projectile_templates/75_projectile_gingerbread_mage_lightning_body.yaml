@@ -1,0 +1,32 @@
+# The falling bolt, as king_lightning_body (0.5 s from 12 m), ending in the
+# mage's own blast. The client borrows Projectile_62_king_lightning_body.
+# Server-replicated, not derived as the king's: a derived projectile must hang
+# off the marker a targeted_strike weapon lands, and this one's marker comes
+# out of the scatter (gingerbread_mage_lightning_scatter).
+id: 75
+name: gingerbread_mage_lightning_body
+type: standard
+collider_template: projectile_sphere
+damage: 0
+damage_shape: none
+collision_mask: terrain | static_obstacle
+lifetime_ticks: 18
+launch:
+  type: descent
+  elevation_degrees: [75, 85]
+  height: 12.0
+  fall_ticks: 15
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: gingerbread_mage_lightning_blast
+      position: event.position
+      direction: event.direction
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: gingerbread_mage_lightning_blast
+      position: event.position
+      direction: event.direction
+sync_mode: server_snapshot_only

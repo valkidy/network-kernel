@@ -18,6 +18,6 @@ triggers:
   on_projectile_impact:
     action_graph: action_spawn_projectile
     parameters:
-      template: rocket_explosion
+      template: gingerbread_mage_fire_ball_explosion
       position: event.position
       direction: event.direction

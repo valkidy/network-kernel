@@ -1,0 +1,14 @@
+# The lightning gingerbread mage's cast: the first bolt at frame 44 of the
+# magic-attack clip, as gingerbread_mage_cast, then two more 9 ticks (0.3 s)
+# apart. A targeted strike reads the aim at each commit, so each lands round
+# where the player is at that moment. 44 + 9 + 9 + 19 = 81, the clip's length.
+id: 4159
+name: gingerbread_mage_lightning_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 44
+commit_interval_ticks: 9
+max_commit_count: 3
+recovery_ticks: 19
+hold_input_timeout_ticks: 0

@@ -1,0 +1,18 @@
+# A lightning mage bolt's warning: 1 s, as the king's, then the bolt falls.
+# The client borrows Projectile_60_king_lightning_marker.
+id: 74
+name: gingerbread_mage_lightning_marker
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 30
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: gingerbread_mage_lightning_body
+      position: event.position
+      direction: event.direction
