@@ -139,7 +139,8 @@ void layout_invariants() {
         const std::int32_t e = lib.stamps[p.stamp].cells_x;
         require(p.x_cells % terrain::kCellsPerGrid == 0 && p.z_cells % terrain::kCellsPerGrid == 0);
         require(p.x_cells >= terrain::kCellsPerGrid && p.x_cells + e <= a.cells_x - terrain::kCellsPerGrid);
-        require(p.base_cm % 150 == 0);
+        // A terrace level plus edge_raise (0.3 m): the border stands proud of the ground (issue 18).
+        require((p.base_cm - a.terrace.black_mm / 10 - 30) % (a.terrace.level_height_mm / 10) == 0);
         require(p.ring_mm >= 4000 && p.ring_mm <= 24000);
         // Claims never overlap.
         for (std::size_t m = 0; m < k; ++m) {
