@@ -294,7 +294,7 @@ void open_arena(
     require(projectiles(arena.kernel).empty());
 }
 
-void the_tornado_pulls_what_it_reaches_without_hurting_it() {
+void the_tornado_pulls_and_hurts_only_what_it_reaches() {
     const Catalog catalog = load_catalog();
     Arena arena;
     open_arena(arena, catalog, kPort, [&](Arena& field) {
@@ -309,10 +309,12 @@ void the_tornado_pulls_what_it_reaches_without_hurting_it() {
             field.kernel, grunt->actor_template_id,
             network_example::game_server::kActorTypeAgent,
             KernelVec3{8.0f, 1.0f, 0.0f});
+        // 15 m off the funnel's path, on the arena's ground: at 30 m it stood
+        // past the ground's edge and fell to the kill floor.
         field.bystander = spawn_actor(
             field.kernel, grunt->actor_template_id,
             network_example::game_server::kActorTypeAgent,
-            KernelVec3{0.0f, 1.0f, 30.0f});
+            KernelVec3{0.0f, 1.0f, 15.0f});
     });
 
     const std::uint16_t target_hp = entity_state(arena.kernel, arena.target).hp;
@@ -375,8 +377,11 @@ void the_tornado_pulls_what_it_reaches_without_hurting_it() {
     // the ground.
     require(target_highest > arena.ground + 0.3f);
     require(bystander_highest < bystander_y + 0.05f);
-    // And not hurt -- the tornado deals no damage of its own, its graph none.
-    require(entity_state(arena.kernel, arena.target).hp == target_hp);
+    // And hurt, 2 with each pull -- the tornado's own damage, its graph none.
+    const std::uint16_t target_hp_after = entity_state(arena.kernel, arena.target).hp;
+    std::fprintf(stderr, "tornado: target hp %u -> %u\n", target_hp, target_hp_after);
+    require(target_hp_after < target_hp);
+    require((target_hp - target_hp_after) % 2 == 0);
     require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
 }
 
@@ -427,16 +432,17 @@ void the_tornado_reaches_a_hovering_airship() {
         highest - arena.ground);
     // Pulled across...
     require(moved > 0.5f);
-    // ...at the height it holds, and not hurt.
+    // ...at the height it holds, and hurt 2 with each pull.
     require(highest - lowest < 1.0f);
-    require(entity_state(arena.kernel, arena.target).hp == airship_hp);
+    const std::uint16_t airship_hp_after = entity_state(arena.kernel, arena.target).hp;
+    require(airship_hp_after < airship_hp && (airship_hp - airship_hp_after) % 2 == 0);
 }
 
 }  // namespace
 
 int main() {
     the_shipped_tornado_is_a_ground_following_column();
-    the_tornado_pulls_what_it_reaches_without_hurting_it();
+    the_tornado_pulls_and_hurts_only_what_it_reaches();
     the_tornado_reaches_a_hovering_airship();
     return 0;
 }
