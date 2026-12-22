@@ -7,6 +7,8 @@ id: 30
 name: Jump
 # Weapon group / container slot 0-3 (any slot holds any weapon).
 category: 3
+# Hurts nobody: an enemy does not take using it for being fired at.
+harmless: true
 weapon_type: projectile
 magazine_size: 1
 reserve_magazines: 3

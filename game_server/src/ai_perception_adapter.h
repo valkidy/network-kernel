@@ -39,6 +39,36 @@ struct SentryPerceptionSnapshot {
     KernelVec3 damage_source{0.0f, 0.0f, 0.0f};
 };
 
+// A player who is firing or charging a weapon that can hurt (playtest
+// 2026-12-18 item 21): its fire action in Windup or Active, not a reload and
+// not a harmless weapon's (`harmless: true`, Jump and Teleport). Kept for
+// FiringPlayerTracker::kKeepTicks after it stops, counting, so each reader
+// can apply its own grace.
+struct PlayerThreat {
+    std::uint32_t net_id = 0;
+    // Feet, as KernelServerEntityState has it.
+    KernelVec3 position{0.0f, 0.0f, 0.0f};
+    KernelVec3 aim_direction{1.0f, 0.0f, 0.0f};
+    // Zero while it fires.
+    std::uint32_t ticks_since_firing = 0;
+};
+
+// Who is firing, once a tick for the whole population, off the actor
+// snapshot. Remembers each player's last firing tick across ticks.
+class FiringPlayerTracker {
+public:
+    static constexpr std::uint32_t kKeepTicks = 90;
+    // Action templates that are never firing.
+    void set_ignored_actions(std::vector<std::uint32_t> action_template_ids);
+    void update(const ActorStateView& actors);
+    const std::vector<PlayerThreat>& threats() const { return threats_; }
+
+private:
+    std::vector<std::uint32_t> ignored_actions_;
+    std::vector<PlayerThreat> threats_;
+    std::vector<PlayerThreat> scratch_;
+};
+
 // One tick's perception inputs for the whole population, taken once instead of
 // once per agent.
 //
@@ -68,6 +98,13 @@ public:
     const KernelVisionStateView* vision_state(std::uint32_t net_id) const;
     // The last hit on `net_id` in the last update, or null.
     const KernelDamageRecord* damage_to(std::uint32_t net_id) const;
+    // Every actor of the tick's snapshot.
+    const ActorStateView& actors() const { return actors_; }
+    // Set by whoever owns the frame after refresh; a refresh leaves it alone.
+    void set_player_threats(const std::vector<PlayerThreat>& threats) {
+        player_threats_ = threats;
+    }
+    const std::vector<PlayerThreat>& player_threats() const { return player_threats_; }
 
 private:
     void index_actors(const ActorStateView& actors);
@@ -86,6 +123,7 @@ private:
     std::unordered_map<std::uint32_t, std::uint32_t> vision_by_net_id_;
     std::vector<KernelDamageRecord> damage_buffer_;
     std::unordered_map<std::uint32_t, std::uint32_t> damage_by_victim_;
+    std::vector<PlayerThreat> player_threats_;
 };
 
 class AiPerceptionAdapter {

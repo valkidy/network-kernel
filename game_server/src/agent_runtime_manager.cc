@@ -210,6 +210,29 @@ AgentRuntimeManager::AgentRuntimeManager(
 
 void AgentRuntimeManager::build_controllers() {
     controllers_.clear();
+    // Never firing: a reload, or the fire action of a harmless weapon (Jump,
+    // Teleport) that no weapon which can hurt shares.
+    {
+        std::vector<std::uint32_t> ignored;
+        const WeaponCatalogConfig& weapons = config_.weapons;
+        for (std::size_t id = 0; id < weapons.definitions.size(); ++id) {
+            if (!weapons.configured[id]) continue;
+            const KernelWeaponMechanicsDefinition& weapon = weapons.definitions[id];
+            if (weapon.reload_action_template_id != 0u) {
+                ignored.push_back(weapon.reload_action_template_id);
+            }
+            if (!weapons.harmless[id] || weapon.fire_action_template_id == 0u) continue;
+            bool shared = false;
+            for (std::size_t other = 0; other < weapons.definitions.size(); ++other) {
+                shared = shared ||
+                    (weapons.configured[other] && !weapons.harmless[other] &&
+                     weapons.definitions[other].fire_action_template_id ==
+                         weapon.fire_action_template_id);
+            }
+            if (!shared) ignored.push_back(weapon.fire_action_template_id);
+        }
+        player_threats_.set_ignored_actions(std::move(ignored));
+    }
     for (const ActorTemplateConfig& actor_template : config_.actor_templates) {
         if (actor_template.actor_type != kActorTypeAgent) {
             continue;
@@ -292,6 +315,8 @@ void AgentRuntimeManager::dispatch_controllers(
     const ActorStateView& actors,
     float delta_seconds) {
     perception_frame_.refresh(kernel_, actors);
+    player_threats_.update(actors);
+    perception_frame_.set_player_threats(player_threats_.threats());
     for (AgentControllerBinding& binding : controllers_) {
         binding.batch.clear();
     }

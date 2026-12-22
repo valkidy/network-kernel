@@ -1,6 +1,7 @@
 #ifndef GAME_SERVER_AGENT_CHASER_CONTROLLER_H_
 #define GAME_SERVER_AGENT_CHASER_CONTROLLER_H_
 
+#include <optional>
 #include <vector>
 
 #include "game_server/src/actor_intent_executor.h"
@@ -158,6 +159,89 @@ struct AgentChasePauseTuning {
     std::uint32_t for_max_ticks = 0;
 };
 
+// How one agent of a template closes on its target (`ai.locomotion.approach`,
+// playtest 2026-12-18 item 21). Drawn once per agent, the first tick it is
+// controlled, and kept. kUndrawn is "not drawn yet".
+enum class AgentApproachStyle : std::uint8_t {
+    kUndrawn = 0,
+    kDirect = 1,
+    kSidestep = 2,
+    kFlank = 3,
+};
+
+// A sideways leap off a player's line of fire (`approach.sidestep`): while a
+// player within within_meters aims at the agent -- the aim line passes within
+// aim_miss_meters of it, turned into an angle and held to aim_*_degrees -- and
+// is firing or charging a weapon that is not harmless (or stopped less than
+// firing_grace_ticks ago), for reaction_ticks in a row, it leaps a
+// distance_meters drawn sideways, with probability chance. Either way the next
+// one waits out a cooldown. No swing on landing.
+struct AgentSidestepTuning {
+    float distance_min_meters = 2.0f;
+    float distance_max_meters = 4.0f;
+    float apex_meters = 0.4f;
+    float within_meters = 25.0f;
+    float aim_miss_meters = 1.2f;
+    float aim_min_degrees = 4.0f;
+    float aim_max_degrees = 10.0f;
+    std::uint32_t reaction_ticks = 8;
+    float chance = 0.6f;
+    std::uint32_t cooldown_ticks = 45;
+    std::uint32_t cooldown_max_ticks = 90;
+    std::uint32_t max_per_approach = 2;
+    std::uint32_t firing_grace_ticks = 15;
+};
+
+// Round to the target's side, then in (`approach.flank`): it heads for the
+// point radius_meters from the target on a bearing turned angle_degrees
+// (drawn once per agent, either way round) from the line it came in on, and
+// cuts in once within arrive_meters of it or closer to the target than
+// radius_meters.
+struct AgentFlankTuning {
+    float radius_meters = 7.0f;
+    float angle_min_degrees = 70.0f;
+    float angle_max_degrees = 110.0f;
+    float arrive_meters = 1.5f;
+};
+
+struct AgentApproachTuning {
+    // Relative weights; all zero (the default) is every agent direct, which
+    // is every template authored before approaches existed.
+    std::uint32_t weight_direct = 0;
+    std::uint32_t weight_sidestep = 0;
+    std::uint32_t weight_flank = 0;
+    // Within this of the target, origin to origin, every style closes
+    // straight in.
+    float direct_within_meters = 3.5f;
+    AgentSidestepTuning sidestep;
+    AgentFlankTuning flank;
+};
+
+// The style an agent draws from `approach`, off its own approach stream (not
+// the skill stream, which this leaves as it was). Exposed for tests.
+AgentApproachStyle draw_approach_style(
+    const AgentApproachTuning& approach, AgentRuntimeState* agent);
+
+// Whether `threat` aims at a body standing at `agent_feet`, by `sidestep`'s
+// range and angle. Firing is the caller's business. Exposed for tests.
+bool sidestep_aimed_at(
+    const AgentSidestepTuning& sidestep,
+    const PlayerThreat& threat,
+    const KernelVec3& agent_feet);
+
+// Where a sidestep `distance` metres along `lateral` (a horizontal unit
+// vector) from `from` would land, or nothing when it would not be safe: off
+// the navmesh, up or down a step, not walkable straight there, at a ledge's
+// edge, or onto another actor. With no navmesh only the actors are checked.
+// Exposed for tests.
+std::optional<KernelVec3> sidestep_landing(
+    const KernelVec3& from,
+    const KernelVec3& lateral,
+    float distance,
+    const PatrolNavigation* navigation,
+    const ActorStateView& actors,
+    std::uint32_t self_net_id);
+
 // Movement tuning layered on top of the sentry's perception and attack tuning.
 struct AgentChaseTuning {
     // Closer than this and the agent holds still instead of walking into the
@@ -200,6 +284,7 @@ struct AgentChaseTuning {
     AgentChargeTuning charge;
     AgentRetreatTuning retreat;
     AgentChasePauseTuning pause;
+    AgentApproachTuning approach;
 };
 
 // What walking to a squad slot costs and what it tolerates (`behaviors.squad`).

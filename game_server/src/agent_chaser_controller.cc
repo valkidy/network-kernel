@@ -1180,7 +1180,368 @@ std::uint32_t open_weapon_skills(
     return open;
 }
 
+// ai.locomotion.approach (playtest 2026-12-18 item 21).
+
+std::uint32_t mix32(std::uint32_t x) {
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+// The agent's approach stream: seeded off its net id, apart from the skill
+// stream so a template that gains an approach draws its skills as before.
+std::uint32_t next_approach_random(AgentRuntimeState* agent) {
+    std::uint32_t x = agent->approach_random != 0u
+        ? agent->approach_random
+        : mix32(agent->net_id ^ 0x5bd1e995u) | 1u;
+    x ^= x << 13u;
+    x ^= x >> 17u;
+    x ^= x << 5u;
+    agent->approach_random = x != 0u ? x : 1u;
+    return agent->approach_random;
+}
+
+// [0, 1).
+float approach_unit(AgentRuntimeState* agent) {
+    return static_cast<float>(next_approach_random(agent) >> 8u) * (1.0f / 16777216.0f);
+}
+
+float approach_between(float min, float max, AgentRuntimeState* agent) {
+    return max <= min ? min : min + (max - min) * approach_unit(agent);
+}
+
+std::uint32_t approach_ticks(
+    std::uint32_t min, std::uint32_t max, AgentRuntimeState* agent) {
+    if (max <= min) return min;
+    return min + next_approach_random(agent) % (max - min + 1u);
+}
+
+bool approach_on(const AgentApproachTuning& approach) {
+    return approach.weight_direct + approach.weight_sidestep + approach.weight_flank > 0u;
+}
+
+// A new approach -- back on its route, idle or seeking -- starts afresh.
+bool between_approaches(AgentSentryState state) {
+    return state == AgentSentryState::kIdle || state == AgentSentryState::kReturn ||
+        state == AgentSentryState::kSeek;
+}
+
+// Unit horizontal vector from `from` to `to`, or false when they coincide.
+bool horizontal_unit(const KernelVec3& from, const KernelVec3& to, KernelVec3* out) {
+    const float dx = to.x - from.x;
+    const float dz = to.z - from.z;
+    const float length = std::hypot(dx, dz);
+    if (length < 0.0001f) return false;
+    *out = KernelVec3{dx / length, 0.0f, dz / length};
+    return true;
+}
+
+KernelVec3 rotated_horizontal(const KernelVec3& v, float degrees) {
+    const KernelVec2 r = rotated(KernelVec2{v.x, v.z}, degrees);
+    return KernelVec3{r.x, 0.0f, r.y};
+}
+
+// A sidestep's leap: up to now an attack leap was the only kind, and its
+// airtime is the same arc's.
+std::uint32_t sidestep_airtime_ticks(
+    const AgentSidestepTuning& sidestep,
+    float travel,
+    float rise,
+    float gravity_y,
+    float fixed_delta_seconds) {
+    AgentLeapTuning arc;
+    arc.apex_meters = sidestep.apex_meters;
+    return leap_airtime_ticks(arc, travel, rise, gravity_y, fixed_delta_seconds);
+}
+
+// One tick of the sidestep's watch. True when it leapt this tick.
+bool step_sidestep(
+    KernelHandle* kernel,
+    const AgentChaserConfig& config,
+    const PerceptionFrame& frame,
+    const KernelServerEntityState& self,
+    const KernelVec3& target_feet,
+    const PatrolNavigation* navigation,
+    AgentRuntimeState* agent) {
+    const AgentApproachTuning& approach = config.chase.approach;
+    const AgentSidestepTuning& sidestep = approach.sidestep;
+    const bool free = agent->approach_style ==
+            static_cast<std::uint8_t>(AgentApproachStyle::kSidestep) &&
+        agent->sidesteps_this_approach < sidestep.max_per_approach &&
+        agent->sidestep_cooldown_ticks == 0u && !agent->retreating &&
+        agent->leap_ticks_to_landing == 0u && agent->leap_runup_ticks == 0u &&
+        agent->charge_windup_ticks == 0u && agent->charge_ticks_left == 0u &&
+        (self.visual_flags & KERNEL_VISUAL_FLAG_GROUNDED) != 0u &&
+        (self.visual_flags & (KERNEL_VISUAL_FLAG_KNOCKED_BACK |
+                              KERNEL_VISUAL_FLAG_STAGGERED)) == 0u &&
+        agent_steering::horizontal_distance(agent->position, target_feet) >
+            approach.direct_within_meters;
+    if (!free) {
+        agent->sidestep_aimed_ticks = 0u;
+        return false;
+    }
+    const PlayerThreat* aimer = nullptr;
+    for (const PlayerThreat& threat : frame.player_threats()) {
+        if (threat.ticks_since_firing <= sidestep.firing_grace_ticks &&
+            sidestep_aimed_at(sidestep, threat, agent->position)) {
+            aimer = &threat;
+            break;
+        }
+    }
+    if (aimer == nullptr) {
+        agent->sidestep_aimed_ticks = 0u;
+        return false;
+    }
+    if (++agent->sidestep_aimed_ticks < sidestep.reaction_ticks) {
+        return false;
+    }
+    agent->sidestep_aimed_ticks = 0u;
+    const std::uint32_t cooldown =
+        approach_ticks(sidestep.cooldown_ticks, sidestep.cooldown_max_ticks, agent);
+    if (approach_unit(agent) >= sidestep.chance) {
+        // Let this one go: the next look waits out the cooldown too, or a
+        // chance would only delay a leap that is as good as certain.
+        agent->sidestep_cooldown_ticks = cooldown;
+        return false;
+    }
+    // Across the line of fire, either way, the drawn side first.
+    KernelVec3 incoming{};
+    if (!horizontal_unit(aimer->position, agent->position, &incoming)) {
+        agent->sidestep_cooldown_ticks = sidestep.reaction_ticks;
+        return false;
+    }
+    const float first_side = (next_approach_random(agent) & 1u) != 0u ? 1.0f : -1.0f;
+    const float distance = approach_between(
+        sidestep.distance_min_meters, sidestep.distance_max_meters, agent);
+    std::optional<KernelVec3> landing;
+    for (const float side : {first_side, -first_side}) {
+        const KernelVec3 lateral{-incoming.z * side, 0.0f, incoming.x * side};
+        landing = sidestep_landing(
+            agent->position, lateral, distance, navigation, frame.actors(), agent->net_id);
+        if (landing.has_value()) break;
+    }
+    if (!landing.has_value()) {
+        // Nowhere to go: walk on, and look again shortly.
+        agent->sidestep_cooldown_ticks = sidestep.reaction_ticks;
+        return false;
+    }
+    KernelVec3 destination = *landing;
+    const std::uint32_t airtime = sidestep_airtime_ticks(
+        sidestep,
+        agent_steering::horizontal_distance(agent->position, destination),
+        destination.y - agent->position.y,
+        config.gravity_y,
+        Kernel_GetFixedDeltaSeconds(kernel));
+    if (!Kernel_ServerEnqueueEntityLeap(
+            kernel, KernelCommandSource_AI, agent->net_id, &destination, airtime)) {
+        agent->sidestep_cooldown_ticks = sidestep.reaction_ticks;
+        return false;
+    }
+    ++agent->sidesteps_this_approach;
+    agent->sidestep_cooldown_ticks = airtime + cooldown;
+    agent->leap_ticks_to_landing = airtime;
+    agent->leap_awaiting_arm = true;
+    agent->leap_up_a_ledge = false;
+    agent->leap_destination = destination;
+    agent->leap_is_sidestep = true;
+    return true;
+}
+
+// How long a flank may take before it gives up and goes straight in, how
+// often its way is checked, and how far the target may move before it is
+// checked at once. How far off its target a flanker may turn its face: its
+// eyes are a 90-degree cone, so past 45 it would lose what it flanks.
+constexpr std::uint32_t kFlankMaxTicks = 300u;
+constexpr std::uint32_t kFlankRecheckTicks = 15u;
+constexpr float kFlankTargetMovedMeters = 2.0f;
+constexpr float kFlankMaxFaceOffDegrees = 35.0f;
+
+// Both legs walkable: to the flank point, and from it to the target.
+bool flank_way_clear(
+    const PatrolNavigation& navigation,
+    const KernelVec3& from,
+    const KernelVec3& target_feet,
+    const KernelVec3& point) {
+    KernelVec3 ground{};
+    return navigation.snap(point, 1.0f, &ground) &&
+        navigation.walkable_line(from, ground, 1.0f).value_or(false) &&
+        navigation.walkable_line(ground, target_feet, 1.0f).value_or(false);
+}
+
+// One tick of a flank: true when it set the move (and where to face).
+bool step_flank(
+    const AgentApproachTuning& approach,
+    AgentChaseReach reach,
+    const PatrolNavigation* navigation,
+    const KernelVec3& target_feet,
+    float input_magnitude,
+    AgentRuntimeState* agent,
+    KernelVec2* move,
+    KernelVec3* face_point) {
+    const AgentFlankTuning& flank = approach.flank;
+    if (agent->approach_style != static_cast<std::uint8_t>(AgentApproachStyle::kFlank) ||
+        agent->flank_phase == 2u || agent->retreating ||
+        agent->leap_ticks_to_landing > 0u || agent->leap_runup_ticks > 0u ||
+        agent->charge_windup_ticks > 0u || agent->charge_ticks_left > 0u) {
+        return false;
+    }
+    const auto give_up = [&]() {
+        agent->flank_phase = 2u;
+        return false;
+    };
+    KernelVec3 away{};
+    // A way round the navmesh found for a target it cannot walk straight to
+    // is the detour already; a flank on top of it would leave the route.
+    if (reach == AgentChaseReach::kRoute || reach == AgentChaseReach::kUnreachable ||
+        agent_steering::horizontal_distance(agent->position, target_feet) <=
+            std::max(approach.direct_within_meters, flank.radius_meters) ||
+        !horizontal_unit(target_feet, agent->position, &away)) {
+        return give_up();
+    }
+    if (agent->flank_phase == 0u) {
+        agent->flank_phase = 1u;
+        agent->flank_bearing = rotated_horizontal(
+            away, static_cast<float>(agent->flank_side) * agent->flank_angle_degrees);
+        agent->flank_ticks_left = kFlankMaxTicks;
+        agent->flank_recheck_ticks = 0u;
+    }
+    if (agent->flank_ticks_left == 0u || --agent->flank_ticks_left == 0u) {
+        return give_up();
+    }
+    if (agent->flank_recheck_ticks > 0u) --agent->flank_recheck_ticks;
+    const auto point_for = [&](const KernelVec3& bearing) {
+        return KernelVec3{
+            target_feet.x + bearing.x * flank.radius_meters, target_feet.y,
+            target_feet.z + bearing.z * flank.radius_meters};
+    };
+    if (navigation != nullptr && navigation->valid() &&
+        (agent->flank_recheck_ticks == 0u ||
+         agent_steering::horizontal_distance(agent->flank_checked_target, target_feet) >
+             kFlankTargetMovedMeters)) {
+        agent->flank_recheck_ticks = kFlankRecheckTicks;
+        agent->flank_checked_target = target_feet;
+        if (!flank_way_clear(
+                *navigation, agent->position, target_feet, point_for(agent->flank_bearing))) {
+            // The other way round: the bearing mirrored across the line in.
+            const KernelVec3& b = agent->flank_bearing;
+            const float along = b.x * away.x + b.z * away.z;
+            const KernelVec3 mirrored{
+                2.0f * along * away.x - b.x, 0.0f, 2.0f * along * away.z - b.z};
+            if (!flank_way_clear(*navigation, agent->position, target_feet, point_for(mirrored))) {
+                return give_up();
+            }
+            agent->flank_bearing = mirrored;
+            agent->flank_side = static_cast<std::int8_t>(-agent->flank_side);
+        }
+    }
+    const KernelVec3 point = point_for(agent->flank_bearing);
+    if (agent_steering::horizontal_distance(agent->position, point) <= flank.arrive_meters) {
+        return give_up();
+    }
+    *move = agent_steering::horizontal_move_toward(agent->position, point, input_magnitude);
+    // Facing as near the way it walks as keeps the target in its eyes.
+    KernelVec3 to_target{};
+    (void)horizontal_unit(agent->position, target_feet, &to_target);
+    const float cross = to_target.x * move->y - to_target.z * move->x;
+    const float dot = to_target.x * move->x + to_target.z * move->y;
+    float off = std::atan2(cross, dot) * 180.0f / 3.14159265358979f;
+    off = std::clamp(off, -kFlankMaxFaceOffDegrees, kFlankMaxFaceOffDegrees);
+    const KernelVec3 face = rotated_horizontal(to_target, off);
+    *face_point = KernelVec3{
+        agent->position.x + face.x * 5.0f, target_feet.y, agent->position.z + face.z * 5.0f};
+    return true;
+}
+
 }  // namespace
+
+AgentApproachStyle draw_approach_style(
+    const AgentApproachTuning& approach, AgentRuntimeState* agent) {
+    const std::uint32_t total =
+        approach.weight_direct + approach.weight_sidestep + approach.weight_flank;
+    if (total == 0u) return AgentApproachStyle::kDirect;
+    const std::uint32_t pick = next_approach_random(agent) % total;
+    if (pick < approach.weight_direct) return AgentApproachStyle::kDirect;
+    if (pick < approach.weight_direct + approach.weight_sidestep) {
+        return AgentApproachStyle::kSidestep;
+    }
+    return AgentApproachStyle::kFlank;
+}
+
+bool sidestep_aimed_at(
+    const AgentSidestepTuning& sidestep,
+    const PlayerThreat& threat,
+    const KernelVec3& agent_feet) {
+    // Where a shot leaves, and the middle of a gingerbread-sized body.
+    constexpr float kEyeHeightMeters = 1.5f;
+    constexpr float kBodyHeightMeters = 0.9f;
+    const float tx = agent_feet.x - threat.position.x;
+    const float ty = (agent_feet.y + kBodyHeightMeters) -
+        (threat.position.y + kEyeHeightMeters);
+    const float tz = agent_feet.z - threat.position.z;
+    const float distance = std::sqrt(tx * tx + ty * ty + tz * tz);
+    const KernelVec3& aim = threat.aim_direction;
+    const float aim_length = std::sqrt(aim.x * aim.x + aim.y * aim.y + aim.z * aim.z);
+    if (distance < 0.01f || distance > sidestep.within_meters || aim_length < 0.0001f) {
+        return false;
+    }
+    const float cosine = (aim.x * tx + aim.y * ty + aim.z * tz) / (aim_length * distance);
+    if (cosine <= 0.0f) return false;
+    constexpr float kDegrees = 180.0f / 3.14159265358979f;
+    const float angle = std::acos(std::min(1.0f, cosine)) * kDegrees;
+    const float limit = std::clamp(
+        std::atan2(sidestep.aim_miss_meters, distance) * kDegrees,
+        sidestep.aim_min_degrees, sidestep.aim_max_degrees);
+    return angle <= limit;
+}
+
+std::optional<KernelVec3> sidestep_landing(
+    const KernelVec3& from,
+    const KernelVec3& lateral,
+    float distance,
+    const PatrolNavigation* navigation,
+    const ActorStateView& actors,
+    std::uint32_t self_net_id) {
+    // Level with where it stands; as much ground again beyond the landing, at
+    // the same height, or it is a ledge's edge; and nobody this near it.
+    constexpr float kLevelMeters = 0.6f;
+    constexpr float kEdgeMeters = 1.0f;
+    constexpr float kClearMeters = 1.2f;
+    KernelVec3 ground{
+        from.x + lateral.x * distance, from.y, from.z + lateral.z * distance};
+    if (navigation != nullptr && navigation->valid()) {
+        KernelVec3 snapped{};
+        if (!navigation->snap(ground, 0.5f, &snapped) ||
+            std::fabs(snapped.y - from.y) > kLevelMeters ||
+            !navigation->walkable_line(from, snapped, 0.5f).value_or(false)) {
+            return std::nullopt;
+        }
+        const KernelVec3 beyond{
+            snapped.x + lateral.x * kEdgeMeters, snapped.y,
+            snapped.z + lateral.z * kEdgeMeters};
+        KernelVec3 beyond_ground{};
+        if (!navigation->snap(beyond, 0.5f, &beyond_ground) ||
+            std::fabs(beyond_ground.y - snapped.y) > kLevelMeters ||
+            !navigation->walkable_line(snapped, beyond, 0.5f).value_or(false)) {
+            return std::nullopt;
+        }
+        ground = snapped;
+    }
+    for (std::uint32_t index = 0; index < actors.count; ++index) {
+        const KernelServerEntityState& other = actors.states[index];
+        if (other.valid == 0u || other.net_id == self_net_id ||
+            other.entity_type != KernelEntityType_Actor) {
+            continue;
+        }
+        if (std::fabs(other.position.y - ground.y) < 2.0f &&
+            agent_steering::horizontal_distance(other.position, ground) < kClearMeters) {
+            return std::nullopt;
+        }
+    }
+    return ground;
+}
 
 bool agent_has_status(
     KernelHandle* kernel,
@@ -1238,6 +1599,23 @@ void AgentChaserController::tick(
         AgentRuntimeState& agent = *agents[agent_index];
         for (std::uint32_t& cooldown : agent.skill_cooldown_ticks) {
             if (cooldown > 0u) --cooldown;
+        }
+        // Its approach, drawn once and kept (item 21).
+        const AgentApproachTuning& approach = config_.chase.approach;
+        if (approach_on(approach) && agent.approach_style == 0u) {
+            const AgentApproachStyle style = draw_approach_style(approach, &agent);
+            agent.approach_style = static_cast<std::uint8_t>(style);
+            if (style == AgentApproachStyle::kFlank) {
+                agent.flank_side = (next_approach_random(&agent) & 1u) != 0u ? 1 : -1;
+                agent.flank_angle_degrees = approach_between(
+                    approach.flank.angle_min_degrees, approach.flank.angle_max_degrees,
+                    &agent);
+            }
+        }
+        if (agent.sidestep_cooldown_ticks > 0u) --agent.sidestep_cooldown_ticks;
+        if (between_approaches(agent.sentry.state)) {
+            agent.sidesteps_this_approach = 0u;
+            agent.flank_phase = 0u;
         }
         // A boss's phase may move where it stops and when it backs off (K5).
         AgentChaseTuning tuned_chase;
@@ -1343,6 +1721,9 @@ void AgentChaserController::tick(
         read_leap_arming(
             config_, delta_seconds,
             (entity_state.visual_flags & KERNEL_VISUAL_FLAG_LEAPING) != 0u, &agent);
+        if (agent.leap_ticks_to_landing == 0u) {
+            agent.leap_is_sidestep = false;
+        }
         if (agent.leap_cooldown_ticks > 0u) {
             --agent.leap_cooldown_ticks;
         }
@@ -1529,10 +1910,12 @@ void AgentChaserController::tick(
                 // The alert walks too, for up to alert_ticks: the same check
                 // the pursuit makes, or a squad member on a canopy road walks
                 // off it at whoever it saw below.
+                AgentChaseReach alert_reach = AgentChaseReach::kUnknown;
                 if (const KernelServerEntityState* seen =
                         config_.hovers ? nullptr : frame.actor_state(agent.sentry.target);
                     seen != nullptr &&
-                    update_chase_route(navigation, agent.sentry.target, seen->position, &agent) !=
+                    (alert_reach = update_chase_route(
+                         navigation, agent.sentry.target, seen->position, &agent)) !=
                         AgentChaseReach::kStraight) {
                     (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
@@ -1543,6 +1926,27 @@ void AgentChaserController::tick(
                     // The pursuit below sorts Chasing from Attack this tick.
                     agent_steering::transition_to(
                         &agent, AgentSentryState::kChasing);
+                }
+                // Its approach style walks the alert too (item 21) -- unless the
+                // alert has just ended, when the pursuit below runs it this tick.
+                if (const KernelServerEntityState* seen = frame.actor_state(agent.sentry.target);
+                    seen != nullptr && approach_on(approach) &&
+                    agent.sentry.state == AgentSentryState::kAlert) {
+                    KernelVec3 face{};
+                    if (step_flank(
+                            approach, alert_reach, config_.hovers ? nullptr : navigation,
+                            seen->position, chase.input_magnitude, &agent, &move, &face)) {
+                        should_update_rotation =
+                            agent_steering::facing_rotation_from_vision_toward(
+                                agent.position, face, perception.vision_forward,
+                                entity_state.rotation, &desired_rotation) ||
+                            should_update_rotation;
+                    }
+                    if (step_sidestep(
+                            kernel, config_, frame, entity_state, seen->position,
+                            config_.hovers ? nullptr : navigation, &agent)) {
+                        move = KernelVec2{0.0f, 0.0f};
+                    }
                 }
             } else if (agent.sentry.lost_target_ticks >=
                        sentry_config.forget_ticks) {
@@ -1691,18 +2095,40 @@ void AgentChaserController::tick(
                         &agent) != AgentChaseReach::kStraight) {
                     (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
+                // Its approach style (item 21): round to the side, or a leap
+                // off a player's line of fire. A flank under way takes no
+                // attack leap, which would carry it straight in.
+                bool sidestepped = false;
+                if (approach_on(approach) && target_state != nullptr) {
+                    KernelVec3 face{};
+                    if (step_flank(
+                            approach,
+                            config_.hovers ? AgentChaseReach::kUnknown : agent.chase_reach,
+                            config_.hovers ? nullptr : navigation, target_state->position,
+                            chase.input_magnitude, &agent, &move, &face)) {
+                        should_update_rotation =
+                            agent_steering::facing_rotation_from_vision_toward(
+                                agent.position, face, perception.vision_forward,
+                                entity_state.rotation, &desired_rotation) ||
+                            should_update_rotation;
+                    }
+                    sidestepped = step_sidestep(
+                        kernel, config_, frame, entity_state, target_state->position,
+                        config_.hovers ? nullptr : navigation, &agent);
+                    if (sidestepped) move = KernelVec2{0.0f, 0.0f};
+                }
                 // A charge is tried ahead of a leap: winding one up roots the
                 // agent from this tick, and a leap must not carry it off.
                 // Neither starts while it backs away, nor during a run-up for
                 // a ledge leap; the tick the run-up ends, the leap may go.
-                if (agent.retreating) {
+                if (agent.retreating || sidestepped) {
                 } else if (target_state != nullptr &&
                     step_ledge_runup(target_state->position, &agent, &move)) {
                 } else if (target_state != nullptr &&
                     try_start_charge(
                         config_, &agent, entity_state, target_state->position)) {
                     move = KernelVec2{0.0f, 0.0f};
-                } else if (target_state != nullptr) {
+                } else if (target_state != nullptr && agent.flank_phase != 1u) {
                     (void)try_start_leap(
                         kernel, config_, &agent, entity_state,
                         target_state->position,
@@ -1732,8 +2158,9 @@ void AgentChaserController::tick(
                 // air, otherwise whichever skill the agent draws.
                 const float distance = agent_steering::horizontal_distance(
                     agent.position, perception.target_position);
+                // A sidestep swings nothing: on the way, or on landing.
                 if (agent.leap_ticks_to_landing > 0u) {
-                    agent.weapon_skill = leap_weapon_skill_;
+                    if (!agent.leap_is_sidestep) agent.weapon_skill = leap_weapon_skill_;
                 } else {
                     choose_weapon_skill(
                         config_.weapon_skills, entity_state, distance, open, &agent);
@@ -1746,8 +2173,8 @@ void AgentChaserController::tick(
                 // just gone off is still an attack in progress.
                 const bool target_within_attack_range =
                     agent.leap_ticks_to_landing > 0u
-                    ? agent.leap_ticks_to_landing <=
-                        chase.leap.attack_lead_ticks
+                    ? !agent.leap_is_sidestep &&
+                        agent.leap_ticks_to_landing <= chase.leap.attack_lead_ticks
                     : ((open >> agent.weapon_skill) & 1u) != 0u &&
                         in_reach(weapon, distance) &&
                         agent.skill_cooldown_ticks[agent.weapon_skill] == 0u;
