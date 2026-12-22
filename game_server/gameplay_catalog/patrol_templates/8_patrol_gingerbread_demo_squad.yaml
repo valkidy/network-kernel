@@ -59,22 +59,38 @@ point_budget:
 # group draws a card by weight from those unlocked (from_ticks) and saves
 # until it can buy it full; it puts out less filler, never under min, only
 # when live_points or bank_points will not take the full card.
+# Mages come in three (issue 22): mage_cover and elite are each split into a
+# card per kind -- fire (gingerbread_mage), ice, lightning -- and every weight
+# is three times what it was, so each card's share is as before and a squad
+# never has more than one mage.
 squad_cards:
   - name: grunts
-    weight: 4
+    weight: 12
     fill: {entity_template: gingerbread, min: 4, max: 8, points_each: 1}  # 4-8
   - name: mixed
-    weight: 3
+    weight: 9
     core: [{entity_template: gingerbread_warrior, count: 1}]
     core_points: 3
     fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 6-8
-  - name: mage_cover
+  - name: mage_cover_fire
     weight: 2
     from_ticks: 5400                                                     # 3:00
     core: [{entity_template: gingerbread_mage, count: 1}]
     core_points: 4
     fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 7-9
-  - name: elite
+  - name: mage_cover_ice
+    weight: 2
+    from_ticks: 5400                                                     # 3:00
+    core: [{entity_template: gingerbread_mage_ice, count: 1}]
+    core_points: 4
+    fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 7-9
+  - name: mage_cover_lightning
+    weight: 2
+    from_ticks: 5400                                                     # 3:00
+    core: [{entity_template: gingerbread_mage_lightning, count: 1}]
+    core_points: 4
+    fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 7-9
+  - name: elite_fire
     weight: 1
     from_ticks: 10800                                                    # 6:00
     core:
@@ -82,9 +98,22 @@ squad_cards:
       - {entity_template: gingerbread_mage, count: 1}
     core_points: 10
     fill: {entity_template: gingerbread, min: 0, max: 2, points_each: 1}  # 10-12
-# Three abreast, so 12 members stand four ranks deep -- about 5 m of
-# column behind the squad's point. The rank width is not authored; it is
-# kRankWidth in formation_offsets.
+  - name: elite_ice
+    weight: 1
+    from_ticks: 10800                                                    # 6:00
+    core:
+      - {entity_template: gingerbread_warrior, count: 2}
+      - {entity_template: gingerbread_mage_ice, count: 1}
+    core_points: 10
+    fill: {entity_template: gingerbread, min: 0, max: 2, points_each: 1}  # 10-12
+  - name: elite_lightning
+    weight: 1
+    from_ticks: 10800                                                    # 6:00
+    core:
+      - {entity_template: gingerbread_warrior, count: 2}
+      - {entity_template: gingerbread_mage_lightning, count: 1}
+    core_points: 10
+    fill: {entity_template: gingerbread, min: 0, max: 2, points_each: 1}  # 10-12
 formation_spacing_meters: 1.5
 # Below the slowest member's patrol speed. gingerbread walks at 1.26 m/s
 # and the warrior at 1.20; a cursor faster than either would leave that

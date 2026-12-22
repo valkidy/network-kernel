@@ -1,0 +1,16 @@
+# The fire and ice gingerbread mages' cast (issue 23, BOSS_DEMO_PLAYTEST
+# 2026-12-18): the spell leaves at frame 44 of the client's magic-attack clip
+# (30 fps, one frame a tick) and the action ends with the clip's 81 frames.
+# Animator Fire plays from the wind-up, so the clip now plays out; the shared
+# grenade_launcher_fire (6/20) cut it off a third of the way in, before the
+# hand ever came forward.
+id: 4158
+name: gingerbread_mage_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 44
+commit_interval_ticks: 45
+max_commit_count: 1
+recovery_ticks: 37
+hold_input_timeout_ticks: 0

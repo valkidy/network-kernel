@@ -76,6 +76,20 @@ game_rule:
         - {entity_template: gingerbread_warrior, min: 0, max: 1}
         - {entity_template: gingerbread_mage, min: 0, max: 1}
         - {entity_template: gingerbread, min: 3, max: 4}
+    # Mages come in three (issue 22), and a wave of these brings one kind at
+    # most: altar 2 the fire mage (altar_squad), altar 3 the lightning one.
+    # The ice mage comes with the patrols.
+    altar_squad_lightning:
+      portal: reinforcement_portal
+      interval_ticks: 240
+      max_live: 6
+      ring: {min_meters: 20.0, max_meters: 28.0}
+      count: {min: 4, max: 6}
+      seed: 102
+      composition:
+        - {entity_template: gingerbread_warrior, min: 0, max: 1}
+        - {entity_template: gingerbread_mage_lightning, min: 0, max: 1}
+        - {entity_template: gingerbread, min: 3, max: 4}
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}
@@ -114,7 +128,7 @@ game_rule:
         - {type: spawn_group, group: altar_3, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 2}]}
       condition: {type: group_activated, group: altar_3, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_tornado}
       patrol_combat: true
-      assault: {use: altar_squad, seed: 103}
+      assault: {use: altar_squad_lightning, seed: 103}
     # The king's altar: lighting it brings out the king 14 m beyond it and
     # starts a 90 s charge, held only from within 14 m (issue 2: leaving the
     # circle pauses it, on purpose). The charge done, the way home opens 8 m
