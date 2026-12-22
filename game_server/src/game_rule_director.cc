@@ -428,6 +428,18 @@ void GameRuleDirector::tick(
     // counting.
     if (spawner != nullptr) {
         for (RuleRuntime& runtime : runtimes_) {
+            for (RuleRuntime::Assault& assault : runtime.after_charge_assaults) {
+                std::erase_if(assault.portals, [&](const RuleRuntime::Assault::Portal& portal) {
+                    SpawnerRequestOutcome outcome;
+                    if (!spawner->take_request_outcome(portal.carrier_net_id, &outcome)) {
+                        return false;
+                    }
+                    assault.member_net_ids.insert(
+                        assault.member_net_ids.end(),
+                        outcome.unit_net_ids.begin(), outcome.unit_net_ids.end());
+                    return true;
+                });
+            }
             for (RuleRuntime::Assault& assault : runtime.assaults) {
                 std::erase_if(assault.portals, [&](const RuleRuntime::Assault::Portal& portal) {
                     SpawnerRequestOutcome outcome;
@@ -445,7 +457,13 @@ void GameRuleDirector::tick(
     for (std::size_t rule_index = 0; rule_index < rules_.size(); ++rule_index) {
         const GameRuleConfig& rule = rules_[rule_index];
         RuleRuntime& runtime = runtimes_[rule_index];
-        if (runtime.status != GameRuleStatus::kRunning) {
+        // A completed rule (the way home is open) still ticks while a node of
+        // it is active: a boss fight outlasts the charge, and optional nodes
+        // can still be done.
+        if (runtime.status == GameRuleStatus::kFailed ||
+            (runtime.status == GameRuleStatus::kCompleted &&
+             std::none_of(runtime.node_states.begin(), runtime.node_states.end(),
+                          [](GameRuleNodeState state) { return state == GameRuleNodeState::kActive; }))) {
             continue;
         }
         for (std::size_t offset = 0; offset < runtime.countdown_ticks.size(); ++offset) {
@@ -455,6 +473,11 @@ void GameRuleDirector::tick(
             if (wave > 0u) --wave;
             RuleRuntime::Boss& boss = runtime.bosses[offset];
             if (boss.state == BossState::kFighting && boss.ticks_left > 0u) --boss.ticks_left;
+            if (boss.state == BossState::kFighting && runtime.hold_done[offset] != 0u) {
+                ++runtime.after_charge_ticks[offset];
+            }
+            std::uint32_t& late_wave = runtime.after_charge_assaults[offset].ticks_until_wave;
+            if (late_wave > 0u) --late_wave;
         }
         if (runtime.ticks_until_update > 0) {
             --runtime.ticks_until_update;
@@ -470,7 +493,9 @@ void GameRuleDirector::tick(
             runtime.hold_paused.assign(rule.nodes.size(), 0u);
             runtime.hold_done.assign(rule.nodes.size(), 0u);
             runtime.bosses.assign(rule.nodes.size(), {});
+            runtime.after_charge_ticks.assign(rule.nodes.size(), 0u);
             runtime.assaults.assign(rule.nodes.size(), {});
+            runtime.after_charge_assaults.assign(rule.nodes.size(), {});
             runtime.groups.clear();
             // A group exists because some node waits on it being cleared or
             // activated.
@@ -563,6 +588,16 @@ void GameRuleDirector::tick(
                             runtime.hold_done[offset] = 1u;
                             runtime.hold_paused[offset] = 0u;
                             grant_hold_reward(kernel, navigation, rule, node, &runtime);
+                            // The charge's own doors close; the late ones
+                            // wait an interval before the first.
+                            close_portals(kernel, spawner, &runtime.assaults[offset]);
+                            runtime.after_charge_assaults[offset].ticks_until_wave =
+                                node.boss.after_charge_assault.interval_ticks;
+                            if (node.boss.entity_template_id != 0u) {
+                                spdlog::info(
+                                    "game rule charge done rule={} node={} boss_state={} boss_ticks_left={}",
+                                    rule.name, node.node_id, static_cast<int>(boss.state), boss.ticks_left);
+                            }
                         } else if (node.assault.authored) {
                             tick_assault(
                                 kernel, navigation, budget, spawner, holders, node.assault,
@@ -590,9 +625,18 @@ void GameRuleDirector::tick(
                                 rule.name, node.node_id, boss.net_id, runtime.hold_done[offset]);
                         }
                     }
+                    if (boss.state == BossState::kFighting && runtime.hold_done[offset] != 0u &&
+                        node.boss.after_charge_assault.authored) {
+                        // Staying to fight once the way is open costs more.
+                        tick_assault(
+                            kernel, navigation, budget, spawner, players,
+                            node.boss.after_charge_assault,
+                            &runtime.after_charge_assaults[offset]);
+                    }
                     if (node.boss.entity_template_id != 0u) {
-                        completed = boss.state == BossState::kTimedOut ||
-                            (completed && boss.state == BossState::kDefeated);
+                        // Charged, and the fight over one way or the other.
+                        completed = completed && boss.state != BossState::kFighting &&
+                            boss.state != BossState::kNone;
                     }
                 }
             } else if (node.condition_type == GameRuleConditionType::kCountdown) {
@@ -609,13 +653,8 @@ void GameRuleDirector::tick(
                 runtime.node_states[offset] = GameRuleNodeState::kCompleted;
                 // The hold is over: a door still in its warning closes with
                 // nothing put out. What has already come out stays.
-                for (const RuleRuntime::Assault::Portal& portal :
-                     runtime.assaults[offset].portals) {
-                    if (spawner != nullptr) {
-                        (void)spawner->cancel_request(kernel, portal.carrier_net_id);
-                    }
-                }
-                runtime.assaults[offset].portals.clear();
+                close_portals(kernel, spawner, &runtime.assaults[offset]);
+                close_portals(kernel, spawner, &runtime.after_charge_assaults[offset]);
             }
         }
 
@@ -645,13 +684,19 @@ void GameRuleDirector::tick(
             }
         }
 
-        if (runtime.status == GameRuleStatus::kRunning &&
-            std::all_of(
-                runtime.node_states.begin(),
-                runtime.node_states.end(),
-                [](GameRuleNodeState state) {
-                    return state == GameRuleNodeState::kCompleted;
-                })) {
+        // Done once every node that is not optional is: a boss node counts
+        // once its charge is (the fight may go on past it).
+        bool all_required_done = true;
+        for (std::size_t offset = 0; offset < rule.nodes.size(); ++offset) {
+            if (rule.nodes[offset].optional) continue;
+            const bool charged = rule.nodes[offset].boss.entity_template_id != 0u &&
+                runtime.hold_done[offset] != 0u;
+            if (runtime.node_states[offset] != GameRuleNodeState::kCompleted && !charged) {
+                all_required_done = false;
+                break;
+            }
+        }
+        if (runtime.status == GameRuleStatus::kRunning && all_required_done) {
             runtime.status = GameRuleStatus::kCompleted;
             spdlog::info("game rule completed rule={}", rule.name);
         }
@@ -684,6 +729,15 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
                 runtime.hold_started[node] == 0u) {
                 continue;
             }
+            // After the charge, a boss still out: the climbing share.
+            float share = -1.0f;
+            const GameRuleIncomeRampConfig& ramp = config.boss.after_charge_income;
+            if (ramp.authored && runtime.hold_done[node] != 0u &&
+                runtime.bosses[node].state == BossState::kFighting) {
+                const std::uint32_t steps = ramp.every_ticks == 0u
+                    ? 0u : runtime.after_charge_ticks[node] / ramp.every_ticks;
+                share = std::min(ramp.max, ramp.start + ramp.step * static_cast<float>(steps));
+            }
             // The same centre and reach the hold itself is judged by.
             zones.push_back(PatrolCombatZone{
                 KernelVec3{
@@ -693,7 +747,8 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
                 std::max(config.hold_radius,
                          config.boss.entity_template_id != 0u ? config.boss.combat_radius : 0.0f),
                 config.hold_on_canopy ? kCanopyHoldHeightMeters
-                                      : std::numeric_limits<float>::infinity()});
+                                      : std::numeric_limits<float>::infinity(),
+                share});
         }
     }
     return zones;
@@ -726,6 +781,29 @@ std::vector<GameRuleDirector::BossFight> GameRuleDirector::boss_fights() const {
         }
     }
     return fights;
+}
+
+bool GameRuleDirector::required_boss_undefeated() const {
+    for (std::size_t rule = 0; rule < rules_.size(); ++rule) {
+        const RuleRuntime& runtime = runtimes_[rule];
+        for (std::size_t node = 0; node < rules_[rule].nodes.size(); ++node) {
+            if (!rules_[rule].nodes[node].boss.must_defeat) continue;
+            if (node >= runtime.bosses.size() || runtime.bosses[node].state != BossState::kDefeated) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void GameRuleDirector::close_portals(
+    KernelHandle* kernel, SpawnerDirector* spawner, RuleRuntime::Assault* assault) {
+    for (const RuleRuntime::Assault::Portal& portal : assault->portals) {
+        if (spawner != nullptr) {
+            (void)spawner->cancel_request(kernel, portal.carrier_net_id);
+        }
+    }
+    assault->portals.clear();
 }
 
 const std::vector<GameRuleConfig>& GameRuleDirector::rules() const {

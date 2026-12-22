@@ -70,7 +70,11 @@ void AgentRuntimeManager::tick_boss_phases(const ActorStateView& actors) {
     // A door whose wave is out, or was refused, no longer counts as open.
     std::erase_if(boss_doors_, [&](std::uint32_t door) {
         SpawnerRequestOutcome outcome;
-        return spawner_director_.take_request_outcome(door, &outcome);
+        if (!spawner_director_.take_request_outcome(door, &outcome)) return false;
+        boss_door_units_.insert(boss_door_units_.end(), outcome.unit_net_ids.begin(),
+                                outcome.unit_net_ids.end());
+        boss_door_counts_.erase(door);
+        return true;
     });
     std::unordered_map<std::uint32_t, const KernelServerEntityState*> by_id;
     std::vector<const KernelServerEntityState*> players;
@@ -84,6 +88,10 @@ void AgentRuntimeManager::tick_boss_phases(const ActorStateView& actors) {
         }
     }
     std::erase_if(bosses_, [&](const auto& entry) { return by_id.count(entry.first) == 0u; });
+    std::erase_if(boss_door_units_, [&](std::uint32_t net_id) {
+        const auto unit = by_id.find(net_id);
+        return unit == by_id.end() || unit->second->hp == 0u;
+    });
 
     for (AgentRuntimeState& agent : agents_) {
         const ActorTemplateConfig* actor_template =
@@ -277,11 +285,27 @@ void AgentRuntimeManager::boss_open_portals(
         step.portals.base + step.portals.per_player * static_cast<std::uint32_t>(players.size()));
     const auto open = static_cast<std::uint32_t>(boss_doors_.size());
     const std::uint32_t room = open >= phases.max_open_portals ? 0u : phases.max_open_portals - open;
-    const std::uint32_t count = std::min(wanted, room);
+    std::uint32_t count = std::min(wanted, room);
     const PatrolNavigation& navigation = navigation_for_template(agent.actor_template_id);
     std::vector<std::uint32_t> template_ids;
     for (const BossPortalUnitConfig& unit : step.portals.units) {
         template_ids.insert(template_ids.end(), unit.count, unit.entity_template_id);
+    }
+    if (phases.max_live_units != 0u && !template_ids.empty()) {
+        // Out and alive, and still to come out of the doors already open.
+        auto live = static_cast<std::uint32_t>(boss_door_units_.size());
+        for (const auto& [door, units] : boss_door_counts_) {
+            (void)door;
+            live += units;
+        }
+        const auto per_door = static_cast<std::uint32_t>(template_ids.size());
+        const std::uint32_t fit =
+            live >= phases.max_live_units ? 0u : (phases.max_live_units - live) / per_door;
+        if (fit < count) {
+            spdlog::info("boss phase: {} of {} doors under max_live_units={} (live {})", fit, count,
+                         phases.max_live_units, live);
+            count = fit;
+        }
     }
     // Nearest the boss first: a one-door wave (50%) opens by whoever is
     // closest to him; a bigger one goes round them all from there.
@@ -324,6 +348,7 @@ void AgentRuntimeManager::boss_open_portals(
             continue;
         }
         boss_doors_.push_back(portal);
+        boss_door_counts_[portal] = static_cast<std::uint32_t>(template_ids.size());
         spdlog::info("boss phase door net_id={} portal={} player={} units={}", agent.net_id,
                      portal, target.net_id, template_ids.size());
     }

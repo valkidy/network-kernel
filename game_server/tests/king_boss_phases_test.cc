@@ -97,6 +97,16 @@ int main() {
     config.world_rule_spawns.clear();
     config.patrols.clear();
     config.preload_director_template_ids.clear();
+    // His doors' live ceiling (issue 24) under the catalog's 16, so that the
+    // second P3 wave meets it here: 9 come out of the first, and what is
+    // still alive of them leaves room for fewer than 3 doors of 3.
+    constexpr std::uint32_t kMaxLiveUnits = 12;
+    for (auto& actor_template : config.actor_templates) {
+        if (actor_template.boss_phases.any()) {
+            require(actor_template.boss_phases.max_live_units == 16u);
+            actor_template.boss_phases.max_live_units = kMaxLiveUnits;
+        }
+    }
     KernelConfig kernel_config{};
     kernel_config.mode = KernelMode_DedicatedServer;
     kernel_config.tick.server_tick_rate = 30;
@@ -382,11 +392,14 @@ int main() {
     require(state_of(king).hp == 3000u);
     // P3 waves: another every 900 ticks (lightning casts may put one off),
     // each holding him again.
-    std::uint32_t waves = 0, wave_doors = 0;
+    std::uint32_t waves = 0, wave_doors = 0, most_live = 0;
     bool held_at_wave = false;
+    const std::uint32_t warrior_template = template_id_of(config, "gingerbread_warrior");
     for (int tick = 200; tick < 1500; ++tick) {
         keep_players();
         step();
+        most_live = std::max(most_live, static_cast<std::uint32_t>(
+            all_of(gingerbread_template).size() + all_of(warrior_template).size()));
         const std::uint32_t fresh = count_doors();
         if (fresh > 0u) {
             ++waves;
@@ -395,7 +408,9 @@ int main() {
             std::printf("[phases] P3 wave at tick %d: %u doors\n", tick, fresh);
         }
     }
-    require(waves == 1u && wave_doors >= 1u && wave_doors <= 3u && held_at_wave);
+    std::printf("[phases] P3: %u live at most under max_live_units %u\n", most_live, kMaxLiveUnits);
+    require(waves == 1u && wave_doors >= 1u && wave_doors < 3u && held_at_wave);
+    require(most_live <= kMaxLiveUnits);
 
     Kernel_Destroy(kernel);
     std::printf("king_boss_phases_test passed\n");

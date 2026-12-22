@@ -97,14 +97,28 @@ struct GameRuleAssaultConfig {
     std::uint32_t portal_template_id = 0;
 };
 
-// `boss:` on a group_activated node with a hold (R3, the king altar). Lighting
-// the altar also brings out one of entity_template_id, distance_meters from it
-// on the far side from the players, and the node then waits on both: it is
-// done when the hold is complete and the boss is dead -- or when
-// time_limit_ticks have passed since the lighting, held or not: the boss
-// leaves (it is removed) and the way on opens all the same, the boss not
-// defeated. Nothing is lost by that yet but the log line (there is no lasting
-// reward to withhold).
+// `boss.after_charge.income_share`: once the charge is done and the boss is
+// still out, the patrol_combat zone pays this share of income instead of the
+// patrol budget's combat_income_share: `start`, plus `step` every
+// `every_ticks`, up to `max` (over 1 is more than a group out of a fight).
+struct GameRuleIncomeRampConfig {
+    bool authored = false;
+    float start = 0.5f;
+    float step = 0.0f;
+    std::uint32_t every_ticks = 0;
+    float max = 0.5f;
+};
+
+// `boss:` on a group_activated node with a hold (R3, the king altar; reworked
+// 2026-12-22 to ROR2's rules). Lighting the altar also brings out one of
+// entity_template_id, distance_meters from it on the far side from the
+// players, and starts the hold (the charge). The charge alone opens the way
+// home: the rule counts the node done for that once its hold is complete,
+// whatever the boss is doing. The node itself stays active -- its fight, its
+// timer and the pressure after the charge go on -- until the boss is dead or
+// time_limit_ticks have passed since the lighting (then he leaves: removed,
+// not defeated). A boss killed before the charge is done leaves the hold to
+// finish all the same.
 struct GameRuleBossConfig {
     // 0: the node has no boss.
     std::uint32_t entity_template_id = 0;
@@ -114,6 +128,19 @@ struct GameRuleBossConfig {
     // or the hold's own radius, whichever is wider. A boss fight drags the
     // players further than the hold.
     float combat_radius = 0.0f;
+    // `must_defeat: true` (Defeat the King): the mission is failed unless the
+    // boss is dead when the party goes home.
+    bool must_defeat = false;
+    // `exit_gate: {distance}`: the way home stands this far from the altar
+    // (towards the map's middle), not on an exit stamp. Placed with the map
+    // (scene_table.cc). Negative: not authored.
+    float exit_gate_distance_meters = -1.0f;
+    // `after_charge:` the pressure on a party that stays to fight once the
+    // charge is done: the patrols' income climbs back, and doors open.
+    GameRuleIncomeRampConfig after_charge_income;
+    // Its first wave comes interval_ticks after the charge is done; its open
+    // doors close when the fight ends.
+    GameRuleAssaultConfig after_charge_assault;
 };
 
 struct GameRuleNodeConfig {
@@ -148,6 +175,9 @@ struct GameRuleNodeConfig {
     // are fighting, and point-budget patrols pay their group less
     // (patrol_combat_zones). Only on a node with a hold.
     bool patrol_combat = false;
+    // `optional: true`: the mission is done without it (the altars of Defeat
+    // the King). It still opens, and can still be done, as any other.
+    bool optional = false;
     GameRuleBossConfig boss;
 };
 
@@ -229,6 +259,9 @@ public:
     static std::uint8_t mission_objective_state(const BossFight& fight);
     // Every boss node of every rule that has opened, in node order.
     std::vector<BossFight> boss_fights() const;
+    // Whether going home now fails the mission: a `must_defeat` boss of some
+    // rule is not dead (still fighting, timed out, or not out yet).
+    bool required_boss_undefeated() const;
 
     // No `sealed` flag. The kernel version needed one -- it dispatched creates
     // through a command queue, so a group could not know when it was fully
@@ -266,6 +299,9 @@ public:
         };
         // Per node; kNone on a node without a boss.
         std::vector<Boss> bosses;
+        // Per node: ticks since a boss node's charge was done, while its
+        // fight goes on (after_charge.income_share's clock).
+        std::vector<std::uint32_t> after_charge_ticks;
         struct Assault {
             std::uint32_t ticks_until_wave = 0;
             std::uint32_t waves = 0;
@@ -282,6 +318,8 @@ public:
             std::vector<Portal> portals;
         };
         std::vector<Assault> assaults;
+        // Per node: boss.after_charge_assault's.
+        std::vector<Assault> after_charge_assaults;
         std::vector<KernelItemInstanceId> reward_items;
         // graph.hold_drops put down so far; not taken back.
         std::vector<KernelItemInstanceId> drop_items;
@@ -318,6 +356,8 @@ private:
         const GameRuleNodeConfig& node,
         const std::vector<KernelServerEntityState>& players,
         RuleRuntime::Boss* boss);
+    // Cancels the doors of an assault still in their warning.
+    static void close_portals(KernelHandle* kernel, SpawnerDirector* spawner, RuleRuntime::Assault* assault);
     void activate_node(
         KernelHandle* kernel,
         const GameRuleConfig& rule,

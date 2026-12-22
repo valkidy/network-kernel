@@ -189,7 +189,8 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
             ++counts[config.terrain.stamp_template_ids[p.stamp]];
         }
         const int on_ground = counts[5u];
-        require(counts[6u] == 1 && counts[7u] == 1 && counts[8u] == 1 && counts.size() == 4u);
+        // No exit stamp: the way home stands by the king's altar (issue 24).
+        require(counts[6u] == 1 && counts[7u] == 1 && counts.size() == 3u);
 
         gs::place_level_content(&config, map.heights, recipe);
         require(config.level_gate.arrival_kind == gs::SceneArrivalKind::kStamp);
@@ -210,12 +211,13 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                 require(on_a_site);
                 if (node.boss.entity_template_id != 0u) {
                     // The king's altar (W4b): on the ground, and the way home
-                    // 40-70 m from it (issue 5).
+                    // beside it, 8 m off and onto the reachable ground (issue 24).
                     ++kings;
                     require(!node.hold_on_canopy);
                     const KernelVec3& gate = config.level_gate.entrance.position;
                     const float to_gate = std::hypot(gate.x - node.spawn.position.x, gate.z - node.spawn.position.z);
-                    require(to_gate >= 39.0f && to_gate <= 71.0f);
+                    std::printf("king's altar to the way home: %.1f m\n", to_gate);
+                    require(config.level_gate.entrance.authored && to_gate <= 20.0f);
                     continue;
                 }
                 if (node.hold_ticks == 0u) continue;

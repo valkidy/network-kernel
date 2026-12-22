@@ -237,6 +237,9 @@ using network_example::game_server::GameRuleConfig;
 using network_example::game_server::GameRuleDirector;
 using network_example::game_server::GameRuleNodeConfig;
 using network_example::game_server::GameRuleStatus;
+using network_example::game_server::GameRuleNodeState;
+using network_example::game_server::GameRuleAssaultConfig;
+using network_example::game_server::SpawnCompositionEntry;
 
 GameRuleNodeConfig gate_node(std::uint32_t node_id, std::uint32_t players) {
     GameRuleNodeConfig node;
@@ -547,9 +550,11 @@ void a_marked_hold_is_a_patrol_combat_zone() {
     Kernel_Destroy(kernel);
 }
 
-// R3, the king altar: lighting it brings the boss out beside it and starts the
-// hold; the node is done once both the hold and the boss are, and the fight is
-// a patrol combat zone as wide as the boss's combat_radius meanwhile.
+// The king altar (R3, ROR2's rules of 2026-12-22): lighting it brings the
+// boss out beside it and starts the charge (the hold). The charge done, the
+// rule is complete -- the way home opens -- while the fight goes on; the node
+// itself is done once the boss is dead too. The fight is a patrol combat zone
+// as wide as the boss's combat_radius meanwhile.
 GameRuleNodeConfig boss_altar() {
     GameRuleNodeConfig altar = wave_node(1, 10, 1);
     altar.condition_type = GameRuleConditionType::kGroupActivated;
@@ -561,10 +566,11 @@ GameRuleNodeConfig boss_altar() {
     altar.boss.distance_meters = 6.0f;
     altar.boss.time_limit_ticks = 300;
     altar.boss.combat_radius = 25.0f;
+    altar.boss.must_defeat = true;
     return altar;
 }
 
-void a_boss_altar_waits_for_the_hold_and_the_kill() {
+void a_boss_altar_opens_the_way_on_its_charge() {
     KernelHandle* kernel = start_server(7855);
     GameRuleDirector director({rule_of({boss_altar()})});
     const std::uint32_t player = create_player(kernel);
@@ -580,6 +586,8 @@ void a_boss_altar_waits_for_the_hold_and_the_kill() {
     const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
     require(agent_count(kernel) == 1u);  // the altar alone
     require(director.boss_fights().size() == 1u && !director.boss_fights()[0].in_progress());
+    // Not out yet: going home now would fail a must_defeat mission.
+    require(director.required_boss_undefeated());
 
     director.note_activated(runtime.groups[0].member_net_ids[0]);
     run(2);
@@ -595,11 +603,15 @@ void a_boss_altar_waits_for_the_hold_and_the_kill() {
     std::vector<network_example::game_server::PatrolCombatZone> zones = director.patrol_combat_zones();
     require(zones.size() == 1u && zones[0].radius == 25.0f);
 
-    // The hold done, the node still waits on the boss and stays a fight.
+    // Charged: the way is open (the rule complete), the fight goes on, and
+    // leaving now with him alive fails the mission.
     run(40);
     require(runtime.hold_done[0] == 1u && runtime.reward_items.empty());
-    require(runtime.status == GameRuleStatus::kRunning && director.boss_fights()[0].in_progress());
+    require(runtime.status == GameRuleStatus::kCompleted);
+    require(runtime.node_states[0] == GameRuleNodeState::kActive);
+    require(director.boss_fights()[0].in_progress());
     require(director.patrol_combat_zones().size() == 1u);
+    require(director.required_boss_undefeated());
 
     require(Kernel_ServerDestroyEntity(kernel, fight.net_id, KernelDespawnReason_Expired));
     Kernel_Update(kernel, 1.0f / 30.0f);
@@ -610,63 +622,207 @@ void a_boss_altar_waits_for_the_hold_and_the_kill() {
             GAME_SERVER_MISSION_OBJECTIVE_DONE);
     require(director.boss_fights()[0].ticks_left == 0u);
     require(runtime.status == GameRuleStatus::kCompleted);
+    require(runtime.node_states[0] == GameRuleNodeState::kCompleted);
     require(director.patrol_combat_zones().empty());
-
-    // The boss down first waits for the hold, which waits for a player near.
-    GameRuleDirector second({rule_of({boss_altar()})});
-    for (int tick = 0; tick < 4; ++tick) second.tick(kernel);
-    second.note_activated(second.runtimes()[0].groups[0].member_net_ids[0]);
-    for (int tick = 0; tick < 2; ++tick) second.tick(kernel);
-    const KernelVec3 away{-40.0f, 0.0f, 0.0f};
-    require(Kernel_ServerSetEntityTransform(kernel, player, &away, &facing));
-    require(Kernel_ServerDestroyEntity(kernel, second.boss_fights().at(0).net_id, KernelDespawnReason_Expired));
-    Kernel_Update(kernel, 1.0f / 30.0f);
-    for (int tick = 0; tick < 60; ++tick) second.tick(kernel);
-    require(second.boss_fights()[0].state == GameRuleDirector::BossState::kDefeated);
-    require(second.runtimes()[0].status == GameRuleStatus::kRunning);
-    require(second.runtimes()[0].hold_paused[0] == 1u);
-    require(Kernel_ServerSetEntityTransform(kernel, player, &near_altar, &facing));
-    Kernel_Update(kernel, 1.0f / 30.0f);
-    for (int tick = 0; tick < 60; ++tick) second.tick(kernel);
-    require(second.runtimes()[0].status == GameRuleStatus::kCompleted);
+    require(!director.required_boss_undefeated());
     Kernel_Destroy(kernel);
 }
 
-// The time limit runs from the lighting: up, the boss leaves and the node is
-// done whether or not the hold is, the boss not defeated.
-void a_boss_altar_opens_on_its_time_limit() {
-    KernelHandle* kernel = start_server(7856);
-    GameRuleNodeConfig altar = boss_altar();
-    altar.hold_ticks = 3000;
-    GameRuleDirector director({rule_of({altar})});
+// Rule 4 (issue 3): the boss down before the charge is done, the charge is
+// still to finish -- from inside the circle -- before the way opens.
+void a_boss_killed_first_leaves_the_charge_to_finish() {
+    KernelHandle* kernel = start_server(7857);
+    GameRuleDirector director({rule_of({boss_altar()})});
     const std::uint32_t player = create_player(kernel);
     require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    const KernelVec3 near_altar{-2.0f, 0.0f, 0.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, player, &near_altar, &facing));
     Kernel_Update(kernel, 1.0f / 30.0f);
     for (int tick = 0; tick < 4; ++tick) director.tick(kernel);
     director.note_activated(director.runtimes()[0].groups[0].member_net_ids[0]);
-    for (int tick = 0; tick < 290; ++tick) director.tick(kernel);
-    require(director.runtimes()[0].status == GameRuleStatus::kRunning);
-    const std::uint32_t boss = director.boss_fights().at(0).net_id;
-    require(director.boss_fights()[0].in_progress() && agent_count(kernel) == 2u);
-    for (int tick = 0; tick < 20; ++tick) director.tick(kernel);
-    require(director.boss_fights()[0].state == GameRuleDirector::BossState::kTimedOut);
-    // Timed out: TIMED_OUT on the wire, not DONE.
-    require(GameRuleDirector::mission_objective_state(director.boss_fights()[0]) ==
-            GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT);
-    require(director.boss_fights()[0].ticks_left == 0u);
-    require(director.boss_fights()[0].net_id == boss);
-    require(director.runtimes()[0].status == GameRuleStatus::kCompleted);
-    require(director.runtimes()[0].hold_done[0] == 0u);
+    for (int tick = 0; tick < 2; ++tick) director.tick(kernel);
+    const KernelVec3 away{-40.0f, 0.0f, 0.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, player, &away, &facing));
+    require(Kernel_ServerDestroyEntity(kernel, director.boss_fights().at(0).net_id, KernelDespawnReason_Expired));
     Kernel_Update(kernel, 1.0f / 30.0f);
-    require(agent_count(kernel) == 1u);
+    for (int tick = 0; tick < 60; ++tick) director.tick(kernel);
+    const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
+    require(director.boss_fights()[0].state == GameRuleDirector::BossState::kDefeated);
+    // Killed, so going home would not fail -- but the way is not open yet.
+    require(!director.required_boss_undefeated());
+    require(runtime.status == GameRuleStatus::kRunning);
+    require(runtime.hold_paused[0] == 1u && runtime.hold_done[0] == 0u);
+    require(Kernel_ServerSetEntityTransform(kernel, player, &near_altar, &facing));
+    Kernel_Update(kernel, 1.0f / 30.0f);
+    for (int tick = 0; tick < 60; ++tick) director.tick(kernel);
+    require(runtime.hold_done[0] == 1u);
+    require(runtime.status == GameRuleStatus::kCompleted);
+    require(runtime.node_states[0] == GameRuleNodeState::kCompleted);
+    require(!director.required_boss_undefeated());
+    Kernel_Destroy(kernel);
+}
+
+// The time limit runs from the lighting: up, the boss leaves, not defeated --
+// and the way still waits on the charge. A must_defeat mission is lost from
+// then on; one without it is not.
+void a_boss_time_limit_leaves_the_charge_to_finish() {
+    for (const bool must_defeat : {true, false}) {
+        KernelHandle* kernel = start_server(must_defeat ? 7856 : 7858);
+        GameRuleNodeConfig altar = boss_altar();
+        altar.hold_ticks = 60;
+        altar.boss.must_defeat = must_defeat;
+        GameRuleDirector director({rule_of({altar})});
+        const std::uint32_t player = create_player(kernel);
+        require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+        const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+        const KernelVec3 away{-40.0f, 0.0f, 0.0f};
+        require(Kernel_ServerSetEntityTransform(kernel, player, &away, &facing));
+        Kernel_Update(kernel, 1.0f / 30.0f);
+        for (int tick = 0; tick < 4; ++tick) director.tick(kernel);
+        director.note_activated(director.runtimes()[0].groups[0].member_net_ids[0]);
+        for (int tick = 0; tick < 290; ++tick) director.tick(kernel);
+        const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
+        require(runtime.status == GameRuleStatus::kRunning);
+        const std::uint32_t boss = director.boss_fights().at(0).net_id;
+        require(director.boss_fights()[0].in_progress() && agent_count(kernel) == 2u);
+        for (int tick = 0; tick < 20; ++tick) director.tick(kernel);
+        require(director.boss_fights()[0].state == GameRuleDirector::BossState::kTimedOut);
+        // Timed out: TIMED_OUT on the wire, not DONE.
+        require(GameRuleDirector::mission_objective_state(director.boss_fights()[0]) ==
+                GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT);
+        require(director.boss_fights()[0].ticks_left == 0u);
+        require(director.boss_fights()[0].net_id == boss);
+        require(runtime.status == GameRuleStatus::kRunning && runtime.hold_done[0] == 0u);
+        require(director.required_boss_undefeated() == must_defeat);
+        Kernel_Update(kernel, 1.0f / 30.0f);
+        require(agent_count(kernel) == 1u);
+        // Charged after all: the way opens, the result stays.
+        const KernelVec3 near_altar{-2.0f, 0.0f, 0.0f};
+        require(Kernel_ServerSetEntityTransform(kernel, player, &near_altar, &facing));
+        Kernel_Update(kernel, 1.0f / 30.0f);
+        for (int tick = 0; tick < 80; ++tick) director.tick(kernel);
+        require(runtime.status == GameRuleStatus::kCompleted);
+        require(runtime.node_states[0] == GameRuleNodeState::kCompleted);
+        require(director.required_boss_undefeated() == must_defeat);
+        Kernel_Destroy(kernel);
+    }
+}
+
+// Defeat the King: the king's altar opens with the arrival, beside optional
+// altars, and the mission is done on its charge without them. An optional
+// altar can still be lit and held after.
+void optional_nodes_do_not_hold_the_mission() {
+    KernelHandle* kernel = start_server(7848);
+    GameRuleNodeConfig arrive = gate_node(1, 1);
+    arrive.next_node_ids = {2, 3};
+    GameRuleNodeConfig king = boss_altar();
+    king.node_id = 2;
+    king.condition_group_id = 20;
+    king.spawn.group_id = 20;
+    GameRuleNodeConfig side = boss_altar();
+    side.node_id = 3;
+    side.condition_group_id = 30;
+    side.spawn.group_id = 30;
+    side.spawn.position = KernelVec3{60.0f, 0.0f, 0.0f};
+    side.boss = {};
+    side.patrol_combat = false;
+    side.optional = true;
+    GameRuleDirector director({rule_of({arrive, king, side})});
+    const std::uint32_t player = create_player(kernel);
+    require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    const KernelVec3 near_altar{-2.0f, 0.0f, 0.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, player, &near_altar, &facing));
+    Kernel_Update(kernel, 1.0f / 30.0f);
+    const auto run = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) director.tick(kernel);
+    };
+    run(4);
+    const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
+    require(runtime.node_states[1] == GameRuleNodeState::kActive);
+    require(runtime.node_states[2] == GameRuleNodeState::kActive);
+    const auto group = [&](std::uint32_t id) {
+        return *std::find_if(runtime.groups.begin(), runtime.groups.end(),
+            [id](const GameRuleDirector::GroupRuntime& g) { return g.group_id == id; });
+    };
+    director.note_activated(group(20).member_net_ids[0]);
+    run(45);
+    require(runtime.hold_done[1] == 1u);
+    require(runtime.node_states[2] == GameRuleNodeState::kActive);
+    require(runtime.status == GameRuleStatus::kCompleted);
+
+    // Still there to do: lit and held, it completes on a completed rule.
+    const KernelVec3 near_side{58.0f, 0.0f, 0.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, player, &near_side, &facing));
+    Kernel_Update(kernel, 1.0f / 30.0f);
+    director.note_activated(group(30).member_net_ids[0]);
+    run(45);
+    require(runtime.node_states[2] == GameRuleNodeState::kCompleted);
+    require(runtime.status == GameRuleStatus::kCompleted);
+    Kernel_Destroy(kernel);
+}
+
+// After the charge, a boss still out: the zone's income share climbs from
+// start by step every every_ticks to max, and the late assault's first wave
+// comes an interval after the charge.
+void staying_past_the_charge_costs_more() {
+    KernelHandle* kernel = start_server(7849);
+    GameRuleNodeConfig altar = boss_altar();
+    altar.boss.time_limit_ticks = 3000;
+    altar.boss.after_charge_income = {true, 0.5f, 0.25f, 30u, 1.0f};
+    GameRuleAssaultConfig& late = altar.boss.after_charge_assault;
+    late.authored = true;
+    late.interval_ticks = 40;
+    late.max_live = 6;
+    late.ring_min_meters = 4.0f;
+    late.ring_max_meters = 6.0f;
+    late.count_min = 2;
+    late.count_max = 2;
+    late.seed = 7;
+    SpawnCompositionEntry entry;
+    entry.entity_template_id = kAgentTemplateId;
+    entry.min_count = 2;
+    entry.max_count = 2;
+    late.composition.push_back(entry);
+    GameRuleDirector director({rule_of({altar})});
+    const std::uint32_t player = create_player(kernel);
+    require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    const KernelVec3 near_altar{-2.0f, 0.0f, 0.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, player, &near_altar, &facing));
+    Kernel_Update(kernel, 1.0f / 30.0f);
+    const auto run = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) director.tick(kernel);
+    };
+    run(4);
+    director.note_activated(director.runtimes()[0].groups[0].member_net_ids[0]);
+    run(2);
+    // Charging: the budget's own share.
+    require(director.patrol_combat_zones().at(0).income_share < 0.0f);
+    const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[0];
+    while (runtime.hold_done[0] == 0u) run(1);
+    require(agent_count(kernel) == 2u);
+    run(1);
+    require(std::abs(director.patrol_combat_zones().at(0).income_share - 0.5f) < 1e-4f);
+    run(30);
+    require(std::abs(director.patrol_combat_zones().at(0).income_share - 0.75f) < 1e-4f);
+    require(agent_count(kernel) == 2u);  // the first wave is an interval off
+    run(15);
+    require(agent_count(kernel) == 4u);
+    run(60);
+    require(std::abs(director.patrol_combat_zones().at(0).income_share - 1.0f) < 1e-4f);
     Kernel_Destroy(kernel);
 }
 
 }  // namespace
 
 int main() {
-    a_boss_altar_waits_for_the_hold_and_the_kill();
-    a_boss_altar_opens_on_its_time_limit();
+    a_boss_altar_opens_the_way_on_its_charge();
+    a_boss_killed_first_leaves_the_charge_to_finish();
+    a_boss_time_limit_leaves_the_charge_to_finish();
+    optional_nodes_do_not_hold_the_mission();
+    staying_past_the_charge_costs_more();
     a_marked_node_puts_patrols_at_their_last_stage();
     a_marked_hold_is_a_patrol_combat_zone();
     a_hold_runs_only_with_someone_near();
