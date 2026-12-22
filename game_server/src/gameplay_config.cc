@@ -8556,8 +8556,14 @@ ItemTemplateConfig item_template_from_yaml(
         throw std::runtime_error("item capabilities must be a sequence: " + path);
     }
     for (const YAML::Node& capability : node["capabilities"]) {
-        definition.capability_flags |=
-            item_capability_from_yaml(capability.as<std::string>());
+        const std::string value = capability.as<std::string>();
+        // A client-facing marker (playtest 2026-12-18, item 1): the kernel
+        // has no healing capability, the item's trigger does the healing.
+        if (value == "healing") {
+            item.healing = true;
+            continue;
+        }
+        definition.capability_flags |= item_capability_from_yaml(value);
     }
     if (node["entity_template"]) {
         item.entity_template_ref = node["entity_template"].as<std::string>();

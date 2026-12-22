@@ -2,7 +2,7 @@ id: 3003
 name: stateful_potion
 mode: stateful
 max_stack: 1
-capabilities: [consumable, pickupable, throwable]
+capabilities: [consumable, pickupable, throwable, healing]
 entity_template: stateful_potion
 world_interaction:
   range: 3.0
