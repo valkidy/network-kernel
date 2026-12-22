@@ -254,7 +254,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelInventoryChangeFlag.DropTag == (KernelInventoryChangeFlag)(1U << 3) &&
                 KernelInventoryContainerKind.Stock == (KernelInventoryContainerKind)2 &&
                 KernelItemTemplateDefinition.StructSize == 1860 &&
-                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelItemTemplateDefinition>("is_weapon") == 1792 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelItemTemplateDefinition>("is_weapon") == 1856 &&
                 KernelPropDefinition.StructSize == 52 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelPropDefinition>("importance") == 48 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<RenderEntityState>("held_weapon_id") == 161 &&

@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- aligns ABI 116 slip fall, slide and immunity layouts and corrects managed smoke offsets
+- updates mage pursuit, spell collisions and mission catalog tuning
+
+
+0.7.0 release notes:
+
 - exposes boss mission timeout state in C#
 - updates boss demo stamps and preserves stamp collision meshes in catalog bundles
 
