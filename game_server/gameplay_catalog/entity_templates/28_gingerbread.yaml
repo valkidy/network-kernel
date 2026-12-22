@@ -110,10 +110,13 @@ ai:
     squad:
       slot_radius_meters: 1.2
       input_magnitude: 0.45
-      # About the vision cone's own reach, so it gives up at roughly the distance
-      # it would have lost sight anyway. resume sits well inside it, or it yo-yos
-      # on the boundary.
-      leash_meters: 18.0
+      # Out of sight it searches to 40 m from where it broke formation, for as
+      # long as forget_ticks; in sight it keeps coming to 60 m. No further than
+      # the ring inside which a patrol counts as near its players (60 m),
+      # and well under the 120 m at which a squad is retired. resume sits well
+      # inside both, or it yo-yos on the boundary.
+      leash_meters: 40.0
+      leash_in_sight_meters: 60.0
       leash_resume_meters: 6.0
   skills:
     # Matches grunt_claw_cone's range. Measured origin to origin, while the

@@ -701,6 +701,32 @@ void a_leash_breaks_off_a_pursuit_that_drags_too_far(
         network_example::game_server::AgentSentryState::kReturn);
     require((*agents)[0].sentry.target == 0);
 
+    // The same drag again, for a template that authors a longer limit in sight:
+    // it is still coming at 45 m, and lets go past its own 60.
+    network_example::game_server::AgentChaserConfig longer = patrol_config();
+    longer.squad.leash_in_sight_meters = 60.0f;
+    const network_example::game_server::AgentChaserController far_chaser(longer);
+    reset_patrol_agent(
+        kernel, agent_net_id, player_net_id, agents, {0.0f, 0.0f, 0.0f});
+    set_position(kernel, player_net_id, {10.0f, 0.0f, 0.0f});
+    Kernel_Update(kernel, kFixedDelta);
+    run_frame(kernel, far_chaser, agents);
+    set_position(kernel, agent_net_id, {45.0f, 0.0f, 0.0f});
+    set_position(kernel, player_net_id, {50.0f, 0.0f, 0.0f});
+    Kernel_Update(kernel, kFixedDelta);
+    run_frame(kernel, far_chaser, agents);
+    require(
+        (*agents)[0].sentry.state !=
+        network_example::game_server::AgentSentryState::kReturn);
+    require((*agents)[0].sentry.target == player_net_id);
+    set_position(kernel, agent_net_id, {65.0f, 0.0f, 0.0f});
+    set_position(kernel, player_net_id, {70.0f, 0.0f, 0.0f});
+    Kernel_Update(kernel, kFixedDelta);
+    run_frame(kernel, far_chaser, agents);
+    require(
+        (*agents)[0].sentry.state ==
+        network_example::game_server::AgentSentryState::kReturn);
+
     // The same drag with the leash switched off keeps the pursuit. Without this
     // half the assertion above would also pass for an agent that had merely
     // lost sight of what it was chasing.

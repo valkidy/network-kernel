@@ -89,7 +89,13 @@ ai:
     squad:
       slot_radius_meters: 1.2
       input_magnitude: 0.5
-      leash_meters: 34.0
+      # Out of sight it searches to 40 m from where it broke formation, for as
+      # long as forget_ticks; in sight it keeps coming to 60 m. No further than
+      # the ring inside which a patrol counts as near its players (60 m),
+      # and well under the 120 m at which a squad is retired. resume sits well
+      # inside both, or it yo-yos on the boundary.
+      leash_meters: 40.0
+      leash_in_sight_meters: 60.0
       leash_resume_meters: 10.0
   skills:
     # 1.5-4 s drawn after each volley: with none, the magazine alone paced

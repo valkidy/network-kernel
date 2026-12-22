@@ -186,6 +186,16 @@ void malformed_blocks_are_refused() {
             ai["behaviors"][leashed]["slot_radius_meters"] = 1.0;
         }));
     }
+    // A squad member's limit in sight: at or past its leash, and only with one.
+    const auto squad_leash = [](double leash, double in_sight) {
+        return [leash, in_sight](YAML::Node& ai) {
+            ai["behaviors"]["squad"]["leash_meters"] = leash;
+            ai["behaviors"]["squad"]["leash_in_sight_meters"] = in_sight;
+        };
+    };
+    require(loads_after("squad in-sight leash", squad_leash(40.0, 60.0)));
+    require(!loads_after("squad in-sight leash below leash", squad_leash(40.0, 30.0)));
+    require(!loads_after("squad in-sight leash without a leash", squad_leash(0.0, 60.0)));
 }
 
 }  // namespace

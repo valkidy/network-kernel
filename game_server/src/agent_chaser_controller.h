@@ -303,6 +303,11 @@ struct AgentSquadTuning {
     // what a chaser with no squad wants and what every chaser did before this
     // field existed.
     float leash_meters = 0.0f;
+    // The same, while it can still see its target: turning back with the player
+    // in plain sight reads as a bug. Not below leash_meters, and not read when
+    // that is zero. 40 m is the kernel's relevance radius; a template whose
+    // squad should press harder authors its own.
+    float leash_in_sight_meters = 40.0f;
     // Re-engaging while returning needs a threshold of its own, or the agent
     // oscillates on the leash boundary the same way an un-hystereticised chase
     // oscillates on the stop distance. Must be below leash_meters to have any

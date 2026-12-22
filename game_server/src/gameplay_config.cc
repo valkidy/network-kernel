@@ -577,6 +577,7 @@ void hash_actor_template(
     hash_float(hash, actor_template.squad.slot_radius_meters);
     hash_float(hash, actor_template.squad.input_magnitude);
     hash_float(hash, actor_template.squad.leash_meters);
+    hash_float(hash, actor_template.squad.leash_in_sight_meters);
     hash_float(hash, actor_template.squad.leash_resume_meters);
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.skills.size()));
     for (const AgentSkillConfig& skill : actor_template.skills) {
@@ -5078,6 +5079,7 @@ AgentSquadTuning squad_tuning_from_yaml(
             "slot_radius_meters",
             "input_magnitude",
             "leash_meters",
+            "leash_in_sight_meters",
             "leash_resume_meters",
         },
         path,
@@ -5097,6 +5099,17 @@ AgentSquadTuning squad_tuning_from_yaml(
     if (patrol_node["leash_resume_meters"]) {
         patrol.leash_resume_meters =
             patrol_node["leash_resume_meters"].as<float>();
+    }
+    if (patrol_node["leash_in_sight_meters"]) {
+        patrol.leash_in_sight_meters =
+            patrol_node["leash_in_sight_meters"].as<float>();
+        if (!std::isfinite(patrol.leash_in_sight_meters) ||
+            patrol.leash_meters <= 0.0f ||
+            patrol.leash_in_sight_meters < patrol.leash_meters) {
+            throw std::runtime_error(
+                "actor template ai.behaviors.squad leash_in_sight_meters needs a "
+                "leash_meters and must not be below it: " + actor_template.name);
+        }
     }
     return patrol;
 }
