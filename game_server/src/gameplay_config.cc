@@ -91,6 +91,13 @@ bool slip_ticks_are_authorable(std::uint32_t ticks) {
     return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
+bool slip_slide_is_authorable(float meters, std::uint32_t ticks) {
+    return slip_distance_is_authorable(meters) && ticks >= 1u &&
+        ticks <= KERNEL_MAX_SLIP_TICKS &&
+        2.0f * meters / static_cast<float>(ticks) <=
+            KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK;
+}
+
 // Mirrors damage_taken_is_authorable in simulation/public/action_graph.h, for
 // the same reason.
 bool damage_taken_is_authorable(float multiplier, std::uint32_t floor_percent) {
@@ -2474,6 +2481,9 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "slide_distance_meters",
                 "grace_ticks",
                 "recover_ticks",
+                "fall_ticks",
+                "slide_ticks",
+                "immune_ticks",
                 "multiplier",
                 "health_floor_percent",
             },
@@ -2527,11 +2537,14 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "supported on apply_hover_movement: " + path);
         }
         if ((action["run_distance_meters"] || action["slide_distance_meters"] ||
-             action["grace_ticks"] || action["recover_ticks"]) &&
+             action["grace_ticks"] || action["recover_ticks"] ||
+             action["fall_ticks"] || action["slide_ticks"] ||
+             action["immune_ticks"]) &&
             compiled_action.action_type != "apply_slip") {
             throw std::runtime_error(
-                "run_distance_meters, slide_distance_meters, grace_ticks and "
-                "recover_ticks are only supported on apply_slip: " + path);
+                "run_distance_meters, slide_distance_meters, grace_ticks, "
+                "recover_ticks, fall_ticks, slide_ticks and immune_ticks are "
+                "only supported on apply_slip: " + path);
         }
         if ((action["multiplier"] || action["health_floor_percent"]) &&
             compiled_action.action_type != "apply_damage_taken") {
@@ -3127,18 +3140,22 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 if (key != "type" && key != "target" && key != "when" &&
                     key != "possibility" && key != "run_distance_meters" &&
                     key != "slide_distance_meters" && key != "grace_ticks" &&
-                    key != "recover_ticks") {
+                    key != "recover_ticks" && key != "fall_ticks" &&
+                    key != "slide_ticks" && key != "immune_ticks") {
                     throw std::runtime_error(
                         "apply_slip takes only target, run_distance_meters, "
-                        "slide_distance_meters, grace_ticks and recover_ticks: " +
-                        path);
+                        "slide_distance_meters, grace_ticks, recover_ticks, "
+                        "fall_ticks, slide_ticks and immune_ticks: " + path);
                 }
             }
             if (!action["run_distance_meters"] || !action["slide_distance_meters"] ||
-                !action["grace_ticks"] || !action["recover_ticks"]) {
+                !action["grace_ticks"] || !action["recover_ticks"] ||
+                !action["fall_ticks"] || !action["slide_ticks"] ||
+                !action["immune_ticks"]) {
                 throw std::runtime_error(
                     "apply_slip requires run_distance_meters, slide_distance_meters, "
-                    "grace_ticks and recover_ticks: " + path);
+                    "grace_ticks, recover_ticks, fall_ticks, slide_ticks and "
+                    "immune_ticks: " + path);
             }
             compiled_action.slip_run_distance_meters =
                 action["run_distance_meters"].as<float>();
@@ -3146,17 +3163,33 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 action["slide_distance_meters"].as<float>();
             const std::uint32_t grace = action["grace_ticks"].as<std::uint32_t>();
             const std::uint32_t recover = action["recover_ticks"].as<std::uint32_t>();
+            const std::uint32_t fall = action["fall_ticks"].as<std::uint32_t>();
+            const std::uint32_t slide = action["slide_ticks"].as<std::uint32_t>();
+            const std::uint32_t immune = action["immune_ticks"].as<std::uint32_t>();
             if (!slip_distance_is_authorable(compiled_action.slip_run_distance_meters) ||
                 !slip_distance_is_authorable(compiled_action.slip_slide_distance_meters) ||
-                !slip_ticks_are_authorable(grace) || !slip_ticks_are_authorable(recover)) {
+                !slip_ticks_are_authorable(grace) || !slip_ticks_are_authorable(recover) ||
+                !slip_ticks_are_authorable(fall) || !slip_ticks_are_authorable(immune)) {
                 throw std::runtime_error(
                     "apply_slip distances must be above 0 and at most " +
                     std::to_string(KERNEL_MAX_SLIP_DISTANCE) +
-                    " m, grace_ticks and recover_ticks at most " +
-                    std::to_string(KERNEL_MAX_SLIP_TICKS) + ": " + path);
+                    " m, grace_ticks, recover_ticks, fall_ticks and immune_ticks "
+                    "at most " + std::to_string(KERNEL_MAX_SLIP_TICKS) + ": " + path);
+            }
+            if (!slip_slide_is_authorable(
+                    compiled_action.slip_slide_distance_meters, slide)) {
+                throw std::runtime_error(
+                    "apply_slip slide_ticks must be 1 to " +
+                    std::to_string(KERNEL_MAX_SLIP_TICKS) +
+                    ", and the slide may start at most " +
+                    std::to_string(KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK) +
+                    " m a tick (2 x slide_distance_meters / slide_ticks): " + path);
             }
             compiled_action.slip_grace_ticks = static_cast<std::uint16_t>(grace);
             compiled_action.slip_recover_ticks = static_cast<std::uint16_t>(recover);
+            compiled_action.slip_fall_ticks = static_cast<std::uint16_t>(fall);
+            compiled_action.slip_slide_ticks = static_cast<std::uint16_t>(slide);
+            compiled_action.slip_immune_ticks = static_cast<std::uint16_t>(immune);
             compiled_action.target_parameter =
                 parameter_reference_from_yaml(action["target"], "target");
             action_parameters = {&compiled_action.target_parameter};
@@ -10841,6 +10874,9 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             compiled_action.slip_slide_distance_meters = action.slip_slide_distance_meters;
             compiled_action.slip_grace_ticks = action.slip_grace_ticks;
             compiled_action.slip_recover_ticks = action.slip_recover_ticks;
+            compiled_action.slip_fall_ticks = action.slip_fall_ticks;
+            compiled_action.slip_slide_ticks = action.slip_slide_ticks;
+            compiled_action.slip_immune_ticks = action.slip_immune_ticks;
             continue;
         }
         if (action.action_type == "apply_damage_taken") {

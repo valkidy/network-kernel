@@ -283,7 +283,10 @@ std::vector<float> slides(
             // The slide is how far it got. Where the slide ends inside
             // another actor, the step after it pushes the two apart (the
             // overlap a slide through a crowd leaves); counted apart.
-            if (slipping && r.slipped && !r.stopped) {
+            // The fall before the slide (ABI 116) is in place: not a stop.
+            const bool falling =
+                (state.visual_flags & KERNEL_VISUAL_FLAG_SLIP_FALLING) != 0u;
+            if (slipping && r.slipped && !r.stopped && !falling) {
                 const float from = horizontal_distance(r.before, state.position);
                 if (from + 0.002f < r.furthest ||
                     horizontal_distance(state.position, r.previous) < 0.002f) {
@@ -320,20 +323,20 @@ int main() {
     const std::vector<std::uint8_t> scene =
         read_bytes(runfiles_catalog() / "mesh_assets" / "jolt" / "plane_200x200.joltmesh");
 
-    // Alone: the full 4 m (and the step it overshoots by).
+    // Alone: the full 7 m (ABI 116; the last step may overshoot a little).
     const std::vector<float> lone = slides(config, scene, 8115, "lone", {{0, 0, true}}, 0.0f);
-    require(lone[0] > 3.9f && lone[0] < 4.5f);
+    require(lone[0] > 6.9f && lone[0] < 7.2f);
 
     // Three in a column, 0.9 m apart: before the fix, 4.13 / 2.98 / 2.49 m.
     const std::vector<float> column = slides(
         config, scene, 8116, "column", {{0, 0, true}, {0.9f, 0, true}, {1.8f, 0, true}}, 0.0f);
-    for (const float slide : column) require(slide > 3.9f);
+    for (const float slide : column) require(slide > 6.9f);
 
     // An actor standing 1.5 m past the puddle's centre, in the slide's path:
     // before the fix, the slide ended against it after 0.85 m.
     const std::vector<float> blocker = slides(
         config, scene, 8117, "blocker", {{0, 0, true}, {-8.5f, 0, false}}, 0.0f);
-    require(blocker[0] > 3.9f);
+    require(blocker[0] > 6.9f);
     require(blocker[1] < 0.0f);
 
     // The world still stops it: an ice block 2.5 m past the centre.

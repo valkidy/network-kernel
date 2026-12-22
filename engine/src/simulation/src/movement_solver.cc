@@ -106,12 +106,24 @@ bool slip_check(
         state.meter_meters = 0.0f;
         return false;
     }
-    if (state.locked || !counting || !(moves_itself || charging)) {
+    if (state.locked) {
+        return false;
+    }
+    if (state.immune_until_tick != 0u) {
+        // Just up from a slip: nothing counts until the immunity ends.
+        if (static_cast<std::int32_t>(current_tick - state.immune_until_tick) < 0) {
+            state.meter_meters = 0.0f;
+            return false;
+        }
+        state.immune_until_tick = 0u;
+    }
+    if (!counting || !(moves_itself || charging)) {
         return false;
     }
     const glm::vec3 horizontal{desired_horizontal.x, 0.0f, desired_horizontal.z};
     const float speed = glm::length(horizontal);
-    if (!(speed > 1e-3f) || !(fixed_delta_seconds > 0.0f)) {
+    if (!(speed > 1e-3f) || !(fixed_delta_seconds > 0.0f) ||
+        rules->slide_ticks == 0u) {
         return false;
     }
     if (!sprinting && !charging) {
@@ -122,17 +134,47 @@ bool slip_check(
     }
     state.meter_meters = 0.0f;
     state.locked = true;
-    state.velocity = horizontal;
+    // The slide goes the way it was moving, at its own speed: twice the
+    // average, slowing linearly to a stop over slide_ticks.
+    const float slide_seconds =
+        static_cast<float>(rules->slide_ticks) * fixed_delta_seconds;
+    state.velocity = (horizontal / speed) *
+        (2.0f * rules->slide_distance_meters / slide_seconds);
     state.remaining_meters = rules->slide_distance_meters;
-    // The slide's own length in ticks, and a second more for slopes and
-    // corners; past it the slide ends wherever it got to.
-    const float slide_ticks =
-        rules->slide_distance_meters / (speed * fixed_delta_seconds);
-    state.until_tick = current_tick +
-        static_cast<std::uint32_t>(std::ceil(std::min(slide_ticks, 600.0f))) + 30u;
+    state.slide_start_tick = current_tick + rules->fall_ticks;
+    state.slide_ticks = rules->slide_ticks;
+    state.until_tick = state.slide_start_tick + rules->slide_ticks;
     state.recover_until_tick = 0u;
     state.recover_ticks = rules->recover_ticks;
+    state.immune_ticks = rules->immune_ticks;
+    state.immune_until_tick = 0u;
+    state.phase = rules->fall_ticks > 0u ? SlipPhase::kFall : SlipPhase::kSlide;
     return true;
+}
+
+namespace {
+
+// The slide's speed on its tick k of T, a fraction of its start speed: the
+// midpoint of the linear fall over that tick, so the T ticks sum to exactly
+// the slide's distance.
+float slip_slide_fraction(const SlipState& state, std::uint32_t current_tick) {
+    const std::int32_t k =
+        static_cast<std::int32_t>(current_tick - state.slide_start_tick);
+    if (k < 0 || state.slide_ticks == 0u ||
+        k >= static_cast<std::int32_t>(state.slide_ticks)) {
+        return 0.0f;
+    }
+    const float ticks = static_cast<float>(state.slide_ticks);
+    return (ticks - static_cast<float>(k) - 0.5f) / ticks;
+}
+
+}  // namespace
+
+glm::vec3 slip_desired_horizontal(const SlipState& state, std::uint32_t current_tick) {
+    if (!state.locked || state.recover_until_tick != 0u) {
+        return glm::vec3{0.0f};
+    }
+    return state.velocity * slip_slide_fraction(state, current_tick);
 }
 
 SlipStepEnd slip_after_step(
@@ -142,27 +184,40 @@ SlipStepEnd slip_after_step(
     float fixed_delta_seconds,
     std::uint32_t current_tick) {
     if (!state.locked) {
+        state.phase = SlipPhase::kNone;
         return SlipStepEnd::kNone;
     }
     if (state.recover_until_tick != 0u) {
+        state.phase = SlipPhase::kDown;
         if (static_cast<std::int32_t>(current_tick - state.recover_until_tick) >= 0) {
             state.locked = false;
             state.recover_until_tick = 0u;
+            state.phase = SlipPhase::kNone;
+            state.immune_until_tick =
+                state.immune_ticks > 0u ? current_tick + state.immune_ticks : 0u;
         }
         return SlipStepEnd::kNone;
     }
     if (!grounded) {
         state.locked = false;
+        state.phase = SlipPhase::kNone;
         return SlipStepEnd::kLeftGround;
     }
+    if (static_cast<std::int32_t>(current_tick - state.slide_start_tick) < 0) {
+        state.phase = SlipPhase::kFall;
+        return SlipStepEnd::kNone;
+    }
+    state.phase = SlipPhase::kSlide;
     state.remaining_meters -= traveled_meters;
-    const float expected = glm::length(state.velocity) * fixed_delta_seconds;
+    const float expected = glm::length(state.velocity) *
+        slip_slide_fraction(state, current_tick) * fixed_delta_seconds;
     if (state.remaining_meters <= 0.0f || traveled_meters < 0.25f * expected ||
-        static_cast<std::int32_t>(current_tick - state.until_tick) >= 0) {
+        static_cast<std::int32_t>(current_tick + 1u - state.until_tick) >= 0) {
         state.remaining_meters = 0.0f;
         state.velocity = glm::vec3{0.0f};
         state.recover_until_tick =
             current_tick + std::max<std::uint32_t>(1u, state.recover_ticks);
+        state.phase = SlipPhase::kDown;
     }
     return SlipStepEnd::kNone;
 }

@@ -9469,6 +9469,9 @@ void KernelEngine::rebuild_client_local_speed_modifiers(
             slip_rules.rules.run_distance_meters = last_slip->run_distance_meters;
             slip_rules.rules.slide_distance_meters = last_slip->slide_distance_meters;
             slip_rules.rules.recover_ticks = last_slip->recover_ticks;
+            slip_rules.rules.fall_ticks = last_slip->fall_ticks;
+            slip_rules.rules.slide_ticks = last_slip->slide_ticks;
+            slip_rules.rules.immune_ticks = last_slip->immune_ticks;
             client_local_slip_rules_.push_back(slip_rules);
         }
         // One modifier per instance, the last write standing, as the
@@ -11848,9 +11851,10 @@ bool KernelEngine::step_local_character_prediction(
         // Downed, after the lockout as player_movement.cc has it.
         : predicted_local_downed_
         ? glm::vec3{0.0f}
-        // Sliding, or down after it: the slide moves it, not the stick.
+        // Falling, sliding, or down after it: the slide moves it, not the
+        // stick.
         : slip_locked
-        ? movement_solver::slip_desired_horizontal(predicted_slip_)
+        ? movement_solver::slip_desired_horizontal(predicted_slip_, prediction_tick)
         : input_move *
               local_prediction_move_speed(prediction_tick, predicted_sprinting_);
     if (has_predicted_slip_) {
@@ -11868,7 +11872,8 @@ bool KernelEngine::step_local_character_prediction(
                 desired_horizontal,
                 tick_loop_.fixed_delta_seconds(),
                 prediction_tick)) {
-            desired_horizontal = predicted_slip_.velocity;
+            desired_horizontal = movement_solver::slip_desired_horizontal(
+                predicted_slip_, prediction_tick);
             predicted_sprinting_ = false;
         }
         if (slip_rules == nullptr && !predicted_slip_.locked) {
@@ -12322,6 +12327,11 @@ void KernelEngine::adopt_authoritative_slip(const EntitySnapshot& authoritative)
     predicted_slip_.until_tick = authoritative.slip_until_tick;
     predicted_slip_.recover_until_tick = authoritative.slip_recover_until_tick;
     predicted_slip_.recover_ticks = authoritative.slip_recover_ticks;
+    predicted_slip_.slide_start_tick = authoritative.slip_slide_start_tick;
+    predicted_slip_.slide_ticks = authoritative.slip_slide_ticks;
+    predicted_slip_.immune_ticks = authoritative.slip_immune_ticks;
+    predicted_slip_.immune_until_tick = authoritative.slip_immune_until_tick;
+    predicted_slip_.phase = static_cast<SlipPhase>(authoritative.slip_phase);
 }
 
 void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
@@ -14194,12 +14204,13 @@ void KernelEngine::append_predicted_local_render_state() {
     if (prediction_physics_world_ != nullptr) {
         state.visual_flags &= ~(kVisualFlagGrounded | kVisualFlagFalling |
                                 kVisualFlagKnockedBack | kVisualFlagHovering |
-                                kVisualFlagSprinting | kVisualFlagSlipping);
+                                kVisualFlagSprinting | kVisualFlagSlipping |
+                                kVisualFlagSlipFalling | kVisualFlagSlipDown);
         if (predicted_sprinting_) {
             state.visual_flags |= kVisualFlagSprinting;
         }
-        if (has_predicted_slip_ && predicted_slip_.locked) {
-            state.visual_flags |= kVisualFlagSlipping;
+        if (has_predicted_slip_) {
+            state.visual_flags |= slip_visual_flags(predicted_slip_);
         }
         state.visual_flags |= predicted_hovering_
             ? kVisualFlagHovering

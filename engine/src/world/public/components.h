@@ -1123,6 +1123,11 @@ struct ActionApplySlipDefinition {
     float slide_distance_meters = 0.0f;
     std::uint16_t grace_ticks = 0;
     std::uint16_t recover_ticks = 0;
+    // ABI 116: the fall before the slide, the slide's own length, and the
+    // immunity after getting up, ticks.
+    std::uint16_t fall_ticks = 0;
+    std::uint16_t slide_ticks = 0;
+    std::uint16_t immune_ticks = 0;
     ActionConditionType condition = ActionConditionType::kAlways;
 };
 
@@ -1289,6 +1294,9 @@ struct ActiveStatusEffect {
     float slip_slide_distance_meters = 0.0f;
     std::uint16_t slip_grace_ticks = 0;
     std::uint16_t slip_recover_ticks = 0;
+    std::uint16_t slip_fall_ticks = 0;
+    std::uint16_t slip_slide_ticks = 0;
+    std::uint16_t slip_immune_ticks = 0;
     // Set by this instance's on_apply running apply_damage_taken, on the
     // same terms: what the damage its subject takes is multiplied by, and the
     // percent of its max health no hit takes it below (0, none).
@@ -1602,6 +1610,17 @@ inline constexpr std::uint32_t kVisualFlagSprinting = 0x00010000u;
 // KERNEL_VISUAL_FLAG_SLIPPING: SlipState::locked.
 inline constexpr std::uint32_t kVisualFlagSlipping = 0x00020000u;
 
+// KERNEL_VISUAL_FLAG_SLIP_FALLING / _SLIP_DOWN (ABI 116): which part of a slip.
+inline constexpr std::uint32_t kVisualFlagSlipFalling = 0x00040000u;
+inline constexpr std::uint32_t kVisualFlagSlipDown = 0x00080000u;
+
+enum class SlipPhase : std::uint8_t {
+    kNone = 0,
+    kFall = 1,   // in place, before the slide
+    kSlide = 2,
+    kDown = 3,   // after the slide
+};
+
 // An actor's slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4), on the authority and,
 // for the local player, in its prediction: the meter its own movement fills
 // while a slip status stands, and the slide and recovery once it fills. Kept
@@ -1615,9 +1634,29 @@ struct SlipState {
     glm::vec3 velocity{0.0f};
     float remaining_meters = 0.0f;
     std::uint32_t until_tick = 0;
-    std::uint32_t recover_until_tick = 0;  // 0 while sliding
+    std::uint32_t recover_until_tick = 0;  // 0 while falling or sliding
     std::uint16_t recover_ticks = 0;
+    // ABI 116: the slip falls in place until slide_start_tick, then slides
+    // for slide_ticks, slowing linearly from velocity to a stop. Up again,
+    // it does not slip before immune_until_tick (0: not immune).
+    std::uint32_t slide_start_tick = 0;
+    std::uint16_t slide_ticks = 0;
+    std::uint16_t immune_ticks = 0;
+    std::uint32_t immune_until_tick = 0;
+    // What the tick just stepped did, for the visual flags.
+    SlipPhase phase = SlipPhase::kNone;
 };
+
+// KERNEL_VISUAL_FLAG_SLIPPING and the part of the slip (ABI 116), from the
+// state as the tick just stepped left it.
+inline std::uint32_t slip_visual_flags(const SlipState& slip) {
+    if (!slip.locked) {
+        return 0u;
+    }
+    return kVisualFlagSlipping |
+        (slip.phase == SlipPhase::kFall ? kVisualFlagSlipFalling : 0u) |
+        (slip.phase == SlipPhase::kDown ? kVisualFlagSlipDown : 0u);
+}
 
 // An actor's sprint stamina (docs/SLIP_SPRINT_STAMINA_PLAN.md §3.2), on actors
 // with a sprint speed only. Integer units so the authority and the owner's

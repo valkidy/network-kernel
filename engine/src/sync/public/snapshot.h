@@ -107,6 +107,13 @@ struct EntitySnapshot {
     std::uint32_t slip_until_tick = 0;
     std::uint32_t slip_recover_until_tick = 0;
     std::uint16_t slip_recover_ticks = 0;
+    // Schema 37 (ABI 116): the fall, the slide's length, the immunity after
+    // it, and the part of the slip (SlipPhase).
+    std::uint32_t slip_slide_start_tick = 0;
+    std::uint16_t slip_slide_ticks = 0;
+    std::uint16_t slip_immune_ticks = 0;
+    std::uint32_t slip_immune_until_tick = 0;
+    std::uint8_t slip_phase = 0;
     bool has_hover = false;
     float hover_height_meters = 0.0f;
     float hover_vertical_speed = 0.0f;
