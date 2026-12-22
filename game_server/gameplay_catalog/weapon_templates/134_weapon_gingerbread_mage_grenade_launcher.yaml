@@ -13,6 +13,8 @@ magazine_size: 6
 # loader's default of 6 reserve magazines gives 42 shells in all, and an agent
 # cannot pick up more, so it ended up standing in range doing nothing.
 reserve_magazines: 65535
-fire_action_template: grenade_launcher_fire
+# Its own cast, timed to the magic-attack clip (issue 23); grenade_launcher_fire
+# stays as it was for the other launchers.
+fire_action_template: gingerbread_mage_cast
 reload_action_template: grenade_launcher_reload
 projectile_template: gingerbread_mage_grenade_shell

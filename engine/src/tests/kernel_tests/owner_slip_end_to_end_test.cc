@@ -1,4 +1,4 @@
-// Owner snapshot slip end to end (snapshot schema 35,
+// Owner snapshot slip end to end (snapshot schema 35, phases schema 37,
 // docs/SLIP_SPRINT_STAMINA_PLAN.md P2): the server sends a player's slip state
 // to that player's session alone, and the owner's prediction takes it as its
 // own at reconciliation (adopt_authoritative_slip). The slip's terms reach the
@@ -80,9 +80,12 @@ ne::RuntimeStatusEffectTemplate slip() {
     on_apply.actions[0].action_type = KernelEntityTriggerActionType_ApplySlip;
     on_apply.actions[0].target_source = KernelEntityRefSource_EventSubject;
     on_apply.actions[0].slip_run_distance_meters = 3.0f;
-    on_apply.actions[0].slip_slide_distance_meters = 4.0f;
+    on_apply.actions[0].slip_slide_distance_meters = 7.0f;
     on_apply.actions[0].slip_grace_ticks = 6u;
     on_apply.actions[0].slip_recover_ticks = 15u;
+    on_apply.actions[0].slip_fall_ticks = 12u;
+    on_apply.actions[0].slip_slide_ticks = 30u;
+    on_apply.actions[0].slip_immune_ticks = 30u;
     ne::RuntimeStatusEffectTemplate status;
     status.status_effect_id = kStatusId;
     status.channel_id = 79u;
@@ -166,8 +169,13 @@ int main() {
     apply_slip(&server, other, 2u);
     // on_apply runs in the next tick's status lifecycle.
     step(&server, server_link, &client, client_link);
-    const ne::SlipState sliding{
+    ne::SlipState sliding{
         1.25f, true, glm::vec3{-3.5f, 0.0f, 2.25f}, 2.75f, 180u, 0u, 15u};
+    sliding.slide_start_tick = 150u;
+    sliding.slide_ticks = 30u;
+    sliding.immune_ticks = 30u;
+    sliding.immune_until_tick = 77u;
+    sliding.phase = ne::SlipPhase::kFall;
     for (const ne::NetId player : {own, other}) {
         ne::SlipState* state =
             server.world_.registry().try_get<ne::SlipState>(*server.world_.find_entity(player));
@@ -185,8 +193,11 @@ int main() {
     require(rules.expire_tick == rules.applied_tick + kDurationTicks);
     require(rules.grace_ticks == 6u);
     require(rules.rules.run_distance_meters == 3.0f);
-    require(rules.rules.slide_distance_meters == 4.0f);
+    require(rules.rules.slide_distance_meters == 7.0f);
     require(rules.rules.recover_ticks == 15u);
+    require(rules.rules.fall_ticks == 12u);
+    require(rules.rules.slide_ticks == 30u);
+    require(rules.rules.immune_ticks == 30u);
     require(client.local_slip_rules_at(rules.applied_tick) == &rules);
     require(client.local_slip_rules_at(rules.expire_tick - 1u) == &rules);
     require(client.local_slip_rules_at(rules.applied_tick - 1u) == nullptr);
@@ -204,9 +215,17 @@ int main() {
     require(own_record->slip_remaining_meters == 2.75f);
     require(own_record->slip_until_tick == 180u);
     require(own_record->slip_recover_ticks == 15u);
-    // Both draw SLIPPING: it is a visual flag, for every viewer.
-    require((own_record->flags & KERNEL_VISUAL_FLAG_SLIPPING) != 0u);
-    require((other_record->flags & KERNEL_VISUAL_FLAG_SLIPPING) != 0u);
+    require(own_record->slip_slide_start_tick == 150u);
+    require(own_record->slip_slide_ticks == 30u);
+    require(own_record->slip_immune_ticks == 30u);
+    require(own_record->slip_immune_until_tick == 77u);
+    require(own_record->slip_phase == static_cast<std::uint8_t>(ne::SlipPhase::kFall));
+    // Both draw SLIPPING and its part: visual flags, for every viewer.
+    for (const ne::EntitySnapshot* record : {own_record, other_record}) {
+        require((record->flags & KERNEL_VISUAL_FLAG_SLIPPING) != 0u);
+        require((record->flags & KERNEL_VISUAL_FLAG_SLIP_FALLING) != 0u);
+        require((record->flags & KERNEL_VISUAL_FLAG_SLIP_DOWN) == 0u);
+    }
 
     // Adopted by the prediction; a record without one clears it.
     client.adopt_authoritative_slip(*own_record);
@@ -216,6 +235,11 @@ int main() {
     require(client.predicted_slip_.remaining_meters == 2.75f);
     require(client.predicted_slip_.until_tick == 180u);
     require(client.predicted_slip_.recover_ticks == 15u);
+    require(client.predicted_slip_.slide_start_tick == 150u);
+    require(client.predicted_slip_.slide_ticks == 30u);
+    require(client.predicted_slip_.immune_ticks == 30u);
+    require(client.predicted_slip_.immune_until_tick == 77u);
+    require(client.predicted_slip_.phase == ne::SlipPhase::kFall);
     client.adopt_authoritative_slip(*other_record);
     require(!client.has_predicted_slip_);
     require(!client.predicted_slip_.locked);

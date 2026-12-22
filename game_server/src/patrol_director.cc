@@ -1030,6 +1030,7 @@ std::uint32_t PatrolDirector::tick_point_budget(
         if (in_patrol_combat_zone(combat_zones, player.position)) {
             record.seen_in_combat = true;
             record.last_combat_tick = tick_;
+            record.combat_share = patrol_combat_zone_share(combat_zones, player.position);
         }
     }
     std::erase_if(budget.players, [](const auto& entry) { return !entry.second.touched; });
@@ -1056,8 +1057,13 @@ std::uint32_t PatrolDirector::tick_point_budget(
                     tick_ - record.last_combat_tick < config.combat_exit_ticks;
             });
         groups_in_combat += in_combat ? 1u : 0u;
+        float combat_share = -1.0f;
+        for (const std::uint32_t net_id : group.member_net_ids) {
+            const BudgetPlayer& record = budget.players[net_id];
+            if (record.seen_in_combat) combat_share = std::max(combat_share, record.combat_share);
+        }
         shares.push_back(PatrolIncomeShare{
-            base_income * patrol_group_scale(config, members), in_combat});
+            base_income * patrol_group_scale(config, members), in_combat, combat_share});
     }
     const std::vector<float> incomes =
         distribute_patrol_income(config, shares, &budget.stored);

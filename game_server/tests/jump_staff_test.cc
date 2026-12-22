@@ -1,8 +1,8 @@
 // The Jump staff (weapon 30) and the Tornado staff (weapon 29) on the shipped
 // catalog:
 //
-//   - Jump throws its holder up and along the aim: [5, 8] m/s, so about 3.3 m
-//     up and some 8 m along before landing on flat ground, one charge spent;
+//   - Jump throws its holder up and along the aim: [5, 9.2] m/s, so about 4.15 m
+//     up (onto a 4 m ledge) and some 9.4 m along before landing on flat ground, one charge spent;
 //   - Tornado lobs a gust that raises a tornado (projectile 29) where it lands.
 //
 // Every check uses require(), never assert(): -c opt compiles assert out along
@@ -209,8 +209,8 @@ int main() {
     std::fprintf(stderr, "jump: up %.2f m, %d ticks off the ground, %.2f m along, landed at y %.2f\n",
                  highest - start.y, airborne, along, at.y);
     require(arena.ammo_of(kJump) + 1u == charges);
-    require(highest - start.y > 2.5f && highest - start.y < 4.5f);
-    require(airborne > 30 && airborne < 60);
+    require(highest - start.y > 4.0f && highest - start.y < 4.5f);
+    require(airborne > 40 && airborne < 70);
     require(along > 5.0f && along < 11.0f);
     require(std::fabs(at.y - start.y) < 0.3f);
     require(std::fabs(at.z - start.z) < 0.5f);

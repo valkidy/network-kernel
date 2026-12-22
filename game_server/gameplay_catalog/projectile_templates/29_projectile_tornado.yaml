@@ -1,6 +1,6 @@
 # A tornado: a funnel that rides the ground and, every 15 ticks (0.5 s), pulls
-# in everything hostile its column reaches. It deals no damage and staggers
-# nobody.
+# in everything hostile its column reaches, dealing 2 with each pull: a
+# gingerbread (24 HP) held in it dies on the 12th, 5.5 s after the first.
 #
 # One entity for its whole life -- the periodic pull is the field's own
 # overlap every damage_interval_ticks, not a child spawned per pull.
@@ -15,7 +15,7 @@ id: 29
 name: tornado
 type: area_effect
 collider_template: tornado_column
-damage: 0
+damage: 2
 speed: 6.0
 lifetime_ticks: 300
 sync_mode: local_predicted_deterministic

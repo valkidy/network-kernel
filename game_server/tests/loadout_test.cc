@@ -371,7 +371,24 @@ int main() {
                 camp_template->loadout_options[index].quantity);
     }
     require(offers.current.empty());
-    require(offers.current_weapons.empty());
+    // No pick yet, yet the weapons in hand are offered as chosen: the
+    // template's default (playtest 2026-12-18 #10).
+    const auto weapon_ids_of = [&](const std::vector<std::uint32_t>& item_templates) {
+        std::vector<std::uint32_t> ids;
+        for (const std::uint32_t item_template : item_templates) {
+            std::uint32_t id = 0xffffffffu;
+            for (const gs::ItemTemplateConfig& item : config.item_templates) {
+                if (item.definition.item_template_id == item_template &&
+                    item.definition.is_weapon != 0u) {
+                    id = item.definition.weapon_id;
+                }
+            }
+            ids.push_back(id);
+        }
+        return ids;
+    };
+    require(!offers.current_weapons.empty());
+    require(weapon_ids_of(offers.current_weapons) == default_weapons);
     require(offers.options[0].item_template_id == potion);
     require(offers.options[1].item_template_id == mp_potion);
     require(offers.weapon_options.size() == camp_template->loadout_weapon_options.size());
@@ -422,7 +439,10 @@ int main() {
     require(offers.current.size() == 3u);
     require(offers.current[0].item_template_id == potion);
     require(offers.current[2].item_template_id == mp_potion);
-    require(offers.current_weapons.size() == 2u);
+    const std::vector<std::uint32_t> picked_items{
+        item_id(config, "stateful_weapon_call_lightning"),
+        item_id(config, "stateful_weapon_ice_lance")};
+    require(offers.current_weapons == picked_items);
 
     // Refusals change nothing.
     const auto unchanged = [&]() {
@@ -521,6 +541,33 @@ int main() {
     require(reset_count == 0u);
     require(harness.inventory() == defaults);
     require(harness.weapons() == default_weapons);
+
+    // A weapon picked up since is in hand too, so it is offered as chosen.
+    // One weapon picked leaves room for it.
+    require(harness.select(camp, {}, {pick_rifle}).first ==
+            GAME_SERVER_LOADOUT_RESULT_APPLIED);
+    harness.leave(camp);
+    {
+        KernelInventoryContainerView owned[4]{};
+        for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
+        const std::uint32_t owned_count =
+            Kernel_CopyOwnedInventoryContainers(kernel, harness.player, owned, 4u);
+        KernelInventoryContainerId weapons = 0;
+        for (std::uint32_t index = 0; index < owned_count; ++index) {
+            if (owned[index].container_kind == KernelInventoryContainerKind_Weapons) {
+                weapons = owned[index].inventory_container_id;
+            }
+        }
+        require(weapons != 0u);
+        const std::uint32_t shotgun = item_id(config, "stateful_weapon_shotgunning");
+        KernelItemInstanceId item = 0;
+        require(Kernel_ServerCreateInventoryItem(kernel, shotgun, 1u, weapons, &item));
+        harness.step(2);
+        offers = harness.enter(camp);
+        const std::vector<std::uint32_t> in_hand{
+            item_id(config, "stateful_weapon_ice_lance"), shotgun};
+        require(offers.current_weapons == in_hand);
+    }
 
     Kernel_Destroy(kernel);
     std::puts("loadout_test passed");

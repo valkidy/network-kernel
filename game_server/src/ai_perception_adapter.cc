@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "kernel/src/kernel_api_internal.h"
 
@@ -285,6 +286,48 @@ ai::AIContext AiPerceptionAdapter::build_sentry_context(
             length(subtract(snapshot.target_position, snapshot.self_state.position)));
     }
     return context;
+}
+
+void FiringPlayerTracker::set_ignored_actions(
+    std::vector<std::uint32_t> action_template_ids) {
+    ignored_actions_ = std::move(action_template_ids);
+    std::sort(ignored_actions_.begin(), ignored_actions_.end());
+}
+
+void FiringPlayerTracker::update(const ActorStateView& actors) {
+    scratch_.clear();
+    for (std::uint32_t index = 0; index < actors.count; ++index) {
+        const KernelServerEntityState& state = actors.states[index];
+        if (state.valid == 0u || state.actor_type != kActorTypePlayer || state.hp == 0u) {
+            continue;
+        }
+        const KernelActionRuntimeView& action = state.action;
+        const bool firing = action.action_template_id != 0u &&
+            (action.phase == KernelActionPhase_Windup ||
+             action.phase == KernelActionPhase_Active) &&
+            state.is_reloading == 0u &&
+            !std::binary_search(
+                ignored_actions_.begin(), ignored_actions_.end(),
+                action.action_template_id);
+        std::uint32_t since = 0u;
+        if (!firing) {
+            const auto previous = std::find_if(
+                threats_.begin(), threats_.end(),
+                [&](const PlayerThreat& threat) { return threat.net_id == state.net_id; });
+            if (previous == threats_.end() ||
+                previous->ticks_since_firing >= kKeepTicks) {
+                continue;
+            }
+            since = previous->ticks_since_firing + 1u;
+        }
+        PlayerThreat threat;
+        threat.net_id = state.net_id;
+        threat.position = state.position;
+        threat.aim_direction = state.aim_direction;
+        threat.ticks_since_firing = since;
+        scratch_.push_back(threat);
+    }
+    threats_.swap(scratch_);
 }
 
 }  // namespace network_example::game_server

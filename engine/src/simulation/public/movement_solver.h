@@ -62,6 +62,10 @@ struct SlipRules {
     float run_distance_meters = 0.0f;
     float slide_distance_meters = 0.0f;
     std::uint16_t recover_ticks = 0;
+    // ABI 116.
+    std::uint16_t fall_ticks = 0;
+    std::uint16_t slide_ticks = 0;
+    std::uint16_t immune_ticks = 0;
 };
 
 // Once this tick's movement is decided, before the step. rules is null when
@@ -69,8 +73,10 @@ struct SlipRules {
 // status's grace. moves_itself: the actor's own input moves it this tick;
 // charging: a charge does. A sprint or a charge slips at once; a run fills the
 // meter by the distance it asks for, and slips when it reaches
-// run_distance_meters. Returns whether it slipped this tick: the slide then
-// starts at desired_horizontal, at once.
+// run_distance_meters. Returns whether it slipped this tick: it falls in
+// place for fall_ticks (this tick the first), then slides along
+// desired_horizontal's direction for slide_ticks, slowing linearly from twice
+// the average speed to a stop. Before immune_until_tick nothing counts.
 bool slip_check(
     SlipState& state,
     const SlipRules* rules,
@@ -82,11 +88,10 @@ bool slip_check(
     float fixed_delta_seconds,
     std::uint32_t current_tick);
 
-// The horizontal velocity a held slip moves at: the slide's, or none while
-// down after it.
-inline glm::vec3 slip_desired_horizontal(const SlipState& state) {
-    return state.recover_until_tick == 0u ? state.velocity : glm::vec3{0.0f};
-}
+// The horizontal velocity a held slip moves at on current_tick: none while it
+// falls or is down; on the slide's tick k of T, velocity * (T - k - 0.5) / T,
+// whose sum over the slide is exactly slide_distance_meters.
+glm::vec3 slip_desired_horizontal(const SlipState& state, std::uint32_t current_tick);
 
 enum class SlipStepEnd : std::uint8_t {
     kNone = 0,
@@ -96,9 +101,11 @@ enum class SlipStepEnd : std::uint8_t {
 };
 
 // After the step: traveled_meters is the horizontal distance the step made
-// good. The slide ends after slide_distance_meters, against a wall (under a
-// quarter of its speed made good) or at its tick ceiling, and the actor is
-// down for recover_ticks; then the slip is over.
+// good. The fall makes none. The slide ends after slide_ticks, after
+// slide_distance_meters, or against a wall (under a quarter of its speed made
+// good), and the actor is down for recover_ticks; then the slip is over and
+// it is immune for immune_ticks. Leaving the ground, falling or sliding,
+// ends it at once.
 SlipStepEnd slip_after_step(
     SlipState& state,
     float traveled_meters,

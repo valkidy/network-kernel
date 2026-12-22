@@ -2,7 +2,7 @@ id: 3002
 name: fungible_potion
 mode: fungible
 max_stack: 5
-capabilities: [consumable, pickupable, throwable]
+capabilities: [consumable, pickupable, throwable, healing]
 entity_template: potion
 world_interaction:
   range: 3.0

@@ -58,7 +58,7 @@ director:
             group: nest_west
             count: 1
             entity_template: gingerbread_nest
-            position: {x: -48.0, y: 28.81, z: 60.0}
+            position: {x: -30.0, y: 29.68, z: 66.0}
         condition:
           type: group_eliminated
           group: nest_west
@@ -68,7 +68,7 @@ director:
             group: nest_north_east
             count: 1
             entity_template: gingerbread_nest
-            position: {x: 52.0, y: 20.39, z: 30.0}
+            position: {x: 66.0, y: 18.88, z: 54.0}
         condition:
           type: group_eliminated
           group: nest_north_east
@@ -109,11 +109,11 @@ director:
             group: giant_forest_flank
             count: 1
             entity_template: gingerbread_giant
-            position: {x: -90.0, y: 35.24, z: 96.0}
+            position: {x: -78.0, y: 33.78, z: 78.0}
             behavior:
               route:
-                - {x: -90.0, y: 34.74, z: 96.0}
-                - {x: -70.0, y: 32.82, z: 85.0}
+                - {x: -78.0, y: 33.28, z: 78.0}
+                - {x: -63.0, y: 32.58, z: 85.0}
         condition:
           type: group_eliminated
           group: giant_forest_flank

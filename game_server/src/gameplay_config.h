@@ -396,6 +396,10 @@ struct BossPhasesConfig {
     std::vector<std::uint32_t> opening_weapon_ids;
     // Doors open at once, over every boss (M3).
     std::uint32_t max_open_portals = 4;
+    // Units the doors of every boss have out and alive at once, those still
+    // behind an open door counted; a wave that would go past it opens fewer
+    // doors, or none. 0: no ceiling (2026-12-18 issue 24: 20% had none).
+    std::uint32_t max_live_units = 0;
     bool any() const { return !steps.empty(); }
 };
 
@@ -539,6 +543,8 @@ struct ActorTemplateConfig {
         // see GameRuleBossConfig; the template resolved with the rule.
         std::string boss_entity_template_ref;
         GameRuleBossConfig boss;
+        // `optional: true`: the mission is done without this node.
+        bool optional = false;
         std::vector<std::string> next_refs;
         std::vector<std::uint32_t> next_node_ids;
     };
@@ -583,6 +589,9 @@ struct WeaponCatalogConfig {
     // slots serve wands and guns. Needed only by weapons a weapon item names.
     std::array<bool, kWeaponIdCount> has_category{};
     std::array<std::uint8_t, kWeaponIdCount> categories{};
+    // `harmless: true`: it hurts nobody (Jump, Teleport), so a player using
+    // it is not firing at anyone (playtest 2026-12-18 item 21).
+    std::array<bool, kWeaponIdCount> harmless{};
 };
 
 struct ActionTemplateConfig {
@@ -714,6 +723,9 @@ struct ActionGraphActionConfig {
     float slip_slide_distance_meters = 0.0f;
     std::uint16_t slip_grace_ticks = 0;
     std::uint16_t slip_recover_ticks = 0;
+    std::uint16_t slip_fall_ticks = 0;
+    std::uint16_t slip_slide_ticks = 0;
+    std::uint16_t slip_immune_ticks = 0;
     // apply_damage_taken only: literals. Sent as KernelActionDefinition's
     // modifier_value and reserve_refill_percent.
     float damage_taken_multiplier = 1.0f;
@@ -764,6 +776,10 @@ struct ItemTemplateConfig {
     std::string weapon_ref;
     std::string charge_field_ref;
     TriggerBindingConfig item_used_trigger;
+    // `capabilities: [healing]` -- the item restores health when used, so a
+    // client's heal key and potion slot pick it. Read by the client from the
+    // catalog only: no kernel capability bit.
+    bool healing = false;
     KernelItemTemplateDefinition definition{};
 };
 

@@ -1,0 +1,24 @@
+# Where the fire mage's shell (gingerbread_mage_grenade_shell) lands. Its own,
+# no longer the player Rocket's rocket_explosion: 2 m and 80 against the king's
+# 4 m and 200, the push half his. Players' side, so a mage in a crowd of 24 hp
+# gingerbread does not blow up its own, and props, so it can break a tent. The client borrows the king's
+# fire ball explosion, scaled to 2 m.
+id: 70
+name: gingerbread_mage_fire_ball_explosion
+type: area_effect
+collider_template: gingerbread_mage_fire_ball_explosion_sphere
+damage: 80
+lifetime_ticks: 45
+damage_behavior:
+  type: area_interval
+  damage_interval_ticks: 45
+  falloff: linear
+collision_mask: player_side | prop
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [4.0, 1.75]
+      lockout: 28

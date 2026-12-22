@@ -85,9 +85,18 @@ struct PatrolCombatZone {
     KernelVec3 center{0.0f, 0.0f, 0.0f};
     float radius = 0.0f;
     float half_height = 0.0f;
+    // The share of income a group fighting here keeps; negative: the
+    // budget's combat_income_share. Over 1 pays it more than out of a fight
+    // (a boss fight past its charge, boss.after_charge.income_share).
+    float income_share = -1.0f;
 };
 
 bool in_patrol_combat_zone(
+    const std::vector<PatrolCombatZone>& zones,
+    const KernelVec3& position);
+// The share a player at `position` keeps: the largest income_share of the
+// zones holding them; negative when none sets one (or none holds them).
+float patrol_combat_zone_share(
     const std::vector<PatrolCombatZone>& zones,
     const KernelVec3& position);
 
@@ -138,6 +147,8 @@ struct PatrolIncomeShare {
     // Its own income this tick: the curve times its group scale.
     float own = 0.0f;
     bool in_combat = false;
+    // In combat: the share it keeps; negative is combat_income_share.
+    float combat_share = -1.0f;
 };
 
 // What each group earns this tick, in the order given. Groups in combat keep

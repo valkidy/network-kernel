@@ -1671,6 +1671,17 @@ int main() {
         config.weapons.catalog_hash !=
         network_example::game_server::compute_gameplay_catalog_hash(changed_config));
     changed_config = config;
+    changed_quadruped_sentry = std::find_if(
+        changed_config.entity_templates.begin(),
+        changed_config.entity_templates.end(),
+        [](const network_example::game_server::EntityTemplateConfig& entity) {
+            return entity.name == "quadruped_actor";
+        });
+    changed_quadruped_sentry->squad.leash_in_sight_meters += 1.0f;
+    require(
+        config.weapons.catalog_hash !=
+        network_example::game_server::compute_gameplay_catalog_hash(changed_config));
+    changed_config = config;
     changed_config.prop_population_rules[0].definition.max_alive -= 1u;
     require(
         config.weapons.catalog_hash !=

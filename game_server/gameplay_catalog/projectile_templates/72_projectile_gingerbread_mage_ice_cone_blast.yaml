@@ -1,0 +1,21 @@
+# The ice mage's blast: the king's 3.5 m (king_ice_cone_blast_sphere), 100
+# against his 150, players' side only. The client borrows
+# Projectile_57_king_ice_cone_blast.
+id: 72
+name: gingerbread_mage_ice_cone_blast
+type: area_effect
+collider_template: king_ice_cone_blast_sphere
+damage: 100
+lifetime_ticks: 2
+damage_behavior:
+  type: area_interval
+  damage_interval_ticks: 2
+collision_mask: player_side
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [1.0, 6.0]
+      lockout: 20

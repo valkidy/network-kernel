@@ -103,6 +103,26 @@ Regeneration the_catalog_has_it(const gs::GameServerGameplayConfig& config) {
         drinks_it = true;
     }
     require(drinks_it);
+
+    // Playtest 2026-12-18, item 1: the potions carry the client's healing
+    // marker -- the demo potion heals through a status, so a client cannot
+    // tell from its trigger -- and the hover potion, also a status, does not.
+    // The marker sets no kernel capability bit.
+    int marked = 0;
+    for (const gs::ItemTemplateConfig& item : config.item_templates) {
+        const std::uint32_t id = item.definition.item_template_id;
+        if (id == kDemoPotion || id == 3002u || id == 3003u) {
+            require(item.healing);
+            require((item.definition.capability_flags & ~(KernelItemCapability_Pickupable |
+                KernelItemCapability_Deployable | KernelItemCapability_Carryable |
+                KernelItemCapability_Consumable | KernelItemCapability_Throwable |
+                KernelItemCapability_Interactable)) == 0u);
+            ++marked;
+        } else if (id == 3036u) {
+            require(!item.healing);
+        }
+    }
+    require(marked == 3);
     return Regeneration{
         regeneration->duration_ticks, regeneration->interval_ticks,
         on_tick.health_change_amount};

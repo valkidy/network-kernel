@@ -71,6 +71,10 @@ void prepare_extras(BakeContext* c, float tile_m, float border_m) {
     for (const std::int32_t mm : e->mesh.vertices_mm) v.push_back(static_cast<float>(static_cast<double>(mm) / 1000.0));
     for (const std::uint32_t i : e->mesh.indices) t.push_back(static_cast<int>(i));
     c->extra_may_walk.assign(t.size() / 3, 1);
+    const int fill = static_cast<int>(v.size() / 3);   // inside the mesh's bodies: solid, never walked
+    for (const std::int32_t mm : e->nav_fill.vertices_mm) v.push_back(static_cast<float>(static_cast<double>(mm) / 1000.0));
+    for (const std::uint32_t i : e->nav_fill.indices) t.push_back(fill + static_cast<int>(i));
+    c->extra_may_walk.resize(t.size() / 3, 0);
     for (const StaticCylinder& cy : e->cylinders) {
         const int base = static_cast<int>(v.size() / 3);
         const bool tapered = cy.tapered();

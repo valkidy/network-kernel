@@ -862,10 +862,11 @@ void simulate_actor_movement(
                 charge = nullptr;
             }
         } else if (slip != nullptr && slip->locked) {
-            // Sliding, or down after the slide: neither input nor its AI
-            // moves it. After the root and the stagger, which stop a slide
-            // where it is; a charge it was on is over.
-            desired_horizontal = movement_solver::slip_desired_horizontal(*slip);
+            // Falling, sliding, or down after the slide: neither input nor
+            // its AI moves it. After the root and the stagger, which stop a
+            // slide where it is; a charge it was on is over.
+            desired_horizontal =
+                movement_solver::slip_desired_horizontal(*slip, current_tick);
             if (charge != nullptr) {
                 world.registry().remove<ChargeLockout>(entity);
                 charge = nullptr;
@@ -909,6 +910,9 @@ void simulate_actor_movement(
                 rules.run_distance_meters = slip_status->slip_run_distance_meters;
                 rules.slide_distance_meters = slip_status->slip_slide_distance_meters;
                 rules.recover_ticks = slip_status->slip_recover_ticks;
+                rules.fall_ticks = slip_status->slip_fall_ticks;
+                rules.slide_ticks = slip_status->slip_slide_ticks;
+                rules.immune_ticks = slip_status->slip_immune_ticks;
             }
             const bool counting = slip_status != nullptr &&
                 static_cast<std::int32_t>(
@@ -926,8 +930,10 @@ void simulate_actor_movement(
                     desired_horizontal,
                     fixed_delta_seconds,
                     current_tick)) {
-                // It slips on this tick's own move: the slide starts now.
-                desired_horizontal = slip->velocity;
+                // It slips on this tick's own move: the fall starts now, or
+                // with no fall the slide.
+                desired_horizontal =
+                    movement_solver::slip_desired_horizontal(*slip, current_tick);
                 next_movement.sprinting = false;
                 if (charge != nullptr) {
                     world.registry().remove<ChargeLockout>(entity);

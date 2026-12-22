@@ -694,6 +694,32 @@ void place_level_content(
         if (!why.empty()) throw std::runtime_error(why);
     }
     place_game_rule_spawns(config, heights, recipe);
+    // A boss node's exit_gate: the way back beside its altar (issue 24), when
+    // no stamp or author put it elsewhere. Towards the map's middle, so it
+    // stands off the arena's edge; the reach check below moves it onto
+    // walkable ground.
+    if (!config->level_gate.entrance.authored) {
+        for (const GameRuleConfig& rule : config->game_rules) {
+            for (const GameRuleNodeConfig& node : rule.nodes) {
+                if (node.boss.exit_gate_distance_meters < 0.0f || config->level_gate.entrance.authored) continue;
+                const KernelVec3& altar = node.spawn.position;
+                const float length = std::hypot(altar.x, altar.z);
+                const float dx = length > 0.01f ? -altar.x / length : 1.0f;
+                const float dz = length > 0.01f ? -altar.z / length : 0.0f;
+                SceneGatePose& way_back = config->level_gate.entrance;
+                way_back.authored = true;
+                way_back.position = KernelVec3{altar.x + dx * node.boss.exit_gate_distance_meters, 0.0f,
+                    altar.z + dz * node.boss.exit_gate_distance_meters};
+                way_back.position.y = terrain_ground_height(heights, way_back.position.x, way_back.position.z);
+                // Walked into away from the altar.
+                way_back.forward = KernelVec3{dx, 0.0f, dz};
+                way_back.grounded = true;
+                spdlog::info("game_rule {} node {}: way back {:.1f} m from the altar at ({:.1f}, {:.2f}, {:.1f})",
+                    rule.name, node.node_id, node.boss.exit_gate_distance_meters, way_back.position.x,
+                    way_back.position.y, way_back.position.z);
+            }
+        }
+    }
     // The arrival (level_arrival.h): on a server, which has the navmesh; an
     // authored arrival or spawn is the author's.
     const std::vector<std::uint8_t>& nav_bytes = config->navigation_mesh.artifact;

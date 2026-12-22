@@ -294,3 +294,18 @@ P4b 內容（出貨的 template，數值是 Claude 提的建議，使用者同�
 - 實測（`ai_sprint_test` 加了出貨單位）：出貨 grunt 以 4.5 m/s 追，最後一次 sprint 停在約 5.9 m；出貨 mage 以 3.4 m/s 逃 44 tick。
 - 舊測試的出貨數值更新：`ai_retreat_test` 的 mage / archer pin、`hover_controller_test` 複製 grunt 時拿掉 `sprint_beyond_meters`（hover 沒有步態，會被拒絕）。
 - 出貨內容第一次出現 `movement.sprint`、`sprint_beyond_meters`、`retreat.sprint`：package 的 `bundle.bytes` 要更新，否則 Unity client 讀不了 catalog。
+
+## 12. ABI 116 修訂：fall → slide → down（Boss demo 2026-12-18 試玩第 16 項）
+
+分支 `claude/slip-fall-slide-0d2250`（native），C# 在 `claude/slip-fall-slide-csharp`（從 `feat-unity-plugin` 切出）。
+
+**決定（2026-12-22，使用者）**：數值放在 `apply_slip` 的欄位；線性減速到 0；起身後短暫免疫；玩家與敵人用同一組（國王的極寒大地也用同一個 `action_slip_apply`）。
+
+- **三個階段**：滑倒那一 tick 起原地 fall `fall_ticks`（速度 0），接著沿滑倒前的移動方向滑 `slide_ticks`，再倒地 `recover_ticks`。滑行速度不再沿用原本的速度：起始 `2 × slide_distance_meters / slide 秒數`，每 tick 線性減到 0（第 k tick 用中點速度 `v0 × (T − k − 0.5) / T`，T tick 的總和剛好是 `slide_distance_meters`）。碰牆（該 tick 走不到應走的 1/4）或滑滿距離就提前結束；fall 或 slide 中離地就轉成 knockback 落下。
+- **免疫**：倒地結束後 `immune_ticks` 內計量不累積、衝刺也不會滑倒。免疫存在 `SlipState`；離開 slip status 而 `SlipState` 被移除時免疫一起消失（重新進入仍有 `grace_ticks`）。
+- **出貨數值**（`action_slip_apply.yaml`）：run 3 m、fall 12 ticks（0.4 s）、slide 7 m / 30 ticks（1 s，起始 14 m/s）、recover 15、immune 30、grace 6。
+- **上限**：`slide_ticks` 1–300；起始速度 `2 × 距離 / slide_ticks` ≤ `KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK`（1 m/tick = 30 m/s）。
+- **ABI 116**：`KernelActionDefinition` 在 `slip_recover_ticks` 後加 `slip_fall_ticks`、`slip_slide_ticks`、`slip_immune_ticks`、`reserved_slip0`（184 → 192 bytes；trigger 1564 → 1628、entity template 12296 → 12744、item template 1796 → 1860）。新 visual flag `KERNEL_VISUAL_FLAG_SLIP_FALLING`（0x40000）、`_SLIP_DOWN`（0x80000），只和 `SLIPPING` 一起出現；`SLIPPING` 單獨出現就是 slide。
+- **Snapshot schema 37**：owner 的 slip 區塊加 slide 起點 tick、slide 長度、免疫長度與到期 tick、phase（27 → 40 bytes）。packet schema 不變（36）。
+- **實測**（`slip_status_test`）：跑 23 tick 滑倒，fall 12 tick 位移 0、滑 7.000 m、down 15 tick，總共鎖 56 tick；衝刺滑倒的第一步 0.459 m（= 14 × 29.5/30 / 30）；起身後 25 tick 內衝刺不會滑倒。`slip_crowd_test`：單人、縱隊三人、穿過擋路的人都滑滿 7.00 m，冰塊仍在 1.40 m 擋下。
+- **U3（Unity 動畫）要讀的**：所有角色看 visual flags——`SLIPPING|SLIP_FALLING` 播 `slip-forward-fall`（0.4 s），`SLIPPING` 單獨播 `slip-forward-slide`（對齊 1 s），`SLIPPING|SLIP_DOWN` 是倒地。時長來自 catalog（`fall_ticks`、`slide_ticks`、`recover_ticks`），flag 是逐 tick 的，不必自己算時間。

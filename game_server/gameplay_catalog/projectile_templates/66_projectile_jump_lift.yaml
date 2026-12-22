@@ -1,8 +1,13 @@
 # The Jump staff's lift: nothing anyone sees, gone the tick after it is fired,
-# and on going it throws whoever fired it -- [5, 8]: 5 m/s level along the
-# way it flew (the aim), 8 m/s up. Their own movement is held off for the
-# 45 ticks of a jump on flat ground, so the run does not take the level
-# part away at once. (A stationary projectile cannot expire into a trigger,
+# and on going it throws whoever fired it -- [5, 9.2]: 5 m/s level along the
+# way it flew (the aim), 9.2 m/s up. Their own movement is held off for the
+# 56 ticks of a jump on flat ground, so the run does not take the level
+# part away at once.
+#
+# 9.2 m/s up clears a 4 m ledge. Under the player's 9.81 m/s^2 the peak is
+# v^2 / 2g: 4 m needs sqrt(2 * 9.81 * 4) = 8.86 m/s, but stepping at 30 Hz
+# peaks about v * dt / 2 = 0.15 m lower, so 9.2 m/s (4.31 m in theory, about
+# 4.15 m stepped) leaves ~0.15 m to spare. Airtime 2v / g = 1.88 s = 56 ticks. (A stationary projectile cannot expire into a trigger,
 # hence the crawl.)
 id: 66
 name: jump_lift
@@ -25,5 +30,5 @@ triggers:
     parameters:
       target: event.instigator
       direction: event.subject_direction
-      strength: [5.0, 8.0]
-      lockout: 45
+      strength: [5.0, 9.2]
+      lockout: 56

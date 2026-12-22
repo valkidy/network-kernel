@@ -158,6 +158,19 @@ struct ClaimGrid {
 // C#'s Mathf.Round rounds half to even.
 double round_half_even(double v) { return std::nearbyint(v); }
 
+// A stamp's base: the terrace level nearest the midway ground, edge_raise
+// above it (issue 18 of the 2026-12-18 playtest). The terrace's flat ground
+// sits on black + n * level_height; snapping to base_step (1.5 m against
+// 1.2 m levels) left every stamp up to 0.75 m off it, and below it the cone
+// cut a dent round the edge. On a level, the edge now stands edge_raise
+// proud, a ridge the cone slopes down from; never below min_base.
+double stamp_base_m(const TerraceParams& t, const LayoutParams& p, double mid, double min_base) {
+    const double black = t.black_mm / 1000.0, step = t.level_height_mm / 1000.0;
+    double base = black + round_half_even((mid - black) / step) * step + p.edge_raise_m;
+    if (base < min_base) base = black + std::ceil((min_base - p.edge_raise_m - black) / step) * step + p.edge_raise_m;
+    return base;
+}
+
 }  // namespace
 
 std::uint64_t LayoutRng::next() {
@@ -352,9 +365,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
                         hi = std::max(hi, h);
                     }
                 }
-                double base = round_half_even((lo + hi) / 2.0 / p.base_step_m) * p.base_step_m;
-                const double min_base = p.min_floor_m - lowest;
-                if (base < min_base) base = std::ceil(min_base / p.base_step_m) * p.base_step_m;
+                const double base = stamp_base_m(r->terrace, p, (lo + hi) / 2.0, p.min_floor_m - lowest);
                 const double delta = std::max(hi - base, base - lo);
                 const double ring = std::max(p.min_ring_m, delta / tan_ring + 1.0);
                 if (ring > p.max_ring_m) { ++report->rejected_ring; continue; }
@@ -477,9 +488,8 @@ bool place_fixed_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const Layou
                 hi = std::max(hi, h);
             }
         }
-        double base = f.has_base ? f.base_cm / 100.0 : round_half_even((lo + hi) / 2.0 / p.base_step_m) * p.base_step_m;
         const double min_base = p.min_floor_m - lowest;
-        if (!f.has_base && base < min_base) base = std::ceil(min_base / p.base_step_m) * p.base_step_m;
+        const double base = f.has_base ? f.base_cm / 100.0 : stamp_base_m(r->terrace, p, (lo + hi) / 2.0, min_base);
         if (base < min_base) return refuse("its base leaves the stamp's lowest point under the floor");
         const double delta = std::max(hi - base, base - lo);
         const double ring = std::max(p.min_ring_m, delta / tan_ring + 1.0);

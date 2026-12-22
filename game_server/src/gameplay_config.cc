@@ -91,6 +91,13 @@ bool slip_ticks_are_authorable(std::uint32_t ticks) {
     return ticks <= KERNEL_MAX_SLIP_TICKS;
 }
 
+bool slip_slide_is_authorable(float meters, std::uint32_t ticks) {
+    return slip_distance_is_authorable(meters) && ticks >= 1u &&
+        ticks <= KERNEL_MAX_SLIP_TICKS &&
+        2.0f * meters / static_cast<float>(ticks) <=
+            KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK;
+}
+
 // Mirrors damage_taken_is_authorable in simulation/public/action_graph.h, for
 // the same reason.
 bool damage_taken_is_authorable(float multiplier, std::uint32_t floor_percent) {
@@ -216,6 +223,19 @@ void hash_game_rule_hold(
         hash_scalar(hash, entry.max_count);
     }
     hash_string(hash, assault.portal_ref);
+}
+
+// What the ROR2 rules (2026-12-22) added to a boss node.
+void hash_game_rule_boss_extra(std::uint64_t* hash, const GameRuleBossConfig& boss) {
+    hash_scalar(hash, boss.must_defeat ? 1u : 0u);
+    hash_float(hash, boss.exit_gate_distance_meters);
+    const GameRuleIncomeRampConfig& ramp = boss.after_charge_income;
+    hash_scalar(hash, ramp.authored ? 1u : 0u);
+    hash_float(hash, ramp.start);
+    hash_float(hash, ramp.step);
+    hash_scalar(hash, ramp.every_ticks);
+    hash_float(hash, ramp.max);
+    hash_game_rule_hold(hash, 0u, 0.0f, boss.after_charge_assault);
 }
 
 void hash_vec2(std::uint64_t* hash, const KernelVec2& value) {
@@ -511,6 +531,31 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.chaser.retreat.run_ticks);
     hash_scalar(hash, actor_template.chaser.retreat.sprint);
     hash_float(hash, actor_template.chaser.sprint_beyond_meters);
+    {
+        const AgentApproachTuning& approach = actor_template.chaser.approach;
+        hash_scalar(hash, approach.weight_direct);
+        hash_scalar(hash, approach.weight_sidestep);
+        hash_scalar(hash, approach.weight_flank);
+        hash_float(hash, approach.direct_within_meters);
+        const AgentSidestepTuning& sidestep = approach.sidestep;
+        hash_float(hash, sidestep.distance_min_meters);
+        hash_float(hash, sidestep.distance_max_meters);
+        hash_float(hash, sidestep.apex_meters);
+        hash_float(hash, sidestep.within_meters);
+        hash_float(hash, sidestep.aim_miss_meters);
+        hash_float(hash, sidestep.aim_min_degrees);
+        hash_float(hash, sidestep.aim_max_degrees);
+        hash_scalar(hash, sidestep.reaction_ticks);
+        hash_float(hash, sidestep.chance);
+        hash_scalar(hash, sidestep.cooldown_ticks);
+        hash_scalar(hash, sidestep.cooldown_max_ticks);
+        hash_scalar(hash, sidestep.max_per_approach);
+        hash_scalar(hash, sidestep.firing_grace_ticks);
+        hash_float(hash, approach.flank.radius_meters);
+        hash_float(hash, approach.flank.angle_min_degrees);
+        hash_float(hash, approach.flank.angle_max_degrees);
+        hash_float(hash, approach.flank.arrive_meters);
+    }
     hash_float(hash, actor_template.chaser.leap.min_distance_meters);
     hash_float(hash, actor_template.chaser.leap.max_distance_meters);
     hash_float(hash, actor_template.chaser.leap.landing_distance_meters);
@@ -532,6 +577,7 @@ void hash_actor_template(
     hash_float(hash, actor_template.squad.slot_radius_meters);
     hash_float(hash, actor_template.squad.input_magnitude);
     hash_float(hash, actor_template.squad.leash_meters);
+    hash_float(hash, actor_template.squad.leash_in_sight_meters);
     hash_float(hash, actor_template.squad.leash_resume_meters);
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.skills.size()));
     for (const AgentSkillConfig& skill : actor_template.skills) {
@@ -565,6 +611,7 @@ void hash_actor_template(
     hash_string(hash, boss.hold_status_ref);
     hash_string(hash, boss.portal_ref);
     hash_scalar(hash, boss.max_open_portals);
+    hash_scalar(hash, boss.max_live_units);
     for (const std::uint32_t weapon : boss.quiet_weapon_ids) hash_scalar(hash, weapon);
     hash_string(hash, boss.opening_status_ref);
     for (const std::uint32_t weapon : boss.opening_weapon_ids) hash_scalar(hash, weapon);
@@ -693,6 +740,8 @@ void hash_actor_template(
         hash_float(hash, node.boss.distance_meters);
         hash_scalar(hash, node.boss.time_limit_ticks);
         hash_float(hash, node.boss.combat_radius);
+        hash_game_rule_boss_extra(hash, node.boss);
+        hash_scalar(hash, node.optional ? 1u : 0u);
         for (const std::uint32_t next_node_id : node.next_node_ids) {
             hash_scalar(hash, next_node_id);
         }
@@ -2449,6 +2498,9 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "slide_distance_meters",
                 "grace_ticks",
                 "recover_ticks",
+                "fall_ticks",
+                "slide_ticks",
+                "immune_ticks",
                 "multiplier",
                 "health_floor_percent",
             },
@@ -2502,11 +2554,14 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "supported on apply_hover_movement: " + path);
         }
         if ((action["run_distance_meters"] || action["slide_distance_meters"] ||
-             action["grace_ticks"] || action["recover_ticks"]) &&
+             action["grace_ticks"] || action["recover_ticks"] ||
+             action["fall_ticks"] || action["slide_ticks"] ||
+             action["immune_ticks"]) &&
             compiled_action.action_type != "apply_slip") {
             throw std::runtime_error(
-                "run_distance_meters, slide_distance_meters, grace_ticks and "
-                "recover_ticks are only supported on apply_slip: " + path);
+                "run_distance_meters, slide_distance_meters, grace_ticks, "
+                "recover_ticks, fall_ticks, slide_ticks and immune_ticks are "
+                "only supported on apply_slip: " + path);
         }
         if ((action["multiplier"] || action["health_floor_percent"]) &&
             compiled_action.action_type != "apply_damage_taken") {
@@ -3102,18 +3157,22 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 if (key != "type" && key != "target" && key != "when" &&
                     key != "possibility" && key != "run_distance_meters" &&
                     key != "slide_distance_meters" && key != "grace_ticks" &&
-                    key != "recover_ticks") {
+                    key != "recover_ticks" && key != "fall_ticks" &&
+                    key != "slide_ticks" && key != "immune_ticks") {
                     throw std::runtime_error(
                         "apply_slip takes only target, run_distance_meters, "
-                        "slide_distance_meters, grace_ticks and recover_ticks: " +
-                        path);
+                        "slide_distance_meters, grace_ticks, recover_ticks, "
+                        "fall_ticks, slide_ticks and immune_ticks: " + path);
                 }
             }
             if (!action["run_distance_meters"] || !action["slide_distance_meters"] ||
-                !action["grace_ticks"] || !action["recover_ticks"]) {
+                !action["grace_ticks"] || !action["recover_ticks"] ||
+                !action["fall_ticks"] || !action["slide_ticks"] ||
+                !action["immune_ticks"]) {
                 throw std::runtime_error(
                     "apply_slip requires run_distance_meters, slide_distance_meters, "
-                    "grace_ticks and recover_ticks: " + path);
+                    "grace_ticks, recover_ticks, fall_ticks, slide_ticks and "
+                    "immune_ticks: " + path);
             }
             compiled_action.slip_run_distance_meters =
                 action["run_distance_meters"].as<float>();
@@ -3121,17 +3180,33 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 action["slide_distance_meters"].as<float>();
             const std::uint32_t grace = action["grace_ticks"].as<std::uint32_t>();
             const std::uint32_t recover = action["recover_ticks"].as<std::uint32_t>();
+            const std::uint32_t fall = action["fall_ticks"].as<std::uint32_t>();
+            const std::uint32_t slide = action["slide_ticks"].as<std::uint32_t>();
+            const std::uint32_t immune = action["immune_ticks"].as<std::uint32_t>();
             if (!slip_distance_is_authorable(compiled_action.slip_run_distance_meters) ||
                 !slip_distance_is_authorable(compiled_action.slip_slide_distance_meters) ||
-                !slip_ticks_are_authorable(grace) || !slip_ticks_are_authorable(recover)) {
+                !slip_ticks_are_authorable(grace) || !slip_ticks_are_authorable(recover) ||
+                !slip_ticks_are_authorable(fall) || !slip_ticks_are_authorable(immune)) {
                 throw std::runtime_error(
                     "apply_slip distances must be above 0 and at most " +
                     std::to_string(KERNEL_MAX_SLIP_DISTANCE) +
-                    " m, grace_ticks and recover_ticks at most " +
-                    std::to_string(KERNEL_MAX_SLIP_TICKS) + ": " + path);
+                    " m, grace_ticks, recover_ticks, fall_ticks and immune_ticks "
+                    "at most " + std::to_string(KERNEL_MAX_SLIP_TICKS) + ": " + path);
+            }
+            if (!slip_slide_is_authorable(
+                    compiled_action.slip_slide_distance_meters, slide)) {
+                throw std::runtime_error(
+                    "apply_slip slide_ticks must be 1 to " +
+                    std::to_string(KERNEL_MAX_SLIP_TICKS) +
+                    ", and the slide may start at most " +
+                    std::to_string(KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK) +
+                    " m a tick (2 x slide_distance_meters / slide_ticks): " + path);
             }
             compiled_action.slip_grace_ticks = static_cast<std::uint16_t>(grace);
             compiled_action.slip_recover_ticks = static_cast<std::uint16_t>(recover);
+            compiled_action.slip_fall_ticks = static_cast<std::uint16_t>(fall);
+            compiled_action.slip_slide_ticks = static_cast<std::uint16_t>(slide);
+            compiled_action.slip_immune_ticks = static_cast<std::uint16_t>(immune);
             compiled_action.target_parameter =
                 parameter_reference_from_yaml(action["target"], "target");
             action_parameters = {&compiled_action.target_parameter};
@@ -3661,6 +3736,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "reload_action_template",
             "category",
             "strike_target",
+            "harmless",
         },
         path,
         source_kind,
@@ -5003,6 +5079,7 @@ AgentSquadTuning squad_tuning_from_yaml(
             "slot_radius_meters",
             "input_magnitude",
             "leash_meters",
+            "leash_in_sight_meters",
             "leash_resume_meters",
         },
         path,
@@ -5023,7 +5100,124 @@ AgentSquadTuning squad_tuning_from_yaml(
         patrol.leash_resume_meters =
             patrol_node["leash_resume_meters"].as<float>();
     }
+    if (patrol_node["leash_in_sight_meters"]) {
+        patrol.leash_in_sight_meters =
+            patrol_node["leash_in_sight_meters"].as<float>();
+        if (!std::isfinite(patrol.leash_in_sight_meters) ||
+            patrol.leash_meters <= 0.0f ||
+            patrol.leash_in_sight_meters < patrol.leash_meters) {
+            throw std::runtime_error(
+                "actor template ai.behaviors.squad leash_in_sight_meters needs a "
+                "leash_meters and must not be below it: " + actor_template.name);
+        }
+    }
     return patrol;
+}
+
+// ai.locomotion.approach (playtest 2026-12-18 item 21).
+void parse_approach(
+    const YAML::Node& approach,
+    const ActorTemplateConfig& actor_template,
+    const std::string& path,
+    std::uint32_t source_kind,
+    AgentApproachTuning* out) {
+    const auto refuse = [&](const std::string& what) {
+        throw std::runtime_error(
+            "actor template ai.locomotion.approach " + what + ": " + actor_template.name);
+    };
+    const auto keys = [&](const YAML::Node& node, std::initializer_list<const char*> allowed) {
+        if (!node.IsMap()) refuse("blocks must be maps");
+        reject_unknown_keys(
+            node, allowed, path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR,
+            actor_template.actor_template_id);
+    };
+    const auto positive = [&](const YAML::Node& node, const char* key, float* value) {
+        if (!node[key]) return;
+        *value = node[key].as<float>();
+        if (!(*value > 0.0f)) refuse(std::string(key) + " must be above zero");
+    };
+    const auto float_range = [&](const YAML::Node& node, const char* key, float* min, float* max) {
+        if (!node[key]) return;
+        const YAML::Node range = node[key];
+        if (!range.IsMap() || !range["min"] || !range["max"] || range.size() != 2u) {
+            refuse(std::string("needs ") + key + ": {min, max}");
+        }
+        *min = range["min"].as<float>();
+        *max = range["max"].as<float>();
+        if (!(*min > 0.0f) || *max < *min) refuse(std::string(key) + " needs 0 < min <= max");
+    };
+    const auto tick_range = [&](const YAML::Node& node, const char* key,
+                                std::uint32_t* min, std::uint32_t* max) {
+        if (!node[key]) return;
+        const YAML::Node range = node[key];
+        if (!range.IsMap() || !range["min"] || !range["max"] || range.size() != 2u) {
+            refuse(std::string("needs ") + key + ": {min, max}");
+        }
+        *min = range["min"].as<std::uint32_t>();
+        *max = range["max"].as<std::uint32_t>();
+        if (*max < *min) refuse(std::string(key) + " needs min <= max");
+    };
+    keys(approach, {"weights", "direct_within_meters", "sidestep", "flank"});
+    const YAML::Node weights = approach["weights"];
+    if (!weights) refuse("needs weights");
+    keys(weights, {"direct", "sidestep", "flank"});
+    if (weights["direct"]) out->weight_direct = weights["direct"].as<std::uint32_t>();
+    if (weights["sidestep"]) out->weight_sidestep = weights["sidestep"].as<std::uint32_t>();
+    if (weights["flank"]) out->weight_flank = weights["flank"].as<std::uint32_t>();
+    if (out->weight_direct + out->weight_sidestep + out->weight_flank == 0u) {
+        refuse("weights must not all be zero");
+    }
+    positive(approach, "direct_within_meters", &out->direct_within_meters);
+    if (const YAML::Node sidestep = approach["sidestep"]) {
+        keys(sidestep, {"distance_meters", "apex_meters", "within_meters", "aim_miss_meters",
+                        "aim_degrees", "reaction_ticks", "chance", "cooldown_ticks",
+                        "max_per_approach", "firing_grace_ticks"});
+        AgentSidestepTuning& tuning = out->sidestep;
+        float_range(sidestep, "distance_meters", &tuning.distance_min_meters,
+                    &tuning.distance_max_meters);
+        positive(sidestep, "apex_meters", &tuning.apex_meters);
+        positive(sidestep, "within_meters", &tuning.within_meters);
+        positive(sidestep, "aim_miss_meters", &tuning.aim_miss_meters);
+        float_range(sidestep, "aim_degrees", &tuning.aim_min_degrees, &tuning.aim_max_degrees);
+        if (tuning.aim_max_degrees >= 90.0f) refuse("aim_degrees must stay under 90");
+        if (sidestep["reaction_ticks"]) {
+            tuning.reaction_ticks = sidestep["reaction_ticks"].as<std::uint32_t>();
+            if (tuning.reaction_ticks == 0u) refuse("reaction_ticks must be above zero");
+        }
+        if (sidestep["chance"]) {
+            tuning.chance = sidestep["chance"].as<float>();
+            if (!(tuning.chance > 0.0f && tuning.chance <= 1.0f)) {
+                refuse("chance must be in (0, 1]");
+            }
+        }
+        tick_range(sidestep, "cooldown_ticks", &tuning.cooldown_ticks,
+                   &tuning.cooldown_max_ticks);
+        if (sidestep["max_per_approach"]) {
+            tuning.max_per_approach = sidestep["max_per_approach"].as<std::uint32_t>();
+        }
+        if (sidestep["firing_grace_ticks"]) {
+            tuning.firing_grace_ticks = sidestep["firing_grace_ticks"].as<std::uint32_t>();
+            if (tuning.firing_grace_ticks > FiringPlayerTracker::kKeepTicks) {
+                refuse("firing_grace_ticks must be at most " +
+                       std::to_string(FiringPlayerTracker::kKeepTicks));
+            }
+        }
+    } else if (out->weight_sidestep > 0u) {
+        refuse("weights.sidestep needs a sidestep block");
+    }
+    if (const YAML::Node flank = approach["flank"]) {
+        keys(flank, {"radius_meters", "angle_degrees", "arrive_meters"});
+        AgentFlankTuning& tuning = out->flank;
+        positive(flank, "radius_meters", &tuning.radius_meters);
+        float_range(flank, "angle_degrees", &tuning.angle_min_degrees, &tuning.angle_max_degrees);
+        if (tuning.angle_max_degrees > 180.0f) refuse("angle_degrees must stay at most 180");
+        positive(flank, "arrive_meters", &tuning.arrive_meters);
+    } else if (out->weight_flank > 0u) {
+        refuse("weights.flank needs a flank block");
+    }
+    if (out->weight_flank > 0u && !(out->flank.radius_meters > out->direct_within_meters)) {
+        refuse("flank.radius_meters must lie past direct_within_meters");
+    }
 }
 
 AgentChaseTuning chaser_config_from_yaml(
@@ -5055,6 +5249,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "sprint_beyond_meters",
             "retreat",
             "pause",
+            "approach",
         },
         path,
         source_kind,
@@ -5174,6 +5369,9 @@ AgentChaseTuning chaser_config_from_yaml(
         } else {
             refuse("style must be backpedal or turn_and_run, not " + style);
         }
+    }
+    if (const YAML::Node approach = chaser_node["approach"]) {
+        parse_approach(approach, actor_template, path, source_kind, &chaser.approach);
     }
     return chaser;
 }
@@ -6607,7 +6805,7 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
         throw std::runtime_error("boss_phases " + what + ": " + name);
     };
     boss_reject_keys(node, {"hold_status", "portal", "quiet_weapons", "opening",
-                               "max_open_portals", "locomotion", "steps"}, "boss_phases");
+                               "max_open_portals", "max_live_units", "locomotion", "steps"}, "boss_phases");
     BossPhasesConfig phases;
     if (!node["hold_status"] || !node["steps"] || !node["steps"].IsSequence() ||
         node["steps"].size() == 0u) {
@@ -6632,6 +6830,7 @@ BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string
         }
     }
     phases.max_open_portals = node["max_open_portals"].as<std::uint32_t>(4u);
+    phases.max_live_units = node["max_live_units"].as<std::uint32_t>(0u);
     if (node["locomotion"]) {
         phases.locomotion = boss_locomotion_from_yaml(node["locomotion"]);
         phases.has_locomotion = true;
@@ -7520,7 +7719,8 @@ EntityTemplateConfig entity_template_from_yaml(
             const YAML::Node authored = nodes[index];
             reject_unknown_keys(
                 authored,
-                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "next"},
+                {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "optional",
+                 "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7591,6 +7791,9 @@ EntityTemplateConfig entity_template_from_yaml(
                         "game_rule patrol_combat needs a hold: " + node_config.id);
                 }
             }
+            if (authored["optional"]) {
+                node_config.optional = authored["optional"].as<bool>();
+            }
             if (const YAML::Node boss = authored["boss"]) {
                 // The king altar (R3): the fight runs beside a hold.
                 if (node_config.hold_ticks == 0u) {
@@ -7598,7 +7801,8 @@ EntityTemplateConfig entity_template_from_yaml(
                 }
                 reject_unknown_keys(
                     boss,
-                    {"entity_template", "distance", "time_limit_ticks", "combat_radius"},
+                    {"entity_template", "distance", "time_limit_ticks", "combat_radius", "must_defeat",
+                     "exit_gate", "after_charge"},
                     path,
                     source_kind,
                     KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7621,6 +7825,51 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(
                         "game_rule boss needs a template, positive time_limit_ticks, and distance and combat_radius of 0 or more: " +
                         node_config.id);
+                }
+                node_config.boss.must_defeat = boss["must_defeat"] && boss["must_defeat"].as<bool>();
+                if (const YAML::Node gate = boss["exit_gate"]) {
+                    reject_unknown_keys(
+                        gate, {"distance"}, path, source_kind,
+                        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+                    if (!gate["distance"] || !std::isfinite(gate["distance"].as<float>()) ||
+                        gate["distance"].as<float>() < 0.0f) {
+                        throw std::runtime_error("game_rule boss exit_gate needs a distance of 0 or more: " +
+                            node_config.id);
+                    }
+                    node_config.boss.exit_gate_distance_meters = gate["distance"].as<float>();
+                }
+                if (const YAML::Node late = boss["after_charge"]) {
+                    reject_unknown_keys(
+                        late, {"income_share", "assault"}, path, source_kind,
+                        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+                    if (const YAML::Node income = late["income_share"]) {
+                        reject_unknown_keys(
+                            income, {"start", "step", "every_ticks", "max"}, path, source_kind,
+                            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+                        GameRuleIncomeRampConfig& ramp = node_config.boss.after_charge_income;
+                        ramp.authored = true;
+                        ramp.start = income["start"] ? income["start"].as<float>() : 0.5f;
+                        ramp.step = income["step"] ? income["step"].as<float>() : 0.0f;
+                        ramp.every_ticks = income["every_ticks"] ? income["every_ticks"].as<std::uint32_t>() : 0u;
+                        ramp.max = income["max"] ? income["max"].as<float>() : ramp.start;
+                        if (!std::isfinite(ramp.start) || !std::isfinite(ramp.step) ||
+                            !std::isfinite(ramp.max) || ramp.start < 0.0f || ramp.step < 0.0f ||
+                            ramp.max < ramp.start || ramp.max > 4.0f ||
+                            (ramp.step > 0.0f && ramp.every_ticks == 0u)) {
+                            throw std::runtime_error(
+                                "game_rule boss after_charge.income_share needs 0 <= start <= max <= 4, "
+                                "step >= 0 and every_ticks with a step: " + node_config.id);
+                        }
+                        if (!node_config.patrol_combat) {
+                            throw std::runtime_error(
+                                "game_rule boss after_charge.income_share needs patrol_combat: " +
+                                node_config.id);
+                        }
+                    }
+                    if (late["assault"]) {
+                        node_config.boss.after_charge_assault = game_rule_assault_from_yaml(
+                            late["assault"], path, source_kind, entity_template.actor_template_id);
+                    }
                 }
             }
             if (authored["assault"]) {
@@ -8098,6 +8347,15 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
                 node.assault.portal_template_id = entity_template_ref_from_yaml(
                     YAML::Node(node.assault.portal_ref), entity_templates);
             }
+            GameRuleAssaultConfig& late = node.boss.after_charge_assault;
+            for (SpawnCompositionEntry& entry : late.composition) {
+                entry.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(entry.entity_template_ref), entity_templates);
+            }
+            if (!late.portal_ref.empty()) {
+                late.portal_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(late.portal_ref), entity_templates);
+            }
             if (!node.boss_entity_template_ref.empty()) {
                 node.boss.entity_template_id = entity_template_ref_from_yaml(
                     YAML::Node(node.boss_entity_template_ref), entity_templates);
@@ -8311,8 +8569,14 @@ ItemTemplateConfig item_template_from_yaml(
         throw std::runtime_error("item capabilities must be a sequence: " + path);
     }
     for (const YAML::Node& capability : node["capabilities"]) {
-        definition.capability_flags |=
-            item_capability_from_yaml(capability.as<std::string>());
+        const std::string value = capability.as<std::string>();
+        // A client-facing marker (playtest 2026-12-18, item 1): the kernel
+        // has no healing capability, the item's trigger does the healing.
+        if (value == "healing") {
+            item.healing = true;
+            continue;
+        }
+        definition.capability_flags |= item_capability_from_yaml(value);
     }
     if (node["entity_template"]) {
         item.entity_template_ref = node["entity_template"].as<std::string>();
@@ -10705,6 +10969,9 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             compiled_action.slip_slide_distance_meters = action.slip_slide_distance_meters;
             compiled_action.slip_grace_ticks = action.slip_grace_ticks;
             compiled_action.slip_recover_ticks = action.slip_recover_ticks;
+            compiled_action.slip_fall_ticks = action.slip_fall_ticks;
+            compiled_action.slip_slide_ticks = action.slip_slide_ticks;
+            compiled_action.slip_immune_ticks = action.slip_immune_ticks;
             continue;
         }
         if (action.action_type == "apply_damage_taken") {
@@ -11266,6 +11533,9 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
             weapons.has_category[weapon.weapon_id] = true;
             weapons.categories[weapon.weapon_id] =
                 static_cast<std::uint8_t>(category);
+        }
+        if (document["harmless"]) {
+            weapons.harmless[weapon.weapon_id] = document["harmless"].as<bool>();
         }
     }
     return weapons;
@@ -14489,6 +14759,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
                 node.patrol_combat = authored_node.patrol_combat;
+                node.optional = authored_node.optional;
                 node.boss = authored_node.boss;
                 game_rule.nodes.push_back(std::move(node));
             }
@@ -15017,6 +15288,7 @@ std::uint64_t compute_gameplay_catalog_hash(const WeaponCatalogConfig& weapons) 
         hash_scalar(&hash, weapons.collider_template_ids[index]);
         hash_scalar(&hash, weapons.has_category[index]);
         hash_scalar(&hash, weapons.categories[index]);
+        hash_scalar(&hash, weapons.harmless[index]);
         hash_weapon(&hash, weapons.definitions[index]);
     }
     return hash == 0 ? kFnvOffsetBasis : hash;
@@ -15433,6 +15705,11 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, node.boss.distance_meters);
             hash_scalar(&hash, node.boss.time_limit_ticks);
             hash_float(&hash, node.boss.combat_radius);
+            hash_game_rule_boss_extra(&hash, node.boss);
+            hash_scalar(&hash, node.optional ? 1u : 0u);
+            for (const SpawnCompositionEntry& entry : node.boss.after_charge_assault.composition) {
+                hash_scalar(&hash, entry.entity_template_id);
+            }
         }
         hash_scalar(&hash, rule.hold_drop_item_id);
         hash_scalar(&hash, rule.hold_drop_count);

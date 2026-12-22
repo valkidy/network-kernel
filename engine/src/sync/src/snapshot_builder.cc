@@ -56,9 +56,8 @@ std::uint32_t derived_visual_flags(const World& world, entt::entity entity) {
             flags |= kVisualFlagSprinting;
         }
     }
-    if (const SlipState* slip = world.registry().try_get<SlipState>(entity);
-        slip != nullptr && slip->locked) {
-        flags |= kVisualFlagSlipping;
+    if (const SlipState* slip = world.registry().try_get<SlipState>(entity)) {
+        flags |= slip_visual_flags(*slip);
     }
     if ((flags & kVisualFlagDead) == 0u) {
         if (const ImpulseLockout* lockout =
@@ -172,6 +171,11 @@ WorldSnapshot build_world_snapshot(
             entity_snapshot.slip_until_tick = slip->until_tick;
             entity_snapshot.slip_recover_until_tick = slip->recover_until_tick;
             entity_snapshot.slip_recover_ticks = slip->recover_ticks;
+            entity_snapshot.slip_slide_start_tick = slip->slide_start_tick;
+            entity_snapshot.slip_slide_ticks = slip->slide_ticks;
+            entity_snapshot.slip_immune_ticks = slip->immune_ticks;
+            entity_snapshot.slip_immune_until_tick = slip->immune_until_tick;
+            entity_snapshot.slip_phase = static_cast<std::uint8_t>(slip->phase);
         }
         if (const Sheltered* sheltered = world.registry().try_get<Sheltered>(entity)) {
             entity_snapshot.shelter_net_id = sheltered->shelter_net_id;

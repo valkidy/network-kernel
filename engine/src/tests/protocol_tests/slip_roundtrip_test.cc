@@ -49,6 +49,11 @@ ne::EntitySnapshot actor(ne::ActorType type, bool with_slip) {
         entity.slip_until_tick = 180u;
         entity.slip_recover_until_tick = 171u;
         entity.slip_recover_ticks = 15u;
+        entity.slip_slide_start_tick = 150u;
+        entity.slip_slide_ticks = 30u;
+        entity.slip_immune_ticks = 30u;
+        entity.slip_immune_until_tick = 201u;
+        entity.slip_phase = 2u;
     }
     return entity;
 }
@@ -103,6 +108,11 @@ int main() {
         require(with.slip_until_tick == 180u);
         require(with.slip_recover_until_tick == 171u);
         require(with.slip_recover_ticks == 15u);
+        require(with.slip_slide_start_tick == 150u);
+        require(with.slip_slide_ticks == 30u);
+        require(with.slip_immune_ticks == 30u);
+        require(with.slip_immune_until_tick == 201u);
+        require(with.slip_phase == 2u);
 
         ne::EntitySnapshot without;
         require(decodes(actor(type, false), &without));
@@ -111,9 +121,9 @@ int main() {
     {
         const auto with = actor(ne::ActorType::kPlayer, true);
         const auto without = actor(ne::ActorType::kPlayer, false);
-        require(encoded_size(with) == encoded_size(without) + 27u);
+        require(encoded_size(with) == encoded_size(without) + 40u);
         require(ne::estimate_snapshot_entity_size(with) ==
-                ne::estimate_snapshot_entity_size(without) + 27u);
+                ne::estimate_snapshot_entity_size(without) + 40u);
     }
 
     // A locked byte other than 0 or 1 is refused. Found as the one payload
@@ -149,6 +159,31 @@ int main() {
         ne::WorldSnapshot control;
         require(ne::decode_snapshot_packet(packet.data(), packet.size(), &control));
         packet[at] = 2u;
+        reseal(&packet);
+        ne::WorldSnapshot ignored;
+        require(!ne::decode_snapshot_packet(packet.data(), packet.size(), &ignored));
+    }
+
+    // A phase past kDown (3) is refused, found the same way.
+    {
+        auto down = actor(ne::ActorType::kPlayer, true);
+        down.slip_phase = 3u;
+        const auto sliding = actor(ne::ActorType::kPlayer, true);
+        const std::vector<std::uint8_t> down_packet =
+            ne::encode_snapshot_packet(snapshot_of(down), 1);
+        std::vector<std::uint8_t> packet =
+            ne::encode_snapshot_packet(snapshot_of(sliding), 1);
+        std::size_t differing = 0;
+        std::size_t at = 0;
+        for (std::size_t index = ne::kPacketHeaderSize; index < packet.size(); ++index) {
+            if (packet[index] != down_packet[index]) {
+                ++differing;
+                at = index;
+            }
+        }
+        require(differing == 1u);
+        require(packet[at] == 2u && down_packet[at] == 3u);
+        packet[at] = 4u;
         reseal(&packet);
         ne::WorldSnapshot ignored;
         require(!ne::decode_snapshot_packet(packet.data(), packet.size(), &ignored));

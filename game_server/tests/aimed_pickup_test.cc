@@ -2,7 +2,7 @@
 // several metres away (issue 2026-12-11: every aimed pickup was refused for
 // line of sight, because the sight line ran from the player's feet to where
 // the staff rests and grazed the ground between them). Farther than the
-// item's 10 m it is still refused.
+// item's 18 m it is still refused.
 
 #include <array>
 #include <cmath>
@@ -166,8 +166,8 @@ int main() {
     // It lies on a 4 m mound; along +x is the camp's open ground below it.
     const KernelVec3 along{at.x + 10.0f, at.y, at.z};
 
-    // 12 m: past the item's 10 m reach.
-    harness.stand_off(at, along, 12.0f);
+    // 20 m: past the item's 18 m reach.
+    harness.stand_off(at, along, 20.0f);
     require(harness.pickup(staff, staff_prop).rejection_reason ==
             KernelGameplayRequestRejection_OutOfRange);
 

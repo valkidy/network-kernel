@@ -28,7 +28,11 @@ forest:
     layer1: 24
     layer2: 38
     layer2_min_total_m2: 1000000
-    spiral_grade_percent: 30
+    # Short ways up (user 2026-12-22): 24 m in ~50 m and ~0.6 of a turn, and
+    # ground ramps of ~57 m (ramp_grade), no steeper than 55%.
+    # From 70% a 3 m radius body no longer gets up a spiral.
+    spiral_grade_percent: 50
+    ramp_grade_percent: 50
     extra_edge_percent: 5
     dead_end_percent: 8
     disc_gap: 60

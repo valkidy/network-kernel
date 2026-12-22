@@ -1697,6 +1697,23 @@ void combat_halves_a_group_and_hands_the_half_on() {
     stored = 0.0f;
     paid = distribute_patrol_income(budget, {PatrolIncomeShare{2.0f, true}}, &stored);
     require(near_value(paid[0], 1.0f) && near_value(stored, 0.0f));
+
+    // A zone's own share (a boss fight past its charge): 0.75 gives a
+    // quarter up; 1.5 is paid on top and gives nothing up.
+    paid = distribute_patrol_income(
+        budget, {PatrolIncomeShare{1.0f, true, 0.75f}, PatrolIncomeShare{1.0f, false}}, &stored);
+    require(near_value(paid[0], 0.75f) && near_value(paid[1], 1.25f));
+    paid = distribute_patrol_income(
+        budget, {PatrolIncomeShare{1.0f, true, 1.5f}, PatrolIncomeShare{1.0f, false}}, &stored);
+    require(near_value(paid[0], 1.5f) && near_value(paid[1], 1.0f));
+    using network_example::game_server::patrol_combat_zone_share;
+    using network_example::game_server::PatrolCombatZone;
+    const std::vector<PatrolCombatZone> zones{
+        PatrolCombatZone{KernelVec3{0.0f, 0.0f, 0.0f}, 5.0f, 8.0f},
+        PatrolCombatZone{KernelVec3{2.0f, 0.0f, 0.0f}, 5.0f, 8.0f, 1.25f}};
+    require(near_value(patrol_combat_zone_share(zones, KernelVec3{1.0f, 0.0f, 0.0f}), 1.25f));
+    require(patrol_combat_zone_share(zones, KernelVec3{-4.0f, 0.0f, 0.0f}) < 0.0f);
+    require(patrol_combat_zone_share(zones, KernelVec3{40.0f, 0.0f, 0.0f}) < 0.0f);
 }
 
 void an_unusable_point_budget_is_rejected() {

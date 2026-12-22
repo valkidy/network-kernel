@@ -506,7 +506,7 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
         last_meteor_seen, last_piece_seen, root_last_seen);
     require(root != 0);
     require(arena.ammo() + 1u == full);
-    require(most_resting >= 8 && most_resting <= 12);
+    require(most_resting >= 16 && most_resting <= 20);
     require(meteors.size() == most_resting);
     // Scattered within 9 m of the aim.
     require(farthest_mark <= 9.0f);

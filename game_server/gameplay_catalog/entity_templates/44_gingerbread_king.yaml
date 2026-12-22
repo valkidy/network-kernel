@@ -121,6 +121,9 @@ boss_phases:
   # advanced spell goes into its 75-tick recovery.
   opening: {status: vulnerable, weapons: [144, 145, 146, 147]}
   max_open_portals: 4
+  # What his doors have out and alive at once, over every king (2026-12-18
+  # issue 24): the 20% waves had no ceiling, 200+ over a long 4-player fight.
+  max_live_units: 16
   locomotion: {stop_distance_meters: 10.0, resume_distance_meters: 13.0, retreat_trigger_meters: 6.0}
   steps:
     - below: 0.8

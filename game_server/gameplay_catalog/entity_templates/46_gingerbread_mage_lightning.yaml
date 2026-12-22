@@ -1,0 +1,130 @@
+# The lightning gingerbread mage (issue 22): the fire mage (31) casting three
+# bolts, 0.3 s apart from frame 44 of magic-attack, each within 3 m of where
+# the player is at its commit, each with 1 s of warning. Everything else is
+# the fire mage's, so the three fight the same way and differ only in the
+# spell.
+id: 46
+name: gingerbread_mage_lightning
+entity_type: actor
+actor_type: agent
+camp: enemy_side
+collider_template: sentry_grunt_hit_aabb
+# Squishier than the 500 hp grunts: this one fights from across the room, so it
+# pays for the range in health rather than in accuracy.
+health:
+  hp: 800
+  max_hp: 800
+stagger:
+  threshold: 150
+  per_damage: 1.0
+  decay_per_tick: 5.0
+  decay_delay_ticks: 20
+  duration_ticks: 15
+  immunity_ticks: 45
+# Down after a knockback that lands, before it may move or act again. Matched
+# to the client's impact-falling-flat clip: 28 frames at 30 fps, started 0.2 s
+# before touchdown (NetworkActorView.launchLandingLeadSeconds), leaves ~0.73 s
+# on the ground -- 21 ticks. Absent, the controller had it walking the tick it
+# landed while the clip still showed it falling flat: a body sliding.
+knockdown:
+  recovery_ticks: 21
+movement:
+  # `character`, not `grounded`: this agent walks, and the character controller
+  # is what chaser_grunt uses for the same reason.
+  controller: character
+  move_speed_meters_per_second: 1.8
+  # Sprint (docs/SLIP_SPRINT_STAMINA_PLAN.md P4): 3.4 m/s -- past the
+  # player's 4.0 run, short of its 6.0 sprint, so a player outruns it only
+  # by sprinting. 90 ticks (3 s) from full, 270 (9 s) back from empty.
+  sprint:
+    speed_meters_per_second: 3.4
+    sprint_ticks: 90
+    recover_ticks: 270
+  collider_template: sentry_grunt_movement_capsule
+  gravity: {x: 0.0, y: -9.81, z: 0.0}
+  max_slope_degrees: 50.0
+  step_height: 0.4
+  ground_probe_distance: 0.25
+  ground_snap_distance: 0.5
+  collision_mask: terrain | static_obstacle | actor
+weapon_slots:
+  - 149
+active_weapon_slot: 0
+animations:
+  idle: 0
+  chasing: 1
+vision:
+  collider_template: gingerbread_mage_vision_cone
+# A chaser that carries artillery instead of a claw: it closes to a firing
+# distance rather than to contact, then lobs from there.
+#
+# The three chase distances are one setting. Holding persists from
+# stop_distance out to resume_distance, so resume must stay inside
+# attack_range or the mage opens a band where it has stopped closing and is not
+# yet allowed to fire -- it would stand there doing nothing until the target
+# walked far enough away to restart the chase. 16 < 20 <= 22 closes that band:
+# everywhere the mage is parked, it shoots.
+ai:
+  default_behavior: guard
+  profile: grenade_artillery
+  perception:
+    # 1.5 s of wind-up before the first shell, half the grunt's, and it is spent
+    # closing -- kAlert already chases. Long enough to read as a cast, short
+    # enough that a mage that has just come into range is a threat.
+    alert_ticks: 45
+    forget_ticks: 150
+    # A low arc does not exist for every target -- a target directly overhead,
+    # or beyond the shell's v^2/g reach of about 58 m, has no solution. This is
+    # how long the mage waits before trying again instead of re-solving the same
+    # impossible shot every tick.
+    ballistic_retry_cooldown_ticks: 30
+    idle_rotation_interval_ticks: 30
+    idle_rotation_degrees: {min: 15.0, max: 30.0}
+    animation_idle: idle
+    animation_attack: chasing
+  locomotion:
+    # The fighting distance. Far enough that the shell's ~0.9 s flight time is a
+    # real dodge window and the 1 m explosion never reaches the mage, close
+    # enough to stay well inside both the vision cone and the shell's reach.
+    stop_distance_meters: 16.0
+    resume_distance_meters: 20.0
+    input_magnitude: 1.0
+    # A player inside 8 m: it turns its back, sprints off for 45 ticks
+    # (1.5 s, about 5 m at its sprint) without firing, then turns back to
+    # fight (docs/SLIP_SPRINT_STAMINA_PLAN.md P4; it used to backpedal while
+    # still firing). Its squad leash still bounds it.
+    retreat:
+      style: turn_and_run
+      trigger_distance_meters: 8.0
+      run_ticks: 45
+      cooldown_ticks: 150
+      sprint: true
+    # Every 1.5-3 s of walking at its target it stops for 0.3-0.75 s, still
+    # facing it, then comes on again (as the melee chasers do): a group
+    # closing to its firing distance no longer arrives as one.
+    pause:
+      every_ticks: {min: 90, max: 180}
+      for_ticks: {min: 20, max: 45}
+  # Only read when this mage is in a squad; a lone one has no slot and none of
+  # this applies to it.
+  behaviors:
+    squad:
+      slot_radius_meters: 1.2
+      input_magnitude: 0.5
+      # Out of sight it searches to 40 m from where it broke formation, for as
+      # long as forget_ticks; in sight it keeps coming to 60 m. No further than
+      # the ring inside which a patrol counts as near its players (60 m),
+      # and well under the 120 m at which a squad is retired. resume sits well
+      # inside both, or it yo-yos on the boundary.
+      leash_meters: 40.0
+      leash_in_sight_meters: 60.0
+      leash_resume_meters: 10.0
+  skills:
+    # Deliberately outside resume_distance, so the mage is already firing while
+    # it closes the last few metres rather than only once it has parked.
+    # 4-7 s between shells, drawn per shell: the magazine's own 2.4 s left a
+    # player charging a staff no window between them, and a fixed 5 s made
+    # every mage of a group lob in step.
+    - use: {type: weapon, value: 149}
+      when: {range_meters: {max: 22.0}}
+      cooldown_ticks: {min: 120, max: 210}

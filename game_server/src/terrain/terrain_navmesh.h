@@ -48,7 +48,7 @@ struct NavBakeParams {
     const std::vector<std::uint8_t>* blocked = nullptr;
     // Static geometry beside the ground (the giantwood canopy, K5): its mesh
     // is rasterized with the ground (walkable where it faces up and is not
-    // too steep); its cylinders as solid walls. Not owned; null = ground only.
+    // too steep) and its nav_fill as solid; its cylinders as solid walls. Not owned; null = ground only.
     const StaticExtras* extras = nullptr;
     float region_min_size = 0.0f;
     float region_merge_size = 0.0f;

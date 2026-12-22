@@ -1,0 +1,10 @@
+# The ice gingerbread mage's (45_gingerbread_mage_ice.yaml) single ice cone.
+id: 148
+name: Gingerbread Mage Ice Cone
+weapon_type: targeted_strike
+magazine_size: 1
+reserve_magazines: 65535
+max_range: 30.0
+fire_action_template: gingerbread_mage_cast
+reload_action_template: shared_reload
+projectile_template: gingerbread_mage_ice_cone_marker

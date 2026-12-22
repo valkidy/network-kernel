@@ -262,6 +262,9 @@ private:
     // Kept across ticks for the same reason the buffer above is: its vision
     // buffer and net_id indices are re-filled every tick, not re-allocated.
     PerceptionFrame perception_frame_;
+    // Who is firing at what, for the sidestep (item 21); fed the frame's
+    // actors each tick.
+    FiringPlayerTracker player_threats_;
     // M3: every agent's uses of a shared skill group (W5b).
     SharedSkillLedger shared_skills_;
     // W5b: what each boss's phases have done (tick_boss_phases).
@@ -291,6 +294,10 @@ private:
     // Doors a boss opened whose wave has not come out yet (M3: at most
     // max_open_portals over every boss).
     std::vector<std::uint32_t> boss_doors_;
+    // How many units each of boss_doors_ will put out, by door.
+    std::unordered_map<std::uint32_t, std::uint32_t> boss_door_counts_;
+    // What the boss doors put out, while alive (boss_phases.max_live_units).
+    std::vector<std::uint32_t> boss_door_units_;
     bool director_preload_attempted_ = false;
     bool director_preload_succeeded_ = false;
     bool despawn_pending_ = false;

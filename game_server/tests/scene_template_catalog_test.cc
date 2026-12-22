@@ -189,14 +189,22 @@ void bundle_templates() {
     require(root.preload_director_template_ids.empty());
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
-    // 0 the camp, 15 the boss demo's camp, levels 1-3 and 8-14 (desert and highland at 648 and 1440
-    // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo; 4-7, the painted random levels, are retired
-    // and their ids left unused), 100-103 the test maps; only the levels are
-    // levels.
-    require(root.scene_templates.size() == 16u);
+    // 0 the camp, 15 the boss demo's camp, levels 1-3, 8-14 and 16 (desert and highland at 648 and 1440
+    // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo, 16 it on a random map; 4-7, the
+    // painted random levels, are retired and their ids left unused), 100-104 the test maps. The camp's
+    // demo.levels lists 14 and 16 alone (issue 13), so only they are levels from it.
+    require(root.scene_templates.size() == 18u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
-        require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u)));
+        require(t.is_level == (t.id == 14u || t.id == 16u));
+    }
+    {
+        // 104, the camp without demo.levels: every level is one.
+        const gs::GameServerGameplayConfig all = gs::load_gameplay_config_from_bundle_memory(
+            bundle.data(), size, "gameplay_catalog.scene_104.yaml");
+        for (const gs::SceneTemplateRef& t : all.scene_templates) {
+            require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u) || t.id == 16u));
+        }
     }
     // In id order, which is what goes on the wire -- not the directory's
     // lexical order, which puts 100_ before 1_.
@@ -294,7 +302,9 @@ void bundle_templates() {
         require(points.income[i].points_per_second > points.income[i - 1].points_per_second);
         require(points.income[i].live_points > points.income[i - 1].live_points);
     }
-    require(points.cards.size() == 4u);
+    // Eight since the mages came in three (issue 22): mage_cover and elite a
+    // card per kind.
+    require(points.cards.size() == 8u);
     require(points.cards.front().from_ticks == 0u);
     for (const gs::PatrolSquadCard& card : points.cards) {
         require(gs::patrol_card_full_cost(card) <= points.bank_points);
@@ -305,8 +315,10 @@ void bundle_templates() {
     });
     require(boss_rule != boss.game_rules.end());
     // No countdown and no last patrol stage (issue 5, R4): the way home opens
-    // with the king's altar (R3), whose hold the king is fought beside. Every
-    // hold is a patrol combat zone; the boss's the widest.
+    // with the king's altar's charge (R3, ROR2's rules), beside which the king
+    // is fought. Every hold is a patrol combat zone; the boss's the widest.
+    // Defeat the King (issue 19): every altar but the king's is optional, and
+    // all open with the arrival.
     std::size_t boss_nodes = 0;
     std::size_t combat_nodes_shipped = 0;
     for (const gs::GameRuleNodeConfig& node : boss_rule->nodes) {
@@ -314,20 +326,29 @@ void bundle_templates() {
         require(node.condition_type != gs::GameRuleConditionType::kCountdown);
         require(node.patrol_combat == (node.hold_ticks > 0u));
         combat_nodes_shipped += node.patrol_combat ? 1u : 0u;
-        if (node.boss.entity_template_id == 0u) continue;
+        require(node.next_node_ids.empty() == (node.hold_ticks > 0u));
+        if (node.boss.entity_template_id == 0u) {
+            require(node.optional == (node.hold_ticks > 0u));
+            continue;
+        }
         ++boss_nodes;
+        require(!node.optional);
         require(node.condition_type == gs::GameRuleConditionType::kGroupActivated);
-        require(node.hold_ticks == 90u * 30u && node.boss.time_limit_ticks == 5u * minute);
-        require(node.boss.combat_radius > node.hold_radius && node.next_node_ids.empty());
+        // The king stays longer than the charge takes (issue 3): 6:30.
+        require(node.hold_ticks == 90u * 30u && node.boss.time_limit_ticks == 390u * 30u);
+        require(node.boss.combat_radius > node.hold_radius);
+        require(node.boss.must_defeat && node.boss.exit_gate_distance_meters == 8.0f);
+        require(node.boss.after_charge_income.authored && node.boss.after_charge_income.max > 1.0f);
+        require(node.boss.after_charge_assault.authored &&
+                node.boss.after_charge_assault.portal_template_id != 0u);
     }
     require(boss_nodes == 1u && combat_nodes_shipped == 4u);
-    // The exit stands 40-70 m from the king arena (issue 5).
-    const auto exit_rule = std::find_if(boss.terrain.layout.required.begin(), boss.terrain.layout.required.end(),
-        [](const gs::terrain::RequiredStamp& q) { return q.near_stamp >= 0; });
-    require(exit_rule != boss.terrain.layout.required.end());
-    require(exit_rule->near_min_m == 40.0 && exit_rule->near_max_m == 70.0);
-    require(boss.terrain.stamp_template_ids.at(exit_rule->stamp) == 8u);
-    require(boss.terrain.stamp_template_ids.at(static_cast<std::size_t>(exit_rule->near_stamp)) == 6u);
+    // The king's altar opens with the arrival, beside the altars.
+    require(boss_rule->nodes.front().next_node_ids.size() == 4u);
+    // No exit stamp: the way home stands by the king's altar (issue 24).
+    for (const gs::terrain::RequiredStamp& q : boss.terrain.layout.required) {
+        require(boss.terrain.stamp_template_ids.at(q.stamp) != 8u && q.near_stamp < 0);
+    }
 
     // Patrol areas move with the slot.
     gs::GameServerGameplayConfig moved = patrol;
@@ -440,10 +461,10 @@ void catalog_rules() {
     refused(yaml, with(seed2, replaced(level, "id: 1\n", "id: 70000\n")), "0..65535");
     refused(yaml, with(seed2, level + "unknown_key: 1\n"), "unknown_key");
     const std::string boss = "14_scene_level_forest_boss.yaml";
-    // It requires stamps 5-8; this library has 1-4 (four_stamps).
+    // It requires stamps 5-7; this library has 1-4 (four_stamps).
     const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}";
-    const std::string boss_yaml = replaced(replaced(replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
-        "{id: 8,", "{id: 2,"), "near: {id: 6,", "near: {id: 3,"), "{id: 6, apart", "{id: 3, apart"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
+    const std::string boss_yaml = replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
+        "{id: 6, apart", "{id: 3, apart"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
@@ -473,23 +494,35 @@ void catalog_rules() {
     try {
         (void)gs::load_scene_template_config_from_catalog_file(
             write_catalog(yaml, with(boss,
-                replaced(boss_yaml, "      next: [altar_1, altar_2, altar_3]\n",
-                    "      patrol_combat: true\n      next: [altar_1, altar_2, altar_3]\n"))),
+                replaced(boss_yaml, "      next: [king, altar_1, altar_2, altar_3]\n",
+                    "      patrol_combat: true\n      next: [king, altar_1, altar_2, altar_3]\n"))),
             "level_forest_boss");
     } catch (const std::exception& e) {
         combat_why = e.what();
     }
     require(combat_why.find("patrol_combat needs a hold") != std::string::npos);
-    // boss: beside a hold only, an agent with health, a time limit (R3).
-    const std::string king_boss =
-        "boss: {entity_template: gingerbread_king, distance: 14.0, time_limit_ticks: 9000, combat_radius: 30.0}";
+    // boss: beside a hold only, an agent with health, a time limit (R3); the
+    // ROR2 rules' must_defeat, exit_gate and after_charge (issue 24).
+    const std::size_t boss_from = boss_yaml.find("      boss:\n");
+    const std::string king_boss = boss_yaml.substr(
+        boss_from, boss_yaml.find("      # The whole fight is combat", boss_from) - boss_from);
     for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
-             {king_boss.c_str(), "boss: {entity_template: mission_altar, time_limit_ticks: 9000}", "must be an agent with health"},
-             {king_boss.c_str(), "boss: {entity_template: gingerbread_king}", "needs entity_template and time_limit_ticks"},
-             {king_boss.c_str(), "boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, distance: -1}", "distance and combat_radius"},
-             {king_boss.c_str(), "boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, phases: 3}", "phases"},
-             {"      next: [altar_1, altar_2, altar_3]\n",
-              "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000}\n      next: [altar_1, altar_2, altar_3]\n",
+             {king_boss.c_str(), "      boss: {entity_template: mission_altar, time_limit_ticks: 9000}\n", "must be an agent with health"},
+             {king_boss.c_str(), "      boss: {entity_template: gingerbread_king}\n", "needs entity_template and time_limit_ticks"},
+             {king_boss.c_str(), "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, distance: -1}\n", "distance and combat_radius"},
+             {king_boss.c_str(), "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, phases: 3}\n", "phases"},
+             {king_boss.c_str(), "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, exit_gate: {distance: -1}}\n",
+              "exit_gate needs a distance"},
+             {king_boss.c_str(),
+              "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, after_charge: {income_share: {start: 1.0, max: 0.5}}}\n",
+              "after_charge.income_share needs"},
+             {king_boss.c_str(),
+              "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, after_charge: {income_share: {start: 0.5, step: 0.25}}}\n",
+              "after_charge.income_share needs"},
+             {king_boss.c_str(), "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000, after_charge: {doors: 1}}\n",
+              "doors"},
+             {"      next: [king, altar_1, altar_2, altar_3]\n",
+              "      boss: {entity_template: gingerbread_king, time_limit_ticks: 9000}\n      next: [king, altar_1, altar_2, altar_3]\n",
               "boss needs a hold"}}) {
         std::string boss_why;
         try {
@@ -602,7 +635,8 @@ void start_scene_rules() {
     // The root names no spawn, so having one says it is the camp's.
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id >= 1u && t.id <= 14u));
+    // Its demo.levels: the boss demo, fixed and random (issue 13).
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id == 14u || t.id == 16u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);
@@ -868,9 +902,9 @@ void placement_keys() {
     require(load(levels, &why) == 12);
     const gs::GameServerGameplayConfig placed =
         gs::load_scene_template_config_from_catalog_file(write_catalog(yaml, levels), "placed_terrain_test");
-    // Centre (78, 54) of a 36 m stamp on a 216 m map: low corner at 168 m, 144 m.
+    // Centre (-30, -54) of a 36 m stamp on a 216 m map: low corner at 60 m, 36 m.
     const gs::terrain::FixedPlacement& first = placed.terrain.fixed_placements->front();
-    require(first.x_cells == 560 && first.z_cells == 480 && first.turns == 1 && first.mirror && !first.has_base);
+    require(first.x_cells == 200 && first.z_cells == 120 && first.turns == 3 && first.mirror && !first.has_base);
     std::printf("placements: 12 load, centres become low corners\n");
 
     const auto refused_with = [&](const std::string& changed, const std::string& expected) {
@@ -883,8 +917,8 @@ void placement_keys() {
     refused_with(replaced(text, "  ground_maps:", "  max_retries: 2\n  ground_maps:"), "do not apply");
     refused_with(replaced(text, "{stamp: depression_0001,", "{stamp: no_such_stamp,"), "has no template");
     refused_with(replaced(text, "turns: 1, mirror: true}", "turns: 5, mirror: true}"), "turns must be 0..3");
-    refused_with(replaced(text, "{stamp: depression_0001, position: {x: 78.0, z: 54.0},",
-        "{stamp: depression_0001, position: {x: 78.0, y: 1.0, z: 54.0},"), "y");
+    refused_with(replaced(text, "{stamp: depression_0001, position: {x: -30.0, z: -54.0},",
+        "{stamp: depression_0001, position: {x: -30.0, y: 1.0, z: -54.0},"), "y");
     refused_with(replaced(replaced(text, "  seed: 1\n", "  seed: -1\n"), "  recipe: terrain/placed_terrain_test.nktr\n", ""),
         "seed -1 does not apply");
 }

@@ -213,6 +213,34 @@ const PlayerLoadout* LoadoutDirector::loadout_of(
     return found == loadouts_.end() ? nullptr : &found->second;
 }
 
+bool LoadoutDirector::held_weapon_items(
+    std::uint32_t player,
+    std::vector<std::uint32_t>* out) const {
+    out->clear();
+    KernelInventoryContainerView owned[4]{};
+    for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
+    const std::uint32_t count =
+        Kernel_CopyOwnedInventoryContainers(kernel_, player, owned, 4u);
+    for (std::uint32_t index = 0; index < count && index < 4u; ++index) {
+        if (owned[index].container_kind != KernelInventoryContainerKind_Weapons) {
+            continue;
+        }
+        KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
+        for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
+        const std::uint32_t held_count = Kernel_CopyInventorySlots(
+            kernel_, owned[index].inventory_container_id, held,
+            KERNEL_WEAPON_CATEGORY_COUNT);
+        for (std::uint32_t slot = 0;
+             slot < held_count && slot < KERNEL_WEAPON_CATEGORY_COUNT; ++slot) {
+            if (held[slot].item_instance_id != 0u) {
+                out->push_back(held[slot].item_template_id);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 const ActorTemplateConfig* LoadoutDirector::camp_template(
     std::uint32_t camp_net_id) const {
     KernelServerEntityState state{};
@@ -249,9 +277,15 @@ void LoadoutDirector::send_offers(
     }
     const PlayerLoadout* current = loadout_of(player);
     write_entries(&body, current == nullptr ? std::vector<InventorySlotConfig>{} : current->items);
-    const std::vector<std::uint32_t> no_weapons;
-    const std::vector<std::uint32_t>& current_weapons =
-        current == nullptr ? no_weapons : current->weapon_items;
+    // The weapons in hand, not the last pick: the template's default before
+    // any pick, and a weapon picked up since, are what the player carries in.
+    // One that is not a camp option has no row to preselect; a map weapon
+    // stays through a pick anyway (D23). Without a weapon container (weapons
+    // not items), the last pick.
+    std::vector<std::uint32_t> current_weapons;
+    if (!held_weapon_items(player, &current_weapons) && current != nullptr) {
+        current_weapons = current->weapon_items;
+    }
     write_u8(&body, static_cast<std::uint8_t>(current_weapons.size()));
     for (const std::uint32_t weapon : current_weapons) {
         write_u32(&body, weapon);

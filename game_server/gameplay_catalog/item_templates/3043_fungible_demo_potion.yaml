@@ -5,7 +5,9 @@ id: 3043
 name: fungible_demo_potion
 mode: fungible
 max_stack: 4
-capabilities: [consumable, pickupable]
+# healing: the client's heal key and potion slot pick it (playtest
+# 2026-12-18, item 1); the status does the healing.
+capabilities: [consumable, pickupable, healing]
 entity_template: potion
 world_interaction:
   range: 3.0

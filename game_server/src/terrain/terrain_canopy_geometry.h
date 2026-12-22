@@ -6,20 +6,26 @@
 // static_extras_hash travels in the canopy header for the client to check.
 //
 // Built:
-//   - roads, links and ground ramps: 8 m slabs 1 m deep along their curves;
-//     level within the platforms they join, the rise spread linearly over
-//     the span between them (a ramp fades into its platform over 20 m), so
-//     a road meets its platform with no step;
-//   - platforms: discs, a pad at every other node (two roads meeting at a
-//     bend leave a wedge open on the outside without one), and rings
-//     around anchor trunks (the upper ring of a spiral cut where the spiral
-//     arrives under it);
-//   - spirals around anchor trunks at the spiral grade, the start angle
-//     chosen away from the roads attached there; an entrance spiral starts
-//     on the real ground;
+//   - roads, links and ground ramps: half cylinders along their curves, the
+//     flat side up (8 m wide, 4 m deep: a branch, user 2026-12-21); level on
+//     the platforms they join and 3 m past them, the rise spread over the span
+//     between them or down to a ramp's foot; at a tree the road
+//     runs on under the ring into the trunk;
+//   - platforms: discs and a pad at every other node (two roads meeting at a
+//     bend leave a wedge open on the outside without one), flat on top, half
+//     an ellipsoid below;
+//   - around anchor trunks a spiral at the spiral grade and its upper ring, one
+//     half cylinder that ends rounded at the mouth (where the spiral passes
+//     under it), its start angle chosen away from the roads attached there;
+//     an entrance spiral starts on the real ground, a layer spiral on a lower
+//     ring closed all the way round. Where one turn passes over another with
+//     little room, the upper one is thinner (kCanopyThinMm);
 //   - trunks: an upright cylinder from below the ground to above every layer,
 //     plus a flared base (not for entrance spirals, whose foot it would
 //     bury).
+// Every body of the mesh is closed and its faces point out. The tubes are thick
+// enough to hold a room Recast would walk in, so extras.nav_fill has sheets
+// inside them for the server's bake.
 #pragma once
 
 #include <cstdint>
