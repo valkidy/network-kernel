@@ -26,7 +26,7 @@ namespace NetworkExample.Kernel.Editor
             KernelAbi.ValidateNativeAbi();
             GameServerAbi.ValidateNativeAbi();
             KernelAbiInfo info = KernelAbi.GetInfo();
-            Require(KernelConstants.AbiVersion == 115, "Managed kernel ABI version was not v115.");
+            Require(KernelConstants.AbiVersion == 116, "Managed kernel ABI version was not v116.");
             Require(
                 KernelPlayerBarrierBox.StructSize == 28 &&
                 KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&
@@ -134,7 +134,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelConstants.MaxStaggerTicks == 300U,
                 "Kernel hit stagger ABI mismatch.");
             Require(
-                System.Runtime.InteropServices.Marshal.SizeOf<KernelActionTriggerDefinition>() == 1564 &&
+                System.Runtime.InteropServices.Marshal.SizeOf<KernelActionTriggerDefinition>() == 1628 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("damage_stagger") >
                     (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("impulse_strength_vertical") &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("stagger_immunity_ticks") >
@@ -195,7 +195,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelProjectileReplication.Derived == (KernelProjectileReplication)1 &&
                 KernelProjectileLaunchType.Descent == (KernelProjectileLaunchType)1 &&
                 KernelProjectileLaunchDefinition.StructSize == 24 &&
-                KernelActionDefinition.StructSize == 184 &&
+                KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("spawn_lifetime_ticks") == 84 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelProjectileLaunchDefinition>("fall_ticks") == 20 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelProjectileMechanicsDefinition>("launch") ==
@@ -213,7 +213,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelEventType.ShelterChanged == (KernelEventType)17 &&
                 KernelGameplayRequestRejectionReason.InstigatorSheltered == (KernelGameplayRequestRejectionReason)18 &&
                 KernelLocalActionResultReason.Sheltered == (KernelLocalActionResultReason)15 &&
-                KernelActionDefinition.StructSize == 184 &&
+                KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("ui_id") == 116 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("spawn_placement") == 120 &&
                 System.Runtime.InteropServices.Marshal.SizeOf<KernelEvent>() == 48 &&
@@ -242,7 +242,7 @@ namespace NetworkExample.Kernel.Editor
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelMovementDefinition>("hover_vertical_speed_meters_per_second") == 52,
                 "Kernel ground-follow area effect and hover ABI mismatch.");
             Require(
-                KernelActionDefinition.StructSize == 184 &&
+                KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("pull_strength") == 124,
                 "Kernel pull strength ABI mismatch.");
             Require(
@@ -253,7 +253,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelLocalActionResultReason.ItemAction == (KernelLocalActionResultReason)16 &&
                 KernelInventoryChangeFlag.DropTag == (KernelInventoryChangeFlag)(1U << 3) &&
                 KernelInventoryContainerKind.Stock == (KernelInventoryContainerKind)2 &&
-                KernelItemTemplateDefinition.StructSize == 1796 &&
+                KernelItemTemplateDefinition.StructSize == 1860 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelItemTemplateDefinition>("is_weapon") == 1792 &&
                 KernelPropDefinition.StructSize == 52 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelPropDefinition>("importance") == 48 &&
@@ -384,7 +384,7 @@ namespace NetworkExample.Kernel.Editor
                 (info.capability_flags & KernelConstants.CapabilityAgentCommands) != 0UL &&
                 (info.capability_flags & KernelConstants.CapabilityServerDamageRecords) != 0UL &&
                 (info.capability_flags & KernelConstants.CapabilityServerFallDeathHeight) != 0UL &&
-                KernelActionDefinition.StructSize == 184 &&
+                KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("hover_height_meters") == 164 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("hover_vertical_speed") == 168,
                 "Kernel player hover ABI mismatch.");
@@ -393,7 +393,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelWeaponFireMode.TargetedStrikeActor == (KernelWeaponFireMode)8 &&
                 KernelEntityTriggerActionType.ApplyBlockMovement == (KernelEntityTriggerActionType)18 &&
                 KernelConstants.VisualFlagDowned == 0x00008000U &&
-                KernelActionDefinition.StructSize == 184 &&
+                KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("possibility_percent") ==
                     (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("modifier_operation") + 1 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("reserved2") ==
@@ -409,11 +409,17 @@ namespace NetworkExample.Kernel.Editor
                 KernelDespawnReason.AimedPickup == (KernelDespawnReason)6 && KernelConstants.GameplayRequestFlagAimedPickup == 0x01 &&
                 System.Runtime.InteropServices.Marshal.SizeOf<KernelEntityLifecycleEvent>() == 28 &&
                 KernelCombatStateDefinition.StructSize == 116 &&
-                KernelEntityTemplateDefinition.StructSize == 12296 &&
+                KernelEntityTemplateDefinition.StructSize == 12744 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_slide_distance_meters") == 176 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_grace_ticks") == 180 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_recover_ticks") == 182 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_fall_ticks") == 184 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_slide_ticks") == 186 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_immune_ticks") == 188 &&
+                KernelConstants.VisualFlagSlipFalling == 0x00040000U &&
+                KernelConstants.VisualFlagSlipDown == 0x00080000U &&
+                KernelConstants.MaxSlipSlideMetersPerTick == 1.0f &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("sprint_speed_meters_per_second") == 108 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("stamina_sprint_ticks") == 112 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("stamina_recover_ticks") == 114,
@@ -1527,7 +1533,7 @@ namespace NetworkExample.Kernel.Editor
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("weapon_ids") == 44 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("ammo") == 76 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("reserve_magazines") == 92 &&
-                KernelEntityTemplateDefinition.StructSize == 12296 &&
+                KernelEntityTemplateDefinition.StructSize == 12744 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("combat") == 32,
                 "Kernel ABI 115 weapon slot layout mismatch.");
             KernelAbiInfo info = KernelAbi.GetInfo();
