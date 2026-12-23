@@ -28,6 +28,11 @@ namespace NetworkExample.Kernel.Editor
             KernelAbiInfo info = KernelAbi.GetInfo();
             Require(KernelConstants.AbiVersion == 116, "Managed kernel ABI version was not v116.");
             Require(
+                KernelWeaponMechanicsDefinition.StructSize == 48 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("strike_lead_ticks") == 17 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("pellet_spread") == 20,
+                "Kernel targeted strike lead layout mismatch.");
+            Require(
                 KernelPlayerBarrierBox.StructSize == 28 &&
                 KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&
                 KernelConstants.MovementMaskSupported == 0x0000003bU &&

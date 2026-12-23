@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- exposes targeted strike lead ticks in managed weapon definitions
+- updates slip action interruption and stumble timing with mage combat tuning
+
+
+0.7.0 release notes:
+
 - aligns ABI 116 slip fall, slide and immunity layouts and corrects managed smoke offsets
 - updates mage pursuit, spell collisions and mission catalog tuning
 

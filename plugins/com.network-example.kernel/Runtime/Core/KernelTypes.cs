@@ -2761,6 +2761,9 @@ namespace NetworkExample.Kernel
         public ushort damage;
         public float max_range;
         public byte pellet_count;
+        // TargetedStrike against an actor: predict its horizontal position
+        // this many ticks ahead. Zero targets its current position.
+        public byte strike_lead_ticks;
         public float pellet_spread;
         public uint projectile_template_id;
         public uint segment_collider_template_id;
