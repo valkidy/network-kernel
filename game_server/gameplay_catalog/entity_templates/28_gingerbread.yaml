@@ -75,14 +75,14 @@ ai:
     approach:
       weights: {direct: 50, sidestep: 20, flank: 30}
       direct_within_meters: 3.5
-      # A leap of 2-4 m across the line of fire of a player within 25 m whose
+      # A leap of 4-8 m across the line of fire of a player within 25 m whose
       # aim passes within 1.2 m of it (held to 4-10 degrees: ~10 at 7 m, ~4 at
       # 17 m) while firing or charging a weapon that is not harmless, or less
       # than 0.5 s after. Aimed at for 8 ticks (0.27 s) in a row, it leaps with
       # a 60% chance; either way the next wait is 1.5-3 s. At most two an
       # approach, and no swing on landing.
       sidestep:
-        distance_meters: {min: 2.0, max: 4.0}
+        distance_meters: {min: 4.0, max: 8.0}
         apex_meters: 0.4
         within_meters: 25.0
         aim_miss_meters: 1.2
