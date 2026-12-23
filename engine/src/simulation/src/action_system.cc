@@ -666,8 +666,8 @@ void interrupt_sheltered_actions(
     }
 }
 
-// A status that blocks actions ends the one in progress, every tick it
-// stands -- the admission check refuses new ones, so after the first tick
+// A status that blocks actions, or a slip, ends the one in progress, every
+// tick it stands -- the admission check refuses new ones, so after the first tick
 // there is nothing left to end. Like a stagger, and unlike an item taking the
 // hands, it skips the recovery: being held is the lock, and a recovery on top
 // would hold the actor for both.
@@ -675,12 +675,12 @@ void interrupt_status_blocked_actions(
     World& world,
     std::uint32_t current_tick,
     std::vector<ActionOutcome>* outcomes) {
-    const auto view = world.registry().view<StatusEffectState, ActionRuntimeState>();
+    const auto view = world.registry().view<ActionRuntimeState>();
     for (const entt::entity entity : view) {
         ActionRuntimeState& action = view.get<ActionRuntimeState>(entity);
         if ((action.phase != KernelActionPhase_Windup &&
              action.phase != KernelActionPhase_Active) ||
-            !status_blocks_actions(world, entity)) {
+            (!status_blocks_actions(world, entity) && !is_slipping(world, entity))) {
             continue;
         }
         push_outcome(

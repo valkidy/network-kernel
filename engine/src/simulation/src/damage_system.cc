@@ -161,6 +161,11 @@ bool status_blocks_actions(const World& world, entt::entity entity) {
             [](const ActiveStatusEffect& active) { return active.blocks_actions; });
 }
 
+bool is_slipping(const World& world, entt::entity entity) {
+    const SlipState* slip = world.registry().try_get<SlipState>(entity);
+    return slip != nullptr && slip->locked;
+}
+
 bool is_staggered(const World& world, entt::entity entity, std::uint32_t current_tick) {
     const StaggerState* state = world.registry().try_get<StaggerState>(entity);
     return state != nullptr && current_tick < state->until_tick;
@@ -218,8 +223,7 @@ KernelLocalActionResultReason action_block_reason(
     }
     // A slip's slide and the recovery after it start nothing, as a status
     // block does: it is a status's doing.
-    if (const SlipState* slip = world.registry().try_get<SlipState>(entity);
-        slip != nullptr && slip->locked) {
+    if (is_slipping(world, entity)) {
         return KernelLocalActionResultReason_StatusBlocked;
     }
     if (is_staggered(world, entity, current_tick)) {
