@@ -337,6 +337,8 @@ ProjectileLaunch descent_launch(
 // Spawns `projectile_template` at `position` facing `direction`, applying its
 // launch rule, and reports the spawn in `events`. For callers that decided the
 // point themselves, such as a targeted strike's resolved landing point.
+// launch_salt sets this launch's random picks apart from another of the same
+// action instance.
 bool spawn_projectile_at(
     World& world,
     const RuntimeProjectileTemplate& projectile_template,
@@ -349,7 +351,8 @@ bool spawn_projectile_at(
     std::uint32_t current_tick,
     float fixed_delta_seconds,
     std::vector<KernelEvent>* events,
-    NetId strike_target_net_id = 0);
+    NetId strike_target_net_id = 0,
+    std::uint32_t launch_salt = 0);
 
 // lifetime_ticks zero keeps the template's; extra_lifetime_ticks is added
 // either way. launch_salt is the command's provenance salt.

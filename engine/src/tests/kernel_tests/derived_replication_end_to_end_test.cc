@@ -102,7 +102,8 @@ ne::RuntimeProjectileTemplate marker(std::uint32_t id, std::uint32_t lifetime) {
     value.speed = 0.0f;
     value.lifetime_ticks = lifetime;
     value.collision_mask = KERNEL_COLLISION_MASK_NONE;
-    value.collider_template_id = 7;
+    // None, as every shipped marker: it is still drawn.
+    value.collider_template_id = 0;
     return value;
 }
 

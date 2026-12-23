@@ -1,5 +1,5 @@
 # Each bolt of the king's advanced lightning: its warning lands within 3 m of
-# where the player is at that commit, as gingerbread_mage_lightning_scatter.
+# where the player will be when it lands (strike_lead_ticks), each its own spot.
 # Nothing to show: Unity draws the marker.
 id: 77
 name: king_lightning_scatter

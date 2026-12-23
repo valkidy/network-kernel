@@ -7,4 +7,6 @@ reserve_magazines: 65535
 max_range: 45.0
 fire_action_template: king_lightning_cast
 reload_action_template: shared_reload
+# Where the player will be when the bolt lands: 30 ticks of warning, 15 of fall.
 projectile_template: king_lightning_marker
+strike_lead_ticks: 45

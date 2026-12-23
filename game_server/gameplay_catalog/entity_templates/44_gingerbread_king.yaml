@@ -66,11 +66,11 @@ ai:
   skills:
     # P1: single spells.
     - use: {type: weapon, value: 141}
-      when: {range_meters: {min: 7.8, max: 26.0}, missing_status: king_advanced}
+      when: {range_meters: {min: 4.8, max: 26.0}, missing_status: king_advanced}
       cooldown_ticks: 165
       weight: 3
     - use: {type: weapon, value: 142}
-      when: {range_meters: {min: 7.8, max: 24.0}, missing_status: king_advanced}
+      when: {range_meters: {min: 4.8, max: 24.0}, missing_status: king_advanced}
       cooldown_ticks: 270
       weight: 3
     - use: {type: weapon, value: 143}
@@ -79,12 +79,12 @@ ai:
       weight: 2
     # Holding back, in any phase: the single fire ball alone.
     - use: {type: weapon, value: 141}
-      when: {range_meters: {min: 7.8, max: 26.0}, status: king_hold}
+      when: {range_meters: {min: 4.8, max: 26.0}, status: king_hold}
       cooldown_ticks: 165
       weight: 3
-    # Inside the slam cone's 8 m.
+    # Inside the slam cone's 5 m.
     - use: {type: weapon, value: 144}
-      when: {range_meters: {max: 7.6}, missing_status: king_hold}
+      when: {range_meters: {max: 4.7}, missing_status: king_hold}
       cooldown_ticks: 60
       weight: 4
     # P2 / P3: advanced spells.
@@ -92,12 +92,12 @@ ai:
     # count their shots by the players in sight: ice cone one volley of three
     # for each, lightning 6 to 8 bolts.
     - use: {type: weapon, value: 145}
-      when: {range_meters: {min: 7.8, max: 26.0}, status: king_advanced, missing_status: king_hold}
+      when: {range_meters: {min: 4.8, max: 26.0}, status: king_advanced, missing_status: king_hold}
       spread: true
       cooldown_ticks: 285
       weight: 3
     - use: {type: weapon, value: 146}
-      when: {range_meters: {min: 7.8, max: 24.0}, status: king_advanced, missing_status: king_hold}
+      when: {range_meters: {min: 4.8, max: 24.0}, status: king_advanced, missing_status: king_hold}
       spread: true
       shots: {base: 0, per_player: 1, max: 5}
       cooldown_ticks: 470
