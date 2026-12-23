@@ -1,4 +1,4 @@
-# The cone breaking through the ground: one hit on players within 3.5 m
+# The cone breaking through the ground: one hit on players within 2.5 m
 # (interval = lifetime), the same at the edge as at the centre.
 id: 57
 name: king_ice_cone_blast

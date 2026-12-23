@@ -7,5 +7,7 @@ reserve_magazines: 65535
 max_range: 45.0
 fire_action_template: king_lightning_barrage_cast
 reload_action_template: shared_reload
-# Round where the player is at each commit, as the lightning mage's: no lead.
+# Each commit round where the player will be when its bolt lands: a tick of
+# scatter, 30 of warning and 15 of fall on.
 projectile_template: king_lightning_scatter
+strike_lead_ticks: 46

@@ -1,8 +1,8 @@
 # The gingerbread king's advanced ice cone, as a strike lands it (W5b, K2c):
 # a tick later it puts three real markers (king_ice_cone_marker, 45 ticks of
-# warning) at random within 5 m of where it landed, which is where the player
-# is heading (strike_lead_ticks). 5 m against a 3.5 m blast: standing in the
-# middle is caught by about half of them, not by all three. Nothing to show:
+# warning) at random within 4 m of where it landed, which is where the player
+# is heading (strike_lead_ticks). 4 m against a 2.5 m blast: standing in the
+# middle is caught by about 4 in 10 of them, not by all three. Nothing to show:
 # Unity draws the markers.
 id: 68
 name: king_ice_cone_scatter
@@ -22,5 +22,5 @@ triggers:
       direction: event.direction
       lifetime: 45
       count: 3
-      scatter_radius: 5.0
+      scatter_radius: 4.0
       lifetime_spread: 0

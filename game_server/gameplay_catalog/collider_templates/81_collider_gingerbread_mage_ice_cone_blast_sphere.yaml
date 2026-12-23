@@ -1,0 +1,9 @@
+# The ice mage's blast (gingerbread_mage_ice_cone_blast), once shared with the
+# king's.
+id: 81
+name: gingerbread_mage_ice_cone_blast_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 3.5
+purpose: damage
+layer: area_effect

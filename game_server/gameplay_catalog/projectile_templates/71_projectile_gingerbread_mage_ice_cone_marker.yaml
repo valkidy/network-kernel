@@ -1,7 +1,7 @@
 # The ice mage's warning: put down once, where the player stood at the cast's
 # commit, and never moved -- no 3 m scatter as the king's (king_ice_cone_scatter).
 # 1.5 s, then the blast. It leaves no ice pillar: several ice mages would wall
-# up an altar's circle. The client borrows king_ice_cone_marker.
+# up an altar's circle.
 id: 71
 name: gingerbread_mage_ice_cone_marker
 type: standard

@@ -1287,7 +1287,8 @@ bool spawn_projectile_at(
     std::uint32_t current_tick,
     float fixed_delta_seconds,
     std::vector<KernelEvent>* events,
-    NetId strike_target_net_id) {
+    NetId strike_target_net_id,
+    std::uint32_t launch_salt) {
     return spawn_projectile_from_template(
         world,
         projectile_template,
@@ -1303,7 +1304,7 @@ bool spawn_projectile_at(
         nullptr,
         0,
         0,
-        0,
+        launch_salt,
         strike_target_net_id);
 }
 
