@@ -7,7 +7,7 @@
 //   - a run at 4 m/s slips on its 23rd tick; a sprint or a charge at once;
 //   - nothing fills the meter inside the grace, standing still, or moved by
 //     anything but its own input or a charge; no status empties it;
-//   - it falls in place, then slides the way it was moving, slowing linearly
+//   - it spins on for about 1 m, then slides the way it was moving, slowing linearly
 //     from 14 m/s to a stop: exactly 7 m over 30 ticks, whatever its speed;
 //   - the slide ends at its length, after its distance or against a wall,
 //     then the actor is down for recover_ticks, then free and immune;
@@ -90,10 +90,13 @@ int main() {
         require(state.recover_ticks == 15u);
         require(state.immune_ticks == 30u);
         require(state.phase == ne::SlipPhase::kFall);
-        // Falling: in place.
-        require(ms::slip_desired_horizontal(state, 122u) == glm::vec3{0.0f});
-        require(ms::slip_desired_horizontal(state, 133u) == glm::vec3{0.0f});
-        require(ms::slip_desired_horizontal(state, 134u).x > 13.0f);
+        // Spinning: the run gives out, 4 m/s down to 1, straight on.
+        require(near(ms::slip_desired_horizontal(state, 122u).x, 3.875f, 1e-4f));
+        require(near(ms::slip_desired_horizontal(state, 133u).x, 1.125f, 1e-4f));
+        // The slide takes over from there: 4 ticks up to its fastest.
+        require(near(ms::slip_desired_horizontal(state, 134u).x, 1.75f, 1e-4f));
+        require(ms::slip_desired_horizontal(state, 137u).x > 12.0f);
+        require(ms::slip_desired_horizontal(state, 138u).x > 13.0f);
         // Locked: no second trigger.
         require(!ms::slip_check(state, &rules, true, true, true, false, kSprint, kDt, 123u));
         require(near(state.velocity.x, 14.0f, 1e-4f));
@@ -115,7 +118,7 @@ int main() {
         ne::SlipState at_once;
         require(ms::slip_check(at_once, &no_fall, true, true, true, false, kSprint, kDt, 5u));
         require(at_once.phase == ne::SlipPhase::kSlide);
-        require(ms::slip_desired_horizontal(at_once, 5u).z < -13.0f);
+        require(near(ms::slip_desired_horizontal(at_once, 5u).z, -1.75f, 1e-4f));
     }
 
     // Nothing fills it: inside the grace, standing still, or moved by
@@ -144,26 +147,31 @@ int main() {
         require(run_until_slip(state, rules, 3u) == 23);
     }
 
-    // The whole slip, stepped as the solver asks: 12 ticks of fall in place,
-    // 30 of slide summing to 7 m and slowing every tick, 15 down, then free
+    // The whole slip, stepped as the solver asks: 12 ticks of spin over
+    // 1 m, 30 of slide summing to 7 m, quickening for 4 and slowing after, 15 down, then free
     // and immune for 30: a sprint does not slip until the immunity is over.
     {
         ne::SlipState state;
         require(ms::slip_check(state, &rules, true, true, true, false, kRun, kDt, 0u));
         std::uint32_t tick = 0u;
+        float spun = 0.0f;
         for (; tick < 12u; ++tick) {
-            require(ms::slip_desired_horizontal(state, tick) == glm::vec3{0.0f});
-            require(ms::slip_after_step(state, 0.0f, true, kDt, tick) ==
+            const float speed = glm::length(ms::slip_desired_horizontal(state, tick));
+            spun += speed * kDt;
+            require(ms::slip_after_step(state, speed * kDt, true, kDt, tick) ==
                     ms::SlipStepEnd::kNone);
             require(state.phase == ne::SlipPhase::kFall);
         }
+        require(near(spun, 1.0f, 1e-3f));
+        require(state.remaining_meters == 7.0f);
         float slid = 0.0f;
-        float last_speed = 1e9f;
+        float last_speed = 1.125f;
         int slide_ticks = 0;
         while (state.recover_until_tick == 0u && slide_ticks < 100) {
             const glm::vec3 v = ms::slip_desired_horizontal(state, tick);
             const float speed = glm::length(v);
-            require(speed < last_speed);
+            require(slide_ticks < 4 ? speed > last_speed : slide_ticks == 4 || speed < last_speed);
+            require(speed < 14.0f);
             last_speed = speed;
             slid += speed * kDt;
             ms::slip_after_step(state, speed * kDt, true, kDt, tick);
@@ -196,17 +204,16 @@ int main() {
         require(ms::slip_check(state, &rules, true, true, true, false, kSprint, kDt, tick));
     }
 
-    // The fall is in place: 12 ticks before the slide's first.
+    // Held against a wall the spin still runs its 12 ticks.
     {
         ne::SlipState state;
         require(ms::slip_check(state, &rules, true, true, true, false, kSprint, kDt, 50u));
         for (std::uint32_t tick = 50u; tick < 62u; ++tick) {
-            require(ms::slip_desired_horizontal(state, tick) == glm::vec3{0.0f});
             ms::slip_after_step(state, 0.0f, true, kDt, tick);
             require(state.phase == ne::SlipPhase::kFall);
             require(state.recover_until_tick == 0u);
         }
-        require(glm::length(ms::slip_desired_horizontal(state, 62u)) > 13.0f);
+        require(state.remaining_meters == 7.0f);
     }
 
     // A wall: under a quarter of the slide's speed made good ends it at once.

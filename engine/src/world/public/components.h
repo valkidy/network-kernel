@@ -1638,8 +1638,8 @@ struct SlipState {
     std::uint32_t until_tick = 0;
     std::uint32_t recover_until_tick = 0;  // 0 while falling or sliding
     std::uint16_t recover_ticks = 0;
-    // ABI 116: the slip falls in place until slide_start_tick, then slides
-    // for slide_ticks, slowing linearly from velocity to a stop. Up again,
+    // ABI 116: the slip spins nearly in place until slide_start_tick, then
+    // slides for slide_ticks, velocity its fastest. Up again,
     // it does not slip before immune_until_tick (0: not immune).
     std::uint32_t slide_start_tick = 0;
     std::uint16_t slide_ticks = 0;

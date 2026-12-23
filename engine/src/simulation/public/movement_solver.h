@@ -73,10 +73,9 @@ struct SlipRules {
 // status's grace. moves_itself: the actor's own input moves it this tick;
 // charging: a charge does. A sprint or a charge slips at once; a run fills the
 // meter by the distance it asks for, and slips when it reaches
-// run_distance_meters. Returns whether it slipped this tick: it falls in
-// place for fall_ticks (this tick the first), then slides along
-// desired_horizontal's direction for slide_ticks, slowing linearly from twice
-// the average speed to a stop. Before immune_until_tick nothing counts.
+// run_distance_meters. Returns whether it slipped this tick: it spins on
+// the spot for fall_ticks (this tick the first), carried on a little, then
+// slides along desired_horizontal's direction for slide_ticks. Before immune_until_tick nothing counts.
 bool slip_check(
     SlipState& state,
     const SlipRules* rules,
@@ -88,9 +87,10 @@ bool slip_check(
     float fixed_delta_seconds,
     std::uint32_t current_tick);
 
-// The horizontal velocity a held slip moves at on current_tick: none while it
-// falls or is down; on the slide's tick k of T, velocity * (T - k - 0.5) / T,
-// whose sum over the slide is exactly slide_distance_meters.
+// The horizontal velocity a held slip moves at on current_tick. The fall runs
+// down to 1 m/s, from 4 over 12 ticks: 1 m. The slide goes from rest up to
+// velocity in 4 ticks and slows linearly to a stop, summing over its ticks to
+// exactly slide_distance_meters. Down, none.
 glm::vec3 slip_desired_horizontal(const SlipState& state, std::uint32_t current_tick);
 
 enum class SlipStepEnd : std::uint8_t {
@@ -101,7 +101,7 @@ enum class SlipStepEnd : std::uint8_t {
 };
 
 // After the step: traveled_meters is the horizontal distance the step made
-// good. The fall makes none. The slide ends after slide_ticks, after
+// good. The fall ends on its tick, wall or not. The slide ends after slide_ticks, after
 // slide_distance_meters, or against a wall (under a quarter of its speed made
 // good), and the actor is down for recover_ticks; then the slip is over and
 // it is immune for immune_ticks. Leaving the ground, falling or sliding,

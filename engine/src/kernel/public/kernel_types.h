@@ -8,7 +8,7 @@
  * 116: a slip falls, then slides, then is down (BOSS playtest 2026-12-18
  *     item 16). KernelActionDefinition appends slip_fall_ticks,
  *     slip_slide_ticks, slip_immune_ticks and reserved_slip0 after
- *     slip_recover_ticks: apply_slip falls in place for slip_fall_ticks,
+ *     slip_recover_ticks: apply_slip spins on about 1 m for slip_fall_ticks,
  *     then slides along the way it was moving for slip_slide_ticks, slowing
  *     linearly to a stop over slip_slide_distance_meters (it no longer keeps
  *     the speed it had), and after getting up cannot slip again for
@@ -828,7 +828,7 @@ typedef enum KernelFootholdQueryType {
  * after the slide. Not set for a slide that left the ground: that is a
  * knockback's fall. */
 #define KERNEL_VISUAL_FLAG_SLIPPING UINT32_C(0x00020000)
-/* Which part of a slip (ABI 116), only with SLIPPING: falling in place before
+/* Which part of a slip (ABI 116), only with SLIPPING: its feet spinning before
  * the slide, or down after it. SLIPPING with neither is the slide. */
 #define KERNEL_VISUAL_FLAG_SLIP_FALLING UINT32_C(0x00040000)
 #define KERNEL_VISUAL_FLAG_SLIP_DOWN UINT32_C(0x00080000)
@@ -1604,7 +1604,7 @@ typedef struct KernelActionDefinition {
     float slip_slide_distance_meters;
     uint16_t slip_grace_ticks;
     uint16_t slip_recover_ticks;
-    /* apply_slip only (ABI 116). The ticks it falls in place before the
+    /* apply_slip only (ABI 116). The ticks its feet spin before the
      * slide, at most KERNEL_MAX_SLIP_TICKS. The slide's length, ticks: at
      * least 1 and at most KERNEL_MAX_SLIP_TICKS; it slows linearly to a stop
      * from twice slip_slide_distance_meters / slip_slide_ticks, which may be
