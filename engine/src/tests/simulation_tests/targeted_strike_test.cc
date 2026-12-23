@@ -279,9 +279,63 @@ void aim_at_unsupported_block_is_refused() {
     require(scene.weapon().ammo[0] == 3u);
 }
 
+// With a lead, a strike on a moving actor lands where it will be: its
+// horizontal velocity for that long, no faster than it runs, stopped by a wall
+// and given up where there is no ground. Without one, or standing still, under
+// it.
+void lead_lands_ahead_of_a_moving_actor() {
+    const auto strike = [](std::uint8_t lead, const glm::vec3& at, const glm::vec3& velocity,
+                           bool thrown = false) {
+        Scene scene;
+        const network_example::NetId target = scene.world.spawn_player(2, at);
+        const auto entity = *scene.world.find_entity(target);
+        scene.world.registry().get_or_emplace<network_example::Velocity>(entity).linear = velocity;
+        network_example::MovementState movement{};
+        movement.speed_meters_per_second = 4.0f;
+        movement.sprint_speed_meters_per_second = 6.0f;
+        scene.world.registry().emplace_or_replace<network_example::MovementState>(
+            entity, movement);
+        if (thrown) scene.world.registry().emplace<network_example::ImpulseLockout>(entity);
+        scene.world.registry()
+            .get<network_example::WeaponTuning>(*scene.world.find_entity(scene.player))
+            .definitions[kStrikeWeapon].strike_lead_ticks = lead;
+        network_example::HistoryFrame frame;
+        frame.valid = true;
+        network_example::HitVolumeSnapshot volume;
+        volume.net_id = target;
+        volume.center = at + glm::vec3{0.0f, 1.0f, 0.0f};
+        volume.half_extents = glm::vec3{0.4f, 0.8f, 0.4f};
+        volume.alive = 1;
+        frame.volumes.push_back(volume);
+        const FireResult result = fire_at(scene, volume.center, &frame);
+        require(result.landed.has_value());
+        require(std::fabs(result.landed->y) < 0.01f);
+        return *result.landed;
+    };
+    const glm::vec3 at{-5.0f, 0.0f, 0.0f};
+    // The aim meets the near face of the box: 0.4 m short of `at`.
+    const glm::vec3 met{-4.6f, 0.0f, 0.0f};
+    require(near(strike(0, at, {0.0f, 0.0f, 4.0f}), met, 0.05f));
+    require(near(strike(45, at, {0.0f, 0.0f, 0.0f}), met, 0.05f));
+    require(near(strike(45, at, {0.0f, 0.0f, 4.0f}), met + glm::vec3{0.0f, 0.0f, 6.0f}, 0.05f));
+    // Straight away from the shooter, and falling: only the ground speed leads.
+    require(near(strike(45, at, {-4.0f, -9.0f, 0.0f}), met + glm::vec3{-6.0f, 0.0f, 0.0f}, 0.05f));
+    // Thrown by a knockback: under it.
+    require(near(strike(45, at, {0.0f, 0.0f, -13.0f}, true), met, 0.05f));
+    // Sliding at 13 m/s: led at the 6 m/s sprint.
+    require(near(strike(45, at, {0.0f, 0.0f, -13.0f}), met + glm::vec3{0.0f, 0.0f, -9.0f}, 0.05f));
+    // Into the wall whose near face is x = 9.5.
+    const glm::vec3 walled = strike(45, {6.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 0.0f});
+    require(walled.x > 9.3f && walled.x < 9.5f);
+    // Off the ground's edge at x = -20: under it instead.
+    require(near(strike(45, {-18.0f, 0.0f, 0.0f}, {-4.0f, 0.0f, 0.0f}),
+                 {-17.6f, 0.0f, 0.0f}, 0.05f));
+}
+
 }  // namespace
 
 int main() {
+    lead_lands_ahead_of_a_moving_actor();
     aim_at_ground_lands_there();
     aim_at_wall_lands_at_its_foot();
     aim_at_actor_lands_under_it();

@@ -7,4 +7,6 @@ reserve_magazines: 65535
 max_range: 30.0
 fire_action_template: king_ice_cone_cast
 reload_action_template: shared_reload
-projectile_template: king_ice_cone_scatter
+# One cone, where the player will be when it grows, 45 ticks of warning on.
+projectile_template: king_ice_cone_marker
+strike_lead_ticks: 45

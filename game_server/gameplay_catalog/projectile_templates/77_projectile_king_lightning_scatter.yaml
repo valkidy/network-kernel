@@ -1,0 +1,23 @@
+# Each bolt of the king's advanced lightning: its warning lands within 3 m of
+# where the player is at that commit, as gingerbread_mage_lightning_scatter.
+# Nothing to show: Unity draws the marker.
+id: 77
+name: king_lightning_scatter
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 1
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_repeated
+    parameters:
+      template: king_lightning_marker
+      position: event.position
+      direction: event.direction
+      lifetime: 30
+      count: 1
+      scatter_radius: 3.0
+      lifetime_spread: 0

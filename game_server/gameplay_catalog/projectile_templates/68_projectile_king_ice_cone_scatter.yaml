@@ -1,7 +1,9 @@
-# The gingerbread king's ice cone, as a strike lands it (W5b, K2c): a tick
-# later it puts the real marker (king_ice_cone_marker, 45 ticks of warning)
-# somewhere within 3 m of where it was aimed, so a pillar does not grow right
-# under the target every time. Nothing to show: Unity draws the marker.
+# The gingerbread king's advanced ice cone, as a strike lands it (W5b, K2c):
+# a tick later it puts three real markers (king_ice_cone_marker, 45 ticks of
+# warning) at random within 5 m of where it landed, which is where the player
+# is heading (strike_lead_ticks). 5 m against a 3.5 m blast: standing in the
+# middle is caught by about half of them, not by all three. Nothing to show:
+# Unity draws the markers.
 id: 68
 name: king_ice_cone_scatter
 type: standard
@@ -19,6 +21,6 @@ triggers:
       position: event.position
       direction: event.direction
       lifetime: 45
-      count: 1
-      scatter_radius: 3.0
+      count: 3
+      scatter_radius: 5.0
       lifetime_spread: 0

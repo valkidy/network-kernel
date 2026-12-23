@@ -222,6 +222,54 @@ glm::vec3 compensated_projectile_origin(
     return historical_shooter->center + muzzle_offset;
 }
 
+// Where an actor will be in `seconds`, from where the aim met it: along its
+// horizontal velocity, held to the fastest it moves under its own power, so a
+// slide is not carried on for a second and a half. One thrown by a knockback is
+// not going anywhere of its own: under it. A wall in the way stops it there.
+glm::vec3 lead_actor(
+    World& world,
+    NetId actor_net_id,
+    NetId shooter_net_id,
+    const glm::vec3& from,
+    float seconds,
+    std::uint32_t ground_mask) {
+    const std::optional<entt::entity> actor = world.find_entity(actor_net_id);
+    if (!actor.has_value()) return from;
+    const Velocity* velocity = world.registry().try_get<Velocity>(*actor);
+    if (velocity == nullptr ||
+        world.registry().all_of<ImpulseLockout>(*actor)) {
+        return from;
+    }
+    glm::vec3 travel{velocity->linear.x, 0.0f, velocity->linear.z};
+    const float speed = glm::length(travel);
+    if (speed < 0.01f) return from;
+    float led_speed = speed;
+    if (const MovementState* movement =
+            world.registry().try_get<MovementState>(*actor)) {
+        led_speed = std::min(
+            speed,
+            std::max(
+                movement->speed_meters_per_second,
+                movement->sprint_speed_meters_per_second *
+                        movement->speed_multiplier +
+                    movement->speed_additive));
+    }
+    const glm::vec3 direction = travel / speed;
+    const float distance = led_speed * seconds;
+    if (distance <= 0.0f) return from;
+    physics::RayCastRequest path{};
+    path.origin = from;
+    path.direction = direction;
+    path.max_distance = distance;
+    path.filter = collision_filter_from_mask(ground_mask);
+    path.filter.ignored_entity_net_id = shooter_net_id;
+    physics::CollisionHit wall{};
+    if (world.collision_world()->ray_cast_closest(path, &wall)) {
+        return wall.position + wall.normal * 0.1f;
+    }
+    return from + direction * distance;
+}
+
 // Where a targeted strike lands, or nothing if the aim does not reach one.
 //
 // Two rays. The first follows the aim up to max_range and stops on the first
@@ -235,13 +283,18 @@ glm::vec3 compensated_projectile_origin(
 //
 // A server-driven agent (no peer) casts past its own side: it aims at a player,
 // not at whichever of its own walks between them.
+//
+// With `lead_seconds`, an aim that meets an actor lands where that actor will
+// be by then (lead_actor); with no ground there -- past a ledge -- under it, as
+// without a lead.
 std::optional<glm::vec3> resolve_strike_target(
     World& world,
     const HistoryFrame* rewind_frame,
     NetId shooter_net_id,
     const glm::vec3& origin,
     const glm::vec3& direction,
-    float max_range) {
+    float max_range,
+    float lead_seconds) {
     const physics::PhysicsWorld* collision_world = world.collision_world();
     if (collision_world == nullptr || max_range <= 0.0f) {
         return std::nullopt;
@@ -250,6 +303,7 @@ std::optional<glm::vec3> resolve_strike_target(
         KERNEL_COLLISION_LAYER_TERRAIN | KERNEL_COLLISION_LAYER_STATIC_OBSTACLE;
 
     bool found = false;
+    NetId hit_actor = 0;
     float nearest = max_range;
     glm::vec3 point{0.0f};
     // Off the surface the first ray met, so the drop starts in the open: back
@@ -284,6 +338,7 @@ std::optional<glm::vec3> resolve_strike_target(
             nearest = actor_hit.distance;
             point = actor_hit.impact_position;
             lift = glm::vec3{0.0f};
+            hit_actor = actor_hit.net_id;
         }
     } else {
         physics::RayCastRequest actor_ray = world_ray;
@@ -302,6 +357,7 @@ std::optional<glm::vec3> resolve_strike_target(
             nearest = actor_hit.distance;
             point = actor_hit.position;
             lift = glm::vec3{0.0f};
+            hit_actor = actor_hit.identity.entity_net_id;
         }
     }
     if (!found) {
@@ -309,11 +365,20 @@ std::optional<glm::vec3> resolve_strike_target(
     }
 
     physics::RayCastRequest drop{};
-    drop.origin = point + lift + glm::vec3{0.0f, 0.05f, 0.0f};
     drop.direction = glm::vec3{0.0f, -1.0f, 0.0f};
     drop.max_distance = max_range;
     drop.filter = collision_filter_from_mask(kGroundMask);
     physics::CollisionHit ground{};
+    if (hit_actor != 0u && lead_seconds > 0.0f) {
+        drop.origin =
+            lead_actor(
+                world, hit_actor, shooter_net_id, point, lead_seconds, kGroundMask) +
+            glm::vec3{0.0f, 0.05f, 0.0f};
+        if (collision_world->ray_cast_closest(drop, &ground)) {
+            return ground.position;
+        }
+    }
+    drop.origin = point + lift + glm::vec3{0.0f, 0.05f, 0.0f};
     if (!collision_world->ray_cast_closest(drop, &ground)) {
         return std::nullopt;
     }
@@ -1096,7 +1161,9 @@ void simulate_weapons(
                         projectile_launch_position(
                             player_view.get<Transform>(player_entity)),
                         input_aim_to_world(queued_input.input),
-                        definition->max_range);
+                        definition->max_range,
+                        static_cast<float>(definition->strike_lead_ticks) *
+                            context.fixed_delta_seconds);
                 } else if (strike_template != nullptr) {
                     const std::optional<SurfaceStrikeTarget> surface =
                         resolve_surface_strike_target(
