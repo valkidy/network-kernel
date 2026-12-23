@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- updates slip spin travel and acceleration into the slide
+- updates king spell warnings, lightning lead and ice/slam areas
+
+
+0.7.0 release notes:
+
 - exposes targeted strike lead ticks in managed weapon definitions
 - updates slip action interruption and stumble timing with mage combat tuning
 
