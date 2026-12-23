@@ -1,12 +1,12 @@
 // The slip status end to end (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the
 // shipped status (1009), applied by a real hit, on the shipped player
-// (run 4 m/s, sprint 6 m/s; action_slip_apply: run 3 m, fall 12 ticks, slide
+// (run 4 m/s, sprint 6 m/s; action_slip_apply: run 3 m, fall 6 ticks, slide
 // 7 m in 30 ticks, grace 6, recover 15, immune 30 ticks; ABI 116):
 //
 //   - standing still never slips;
 //   - a run slips once it has asked for 3 m (23 ticks at 4 m/s), and carries
 //     KERNEL_VISUAL_FLAG_SLIPPING from that tick;
-//   - it falls in place for 12 ticks (SLIP_FALLING), then slides along the
+//   - it falls in place for 6 ticks (SLIP_FALLING), then slides along the
 //     run's direction whatever the stick says, 7 m slowing to a stop, then
 //     is down for 15 ticks (SLIP_DOWN), then it is its own again;
 //   - a weapon will not fire while it slips;
@@ -384,14 +384,14 @@ int main() {
                  falling_ticks, fall_moved, slide, down_ticks, locked, back_step);
     require(state_of(arena.kernel, arena.target.net_id).ammo[0] == ammo_before);
     require(back_step < 0.01f);  // the stick moved nothing
-    require(falling_ticks == 12);
+    require(falling_ticks == 6);
     require(fall_moved < 0.01f);  // the fall is in place
     // 7 m in all; the last step may overshoot a little.
     require(slide > 6.9f && slide < 7.05f);
     // The last slide tick's step already reads as down.
     require(down_ticks >= 15 && down_ticks <= 16);
-    // 12 of fall, 30 of slide and 15 down, give or take the ends.
-    require(locked >= 55 && locked <= 58);
+    // 6 of fall, 30 of slide and 15 down, give or take the ends.
+    require(locked >= 49 && locked <= 52);
     // Its own again: the stick moves it back.
     const KernelVec3 free_at = arena.target_at();
     require(!arena.target_tick(back, false));
@@ -409,7 +409,7 @@ int main() {
     arena.idle(10);
     require(arena.target_tick(forward, true));
     slide_from = arena.target_at();
-    for (int index = 0; index < 11; ++index) arena.target_tick(back, false);
+    for (int index = 0; index < 5; ++index) arena.target_tick(back, false);
     require(horizontal_distance(slide_from, arena.target_at()) < 0.01f);
     const KernelVec3 sprint_fall_end = arena.target_at();
     arena.target_tick(back, false);
@@ -418,11 +418,11 @@ int main() {
     std::fprintf(stderr, "slip: sprint slide first step %.4f m (expect %.4f)\n",
                  sprint_step, expect_step);
     require(std::fabs(sprint_step - expect_step) < 0.02f);
-    int sprint_locked = 13;
+    int sprint_locked = 7;
     while (arena.target_tick(back, false) && sprint_locked < 200) ++sprint_locked;
     std::fprintf(stderr, "slip: sprint slip held %d ticks\n", sprint_locked);
-    // The same 12 + 30 + 15 as the run's: the slide's length is its own.
-    require(sprint_locked >= 55 && sprint_locked <= 58);
+    // The same 6 + 30 + 15 as the run's: the slide's length is its own.
+    require(sprint_locked >= 49 && sprint_locked <= 52);
 
     // Off the edge: the plane ends at z = -100. A sprint slip from -98
     // slides off it and falls on, whatever the stick says.
