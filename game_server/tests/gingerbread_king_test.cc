@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -378,7 +379,69 @@ int main() {
         require(ahead >= 2);
         // Three on one tick add up: 4 m/s each.
         require(fastest_up <= 12.5f);
-        require(furthest_cone < 5.8f && furthest_from_cast > 6.5f);
+        require(furthest_cone < 4.8f && furthest_from_cast > 5.0f);
+    }
+
+    // The advanced lightning at the same runner: each bolt comes down round
+    // where the runner is by then, and no two of a cast on one spot. A warning
+    // is told by what it is: a projectile still on the ground, held 51 ticks for
+    // the chain under it; its bolt lands 45 after it appears.
+    {
+        struct Seen { KernelVec3 at; int first; int last; };
+        std::map<std::uint32_t, Seen> seen;
+        std::vector<KernelVec3> path;
+        for (int tick = 0; tick < 3600; ++tick) {
+            require(Kernel_ServerSetEntityHealth(kernel, player, full_hp));
+            if (tick % 300 == 0) {
+                place(king, {40.0f, 0.0f, 0.0f});
+                place(player, {27.0f, 0.0f, -20.0f});
+            }
+            drive(player, {0.0f, 1.0f});
+            step();
+            path.push_back(state_of(player).position);
+            std::array<KernelServerEntityState, 256> states{};
+            for (auto& s : states) s.struct_size = sizeof(s);
+            const std::uint32_t count = Kernel_ServerQueryEntities(kernel, 0u, states.data(), 256u);
+            for (std::uint32_t i = 0; i < std::min(count, 256u); ++i) {
+                if (states[i].entity_type != KernelEntityType_Projectile ||
+                    std::fabs(states[i].position.y) > 0.2f) {
+                    continue;
+                }
+                const auto added = seen.emplace(states[i].net_id, Seen{states[i].position, tick, tick});
+                if (!added.second) added.first->second.last = tick;
+            }
+        }
+        int landed = 0, on_target = 0, same_spot = 0;
+        float furthest_bolt = 0.0f;
+        const Seen* previous = nullptr;
+        KernelVec3 previous_offset{};
+        for (const auto& [id, warning] : seen) {
+            const int life = warning.last - warning.first + 1;
+            if (life < 50 || life > 52) continue;
+            const int lands = warning.first + 45;
+            if (lands >= static_cast<int>(path.size()) || lands < 60) continue;
+            const KernelVec3 runner = path[lands];
+            // Running straight from before the commit to the landing.
+            if (std::fabs(runner.z - path[lands - 56].z - 4.0f * 56.0f / 30.0f) > 0.3f) continue;
+            ++landed;
+            const KernelVec3 offset{warning.at.x - runner.x, 0.0f, warning.at.z - runner.z};
+            const float miss = std::hypot(offset.x, offset.z);
+            furthest_bolt = std::max(furthest_bolt, miss);
+            if (miss < 1.25f) ++on_target;
+            if (previous != nullptr && warning.first - previous->first < 15 &&
+                flat_distance(offset, previous_offset) < 0.05f) {
+                ++same_spot;
+            }
+            previous = &warning;
+            previous_offset = offset;
+        }
+        std::printf("[king] lightning at a runner: %d bolts at a steady run, within %.2f m of it, "
+                    "%d with it inside the blast, %d on the last one's spot\n",
+                    landed, furthest_bolt, on_target, same_spot);
+        require(landed >= 12);
+        require(furthest_bolt < 3.8f);
+        require(on_target > 0);
+        require(same_spot == 0);
     }
 
     // A warrior charging at a cone that grew in its way.

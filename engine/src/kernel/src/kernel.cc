@@ -11467,8 +11467,7 @@ bool KernelEngine::snapshot_entity_has_required_metadata(
     }
     if (entity.type == EntityType::kProjectile) {
         return replicated != client_replicated_entities_.end() &&
-               replicated->projectile_template_id != 0u &&
-               replicated->collider_template_id != 0u;
+               replicated->projectile_template_id != 0u;
     }
     return true;
 }
@@ -18421,9 +18420,10 @@ void KernelEngine::rebuild_render_states_from_snapshot(
             replicated->actor_template_id == 0u) {
             continue;
         }
+        // Not its collider: a marker collides with nothing and names none, and
+        // is there to be seen.
         if (entity.type == EntityType::kProjectile &&
-            (replicated->projectile_template_id == 0u ||
-             replicated->collider_template_id == 0u)) {
+            replicated->projectile_template_id == 0u) {
             continue;
         }
 
@@ -18534,8 +18534,7 @@ void KernelEngine::rebuild_render_states_from_snapshot(
             continue;
         }
         if (entity.type == EntityType::kProjectile &&
-            (entity.projectile_template_id == 0u ||
-             entity.collider_template_id == 0u)) {
+            entity.projectile_template_id == 0u) {
             continue;
         }
         if (before_its_spawn(entity)) {

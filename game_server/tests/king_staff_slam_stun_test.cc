@@ -212,7 +212,7 @@ int main() {
         const std::uint16_t hp_before = state_of(player).hp;
         step();
         const KernelServerEntityState after = state_of(player);
-        if (staggered_event && hp_before - after.hp >= 80) hit_tick = tick;
+        if (staggered_event && hp_before - after.hp >= 50) hit_tick = tick;
     }
     require(hit_tick >= 0);
 

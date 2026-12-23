@@ -135,7 +135,7 @@ bool slip_check(
     state.meter_meters = 0.0f;
     state.locked = true;
     // The slide goes the way it was moving, at its own speed: twice the
-    // average, slowing linearly to a stop over slide_ticks.
+    // average at its fastest.
     const float slide_seconds =
         static_cast<float>(rules->slide_ticks) * fixed_delta_seconds;
     state.velocity = (horizontal / speed) *
@@ -154,9 +154,19 @@ bool slip_check(
 
 namespace {
 
-// The slide's speed on its tick k of T, a fraction of its start speed: the
-// midpoint of the linear fall over that tick, so the T ticks sum to exactly
-// the slide's distance.
+// The spin in place (playtest 2026-12-24): the feet lose their hold and what
+// is left of the run runs out, down to 1 m/s as the slide starts. Counted back
+// from the slide, so every 12-tick fall goes 1 m, however fast it came in.
+constexpr float kSlipSpinEndSpeed = 1.0f;
+constexpr float kSlipSpinSpeedPerTick = 0.25f;
+
+// The slide gathers its speed over these ticks (0.13 s) instead of starting at
+// it.
+constexpr std::uint32_t kSlipSlideRampTicks = 4u;
+
+// The slide's speed on its tick k of T, a fraction of its fastest: up linearly
+// over the ramp, then down linearly to a stop, each tick at its midpoint. Both
+// slopes average a half, so the T ticks sum to exactly the slide's distance.
 float slip_slide_fraction(const SlipState& state, std::uint32_t current_tick) {
     const std::int32_t k =
         static_cast<std::int32_t>(current_tick - state.slide_start_tick);
@@ -165,7 +175,10 @@ float slip_slide_fraction(const SlipState& state, std::uint32_t current_tick) {
         return 0.0f;
     }
     const float ticks = static_cast<float>(state.slide_ticks);
-    return (ticks - static_cast<float>(k) - 0.5f) / ticks;
+    const float ramp = static_cast<float>(
+        std::min<std::uint32_t>(kSlipSlideRampTicks, state.slide_ticks / 2u));
+    const float middle = static_cast<float>(k) + 0.5f;
+    return middle < ramp ? middle / ramp : (ticks - middle) / (ticks - ramp);
 }
 
 }  // namespace
@@ -173,6 +186,17 @@ float slip_slide_fraction(const SlipState& state, std::uint32_t current_tick) {
 glm::vec3 slip_desired_horizontal(const SlipState& state, std::uint32_t current_tick) {
     if (!state.locked || state.recover_until_tick != 0u) {
         return glm::vec3{0.0f};
+    }
+    const std::int32_t until_slide =
+        static_cast<std::int32_t>(state.slide_start_tick - current_tick);
+    if (until_slide > 0) {
+        const float fastest = glm::length(state.velocity);
+        if (!(fastest > 1e-3f)) {
+            return glm::vec3{0.0f};
+        }
+        const float speed = kSlipSpinEndSpeed + kSlipSpinSpeedPerTick *
+            (static_cast<float>(until_slide) - 0.5f);
+        return state.velocity * (std::min(speed, fastest) / fastest);
     }
     return state.velocity * slip_slide_fraction(state, current_tick);
 }

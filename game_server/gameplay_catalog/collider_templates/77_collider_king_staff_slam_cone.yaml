@@ -1,8 +1,9 @@
 id: 77
 name: king_staff_slam_cone
 shape: cone
-# 4 m at the king's old scale 1.35, doubled with him to 2.7.
-range: 8.0
+# From his middle, 1.8 m inside his body: 3.2 m past it (playtest 2026-12-24:
+# 8 m made the staff his best spell; it is there to clear whoever crowds him).
+range: 5.0
 fov_degrees: 140.0
 purpose: damage
 layer: projectile

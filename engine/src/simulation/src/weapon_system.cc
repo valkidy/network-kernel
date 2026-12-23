@@ -1343,7 +1343,12 @@ void simulate_weapons(
                     current_tick,
                     context.fixed_delta_seconds,
                     events,
-                    strike_actor);
+                    strike_actor,
+                    // Every commit of a cast is the same action instance, so
+                    // without this each would scatter to the same spot. The
+                    // first keeps salt 0, which is what a client derives a
+                    // strike's chain with.
+                    commit.commit_count > 0u ? commit.commit_count - 1u : 0u);
             } else if (definition->mode == WeaponFireMode::kProjectile) {
                 const RuntimeProjectileTemplate* projectile_template =
                     world.find_projectile_template(definition->projectile_template_id);
