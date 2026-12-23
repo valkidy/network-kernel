@@ -283,17 +283,17 @@ std::vector<float> slides(
             // The slide is how far it got. Where the slide ends inside
             // another actor, the step after it pushes the two apart (the
             // overlap a slide through a crowd leaves); counted apart.
-            // The fall before the slide (ABI 116) goes about 1 m: not a stop.
-            const bool falling =
-                (state.visual_flags & KERNEL_VISUAL_FLAG_SLIP_FALLING) != 0u;
-            if (slipping && r.slipped && !r.stopped && !falling) {
-                const float from = horizontal_distance(r.before, state.position);
-                if (from + 0.002f < r.furthest ||
-                    horizontal_distance(state.position, r.previous) < 0.002f) {
+            // The slide's last step, a centimetre or a wall's stop, already
+            // reads as down.
+            const bool down =
+                (state.visual_flags & KERNEL_VISUAL_FLAG_SLIP_DOWN) != 0u;
+            if (slipping && r.slipped && !r.stopped) {
+                if (down) {
                     r.stopped = true;
                     r.stop = state.position;
                 } else {
-                    r.furthest = from;
+                    r.furthest = std::max(
+                        r.furthest, horizontal_distance(r.before, state.position));
                 }
             }
             if (!slipping && r.slipped && !r.done) {
@@ -323,8 +323,8 @@ int main() {
     const std::vector<std::uint8_t> scene =
         read_bytes(runfiles_catalog() / "mesh_assets" / "jolt" / "plane_200x200.joltmesh");
 
-    // Alone: 1 m of spin and the full 7 m of slide (the last step may
-    // overshoot a little).
+    // Alone: the full 8 m, fall and slide (the last step may overshoot
+    // a little).
     const std::vector<float> lone = slides(config, scene, 8115, "lone", {{0, 0, true}}, 0.0f);
     require(lone[0] > 7.8f && lone[0] < 8.2f);
 

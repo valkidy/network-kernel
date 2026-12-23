@@ -8,10 +8,9 @@
  * 116: a slip falls, then slides, then is down (BOSS playtest 2026-12-18
  *     item 16). KernelActionDefinition appends slip_fall_ticks,
  *     slip_slide_ticks, slip_immune_ticks and reserved_slip0 after
- *     slip_recover_ticks: apply_slip spins on about 1 m for slip_fall_ticks,
- *     then slides along the way it was moving for slip_slide_ticks, slowing
- *     linearly to a stop over slip_slide_distance_meters (it no longer keeps
- *     the speed it had), and after getting up cannot slip again for
+ *     slip_recover_ticks: apply_slip speeds up for slip_fall_ticks, then
+ *     slides along the way it was moving for slip_slide_ticks, slowing
+ *     linearly to a stop, slip_slide_distance_meters in all, and after getting up cannot slip again for
  *     slip_immune_ticks (limit KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK on the
  *     slide's start speed). KERNEL_VISUAL_FLAG_SLIP_FALLING (0x40000) and
  *     _SLIP_DOWN (0x80000) say which part, with SLIPPING. Snapshot schema
@@ -1596,7 +1595,8 @@ typedef struct KernelActionDefinition {
     float hover_height_meters;
     float hover_vertical_speed;
     /* apply_slip only (ABI 112); zero on every other action. How far the
-     * subject may run on its own before it slips, and how far it slides:
+     * subject may run on its own before it slips, and how far it goes on
+     * from there, the fall and the slide together:
      * both finite and in (0, KERNEL_MAX_SLIP_DISTANCE]. The ticks from the
      * status starting in which nothing counts, and that it stays down after
      * the slide: both at most KERNEL_MAX_SLIP_TICKS. */
@@ -1606,9 +1606,10 @@ typedef struct KernelActionDefinition {
     uint16_t slip_recover_ticks;
     /* apply_slip only (ABI 116). The ticks its feet spin before the
      * slide, at most KERNEL_MAX_SLIP_TICKS. The slide's length, ticks: at
-     * least 1 and at most KERNEL_MAX_SLIP_TICKS; it slows linearly to a stop
-     * from twice slip_slide_distance_meters / slip_slide_ticks, which may be
-     * at most KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK. The ticks after getting
+     * least 1 and at most KERNEL_MAX_SLIP_TICKS; the fall speeds up linearly
+     * from the speed it slipped at and the slide slows linearly to a stop.
+     * Twice slip_slide_distance_meters / slip_slide_ticks, the slide's start
+     * speed when nothing falls first, may be at most KERNEL_MAX_SLIP_SLIDE_METERS_PER_TICK. The ticks after getting
      * up in which it cannot slip again, at most KERNEL_MAX_SLIP_TICKS. */
     uint16_t slip_fall_ticks;
     uint16_t slip_slide_ticks;
