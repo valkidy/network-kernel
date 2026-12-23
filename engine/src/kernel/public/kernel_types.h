@@ -3240,6 +3240,14 @@ typedef struct KernelWeaponMechanicsDefinition {
     uint16_t damage;
     float max_range;
     uint8_t pellet_count;
+    /*
+     * KernelWeaponFireMode_TargetedStrike only: aimed at an actor, the strike
+     * lands where that actor will be this many ticks on if it keeps its
+     * horizontal velocity. Zero lands under it; every other fire mode ignores
+     * it. It takes a byte that was padding, so no other field moves and
+     * KERNEL_ABI_VERSION stays.
+     */
+    uint8_t strike_lead_ticks;
     float pellet_spread;
     uint32_t projectile_template_id;
     uint32_t segment_collider_template_id;

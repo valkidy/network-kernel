@@ -7,4 +7,7 @@ reserve_magazines: 65535
 max_range: 30.0
 fire_action_template: king_ice_cone_barrage_cast
 reload_action_template: shared_reload
+# A commit for each player in sight: three cones round where that player will
+# be when they grow, a tick of scatter and 45 of warning on.
 projectile_template: king_ice_cone_scatter
+strike_lead_ticks: 46

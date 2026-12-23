@@ -9,7 +9,8 @@ speed: 0.0
 collision_mask: none
 sync_mode: server_snapshot_only
 # K2b (W5b): one bolt where it was aimed, 30 ticks after the warning
-# appears; the advanced lightning is six of these, each aimed afresh.
+# appears; the advanced lightning is six to eight of these, each
+# aimed afresh (king_lightning_scatter).
 lifetime_ticks: 30
 triggers:
   on_expired:

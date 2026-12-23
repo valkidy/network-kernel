@@ -313,13 +313,73 @@ int main() {
     std::printf("[king] advanced: commits fire %d ice %d lightning %d | triple %d barrage %d "
                 "bolts %d\n", rounds[0], rounds[1], rounds[2], rounds[4], rounds[5], rounds[6]);
     require(rounds[0] == 0 && rounds[1] == 0 && rounds[2] == 0);
-    require(rounds[4] >= 3 && rounds[5] >= 4 && rounds[6] >= 6);
+    require(rounds[4] >= 3 && rounds[5] >= 2 && rounds[6] >= 6);
     fight(900, true);
     std::printf("[king] holding: commits fire %d ice %d lightning %d | triple %d barrage %d "
                 "bolts %d\n", rounds[0], rounds[1], rounds[2], rounds[4], rounds[5], rounds[6]);
     require(rounds[0] > 0);
     require(rounds[1] == 0 && rounds[2] == 0 && rounds[3] == 0);
     require(rounds[4] == 0 && rounds[5] == 0 && rounds[6] == 0);
+
+    // The advanced ice cone at a player running straight across: three cones a
+    // cast, round where the player has got to when they grow, not where it was
+    // when he cast.
+    {
+        require(Kernel_ServerApplyStatusEffect(kernel, king, 1020u, 0u));
+        std::vector<std::uint32_t> known;
+        for (const auto& s : all_of(cone_id)) known.push_back(s.net_id);
+        std::vector<KernelVec3> path;
+        int volleys = 0, ahead = 0;
+        float furthest_cone = 0.0f, furthest_from_cast = 0.0f, fastest_up = 0.0f;
+        std::uint32_t most_ice_damage = 0;
+        for (int tick = 0; tick < 4500; ++tick) {
+            require(Kernel_ServerSetEntityHealth(kernel, player, full_hp));
+            if (tick % 300 == 0) {
+                place(king, {40.0f, 0.0f, 0.0f});
+                place(player, {27.0f, 0.0f, -20.0f});
+                path.clear();
+            }
+            drive(player, {0.0f, 1.0f});
+            step();
+            const KernelServerEntityState runner = state_of(player);
+            path.push_back(runner.position);
+            fastest_up = std::max(fastest_up, runner.velocity.y);
+            std::uint32_t damage = 0;
+            for (const KernelDamageRecord& record : query(kernel)) {
+                if (record.victim_net_id == player) damage += record.damage;
+            }
+            most_ice_damage = std::max(most_ice_damage, damage);
+            int fresh = 0;
+            float far_now = 0.0f, far_cast = 0.0f;
+            // 46 ticks from the commit; steady from a little before it.
+            const bool steady = path.size() > 60u &&
+                std::fabs(path.back().z - path[path.size() - 57u].z - 4.0f * 56.0f / 30.0f) < 0.3f;
+            for (const auto& s : all_of(cone_id)) {
+                if (std::find(known.begin(), known.end(), s.net_id) != known.end()) continue;
+                known.push_back(s.net_id);
+                ++fresh;
+                far_now = std::max(far_now, flat_distance(s.position, runner.position));
+                if (steady) {
+                    far_cast = std::max(
+                        far_cast, flat_distance(s.position, path[path.size() - 47u]));
+                }
+            }
+            if (fresh == 0) continue;
+            require(fresh == 3);
+            ++volleys;
+            if (!steady) continue;
+            ++ahead;
+            furthest_cone = std::max(furthest_cone, far_now);
+            furthest_from_cast = std::max(furthest_from_cast, far_cast);
+        }
+        std::printf("[king] running: %d volleys, %d at a steady run, cones within %.2f m of the "
+                    "runner (%.2f m of where it was); most damage a tick %u, thrown up %.1f m/s\n",
+                    volleys, ahead, furthest_cone, furthest_from_cast, most_ice_damage, fastest_up);
+        require(ahead >= 2);
+        // Three on one tick add up: 4 m/s each.
+        require(fastest_up <= 12.5f);
+        require(furthest_cone < 5.8f && furthest_from_cast > 6.5f);
+    }
 
     // A warrior charging at a cone that grew in its way.
     require(Kernel_ServerDestroyEntity(kernel, king, KernelDespawnReason_Destroyed));

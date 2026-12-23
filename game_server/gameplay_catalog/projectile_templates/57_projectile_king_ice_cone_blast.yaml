@@ -19,5 +19,7 @@ triggers:
     parameters:
       target: event.target
       direction: event.direction
-      strength: [1.0, 6.0]
+      # 4 up, not 6: the advanced cone grows three at once, and what several
+      # give one player on the same tick adds up.
+      strength: [1.0, 4.0]
       lockout: 20

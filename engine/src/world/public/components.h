@@ -604,6 +604,8 @@ struct WeaponMechanicsDefinition {
     std::uint16_t damage = 0;
     float max_range = 0.0f;
     std::uint8_t pellet_count = 1;
+    // kTargetedStrike: how far ahead of a moving actor it lands, in ticks.
+    std::uint8_t strike_lead_ticks = 0;
     float pellet_spread = 0.0f;
     std::uint32_t segment_collider_template_id = 0;
     std::uint32_t projectile_template_id = 0;
