@@ -1,15 +1,17 @@
 // The slip status end to end (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the
 // shipped status (1009), applied by a real hit, on the shipped player
-// (run 4 m/s, sprint 6 m/s; action_slip_apply: run 3 m, fall 12 ticks, slide
+// (run 4 m/s, sprint 6 m/s; action_slip_apply: run 3 m, fall 6 ticks, slide
 // 7 m in 30 ticks, grace 6, recover 15, immune 30 ticks; ABI 116):
 //
 //   - standing still never slips;
 //   - a run slips once it has asked for 3 m (23 ticks at 4 m/s), and carries
 //     KERNEL_VISUAL_FLAG_SLIPPING from that tick;
-//   - it falls in place for 12 ticks (SLIP_FALLING), then slides along the
+//   - it falls in place for 6 ticks (SLIP_FALLING), then slides along the
 //     run's direction whatever the stick says, 7 m slowing to a stop, then
 //     is down for 15 ticks (SLIP_DOWN), then it is its own again;
-//   - a weapon will not fire while it slips;
+//   - a weapon will not fire while it slips, and one held down since before
+//     stops -- firing or still winding up -- and stays stopped once it is up,
+//     until it is pressed again;
 //   - up again, a sprint does not slip for 30 ticks;
 //   - a sprint slips on its first tick, falls, and slides at the slide's own
 //     speed (14 m/s at the start), not the sprint's;
@@ -18,7 +20,7 @@
 //
 // The hit is the water bubble staff's bullet with its status swapped for slip
 // in a copy of the shipped catalog (as freeze_status_test does), and the
-// slip's 6 ticks raised to 400 there so one hit covers every phase. Player
+// slip's 6 ticks raised to 900 there so one hit covers every phase. Player
 // one shoots; player two, 3 m away, is the one that slips.
 //
 // Every check uses require(), never assert(): -c opt compiles assert out along
@@ -57,8 +59,10 @@ void require_impl(bool condition, int line, const char* text) {
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kWaterBubble = 17;
 constexpr std::uint8_t kRocket = 3;
+constexpr std::uint8_t kIceLance = 0;    // fires on while held
+constexpr std::uint8_t kBeamRifle = 5;   // winds up 45 ticks while held
 constexpr std::uint32_t kSlipId = 1009;
-constexpr std::uint32_t kSlipTicks = 400;
+constexpr std::uint32_t kSlipTicks = 900;
 constexpr std::uint32_t kShooterPeer = 1;
 constexpr std::uint32_t kTargetPeer = 2;
 
@@ -225,6 +229,18 @@ struct Arena {
         return slipping();
     }
 
+    // As target_tick, the trigger of `weapon` held under `action`.
+    bool target_holds(std::uint8_t weapon, std::uint32_t action, KernelVec2 move) {
+        KernelPlayerInput input = idle_input({-1.0f, 0.0f, 0.0f});
+        input.move = move;
+        input.selected_weapon = weapon;
+        input.action_intent =
+            KernelActionIntent{action, KernelActionBinding_PrimaryFire, 0u, 0u};
+        input.action_input = KernelActionInput{action, 1u, 0u, 0u};
+        tick(idle_input({1.0f, 0.0f, 0.0f}), input);
+        return slipping();
+    }
+
     bool slipping() const {
         return (state_of(kernel, target.net_id).visual_flags &
                 KERNEL_VISUAL_FLAG_SLIPPING) != 0u;
@@ -384,14 +400,14 @@ int main() {
                  falling_ticks, fall_moved, slide, down_ticks, locked, back_step);
     require(state_of(arena.kernel, arena.target.net_id).ammo[0] == ammo_before);
     require(back_step < 0.01f);  // the stick moved nothing
-    require(falling_ticks == 12);
+    require(falling_ticks == 6);
     require(fall_moved < 0.01f);  // the fall is in place
     // 7 m in all; the last step may overshoot a little.
     require(slide > 6.9f && slide < 7.05f);
     // The last slide tick's step already reads as down.
     require(down_ticks >= 15 && down_ticks <= 16);
-    // 12 of fall, 30 of slide and 15 down, give or take the ends.
-    require(locked >= 55 && locked <= 58);
+    // 6 of fall, 30 of slide and 15 down, give or take the ends.
+    require(locked >= 49 && locked <= 52);
     // Its own again: the stick moves it back.
     const KernelVec3 free_at = arena.target_at();
     require(!arena.target_tick(back, false));
@@ -409,7 +425,7 @@ int main() {
     arena.idle(10);
     require(arena.target_tick(forward, true));
     slide_from = arena.target_at();
-    for (int index = 0; index < 11; ++index) arena.target_tick(back, false);
+    for (int index = 0; index < 5; ++index) arena.target_tick(back, false);
     require(horizontal_distance(slide_from, arena.target_at()) < 0.01f);
     const KernelVec3 sprint_fall_end = arena.target_at();
     arena.target_tick(back, false);
@@ -418,11 +434,53 @@ int main() {
     std::fprintf(stderr, "slip: sprint slide first step %.4f m (expect %.4f)\n",
                  sprint_step, expect_step);
     require(std::fabs(sprint_step - expect_step) < 0.02f);
-    int sprint_locked = 13;
+    int sprint_locked = 7;
     while (arena.target_tick(back, false) && sprint_locked < 200) ++sprint_locked;
     std::fprintf(stderr, "slip: sprint slip held %d ticks\n", sprint_locked);
-    // The same 12 + 30 + 15 as the run's: the slide's length is its own.
-    require(sprint_locked >= 55 && sprint_locked <= 58);
+    // The same 6 + 30 + 15 as the run's: the slide's length is its own.
+    require(sprint_locked >= 49 && sprint_locked <= 52);
+
+    // Held down since before the slip: it ends with the slip's start, and does
+    // not start again by itself. The trigger goes down 5 ticks before the run
+    // slips, so the beam rifle is still winding up.
+    for (const std::uint8_t weapon : {kIceLance, kBeamRifle}) {
+        KernelCombatStateDefinition combat = gs::make_player_combat_state(config);
+        combat.weapon_slot_count = 1;
+        combat.active_weapon_slot = 0;
+        combat.weapon_ids[0] = weapon;
+        KernelWeaponMechanicsDefinition mechanics = config.weapons.definitions[weapon];
+        combat.ammo[0] = mechanics.magazine_size;
+        combat.reserve_magazines[0] = mechanics.reserve_magazines;
+        require(Kernel_ServerSetEntityWeaponMechanics(
+            arena.kernel, arena.target.net_id, &mechanics));
+        require(Kernel_ServerSetEntityCombatState(
+            arena.kernel, arena.target.net_id, &combat));
+        arena.put_back(home);
+        arena.idle(35);
+        for (int index = 0; index < 17; ++index) require(!arena.target_tick(forward, false));
+        const std::uint32_t action = 9000u + arena.next_action++;
+        const auto ammo = [&] {
+            return state_of(arena.kernel, arena.target.net_id).ammo[0];
+        };
+        const std::uint16_t before = ammo();
+        int held = 0;
+        while (!arena.target_holds(weapon, action, forward) && held < 30) ++held;
+        require(arena.slipping());
+        const std::uint16_t at_slip = ammo();
+        while (arena.target_holds(weapon, action, forward) && held < 200) ++held;
+        for (int index = 0; index < 10; ++index) arena.target_holds(weapon, action, {0.0f, 0.0f});
+        const std::uint16_t after = ammo();
+        std::fprintf(stderr, "slip: weapon %u held into a slip, ammo %u -> %u -> %u\n",
+                     weapon, before, at_slip, after);
+        require(weapon == kIceLance ? at_slip < before : at_slip == before);
+        require(after == at_slip);
+        // Pressed again, it fires.
+        arena.idle(10);
+        const std::uint32_t again = 9000u + arena.next_action++;
+        for (int index = 0; index < 60; ++index) arena.target_holds(weapon, again, {0.0f, 0.0f});
+        require(ammo() < at_slip);
+        arena.idle(20);
+    }
 
     // Off the edge: the plane ends at z = -100. A sprint slip from -98
     // slides off it and falls on, whatever the stick says.
@@ -455,7 +513,7 @@ int main() {
     arena.idle(30);
     arena.put_back(home);
     int idled = 0;
-    while (has_slip(arena.kernel, arena.target.net_id) && idled < 500) {
+    while (has_slip(arena.kernel, arena.target.net_id) && idled < 1000) {
         arena.idle(1);
         ++idled;
     }

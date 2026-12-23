@@ -1755,6 +1755,7 @@ WeaponMechanicsDefinition to_weapon_mechanics(
     mechanics.damage = definition.damage;
     mechanics.max_range = definition.max_range;
     mechanics.pellet_count = definition.pellet_count;
+    mechanics.strike_lead_ticks = definition.strike_lead_ticks;
     mechanics.pellet_spread = definition.pellet_spread;
     mechanics.segment_collider_template_id =
         definition.segment_collider_template_id;
@@ -1778,6 +1779,7 @@ KernelWeaponMechanicsDefinition to_kernel_weapon_mechanics(
     definition.damage = mechanics.damage;
     definition.max_range = mechanics.max_range;
     definition.pellet_count = mechanics.pellet_count;
+    definition.strike_lead_ticks = mechanics.strike_lead_ticks;
     definition.pellet_spread = mechanics.pellet_spread;
     definition.segment_collider_template_id =
         mechanics.segment_collider_template_id;

@@ -285,6 +285,7 @@ void hash_weapon(std::uint64_t* hash, const KernelWeaponMechanicsDefinition& wea
     hash_scalar(hash, weapon.damage);
     hash_float(hash, weapon.max_range);
     hash_scalar(hash, weapon.pellet_count);
+    hash_scalar(hash, weapon.strike_lead_ticks);
     hash_float(hash, weapon.pellet_spread);
     hash_scalar(hash, weapon.segment_collider_template_id);
     hash_scalar(hash, weapon.projectile_template_id);
@@ -3736,6 +3737,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "reload_action_template",
             "category",
             "strike_target",
+            "strike_lead_ticks",
             "harmless",
         },
         path,
@@ -3751,6 +3753,13 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
     if (node["strike_target"] && type != "targeted_strike") {
         throw std::runtime_error(
             "strike_target is only supported on targeted_strike weapons: " + path);
+    }
+    if (node["strike_lead_ticks"] &&
+        (type != "targeted_strike" ||
+         (node["strike_target"] && node["strike_target"].as<std::string>() != "ground"))) {
+        throw std::runtime_error(
+            "strike_lead_ticks is only supported on targeted_strike weapons that "
+            "strike the ground: " + path);
     }
     if (type == "hitscan" || type == "shotgun") {
         if (node["projectile"] || node["area_effect"] || node["beam"]) {
@@ -3851,6 +3860,15 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
         weapon.reserve_magazines = reserve_magazines;
         weapon.max_range = node["max_range"].as<float>();
         weapon.pellet_count = 1;
+        // Where a moving target will be this many ticks on: the time from the
+        // commit to the blast.
+        if (node["strike_lead_ticks"]) {
+            const int lead = node["strike_lead_ticks"].as<int>();
+            if (lead < 1 || lead > UINT8_MAX) {
+                throw std::runtime_error("strike_lead_ticks must be 1 to 255: " + path);
+            }
+            weapon.strike_lead_ticks = static_cast<std::uint8_t>(lead);
+        }
         return weapon;
     }
     if (type == "melee") {
@@ -4903,8 +4921,10 @@ void ai_role_from_yaml(
                     skill.shots_per_player = shots["per_player"].as<std::uint32_t>();
                 }
                 skill.shots_max = shots["max"].as<std::uint32_t>();
-                if (skill.shots_base == 0u || skill.shots_max < skill.shots_base) {
-                    fail("skill shots needs 0 < base <= max");
+                // Base 0 is one shot per player: there is always one counted.
+                if (skill.shots_base + skill.shots_per_player == 0u ||
+                    skill.shots_max == 0u || skill.shots_max < skill.shots_base) {
+                    fail("skill shots needs base or per_player above 0, and base <= max");
                 }
             }
             if (const YAML::Node shared = node["shared"]) {

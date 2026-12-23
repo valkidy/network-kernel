@@ -225,10 +225,12 @@ int main() {
     require(Kernel_ServerSetEntityHealth(kernel, king, 11000u));
 
     // P2 with two players in sight (M2): each advanced cast shares its
-    // commits between them, ice cone 2 + 2 and lightning 4 + 2, and the far
+    // commits between them, ice cone 0 + 2 and lightning 5 + 2, and the far
     // one is shot at too.
     std::array<std::uint32_t, KERNEL_MAX_WEAPON_SLOTS> most_commits{};
-    std::uint32_t instance = 0, instance_slot = 0, instance_commits = 0;
+    // A cast already under way is not counted: its slot is no longer known.
+    std::uint32_t instance = state_of(king).action.action_instance_id;
+    std::uint32_t instance_slot = 0, instance_commits = 0;
     std::uint32_t hits_near = 0, hits_far = 0;
     std::vector<std::uint32_t> lightning_casts, ice_casts, fire_casts;
     int vulnerable_ticks = 0, vulnerable_out_of_recovery = 0;
@@ -275,10 +277,10 @@ int main() {
     // Two players, or one when a pillar hides the other at the cast.
     require(!fire_casts.empty() && !ice_casts.empty() && !lightning_casts.empty());
     for (const std::uint32_t commits : fire_casts) require(commits == 3u);
-    for (const std::uint32_t commits : ice_casts) require(commits == 3u || commits == 4u);
-    for (const std::uint32_t commits : lightning_casts) require(commits == 5u || commits == 6u);
-    require(std::count(ice_casts.begin(), ice_casts.end(), 4u) > 0);
-    require(std::count(lightning_casts.begin(), lightning_casts.end(), 6u) > 0);
+    for (const std::uint32_t commits : ice_casts) require(commits == 1u || commits == 2u);
+    for (const std::uint32_t commits : lightning_casts) require(commits == 6u || commits == 7u);
+    require(std::count(ice_casts.begin(), ice_casts.end(), 2u) > 0);
+    require(std::count(lightning_casts.begin(), lightning_casts.end(), 7u) > 0);
     require(hits_near > 0u && hits_far > 0u);
     std::printf("[phases] P2: vulnerable %d ticks, %d of them out of recovery\n",
                 vulnerable_ticks, vulnerable_out_of_recovery);
@@ -394,8 +396,11 @@ int main() {
     // each holding him again.
     std::uint32_t waves = 0, wave_doors = 0, most_live = 0;
     bool held_at_wave = false;
+    std::size_t live_at_wave = 0;
     const std::uint32_t warrior_template = template_id_of(config, "gingerbread_warrior");
     for (int tick = 200; tick < 1500; ++tick) {
+        const std::size_t live =
+            all_of(gingerbread_template).size() + all_of(warrior_template).size();
         keep_players();
         step();
         most_live = std::max(most_live, static_cast<std::uint32_t>(
@@ -405,11 +410,15 @@ int main() {
             ++waves;
             wave_doors += fresh;
             held_at_wave = has_status(king, 1022u);
-            std::printf("[phases] P3 wave at tick %d: %u doors\n", tick, fresh);
+            live_at_wave = live;
+            std::printf("[phases] P3 wave at tick %d: %u doors, %zu live\n", tick, fresh, live);
         }
     }
     std::printf("[phases] P3: %u live at most under max_live_units %u\n", most_live, kMaxLiveUnits);
-    require(waves == 1u && wave_doors >= 1u && wave_doors < 3u && held_at_wave);
+    // 1 + 2 doors, or as many whole doors of three as fit under the ceiling.
+    const std::uint32_t fit =
+        (kMaxLiveUnits - std::min<std::uint32_t>(kMaxLiveUnits, live_at_wave)) / 3u;
+    require(waves == 1u && wave_doors == std::min(3u, fit) && wave_doors >= 1u && held_at_wave);
     require(most_live <= kMaxLiveUnits);
 
     Kernel_Destroy(kernel);
