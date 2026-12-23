@@ -866,7 +866,8 @@ void simulate_actor_movement(
             // its AI moves it. After the root and the stagger, which stop a
             // slide where it is; a charge it was on is over.
             desired_horizontal =
-                movement_solver::slip_desired_horizontal(*slip, current_tick);
+                movement_solver::slip_desired_horizontal(
+                        *slip, fixed_delta_seconds, current_tick);
             if (charge != nullptr) {
                 world.registry().remove<ChargeLockout>(entity);
                 charge = nullptr;
@@ -933,7 +934,8 @@ void simulate_actor_movement(
                 // It slips on this tick's own move: the fall starts now, or
                 // with no fall the slide.
                 desired_horizontal =
-                    movement_solver::slip_desired_horizontal(*slip, current_tick);
+                    movement_solver::slip_desired_horizontal(
+                        *slip, fixed_delta_seconds, current_tick);
                 next_movement.sprinting = false;
                 if (charge != nullptr) {
                     world.registry().remove<ChargeLockout>(entity);

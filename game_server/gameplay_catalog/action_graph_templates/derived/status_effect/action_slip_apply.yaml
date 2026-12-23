@@ -1,9 +1,10 @@
 # slip's on_apply (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): while the status
 # stands, the target slips once it has run 3 m on its own, or the moment it
-# sprints or charges. Its feet spin under it for 12 ticks (0.4 s, the
-# slip-forward-slide clip), carrying it on about 1 m as its run gives out, then
-# it slides 7 m the way it was moving in 30 ticks (1 s, the slip-forward-fall
-# clip): up to 14 m/s in 4 ticks, then slowing linearly to a stop, out of its control and starting nothing, then is down for 15 ticks. Up
+# sprints or charges. It never slows before it slides: over 12 ticks (0.4 s,
+# the slip-forward-slide clip) it speeds up from the speed it came in at, then
+# over 30 (1 s, the slip-forward-fall clip) it slows to a stop. 8 m in all, up
+# to 10.3 m/s from a run and 9.7 from a sprint. It is out of its control and
+# starts nothing, then is down for 15 ticks. Up
 # again, it cannot slip for 30 ticks, so getting up inside the puddle gives
 # it a second to walk out (BOSS playtest 2026-12-18 item 16, ABI 116). The
 # king's frozen ground slips on these same terms. Nothing counts in the
@@ -17,7 +18,7 @@ actions:
   - type: apply_slip
     target: params.target
     run_distance_meters: 3.0
-    slide_distance_meters: 7.0
+    slide_distance_meters: 8.0
     grace_ticks: 6
     recover_ticks: 15
     fall_ticks: 12
