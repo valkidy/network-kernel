@@ -11855,7 +11855,8 @@ bool KernelEngine::step_local_character_prediction(
         // Falling, sliding, or down after it: the slide moves it, not the
         // stick.
         : slip_locked
-        ? movement_solver::slip_desired_horizontal(predicted_slip_, prediction_tick)
+        ? movement_solver::slip_desired_horizontal(
+              predicted_slip_, tick_loop_.fixed_delta_seconds(), prediction_tick)
         : input_move *
               local_prediction_move_speed(prediction_tick, predicted_sprinting_);
     if (has_predicted_slip_) {
@@ -11874,7 +11875,7 @@ bool KernelEngine::step_local_character_prediction(
                 tick_loop_.fixed_delta_seconds(),
                 prediction_tick)) {
             desired_horizontal = movement_solver::slip_desired_horizontal(
-                predicted_slip_, prediction_tick);
+                predicted_slip_, tick_loop_.fixed_delta_seconds(), prediction_tick);
             predicted_sprinting_ = false;
         }
         if (slip_rules == nullptr && !predicted_slip_.locked) {

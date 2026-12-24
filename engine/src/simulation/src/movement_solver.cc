@@ -134,12 +134,20 @@ bool slip_check(
     }
     state.meter_meters = 0.0f;
     state.locked = true;
-    // The slide goes the way it was moving, at its own speed: twice the
-    // average at its fastest.
+    // One rise and one fall, with no slowing first (playtest 2026-12-24): from
+    // the speed it came in at, up linearly over the fall to the slide's start,
+    // then down linearly to a stop, covering slide_distance_meters in all.
+    // velocity is the slide's start speed. Something fast enough to cover the
+    // distance in the fall alone counts as just that fast.
+    const float fall_seconds =
+        static_cast<float>(rules->fall_ticks) * fixed_delta_seconds;
     const float slide_seconds =
         static_cast<float>(rules->slide_ticks) * fixed_delta_seconds;
+    const float carried =
+        std::min(speed * fall_seconds, rules->slide_distance_meters);
     state.velocity = (horizontal / speed) *
-        (2.0f * rules->slide_distance_meters / slide_seconds);
+        ((2.0f * rules->slide_distance_meters - carried) /
+         (fall_seconds + slide_seconds));
     state.remaining_meters = rules->slide_distance_meters;
     state.slide_start_tick = current_tick + rules->fall_ticks;
     state.slide_ticks = rules->slide_ticks;
@@ -154,19 +162,8 @@ bool slip_check(
 
 namespace {
 
-// The spin in place (playtest 2026-12-24): the feet lose their hold and what
-// is left of the run runs out, down to 1 m/s as the slide starts. Counted back
-// from the slide, so every 12-tick fall goes 1 m, however fast it came in.
-constexpr float kSlipSpinEndSpeed = 1.0f;
-constexpr float kSlipSpinSpeedPerTick = 0.25f;
-
-// The slide gathers its speed over these ticks (0.13 s) instead of starting at
-// it.
-constexpr std::uint32_t kSlipSlideRampTicks = 4u;
-
-// The slide's speed on its tick k of T, a fraction of its fastest: up linearly
-// over the ramp, then down linearly to a stop, each tick at its midpoint. Both
-// slopes average a half, so the T ticks sum to exactly the slide's distance.
+// The slide's speed on its tick k of T, a fraction of its start speed: the
+// midpoint of the linear fall over that tick.
 float slip_slide_fraction(const SlipState& state, std::uint32_t current_tick) {
     const std::int32_t k =
         static_cast<std::int32_t>(current_tick - state.slide_start_tick);
@@ -175,15 +172,33 @@ float slip_slide_fraction(const SlipState& state, std::uint32_t current_tick) {
         return 0.0f;
     }
     const float ticks = static_cast<float>(state.slide_ticks);
-    const float ramp = static_cast<float>(
-        std::min<std::uint32_t>(kSlipSlideRampTicks, state.slide_ticks / 2u));
-    const float middle = static_cast<float>(k) + 0.5f;
-    return middle < ramp ? middle / ramp : (ticks - middle) / (ticks - ramp);
+    return (ticks - static_cast<float>(k) - 0.5f) / ticks;
+}
+
+// The fall's speed on current_tick, until_slide ticks (this one the first)
+// before the slide. What is left of the fall's distance and the speed it ends
+// at give the speed it is at now, so the state needs no field for the speed it
+// came in at.
+float slip_fall_speed(
+    const SlipState& state,
+    std::int32_t until_slide,
+    float fixed_delta_seconds) {
+    const float end_speed = glm::length(state.velocity);
+    const float ticks = static_cast<float>(until_slide);
+    const float left = state.remaining_meters -
+        0.5f * end_speed * static_cast<float>(state.slide_ticks) *
+            fixed_delta_seconds;
+    const float speed = std::max(
+        0.0f, 2.0f * left / (ticks * fixed_delta_seconds) - end_speed);
+    return speed + (end_speed - speed) * 0.5f / ticks;
 }
 
 }  // namespace
 
-glm::vec3 slip_desired_horizontal(const SlipState& state, std::uint32_t current_tick) {
+glm::vec3 slip_desired_horizontal(
+    const SlipState& state,
+    float fixed_delta_seconds,
+    std::uint32_t current_tick) {
     if (!state.locked || state.recover_until_tick != 0u) {
         return glm::vec3{0.0f};
     }
@@ -194,9 +209,8 @@ glm::vec3 slip_desired_horizontal(const SlipState& state, std::uint32_t current_
         if (!(fastest > 1e-3f)) {
             return glm::vec3{0.0f};
         }
-        const float speed = kSlipSpinEndSpeed + kSlipSpinSpeedPerTick *
-            (static_cast<float>(until_slide) - 0.5f);
-        return state.velocity * (std::min(speed, fastest) / fastest);
+        return state.velocity *
+            (slip_fall_speed(state, until_slide, fixed_delta_seconds) / fastest);
     }
     return state.velocity * slip_slide_fraction(state, current_tick);
 }
@@ -227,7 +241,14 @@ SlipStepEnd slip_after_step(
         state.phase = SlipPhase::kNone;
         return SlipStepEnd::kLeftGround;
     }
-    if (static_cast<std::int32_t>(current_tick - state.slide_start_tick) < 0) {
+    const std::int32_t until_slide =
+        static_cast<std::int32_t>(state.slide_start_tick - current_tick);
+    if (until_slide > 0) {
+        // By what the fall asked for, not made good: held up here, it does
+        // not make up the distance later.
+        state.remaining_meters -=
+            slip_fall_speed(state, until_slide, fixed_delta_seconds) *
+            fixed_delta_seconds;
         state.phase = SlipPhase::kFall;
         return SlipStepEnd::kNone;
     }
