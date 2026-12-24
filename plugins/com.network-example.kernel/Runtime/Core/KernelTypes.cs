@@ -1390,17 +1390,19 @@ namespace NetworkExample.Kernel
         // in (0, MaxSuspendSpeed].
         public float hover_height_meters;
         public float hover_vertical_speed;
-        // apply_slip only (ABI 112); distances in (0, MaxSlipDistance],
-        // grace and recovery periods at most MaxSlipTicks. Zero otherwise.
+        // apply_slip only (ABI 112): self-run distance before slipping, then
+        // total travel during the fall and slide, both in (0, MaxSlipDistance].
+        // Grace and recovery periods at most MaxSlipTicks. Zero otherwise.
         public float slip_run_distance_meters;
         public float slip_slide_distance_meters;
         public ushort slip_grace_ticks;
         public ushort slip_recover_ticks;
-        // apply_slip only (ABI 116): the fall in place before the slide, the
-        // slide's length (at least 1; it slows linearly to a stop, starting
-        // at 2 x slip_slide_distance_meters / slip_slide_ticks, at most
-        // MaxSlipSlideMetersPerTick), and the immunity after getting up.
-        // Ticks, at most MaxSlipTicks.
+        // apply_slip only (ABI 116): fall duration, slide duration (at least 1),
+        // and immunity after getting up, each at most MaxSlipTicks. The fall
+        // accelerates linearly from the speed at slip onset; the slide slows
+        // linearly to a stop. With no fall, its start speed is
+        // 2 x slip_slide_distance_meters / slip_slide_ticks, bounded by
+        // MaxSlipSlideMetersPerTick.
         public ushort slip_fall_ticks;
         public ushort slip_slide_ticks;
         public ushort slip_immune_ticks;

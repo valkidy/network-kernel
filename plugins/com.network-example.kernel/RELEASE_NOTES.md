@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- accelerates slips from their onset speed without slowing down first
+- aligns managed slip field documentation with total fall-and-slide travel
+
+
+0.7.0 release notes:
+
 - updates slip spin travel and acceleration into the slide
 - updates king spell warnings, lightning lead and ice/slam areas
 
