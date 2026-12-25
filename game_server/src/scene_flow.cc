@@ -669,10 +669,10 @@ void GameServer::take_back_hold_rewards() {
         bool holds = false;
         for (std::uint32_t index = 0; index < count; ++index) {
             if (owned[index].container_kind != KernelInventoryContainerKind_Weapons) continue;
-            KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
+            KernelItemInstanceView held[KERNEL_MAX_WEAPON_SLOTS]{};
             for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
             const std::uint32_t held_count = Kernel_CopyInventorySlots(
-                kernel_, owned[index].inventory_container_id, held, KERNEL_WEAPON_CATEGORY_COUNT);
+                kernel_, owned[index].inventory_container_id, held, KERNEL_MAX_WEAPON_SLOTS);
             for (std::uint32_t slot = 0; slot < held_count; ++slot) {
                 holds = holds || rewards.count(held[slot].item_instance_id) != 0u;
             }

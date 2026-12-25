@@ -6743,7 +6743,7 @@ bool KernelEngine::server_create_weapon_container(
     }
     const auto created = item_store_.create_container(
         owner_entity_id,
-        KERNEL_WEAPON_CATEGORY_COUNT,
+        KERNEL_MAX_WEAPON_SLOTS,
         KernelInventoryContainerKind_Weapons);
     if (!created.has_value()) return false;
     *out_container_id = *created;
@@ -6799,10 +6799,11 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
     const WeaponState before = weapon;
     WeaponState rebuilt{};
     rebuilt.active_effect_net_id = before.active_effect_net_id;
-    // Packed in category order: the loadout is the occupied slots, and the
-    // fire path finds a weapon by id among the first weapon_slot_count.
-    for (std::size_t category = 0; category < container.slots.size(); ++category) {
-        const KernelItemInstanceId item_id = container.slots[category];
+    // Packed in container order: the loadout is the occupied slots, and the
+    // fire path finds a weapon by id among the first weapon_slot_count. The
+    // container has exactly as many slots as the loadout (create_container).
+    static_assert(KERNEL_MAX_WEAPON_SLOTS == kWeaponSlotCount);
+    for (const KernelItemInstanceId item_id : container.slots) {
         const ItemInstanceRecord* item =
             item_id == 0u ? nullptr : item_store_.find_item(item_id);
         const KernelItemTemplateDefinition* definition =

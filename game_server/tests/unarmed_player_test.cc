@@ -244,7 +244,7 @@ void loadout_yaml_allows_an_unarmed_player_only() {
     const std::string agent_error =
         load_with_empty_weapon_slots("26_chaser_grunt.yaml", &ignored);
     std::fprintf(stderr, "chaser_grunt weapon_slots []: %s\n", agent_error.c_str());
-    require(agent_error.find("weapon_slots count must be 1 to 4") != std::string::npos);
+    require(agent_error.find("weapon_slots count must be 1 to 8") != std::string::npos);
 }
 
 }  // namespace

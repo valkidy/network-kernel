@@ -534,8 +534,8 @@ void catalog_rules() {
         if (boss_why.find(expected) == std::string::npos) std::fprintf(stderr, "boss refusal: %s\n", boss_why.c_str());
         require(boss_why.find(expected) != std::string::npos);
     }
-    // demo.weapons arms the player: one weapon per category, so at most 4,
-    // though the kernel holds 8 weapon slots since ABI 115.
+    // demo.weapons arms the player: at most the 8 its weapon container holds
+    // (WA4, 2026-12-26; 4 before).
     {
         const std::string demo = "15_scene_demo_camp.yaml";
         const auto demo_why = [&](const char* weapons) {
@@ -548,8 +548,8 @@ void catalog_rules() {
             }
             return std::string();
         };
-        require(demo_why("weapons: [0, 28, 30, 1]").empty());
-        require(demo_why("weapons: [0, 28, 30, 1, 3]").find("demo.weapons needs 1 to 4") != std::string::npos);
+        require(demo_why("weapons: [0, 25, 30, 13, 14, 26, 29, 31]").empty());
+        require(demo_why("weapons: [0, 25, 30, 13, 14, 26, 29, 31, 15]").find("demo.weapons needs 1 to 8") != std::string::npos);
     }
     // An altar's own staff (K7-4) and the potions every hold leaves (issue 25).
     for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{

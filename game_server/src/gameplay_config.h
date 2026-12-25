@@ -584,9 +584,9 @@ struct WeaponCatalogConfig {
     std::array<std::string, kWeaponIdCount> names{};
     std::array<std::uint8_t, kWeaponIdCount> projectile_sync_modes{};
     std::array<std::uint32_t, kWeaponIdCount> collider_template_ids{};
-    // `category:` 0..KERNEL_WEAPON_CATEGORY_COUNT-1, the weapon container slot
-    // a weapon item of this weapon goes in. Numbers, not names: the same four
-    // slots serve wands and guns. Needed only by weapons a weapon item names.
+    // `category:` 0..KERNEL_WEAPON_CATEGORY_COUNT-1, the group a weapon item of
+    // this weapon is shown under. Numbers, not names: the same groups serve
+    // wands and guns. Needed only by weapons a weapon item names.
     std::array<bool, kWeaponIdCount> has_category{};
     std::array<std::uint8_t, kWeaponIdCount> categories{};
     // `harmless: true`: it hurts nobody (Jump, Teleport), so a player using
