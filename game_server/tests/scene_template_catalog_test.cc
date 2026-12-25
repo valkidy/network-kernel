@@ -669,6 +669,22 @@ void start_scene_rules() {
     no_directors["2_scene_level_composed_mission.yaml"] =
         replaced(levels.at("2_scene_level_composed_mission.yaml"), "preload_directors:\n  - game_rule\n", "");
     refused(yaml, no_directors, "needs preload_directors");
+
+    // level.debug_graybox is the client's: any bool loads, nothing else.
+    const std::string level_file = "2_scene_level_composed_mission.yaml";
+    const auto with_graybox = [&](const std::string& value) {
+        LevelFiles files = levels;
+        files[level_file] = replaced(
+            levels.at(level_file), "\nlevel:\n", "\nlevel:\n  debug_graybox: " + value + "\n");
+        return files;
+    };
+    const gs::GameServerGameplayConfig art = load_or_die(yaml, levels);
+    const gs::GameServerGameplayConfig graybox = load_or_die(yaml, with_graybox("true"));
+    require(graybox.scene_templates.size() == art.scene_templates.size());
+    require(graybox.scene_templates[2].is_level == art.scene_templates[2].is_level);
+    require(graybox.scene_templates[2].display_name == art.scene_templates[2].display_name);
+    load_or_die(yaml, with_graybox("false"));
+    refused(yaml, with_graybox("maybe"), "debug_graybox must be true or false");
 }
 
 // Catalog version 21 (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G1/G2): a scene prop's
