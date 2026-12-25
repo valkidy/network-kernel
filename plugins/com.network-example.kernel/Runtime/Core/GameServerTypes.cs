@@ -149,6 +149,10 @@ namespace NetworkExample.Kernel
         public const uint SceneLoadRegisterCollision = 0x1;
         public const uint SceneLoadFromRecipe = 0x2;  // use the recipe PumpSceneRecipe fetched
 
+        // The most weapons one LOADOUT_SELECT may pick. Fewer than a player can
+        // carry (KernelConstants.MaxWeaponSlots): the rest is what a level gives.
+        public const int MaxLoadoutWeaponPicks = 4;
+
         // LOADOUT_RESULT.result.
         public const byte LoadoutResultApplied = 0;
         public const byte LoadoutResultMalformed = 1;
