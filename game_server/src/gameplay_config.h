@@ -662,6 +662,9 @@ struct ActionGraphActionConfig {
     std::uint32_t repeat_count_min = 0;
     std::uint32_t repeat_count_max = 0;
     float repeat_scatter_radius = 0.0f;
+    // `line_spacing` in place of `scatter_radius`: the field above, and its
+    // parameter below, hold the spacing.
+    bool repeat_line = false;
     std::uint32_t repeat_stagger_lifetime_ticks = 0;
     // Set when the matching field above is authored as params.<name>; the
     // binding then supplies it. A bound count is one number or [min, max].

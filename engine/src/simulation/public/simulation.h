@@ -354,6 +354,20 @@ bool spawn_projectile_at(
     NetId strike_target_net_id = 0,
     std::uint32_t launch_salt = 0);
 
+// Puts one spawn of a line (ActionSpawnProjectileCommand::line_index, counted
+// from one) on the ground: the first surface from 5 m above to 8 m below
+// *ground_y, the ground of the one before it, which it then becomes. The first
+// of a line starts *ground_y from the ground under `line_origin`. False, with
+// *ground_y as it was, when there is none in reach -- past a ledge, or inside
+// something taller -- and the spawn is to be skipped. With no collision world
+// the point stands.
+bool settle_line_spawn(
+    const physics::PhysicsWorld* ground,
+    std::uint32_t line_index,
+    const glm::vec3& line_origin,
+    float* ground_y,
+    glm::vec3* position);
+
 // lifetime_ticks zero keeps the template's; extra_lifetime_ticks is added
 // either way. launch_salt is the command's provenance salt.
 bool spawn_action_graph_projectile(

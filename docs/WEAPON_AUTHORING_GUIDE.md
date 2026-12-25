@@ -754,7 +754,7 @@ refill amount itself is not yet data-driven, so that shape needs an engineer.
 7. Rebuild the catalog bundle and ship the same bundle to client and server
 
 For a targeted strike, steps 1 and 3 become a marker or descent template and
-a cast action. See `ice_spike`, `meteor_storm`, `call_lightning` and `sky_laser`.
+a cast action. See `ice_spike`, `meteor_storm` and `call_lightning`.
 
 ## Common load errors
 

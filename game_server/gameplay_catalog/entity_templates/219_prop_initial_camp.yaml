@@ -77,7 +77,7 @@ loadout:
     - stateful_weapon_shotgunning
     - stateful_weapon_ice_spike
     - stateful_weapon_fire_ball
-    - stateful_weapon_sky_laser
+    - stateful_weapon_rolling_thunder
     - stateful_weapon_rocket
     - stateful_weapon_lock_on_magic_missile
     - stateful_weapon_meteor_storm

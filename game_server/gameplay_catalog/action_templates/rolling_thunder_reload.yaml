@@ -1,5 +1,5 @@
 id: 4123
-name: sky_laser_reload
+name: rolling_thunder_reload
 trigger_mode: press
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 0

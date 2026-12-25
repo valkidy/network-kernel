@@ -73,6 +73,11 @@ void append_repeated_spawns(
         spawn.repeat_count_min + static_cast<std::uint32_t>(count_seed % span),
         KERNEL_MAX_ACTION_REPEAT);
     const std::uint32_t window = spawn.repeat_stagger_lifetime_ticks;
+    const glm::vec3 level{direction.x, 0.0f, direction.z};
+    const float level_length = glm::length(level);
+    const glm::vec3 along = level_length > 1e-4f
+        ? level / level_length
+        : glm::vec3{1.0f, 0.0f, 0.0f};
     for (std::uint32_t iteration = 0; iteration < count; ++iteration) {
         ActionExecutionProvenance iteration_provenance = provenance;
         iteration_provenance.launch_salt =
@@ -82,6 +87,21 @@ void append_repeated_spawns(
             provenance.action_instance_id,
             projectile_template_id,
             iteration_provenance.launch_salt);
+        if (spawn.repeat_line) {
+            ActionSpawnProjectileCommand command{
+                projectile_template_id,
+                position + along * (spawn.repeat_scatter_radius *
+                                    static_cast<float>(iteration + 1u)),
+                direction,
+                iteration_provenance};
+            command.lifetime_ticks = spawn.lifetime_ticks;
+            command.extra_lifetime_ticks = static_cast<std::uint32_t>(
+                static_cast<std::uint64_t>(iteration) * window / count);
+            command.line_index = iteration + 1u;
+            command.line_origin = position;
+            commands->push_back(command);
+            continue;
+        }
         // Uniform over the disc: the radius goes as the square root of a
         // uniform draw. Two separate 24-bit fields of the seed.
         const float radial =
@@ -475,6 +495,8 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
             spawn.repeat_scatter_radius = action.repeat_scatter_radius;
             spawn.repeat_stagger_lifetime_ticks =
                 action.repeat_stagger_lifetime_ticks;
+            spawn.repeat_line =
+                action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_LINE;
             spawn.action_index = static_cast<std::uint32_t>(index);
             spawn.drop_on_zero_direction =
                 action.direction_source == KernelEventVec3Source_SurfaceNormal;

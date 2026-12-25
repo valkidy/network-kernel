@@ -408,6 +408,7 @@ void hash_projectile_template(
             hash_scalar(hash, action.repeat_count_min);
             hash_scalar(hash, action.repeat_count_max);
             hash_float(hash, action.repeat_scatter_radius);
+            hash_scalar(hash, action.repeat_layout);
             hash_scalar(hash, action.repeat_stagger_lifetime_ticks);
             hash_scalar(hash, action.pull_mode);
             hash_float(hash, action.pull_distance);
@@ -2299,6 +2300,14 @@ std::string optional_parameter_reference(const YAML::Node& node) {
     return value.substr(kPrefix.size());
 }
 
+void require_repeat_line_spacing(float spacing, const std::string& where) {
+    if (!std::isfinite(spacing) || spacing <= 0.0f) {
+        throw std::runtime_error(
+            "spawn_projectile repeat line_spacing must be finite and positive: " +
+            where);
+    }
+}
+
 // `lifetime_ticks` and `repeat:` on a spawn_projectile graph action.
 void read_spawn_repeat(
     const YAML::Node& action,
@@ -2324,7 +2333,8 @@ void read_spawn_repeat(
     }
     reject_unknown_keys(
         repeat,
-        {"count", "scatter_radius", "lifetime_spread_ticks", "stagger_lifetime_ticks"},
+        {"count", "scatter_radius", "line_spacing", "lifetime_spread_ticks",
+         "stagger_lifetime_ticks"},
         path,
         source_kind,
         KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_UNKNOWN);
@@ -2341,6 +2351,14 @@ void read_spawn_repeat(
     const YAML::Node lifetime_spread = repeat["lifetime_spread_ticks"]
         ? repeat["lifetime_spread_ticks"]
         : repeat["stagger_lifetime_ticks"];
+    // scatter_radius spreads the spawns over a disc; line_spacing sets them out
+    // in a line ahead (KERNEL_ACTION_REPEAT_LAYOUT_LINE).
+    if (repeat["scatter_radius"] && repeat["line_spacing"]) {
+        throw std::runtime_error(
+            "spawn_projectile repeat takes scatter_radius or line_spacing, not "
+            "both: " + path);
+    }
+    compiled_action->repeat_line = static_cast<bool>(repeat["line_spacing"]);
     // One number is an exact count; a pair is a range picked per event.
     const YAML::Node count = repeat["count"];
     if (!count) {
@@ -2348,7 +2366,8 @@ void read_spawn_repeat(
     }
     compiled_action->repeat_count_parameter = optional_parameter_reference(count);
     compiled_action->repeat_scatter_radius_parameter =
-        optional_parameter_reference(repeat["scatter_radius"]);
+        optional_parameter_reference(
+            repeat[compiled_action->repeat_line ? "line_spacing" : "scatter_radius"]);
     compiled_action->repeat_stagger_lifetime_ticks_parameter =
         optional_parameter_reference(lifetime_spread);
     if (!compiled_action->repeat_count_parameter.empty()) {
@@ -2383,6 +2402,12 @@ void read_spawn_repeat(
                 "spawn_projectile repeat scatter_radius must be finite and "
                 "non-negative: " + path);
         }
+    }
+    if (compiled_action->repeat_line &&
+        compiled_action->repeat_scatter_radius_parameter.empty()) {
+        compiled_action->repeat_scatter_radius =
+            repeat["line_spacing"].as<float>();
+        require_repeat_line_spacing(compiled_action->repeat_scatter_radius, path);
     }
     if (lifetime_spread &&
         compiled_action->repeat_stagger_lifetime_ticks_parameter.empty()) {
@@ -10099,7 +10124,9 @@ void compile_spawn_repeat(
     float scatter = action.repeat_scatter_radius;
     if (!action.repeat_scatter_radius_parameter.empty()) {
         scatter = bound_float(binding, graph, action.repeat_scatter_radius_parameter);
-        if (scatter < 0.0f) {
+        if (action.repeat_line) {
+            require_repeat_line_spacing(scatter, graph.id);
+        } else if (scatter < 0.0f) {
             throw std::runtime_error(
                 "spawn_projectile repeat scatter_radius must be finite and "
                 "non-negative: " + graph.id);
@@ -10113,6 +10140,9 @@ void compile_spawn_repeat(
     compiled_action->repeat_count_min = static_cast<std::uint8_t>(count_min);
     compiled_action->repeat_count_max = static_cast<std::uint8_t>(count_max);
     compiled_action->repeat_scatter_radius = scatter;
+    compiled_action->repeat_layout = action.repeat_line
+        ? KERNEL_ACTION_REPEAT_LAYOUT_LINE
+        : KERNEL_ACTION_REPEAT_LAYOUT_DISC;
     compiled_action->repeat_stagger_lifetime_ticks = stagger;
 }
 
@@ -15386,6 +15416,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_scalar(&hash, action.repeat_count_min);
             hash_scalar(&hash, action.repeat_count_max);
             hash_float(&hash, action.repeat_scatter_radius);
+            hash_scalar(&hash, action.repeat_line);
             hash_scalar(&hash, action.repeat_stagger_lifetime_ticks);
             hash_string(&hash, action.anchor_parameter);
             hash_scalar(&hash, action.pull_mode);
