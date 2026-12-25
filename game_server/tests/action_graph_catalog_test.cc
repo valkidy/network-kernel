@@ -808,15 +808,20 @@ void spawn_repeat_comes_from_the_binding() {
         {"lifetime_spread_ticks and its old name"}));
 }
 
-// possibility (ABI 110): Ice Spike's blast freezes 30% of what it reaches,
-// bound through action_apply_status_if_target's possibility parameter, whose
+// possibility (ABI 110): Ice Spike's blast throws up all it reaches and
+// freezes 30% of it, one graph's two actions with the possibility on the second
+// alone (action_apply_impulse_and_status). action_apply_status_if_target's
 // default of 100 leaves every other owner rolling nothing. A whole percent
 // from 1 to 100 only, and never on a spawn or a lock strike.
 void possibility_comes_from_the_binding() {
     const gs::KernelGameplayCatalogStorage storage =
         built(shipped_catalog() / "gameplay_catalog.yaml");
-    const KernelActionDefinition& freeze =
-        compiled_projectile(storage, 43u).projectile_impact_trigger.actions[0];
+    const auto& cone = compiled_projectile(storage, 79u).projectile_impact_trigger;
+    require(cone.action_count == 2u);
+    require(cone.actions[0].action_type == KernelEntityTriggerActionType_ApplyImpulse);
+    // Nothing authored: always run.
+    require(cone.actions[0].possibility_percent == 0u);
+    const KernelActionDefinition& freeze = cone.actions[1];
     require(freeze.action_type == KernelEntityTriggerActionType_ApplyStatus);
     require(freeze.possibility_percent == 30u);
     // Call Lightning's strikes paralyse 25% of what they reach (I4).
@@ -830,13 +835,13 @@ void possibility_comes_from_the_binding() {
                 .possibility_percent == 100u);
 
     const fs::path blast =
-        shipped_catalog() / "projectile_templates" / "43_projectile_ice_spike_strike_blast.yaml";
+        shipped_catalog() / "projectile_templates" / "79_projectile_ice_spike_cone_blast.yaml";
     for (const char* bad : {"possibility: 0", "possibility: 101", "possibility: 0.3",
                             "possibility: -5", "possibility: thirty"}) {
         require(refused_for(
             catalog_with(
                 "possibility_out_of_range",
-                {{"projectile_templates/43_projectile_ice_spike_strike_blast.yaml",
+                {{"projectile_templates/79_projectile_ice_spike_cone_blast.yaml",
                   with_replaced(blast, "possibility: 30", bad)}}),
             {"possibility must be a whole percent from 1 to 100"}));
     }

@@ -362,7 +362,7 @@ int main() {
     // The control for every "unchanged" above: the staff does fire.
     require(entity_state(arena.kernel, arena.player).ammo[0] == 2u);
 
-    // Ice Spike's mark stands 90 ticks and the spike falls 15 more.
+    // Ice Spike's mark stands 45 ticks, then its cone breaks through.
     arena.tick(120);
     print_state("after 120 idle ticks", arena);
     const std::uint16_t grunt_end = entity_state(arena.kernel, arena.grunt).hp;
