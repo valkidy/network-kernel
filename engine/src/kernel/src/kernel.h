@@ -1888,6 +1888,8 @@ private:
     std::uint8_t predicted_action_weapon_id_ = 0;
     std::uint32_t predicted_action_next_commit_tick_ = 0;
     std::uint32_t predicted_action_recovery_end_tick_ = 0;
+    // The action that end belongs to.
+    std::uint32_t predicted_action_recovery_instance_id_ = 0;
     std::array<std::uint32_t, kWeaponSlotCount>
         predicted_next_primary_commit_tick_{};
     glm::vec3 local_presentation_position_{0.0f, 0.0f, 0.0f};
