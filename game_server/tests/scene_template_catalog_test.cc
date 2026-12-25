@@ -568,6 +568,116 @@ void catalog_rules() {
         if (rule_why.find(expected) == std::string::npos) std::fprintf(stderr, "game rule refusal: %s\n", rule_why.c_str());
         require(rule_why.find(expected) != std::string::npos);
     }
+    // An altar's components (ALTAR_ADJUSTMENT_PLAN AL1): unlock and reward, in
+    // any mix, beside altars still written the old way.
+    {
+        const std::string squads =
+            "  guard_squads:\n"
+            "    altar_warriors: {portal: reinforcement_portal, members: [{entity_template: gingerbread_warrior, count: 3}], "
+            "distance: {min_meters: 9.0, max_meters: 12.0}, leash: {meters: 25.0, ticks: 240}}\n"
+            "  nodes:\n    - id: arrive\n";
+        const std::string old_altar =
+            "      condition: {type: group_activated, group: altar_2, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_call_lightning}\n"
+            "      patrol_combat: true\n"
+            "      assault: altar_squad\n";
+        const std::string with_squads = replaced(boss_yaml, "  nodes:\n    - id: arrive\n", squads);
+        const auto altar_2 = [&](const std::string& components) {
+            return write_catalog(yaml, with(boss, replaced(with_squads, old_altar,
+                "      condition: {type: group_activated, group: altar_2}\n" + components)));
+        };
+        const auto rule_of = [](const gs::GameServerGameplayConfig& config) {
+            const auto rule = std::find_if(config.game_rules.begin(), config.game_rules.end(), [&](const gs::GameRuleConfig& r) {
+                return r.director_template_id == config.preload_director_template_ids.back();
+            });
+            require(rule != config.game_rules.end());
+            return *rule;
+        };
+        const auto node_of = [&](const gs::GameServerGameplayConfig& config, std::uint32_t id) {
+            for (const gs::GameRuleNodeConfig& node : rule_of(config).nodes)
+                if (node.node_id == id) return node;
+            return gs::GameRuleNodeConfig{};
+        };
+        const gs::GameServerGameplayConfig guarded = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: guards, squad: altar_warriors}\n"
+                    "      reward: {type: items, item: stateful_weapon_call_lightning, count_by_players: [1, 2, 2, 3]}\n"
+                    "      patrol_combat: true\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig guards = node_of(guarded, 3u);
+        require(guards.unlock() == gs::GameRuleUnlockType::kGuards && guards.patrol_combat);
+        require(guards.guards.members.size() == 1u && guards.guards.members[0].count == 3u &&
+                guards.guards.members[0].entity_template_id == 29u && guards.guards.members[0].max_hp == 700u);
+        require(guards.guards.portal_template_id == 239u && guards.guards.ring_min_meters == 9.0f &&
+                guards.guards.ring_max_meters == 12.0f && guards.guards.leash_meters == 25.0f &&
+                guards.guards.return_ticks == 240u);
+        require(guards.reward.type == gs::GameRuleRewardType::kItems && guards.reward.is_weapon &&
+                guards.reward.item_template_id != 0u && guards.reward.count_by_players[3] == 3u);
+        // The old way reads as the same thing: a hold that gives one staff.
+        const gs::GameRuleNodeConfig old = node_of(guarded, 2u);
+        require(old.unlock() == gs::GameRuleUnlockType::kHold && old.hold_ticks == 1350u);
+        require(old.reward.is_weapon && old.reward.item_template_id != 0u && old.reward.count_by_players[3] == 1u);
+        require(rule_of(guarded).hold_drop_count == 2u);
+
+        const gs::GameServerGameplayConfig held = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: hold, ticks: 900, radius: 12.0}\n"
+                    "      reward: {type: reveal}\n"
+                    "      assault: altar_squad\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig reveal = node_of(held, 3u);
+        require(reveal.unlock() == gs::GameRuleUnlockType::kHold && reveal.hold_ticks == 900u &&
+                reveal.hold_radius == 12.0f && reveal.assault.authored);
+        require(reveal.reward.type == gs::GameRuleRewardType::kReveal);
+        require(held.weapons.catalog_hash != guarded.weapons.catalog_hash);
+        const gs::GameServerGameplayConfig instant = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: instant}\n"
+                    "      reward: {type: items, item: fungible_demo_potion, count_by_players: [4, 4, 8, 8]}\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig healing = node_of(instant, 3u);
+        require(healing.unlock() == gs::GameRuleUnlockType::kInstant && !healing.reward.is_weapon &&
+                healing.reward.item_template_id != 0u && healing.reward.count_by_players[2] == 8u);
+
+        for (const auto& [components, expected] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {"      unlock: {type: guards, squad: nobody}\n", "names no guard squad"},
+                 {"      unlock: {type: guards}\n", "guards needs a squad"},
+                 {"      unlock: {type: hold, ticks: 900}\n", "hold needs ticks and radius"},
+                 {"      unlock: {type: riddle}\n", "must be hold, guards or instant"},
+                 {"      unlock: {type: instant}\n      patrol_combat: true\n", "needs a hold or guards"},
+                 {"      unlock: {type: instant}\n      assault: altar_squad\n", "assault needs a countdown or a hold"},
+                 {"      reward: {type: refill}\n", "must be items or reveal"},
+                 {"      reward: {type: items}\n", "needs an item"},
+                 {"      reward: {type: items, item: no_such_item}\n", "reward names no item"},
+                 {"      reward: {type: items, item: fungible_demo_potion, count_by_players: [1, 2]}\n", "needs 4 counts"},
+                 {"      reward: {type: items, item: fungible_demo_potion, count_by_players: [0, 1, 1, 1]}\n", "must be 1..8"}}) {
+            std::string why;
+            try {
+                (void)gs::load_scene_template_config_from_catalog_file(altar_2(components), "level_forest_boss");
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            if (why.find(expected) == std::string::npos) std::fprintf(stderr, "altar refusal: %s\n", why.c_str());
+            require(why.find(expected) != std::string::npos);
+        }
+        // Both ways at once, and a squad no fight could come of.
+        for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
+                 {"      condition: {type: group_activated, group: altar_2, hold", "      unlock: {type: instant}\n      condition: {type: group_activated, group: altar_2, hold", "not both"},
+                 {"      condition: {type: group_activated, group: altar_2, hold", "      reward: {type: reveal}\n      condition: {type: group_activated, group: altar_2, hold", "not both"},
+                 {"entity_template: gingerbread_warrior, count: 3}", "entity_template: mission_altar, count: 3}", "guards must be agents with health"},
+                 {"max_meters: 12.0}, leash", "max_meters: 30.0}, leash", "distance min <= max < leash"}}) {
+            // A squad is resolved where a node names it, so name it.
+            const std::string named = replaced(with_squads, "hold_reward: stateful_weapon_tornado}\n      patrol_combat: true\n      assault: {use: altar_squad_lightning, seed: 103}\n",
+                "XX");
+            const std::string text = replaced(named,
+                "group: altar_3, hold_ticks: 1350, hold_radius: 14.0, XX", "group: altar_3}\n      unlock: {type: guards, squad: altar_warriors}\n");
+            std::string why;
+            try {
+                (void)gs::load_scene_template_config_from_catalog_file(
+                    write_catalog(yaml, with(boss, replaced(text, from, to))), "level_forest_boss");
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            if (why.find(expected) == std::string::npos) std::fprintf(stderr, "altar refusal: %s\n", why.c_str());
+            require(why.find(expected) != std::string::npos);
+        }
+    }
     // stamps.require: catalog stamps, each once, sane counts.
     for (const auto& [with_what, expected] : std::initializer_list<std::pair<const char*, const char*>>{
              {"{id: 99}", "stamp 99, which has no template"},

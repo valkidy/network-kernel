@@ -225,6 +225,24 @@ void hash_game_rule_hold(
     hash_string(hash, assault.portal_ref);
 }
 
+// What unlocks an altar and what it gives (AL1), but for the resolved ids.
+void hash_game_rule_altar(
+    std::uint64_t* hash, const GameRuleGuardsConfig& guards, const GameRuleRewardConfig& reward) {
+    for (const GameRuleGuardEntry& entry : guards.members) {
+        hash_string(hash, entry.entity_template_ref);
+        hash_scalar(hash, entry.count);
+    }
+    hash_string(hash, guards.portal_ref);
+    hash_float(hash, guards.ring_min_meters);
+    hash_float(hash, guards.ring_max_meters);
+    hash_float(hash, guards.leash_meters);
+    hash_scalar(hash, guards.return_ticks);
+    hash_scalar(hash, guards.seed);
+    hash_scalar(hash, static_cast<std::uint32_t>(reward.type));
+    hash_string(hash, reward.item_ref);
+    for (const std::uint32_t count : reward.count_by_players) hash_scalar(hash, count);
+}
+
 // What the ROR2 rules (2026-12-22) added to a boss node.
 void hash_game_rule_boss_extra(std::uint64_t* hash, const GameRuleBossConfig& boss) {
     hash_scalar(hash, boss.must_defeat ? 1u : 0u);
@@ -736,7 +754,7 @@ void hash_actor_template(
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
-        hash_string(hash, node.hold_reward_ref);
+        hash_game_rule_altar(hash, node.guards, node.reward);
         hash_string(hash, node.boss_entity_template_ref);
         hash_float(hash, node.boss.distance_meters);
         hash_scalar(hash, node.boss.time_limit_ticks);
@@ -7072,6 +7090,94 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
     return assault;
 }
 
+// One of graph.guard_squads, named by `unlock: {type: guards, squad}`:
+//   {members: [{entity_template, count}], portal, distance: {min_meters,
+//    max_meters}, leash: {meters, ticks}, seed}
+GameRuleGuardsConfig game_rule_guards_from_yaml(
+    const YAML::Node& node, const std::string& name, const std::string& path,
+    std::uint32_t source_kind, std::uint32_t template_id) {
+    const auto keys = [&](const YAML::Node& part, std::initializer_list<const char*> allowed) {
+        reject_unknown_keys(
+            part, allowed, path, source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
+    };
+    const std::string what = "game_rule guard_squads " + name;
+    if (!node.IsMap()) throw std::runtime_error(what + " must be a mapping");
+    keys(node, {"members", "portal", "distance", "leash", "seed"});
+    if (!node["members"] || !node["members"].IsSequence()) throw std::runtime_error(what + " needs members");
+    GameRuleGuardsConfig guards;
+    std::uint32_t total = 0;
+    for (const YAML::Node& member : node["members"]) {
+        keys(member, {"entity_template", "count"});
+        if (!member["entity_template"]) throw std::runtime_error(what + " member needs entity_template");
+        GameRuleGuardEntry entry;
+        entry.entity_template_ref = member["entity_template"].as<std::string>();
+        entry.count = member["count"] ? member["count"].as<std::uint32_t>() : 1u;
+        if (entry.count == 0u || entry.count > kMaxGameRuleGuards) {
+            throw std::runtime_error(what + " member count must be 1.." + std::to_string(kMaxGameRuleGuards));
+        }
+        total += entry.count;
+        guards.members.push_back(std::move(entry));
+    }
+    if (total == 0u || total > kMaxGameRuleGuards) {
+        throw std::runtime_error(what + " holds 1.." + std::to_string(kMaxGameRuleGuards) + " guards");
+    }
+    if (node["portal"]) guards.portal_ref = node["portal"].as<std::string>();
+    if (const YAML::Node distance = node["distance"]) {
+        keys(distance, {"min_meters", "max_meters"});
+        if (distance["min_meters"]) guards.ring_min_meters = distance["min_meters"].as<float>();
+        if (distance["max_meters"]) guards.ring_max_meters = distance["max_meters"].as<float>();
+    }
+    if (const YAML::Node leash = node["leash"]) {
+        keys(leash, {"meters", "ticks"});
+        if (leash["meters"]) guards.leash_meters = leash["meters"].as<float>();
+        if (leash["ticks"]) guards.return_ticks = leash["ticks"].as<std::uint32_t>();
+    }
+    if (node["seed"]) guards.seed = node["seed"].as<std::uint32_t>();
+    // The widest canopy platform is what the ring has to fit on.
+    if (!std::isfinite(guards.ring_max_meters) || !std::isfinite(guards.leash_meters) ||
+        !(guards.ring_min_meters > 0.0f) || !(guards.ring_min_meters <= guards.ring_max_meters) ||
+        !(guards.ring_max_meters < guards.leash_meters) || guards.return_ticks == 0u) {
+        throw std::runtime_error(what + " needs 0 < distance min <= max < leash meters and positive leash ticks");
+    }
+    return guards;
+}
+
+// `reward:` {type: items, item, count_by_players: [1p, 2p, 3p, 4p]} or
+// {type: reveal}.
+GameRuleRewardConfig game_rule_reward_from_yaml(
+    const YAML::Node& node, const std::string& what, const std::string& path,
+    std::uint32_t source_kind, std::uint32_t template_id) {
+    if (!node.IsMap() || !node["type"]) throw std::runtime_error(what + " reward needs a type");
+    reject_unknown_keys(
+        node, {"type", "item", "count_by_players"}, path, source_kind,
+        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, template_id);
+    const std::string type = node["type"].as<std::string>();
+    GameRuleRewardConfig reward;
+    if (type == "reveal") {
+        if (node.size() != 1u) throw std::runtime_error(what + " reveal reward takes nothing else");
+        reward.type = GameRuleRewardType::kReveal;
+        return reward;
+    }
+    if (type != "items") throw std::runtime_error(what + " reward type must be items or reveal: " + type);
+    if (!node["item"]) throw std::runtime_error(what + " items reward needs an item");
+    reward.type = GameRuleRewardType::kItems;
+    reward.item_ref = node["item"].as<std::string>();
+    if (const YAML::Node counts = node["count_by_players"]) {
+        if (!counts.IsSequence() || counts.size() != reward.count_by_players.size()) {
+            throw std::runtime_error(what + " count_by_players needs 4 counts, for 1 to 4 players");
+        }
+        for (std::size_t k = 0; k < reward.count_by_players.size(); ++k) {
+            reward.count_by_players[k] = counts[k].as<std::uint32_t>();
+            if (reward.count_by_players[k] == 0u || reward.count_by_players[k] > kMaxGameRuleRewardItems) {
+                throw std::runtime_error(
+                    what + " count_by_players must be 1.." + std::to_string(kMaxGameRuleRewardItems));
+            }
+        }
+    }
+    return reward;
+}
+
 EntityTemplateConfig entity_template_from_yaml(
     const YAML::Node& node,
     const std::string& path,
@@ -7697,7 +7803,7 @@ EntityTemplateConfig entity_template_from_yaml(
         const YAML::Node graph = director["graph"];
         reject_unknown_keys(
             graph,
-            {"nodes", "hold_drops", "assaults"},
+            {"nodes", "hold_drops", "assaults", "guard_squads"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7733,6 +7839,57 @@ EntityTemplateConfig entity_template_from_yaml(
         if (assault_presets && !assault_presets.IsMap()) {
             throw std::runtime_error("game_rule assaults must be a mapping: " + entity_template.name);
         }
+        // graph.guard_squads: what `unlock: {type: guards, squad}` names.
+        std::unordered_map<std::string, GameRuleGuardsConfig> guard_squads;
+        if (const YAML::Node squads = graph["guard_squads"]) {
+            if (!squads.IsMap()) {
+                throw std::runtime_error("game_rule guard_squads must be a mapping: " + entity_template.name);
+            }
+            for (const auto& squad : squads) {
+                const std::string name = squad.first.as<std::string>();
+                guard_squads[name] = game_rule_guards_from_yaml(
+                    squad.second, name, path, source_kind, entity_template.actor_template_id);
+            }
+        }
+        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad}
+        // or {type: instant}, onto the node.
+        const auto read_unlock = [&](const YAML::Node& unlock,
+                                     ActorTemplateConfig::GameRuleNodeConfig* node_config) {
+            const std::string what = "game_rule node " + node_config->id + " unlock";
+            const auto keys = [&](std::initializer_list<const char*> allowed) {
+                reject_unknown_keys(
+                    unlock, allowed, path, source_kind,
+                    KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE, entity_template.actor_template_id);
+            };
+            if (!unlock.IsMap() || !unlock["type"]) throw std::runtime_error(what + " needs a type");
+            const std::string type = unlock["type"].as<std::string>();
+            if (type == "hold") {
+                keys({"type", "ticks", "radius", "offset"});
+                if (!unlock["ticks"] || !unlock["radius"]) {
+                    throw std::runtime_error(what + " hold needs ticks and radius");
+                }
+                node_config->hold_ticks = unlock["ticks"].as<std::uint32_t>();
+                node_config->hold_radius = unlock["radius"].as<float>();
+                if (unlock["offset"]) node_config->hold_offset = vec3_from_yaml(unlock["offset"]);
+                if (node_config->hold_ticks == 0u || !std::isfinite(node_config->hold_radius) ||
+                    node_config->hold_radius <= 0.0f) {
+                    throw std::runtime_error(what + " hold ticks and radius must be positive");
+                }
+            } else if (type == "guards") {
+                keys({"type", "squad"});
+                if (!unlock["squad"]) throw std::runtime_error(what + " guards needs a squad");
+                const std::string squad = unlock["squad"].as<std::string>();
+                const auto found = guard_squads.find(squad);
+                if (found == guard_squads.end()) {
+                    throw std::runtime_error(what + " names no guard squad: " + squad);
+                }
+                node_config->guards = found->second;
+            } else if (type == "instant") {
+                keys({"type"});
+            } else {
+                throw std::runtime_error(what + " type must be hold, guards or instant: " + type);
+            }
+        };
         std::unordered_map<std::string, std::uint32_t> node_ids;
         std::unordered_set<std::string> groups;
         for (std::size_t index = 0u; index < nodes.size(); ++index) {
@@ -7740,7 +7897,7 @@ EntityTemplateConfig entity_template_from_yaml(
             reject_unknown_keys(
                 authored,
                 {"id", "on_activate", "condition", "assault", "patrol_stage", "patrol_combat", "boss", "optional",
-                 "next"},
+                 "unlock", "reward", "next"},
                 path,
                 source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -7796,19 +7953,43 @@ EntityTemplateConfig entity_template_from_yaml(
                     node_config.hold_offset = vec3_from_yaml(condition["hold_offset"]);
                 }
                 if (condition["hold_reward"]) {
-                    node_config.hold_reward_ref = condition["hold_reward"].as<std::string>();
+                    node_config.reward.type = GameRuleRewardType::kItems;
+                    node_config.reward.item_ref = condition["hold_reward"].as<std::string>();
+                    node_config.reward_must_be_weapon = true;
                 }
                 if (node_config.hold_ticks == 0u || !std::isfinite(node_config.hold_radius) ||
                     node_config.hold_radius <= 0.0f) {
                     throw std::runtime_error("hold_ticks and hold_radius must be positive");
                 }
             }
+            if (authored["unlock"] || authored["reward"]) {
+                if (condition_type != "group_activated") {
+                    throw std::runtime_error(
+                        "game_rule unlock and reward need a group_activated condition: " + node_config.id);
+                }
+                if (authored["unlock"] && condition["hold_ticks"]) {
+                    throw std::runtime_error(
+                        "game_rule node takes unlock or condition.hold_ticks, not both: " + node_config.id);
+                }
+                if (authored["reward"] && condition["hold_reward"]) {
+                    throw std::runtime_error(
+                        "game_rule node takes reward or condition.hold_reward, not both: " + node_config.id);
+                }
+                if (authored["unlock"]) read_unlock(authored["unlock"], &node_config);
+                if (authored["reward"]) {
+                    node_config.reward = game_rule_reward_from_yaml(
+                        authored["reward"], "game_rule node " + node_config.id, path, source_kind,
+                        entity_template.actor_template_id);
+                }
+            }
             if (authored["patrol_combat"]) {
                 node_config.patrol_combat = authored["patrol_combat"].as<bool>();
-                // The zone is the hold's: without one there is nowhere to be.
-                if (node_config.patrol_combat && node_config.hold_ticks == 0u) {
+                // The zone is the hold's, or the guards': without one there is
+                // nowhere to be.
+                if (node_config.patrol_combat && node_config.hold_ticks == 0u &&
+                    !node_config.guards.authored()) {
                     throw std::runtime_error(
-                        "game_rule patrol_combat needs a hold: " + node_config.id);
+                        "game_rule patrol_combat needs a hold or guards: " + node_config.id);
                 }
             }
             if (authored["optional"]) {
@@ -8366,6 +8547,27 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
             if (!node.assault.portal_ref.empty()) {
                 node.assault.portal_template_id = entity_template_ref_from_yaml(
                     YAML::Node(node.assault.portal_ref), entity_templates);
+            }
+            for (GameRuleGuardEntry& entry : node.guards.members) {
+                entry.entity_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(entry.entity_template_ref), entity_templates);
+                const auto guard = std::find_if(
+                    entity_templates.begin(), entity_templates.end(),
+                    [&](const EntityTemplateConfig& candidate) {
+                        return candidate.actor_template_id == entry.entity_template_id;
+                    });
+                // Killed to unlock, as the boss is.
+                if (guard == entity_templates.end() || guard->health.max_hp == 0u ||
+                    guard->entity_type != KernelEntityType_Actor ||
+                    guard->actor_type != KernelActorType_Agent) {
+                    throw std::runtime_error(
+                        "game_rule guards must be agents with health: " + entry.entity_template_ref);
+                }
+                entry.max_hp = guard->health.max_hp;
+            }
+            if (!node.guards.portal_ref.empty()) {
+                node.guards.portal_template_id = entity_template_ref_from_yaml(
+                    YAML::Node(node.guards.portal_ref), entity_templates);
             }
             GameRuleAssaultConfig& late = node.boss.after_charge_assault;
             for (SpawnCompositionEntry& entry : late.composition) {
@@ -14763,18 +14965,24 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
-                if (!authored_node.hold_reward_ref.empty()) {
+                node.guards = authored_node.guards;
+                node.reward = authored_node.reward;
+                if (node.reward.type == GameRuleRewardType::kItems) {
                     const auto item = std::find_if(
                         config->item_templates.begin(), config->item_templates.end(),
                         [&authored_node](const ItemTemplateConfig& candidate) {
-                            return candidate.name == authored_node.hold_reward_ref &&
-                                candidate.definition.is_weapon != 0u;
+                            return candidate.name == authored_node.reward.item_ref &&
+                                (!authored_node.reward_must_be_weapon ||
+                                 candidate.definition.is_weapon != 0u);
                         });
                     if (item == config->item_templates.end()) {
                         throw std::runtime_error(
-                            "game_rule hold_reward names no weapon item: " + authored_node.hold_reward_ref);
+                            (authored_node.reward_must_be_weapon
+                                 ? "game_rule hold_reward names no weapon item: "
+                                 : "game_rule reward names no item: ") + node.reward.item_ref);
                     }
-                    node.hold_reward_item_id = item->definition.item_template_id;
+                    node.reward.item_template_id = item->definition.item_template_id;
+                    node.reward.is_weapon = item->definition.is_weapon != 0u;
                 }
                 node.assault = authored_node.assault;
                 node.patrols_last_stage = authored_node.patrols_last_stage;
@@ -15720,7 +15928,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
             hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
-            hash_scalar(&hash, node.hold_reward_item_id);
+            hash_game_rule_altar(&hash, node.guards, node.reward);
             hash_scalar(&hash, node.boss.entity_template_id);
             hash_float(&hash, node.boss.distance_meters);
             hash_scalar(&hash, node.boss.time_limit_ticks);
@@ -16283,30 +16491,37 @@ std::vector<std::string> validate_gameplay_config(
                     config, charge, entry.entity_template_id,
                     "game_rule " + rule.name + " assault", &errors);
             }
-            if (node.assault.portal_template_id != 0u) {
+            // The door is the portal's, the units the node's: only together can
+            // they say whether every unit gets out.
+            const auto check_portal = [&](std::uint32_t template_id, const std::string& ref,
+                                          const std::vector<SpawnCompositionEntry>& units,
+                                          const std::string& what) {
+                if (template_id == 0u) return;
                 const auto portal = std::find_if(
                     config.entity_templates.begin(), config.entity_templates.end(),
-                    [&](const EntityTemplateConfig& candidate) {
-                        return candidate.actor_template_id == node.assault.portal_template_id;
+                    [template_id](const EntityTemplateConfig& candidate) {
+                        return candidate.actor_template_id == template_id;
                     });
-                if (portal == config.entity_templates.end() ||
-                    !portal->spawner.authored ||
+                if (portal == config.entity_templates.end() || !portal->spawner.authored ||
                     portal->spawner.trigger != SpawnerTrigger::kOnRequest) {
                     errors.push_back(
-                        "game_rule " + rule.name + " assault portal is not a spawner "
-                        "with trigger on_request: " + node.assault.portal_ref);
-                } else {
-                    // The door is the portal's, the units the assault's: only
-                    // together can they say whether every unit gets out.
-                    const std::string placement = validate_spawner_entry_placement(
-                        config, *portal, node.assault.composition);
-                    if (!placement.empty()) {
-                        errors.push_back(
-                            "game_rule " + rule.name + " assault portal " +
-                            node.assault.portal_ref + ": " + placement);
-                    }
+                        "game_rule " + rule.name + " " + what + " portal is not a spawner "
+                        "with trigger on_request: " + ref);
+                    return;
                 }
+                const std::string placement = validate_spawner_entry_placement(config, *portal, units);
+                if (!placement.empty()) {
+                    errors.push_back(
+                        "game_rule " + rule.name + " " + what + " portal " + ref + ": " + placement);
+                }
+            };
+            check_portal(
+                node.assault.portal_template_id, node.assault.portal_ref, node.assault.composition, "assault");
+            std::vector<SpawnCompositionEntry> guards;
+            for (const GameRuleGuardEntry& entry : node.guards.members) {
+                guards.push_back({entry.entity_template_ref, entry.entity_template_id, entry.count, entry.count});
             }
+            check_portal(node.guards.portal_template_id, node.guards.portal_ref, guards, "guards");
         }
     }
     for (const WorldRuleSpawnConfig& rule : config.world_rule_spawns) {

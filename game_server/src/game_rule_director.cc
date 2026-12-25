@@ -70,19 +70,31 @@ float horizontal_distance(const KernelVec3& a, const KernelVec3& b) {
     return std::hypot(a.x - b.x, a.z - b.z);
 }
 
+// Guards come out on the altar's own ground: the way to it is nearly straight.
+constexpr float kGuardMaxDetour = 1.5f;
+// After this many failed looks round the ring, right beside the altar.
+constexpr std::uint32_t kGuardPlaceFailures = 6;
+constexpr float kGuardBesideMeters = 3.0f;
+// How far in front of the door a returned guard stands, and how long the door
+// stays behind it.
+constexpr float kGuardReturnStepMeters = 1.0f;
+constexpr std::uint32_t kGuardReturnDoorTicks = 30;
+
 // Walkable ground in the ring that can walk to the target without a long way
 // round: what keeps a canopy wave on the canopy.
 bool place_in_ring(
     const PatrolNavigation* navigation,
-    const GameRuleAssaultConfig& assault,
+    float ring_min_meters,
+    float ring_max_meters,
+    float max_detour,
     const KernelVec3& target,
     std::uint64_t* random_state,
     KernelVec3* out) {
     const bool navigable = navigation != nullptr && navigation->valid();
     for (int attempt = 0; attempt < kAssaultPlaceAttempts; ++attempt) {
         const float angle = next_unit(random_state) * 6.2831853f;
-        const float radius = assault.ring_min_meters +
-            next_unit(random_state) * (assault.ring_max_meters - assault.ring_min_meters);
+        const float radius = ring_min_meters +
+            next_unit(random_state) * (ring_max_meters - ring_min_meters);
         KernelVec3 at{
             target.x + std::cos(angle) * radius,
             target.y,
@@ -94,7 +106,7 @@ bool place_in_ring(
             request.start = at;
             request.end = target;
             request.snap_half_extent_meters = 2.0f;
-            request.max_detour_ratio = kAssaultMaxDetour;
+            request.max_detour_ratio = max_detour;
             std::vector<KernelVec3> route;
             if (!navigation->find_route(request, &route)) continue;
         }
@@ -102,6 +114,34 @@ bool place_in_ring(
         return true;
     }
     return false;
+}
+
+// A door at `origin`, its front (+x) to `target`. 0 if it could not be made.
+std::uint32_t open_door(
+    KernelHandle* kernel, std::uint32_t template_id, const KernelVec3& origin, const KernelVec3& target) {
+    const float half_yaw = 0.5f * std::atan2(target.z - origin.z, target.x - origin.x);
+    KernelServerEntityCreateInfo info{};
+    info.struct_size = sizeof(info);
+    info.entity_template_id = template_id;
+    info.position = origin;
+    // A turn about +y that brings +x onto the way to the target.
+    info.rotation = KernelQuat{0.0f, -std::sin(half_yaw), 0.0f, std::cos(half_yaw)};
+    std::uint32_t net_id = 0;
+    return Kernel_ServerCreateEntity(kernel, &info, &net_id) ? net_id : 0u;
+}
+
+void close_door(KernelHandle* kernel, std::uint32_t net_id) {
+    if (net_id != 0u) (void)Kernel_ServerDestroyEntity(kernel, net_id, KernelDespawnReason_Expired);
+}
+
+GameRuleAltarFunction altar_function(const GameRuleRewardConfig& reward) {
+    switch (reward.type) {
+        case GameRuleRewardType::kItems:
+            return reward.is_weapon ? GameRuleAltarFunction::kStaff : GameRuleAltarFunction::kSupplies;
+        case GameRuleRewardType::kReveal: return GameRuleAltarFunction::kReveal;
+        case GameRuleRewardType::kNone: break;
+    }
+    return GameRuleAltarFunction::kNone;
 }
 
 }  // namespace
@@ -228,7 +268,9 @@ void GameRuleDirector::tick_assault(
         random_state, 0u, static_cast<std::uint32_t>(targets.size() - 1))];
     // One place for the wave, so it arrives together.
     KernelVec3 origin{};
-    if (!place_in_ring(navigation, assault, target.position, random_state, &origin)) {
+    if (!place_in_ring(
+            navigation, assault.ring_min_meters, assault.ring_max_meters, kAssaultMaxDetour,
+            target.position, random_state, &origin)) {
         runtime->ticks_until_wave = kAssaultRetryTicks;
         return;
     }
@@ -245,21 +287,13 @@ void GameRuleDirector::tick_assault(
         // target: the wave walks out of it towards them once the warning is
         // over. Nothing is spent yet -- the spawner spends the budget when
         // the units exist.
-        const float to_x = target.position.x - origin.x;
-        const float to_z = target.position.z - origin.z;
-        const float half_yaw = 0.5f * std::atan2(to_z, to_x);
-        KernelServerEntityCreateInfo portal_info{};
-        portal_info.struct_size = sizeof(portal_info);
-        portal_info.entity_template_id = assault.portal_template_id;
-        portal_info.position = origin;
-        // A turn about +y that brings the door's +x onto (to_x, to_z).
-        portal_info.rotation = KernelQuat{0.0f, -std::sin(half_yaw), 0.0f, std::cos(half_yaw)};
-        std::uint32_t portal = 0;
+        const std::uint32_t portal =
+            open_door(kernel, assault.portal_template_id, origin, target.position);
         AgentControllerSpec controller;
         controller.role = AgentControllerRole::kLockTarget;
         controller.target_net_id = target.net_id;
         const auto count_out = static_cast<std::uint32_t>(template_ids.size());
-        if (!Kernel_ServerCreateEntity(kernel, &portal_info, &portal) || portal == 0u ||
+        if (portal == 0u ||
             !spawner->request_wave(
                 kernel, SpawnerWaveRequest{portal, std::move(template_ids), controller})) {
             spdlog::error("game rule assault portal failed template={}", assault.portal_template_id);
@@ -323,38 +357,232 @@ KernelVec3 beside(const PatrolNavigation* navigation, const KernelVec3& position
 
 }  // namespace
 
-void GameRuleDirector::grant_hold_reward(
+void GameRuleDirector::grant_reward(
     KernelHandle* kernel,
     const PatrolNavigation* navigation,
     const GameRuleConfig& rule,
     const GameRuleNodeConfig& node,
+    std::uint32_t player_count,
     RuleRuntime* runtime) {
     const KernelVec3& position = node.spawn.position;
-    if (node.hold_reward_item_id != 0u) {
-        const KernelVec3 at = beside(navigation, position, kRewardOffsetMeters, 0.0f);
+    const auto put = [&](std::uint32_t item_template_id, float distance, float angle) {
+        const KernelVec3 at =
+            beside(navigation, position, distance * std::cos(angle), distance * std::sin(angle));
         KernelItemInstanceId item = 0;
         std::uint32_t prop = 0;
-        if (!Kernel_ServerCreateWorldItem(kernel, node.hold_reward_item_id, 1u, &at, &item, &prop)) {
-            spdlog::error("game rule reward not placed template={}", node.hold_reward_item_id);
+        if (!Kernel_ServerCreateWorldItem(kernel, item_template_id, 1u, &at, &item, &prop)) {
+            spdlog::error("game rule reward not placed template={}", item_template_id);
+            return KernelItemInstanceId{0};
+        }
+        return item;
+    };
+    // `count` of a potion, one of each apart round the altar, the staff's side
+    // (+x) left out.
+    const auto put_supplies = [&](std::uint32_t item_template_id, std::uint32_t count) {
+        for (std::uint32_t k = 0; k < count; ++k) {
+            const float angle = 6.2831853f * static_cast<float>(k + 1u) / static_cast<float>(count + 1u);
+            const KernelItemInstanceId item = put(item_template_id, kDropOffsetMeters, angle);
+            if (item != 0u) runtime->drop_items.push_back(item);
+        }
+    };
+    const GameRuleRewardConfig& reward = node.reward;
+    if (reward.type == GameRuleRewardType::kReveal) {
+        runtime->revealed = true;
+        spdlog::info("game rule altars revealed rule={} node={}", rule.name, node.node_id);
+    } else if (reward.type == GameRuleRewardType::kItems) {
+        const std::uint32_t count = reward.count_by_players[
+            std::clamp<std::uint32_t>(player_count, 1u, 4u) - 1u];
+        if (reward.is_weapon) {
+            for (std::uint32_t k = 0; k < count; ++k) {
+                const KernelItemInstanceId item = put(
+                    reward.item_template_id, kRewardOffsetMeters,
+                    6.2831853f * static_cast<float>(k) / static_cast<float>(count));
+                if (item == 0u) continue;
+                // Dropped at the body on a death rather than lost with the loadout.
+                (void)Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON);
+                runtime->reward_items.push_back(item);
+            }
         } else {
-            // Dropped at the body on a death rather than lost with the loadout.
-            (void)Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON);
-            runtime->reward_items.push_back(item);
+            put_supplies(reward.item_template_id, count);
         }
     }
-    // One of each apart round the altar, the reward's side (+x) left out.
-    for (std::uint32_t k = 0; k < rule.hold_drop_count; ++k) {
-        const float angle = 6.2831853f * static_cast<float>(k + 1u) / static_cast<float>(rule.hold_drop_count + 1u);
-        const KernelVec3 at = beside(
-            navigation, position, kDropOffsetMeters * std::cos(angle), kDropOffsetMeters * std::sin(angle));
-        KernelItemInstanceId item = 0;
-        std::uint32_t prop = 0;
-        if (!Kernel_ServerCreateWorldItem(kernel, rule.hold_drop_item_id, 1u, &at, &item, &prop)) {
-            spdlog::error("game rule hold drop not placed template={}", rule.hold_drop_item_id);
-            continue;
-        }
-        runtime->drop_items.push_back(item);
+    if (node.unlock() == GameRuleUnlockType::kHold) {
+        put_supplies(rule.hold_drop_item_id, rule.hold_drop_count);
     }
+}
+
+bool GameRuleDirector::tick_guards(
+    KernelHandle* kernel,
+    const PatrolNavigation* navigation,
+    AgentBudget* budget,
+    SpawnerDirector* spawner,
+    const GameRuleNodeConfig& node,
+    std::uint64_t now,
+    RuleRuntime::Guards* guards) {
+    const GameRuleGuardsConfig& config = node.guards;
+    const KernelVec3& altar = node.spawn.position;
+    if (!guards->started) {
+        guards->started = true;
+        guards->random_state = config.seed * 0x9e3779b97f4a7c15ull + node.node_id;
+        for (const GameRuleGuardEntry& entry : config.members) {
+            guards->pending_template_ids.insert(
+                guards->pending_template_ids.end(), entry.count, entry.entity_template_id);
+            guards->total_hp += entry.count * entry.max_hp;
+        }
+    }
+    // Somewhere on the altar's own ground; beside it when the ring has nowhere
+    // time after time, since an altar must never be left waiting for good.
+    const auto place = [&](KernelVec3* out) {
+        if (place_in_ring(
+                navigation, config.ring_min_meters, config.ring_max_meters, kGuardMaxDetour,
+                altar, &guards->random_state, out)) {
+            guards->failed_places = 0;
+            return true;
+        }
+        if (++guards->failed_places < kGuardPlaceFailures) return false;
+        const float angle = next_unit(&guards->random_state) * 6.2831853f;
+        *out = beside(
+            navigation, altar, kGuardBesideMeters * std::cos(angle), kGuardBesideMeters * std::sin(angle));
+        return true;
+    };
+    const auto join = [&](std::uint32_t net_id) {
+        KernelServerEntityState state{};
+        state.struct_size = sizeof(state);
+        if (!Kernel_ServerGetEntityState(kernel, net_id, &state) || state.valid == 0u) return;
+        const auto owed = std::find(
+            guards->pending_template_ids.begin(), guards->pending_template_ids.end(),
+            state.entity_template_id);
+        if (owed == guards->pending_template_ids.end()) return;
+        guards->pending_template_ids.erase(owed);
+        RuleRuntime::Guards::Member member;
+        member.net_id = net_id;
+        member.hp = state.hp;
+        guards->members.push_back(member);
+    };
+
+    if (guards->carrier_net_id != 0u) {
+        SpawnerRequestOutcome outcome;
+        if (spawner == nullptr || spawner->take_request_outcome(guards->carrier_net_id, &outcome)) {
+            // Closed empty (no room by then), it still owes them all.
+            guards->carrier_net_id = 0u;
+            guards->retry_at = now + kAssaultRetryTicks;
+            for (const std::uint32_t net_id : outcome.unit_net_ids) join(net_id);
+        }
+    }
+    // Whole or not at all: short of room it waits, however long.
+    if (!guards->pending_template_ids.empty() && guards->carrier_net_id == 0u && now >= guards->retry_at) {
+        guards->retry_at = now + kAssaultRetryTicks;
+        const auto count = static_cast<std::uint32_t>(guards->pending_template_ids.size());
+        KernelVec3 origin{};
+        if ((budget == nullptr || budget->room() >= count) && place(&origin)) {
+            if (config.portal_template_id != 0u && spawner != nullptr) {
+                const std::uint32_t door = open_door(kernel, config.portal_template_id, origin, altar);
+                if (door != 0u &&
+                    spawner->request_wave(
+                        kernel, SpawnerWaveRequest{door, guards->pending_template_ids, {}})) {
+                    guards->carrier_net_id = door;
+                } else {
+                    spdlog::error("game rule guards portal failed template={}", config.portal_template_id);
+                    close_door(kernel, door);
+                }
+            } else {
+                const std::vector<std::uint32_t> owed = guards->pending_template_ids;
+                for (std::uint32_t k = 0; k < count; ++k) {
+                    const float angle = static_cast<float>(k) * kGoldenAngleRadians;
+                    KernelServerEntityCreateInfo info{};
+                    info.struct_size = sizeof(info);
+                    info.entity_template_id = owed[k];
+                    info.position = beside(navigation, origin, std::cos(angle) * 1.5f, std::sin(angle) * 1.5f);
+                    info.rotation = kIdentityRotation;
+                    std::uint32_t net_id = 0;
+                    if (!Kernel_ServerCreateEntity(kernel, &info, &net_id) || net_id == 0u) continue;
+                    if (budget != nullptr) budget->spend(1u);
+                    join(net_id);
+                }
+            }
+        }
+    }
+
+    std::erase_if(guards->closing_doors, [&](const std::pair<std::uint32_t, std::uint64_t>& door) {
+        if (now < door.second) return false;
+        close_door(kernel, door.first);
+        return true;
+    });
+    std::erase_if(guards->members, [&](RuleRuntime::Guards::Member& member) {
+        KernelServerEntityState state{};
+        state.struct_size = sizeof(state);
+        if (!Kernel_ServerGetEntityState(kernel, member.net_id, &state) || state.valid == 0u ||
+            state.hp == 0u) {
+            close_door(kernel, member.return_door);
+            return true;
+        }
+        member.hp = state.hp;
+        const bool away = horizontal_distance(state.position, altar) > config.leash_meters ||
+            (node.hold_on_canopy && std::abs(state.position.y - altar.y) > kCanopyHoldHeightMeters);
+        if (!away) {
+            // Back by itself, or never gone.
+            close_door(kernel, member.return_door);
+            member.return_door = 0u;
+            member.return_at = 0u;
+            member.away = false;
+            return false;
+        }
+        if (!member.away) {
+            member.away = true;
+            member.away_since = now;
+        }
+        if (member.return_at == 0u) {
+            if (now - member.away_since < config.return_ticks) return false;
+            KernelVec3 at{};
+            if (!place(&at)) return false;
+            // The door opens first, as a wave's does; then it steps out of it.
+            const float to_x = altar.x - at.x;
+            const float to_z = altar.z - at.z;
+            const float length = std::max(std::hypot(to_x, to_z), 0.01f);
+            member.return_position = beside(
+                navigation, at, to_x / length * kGuardReturnStepMeters, to_z / length * kGuardReturnStepMeters);
+            std::uint32_t warning = 0;
+            if (config.portal_template_id != 0u && spawner != nullptr) {
+                member.return_door = open_door(kernel, config.portal_template_id, at, altar);
+                for (const SpawnerCarrierConfig& carrier : spawner->carriers()) {
+                    if (carrier.entity_template_id == config.portal_template_id) {
+                        warning = carrier.spawner.first_wave_delay_ticks;
+                    }
+                }
+            }
+            // Never 0, which is "not on its way back".
+            member.return_at = std::max<std::uint64_t>(1u, now + warning);
+        }
+        if (now < member.return_at) return false;
+        // The same entity, so its health stays as the players left it.
+        const KernelVec3 still{0.0f, 0.0f, 0.0f};
+        (void)Kernel_ServerSetEntityTransform(
+            kernel, member.net_id, &member.return_position, &state.rotation);
+        (void)Kernel_ServerSetEntityVelocity(kernel, member.net_id, &still);
+        spdlog::info("game rule guard put back node={} net_id={}", node.node_id, member.net_id);
+        if (member.return_door != 0u) {
+            guards->closing_doors.emplace_back(member.return_door, now + kGuardReturnDoorTicks);
+        }
+        member.return_door = 0u;
+        member.return_at = 0u;
+        member.away = false;
+        return false;
+    });
+
+    guards->left_hp = 0;
+    for (const std::uint32_t template_id : guards->pending_template_ids) {
+        for (const GameRuleGuardEntry& entry : config.members) {
+            if (entry.entity_template_id == template_id) {
+                guards->left_hp += entry.max_hp;
+                break;
+            }
+        }
+    }
+    for (const RuleRuntime::Guards::Member& member : guards->members) guards->left_hp += member.hp;
+    if (!guards->pending_template_ids.empty() || !guards->members.empty()) return false;
+    for (const auto& door : guards->closing_doors) close_door(kernel, door.first);
+    guards->closing_doors.clear();
+    return true;
 }
 
 bool GameRuleDirector::spawn_boss(
@@ -466,6 +694,7 @@ void GameRuleDirector::tick(
                           [](GameRuleNodeState state) { return state == GameRuleNodeState::kActive; }))) {
             continue;
         }
+        ++runtime.clock;
         for (std::size_t offset = 0; offset < runtime.countdown_ticks.size(); ++offset) {
             std::uint32_t& left = runtime.countdown_ticks[offset];
             if (left > 0u && runtime.hold_paused[offset] == 0u) --left;
@@ -496,6 +725,7 @@ void GameRuleDirector::tick(
             runtime.after_charge_ticks.assign(rule.nodes.size(), 0u);
             runtime.assaults.assign(rule.nodes.size(), {});
             runtime.after_charge_assaults.assign(rule.nodes.size(), {});
+            runtime.guards.assign(rule.nodes.size(), {});
             runtime.groups.clear();
             // A group exists because some node waits on it being cleared or
             // activated.
@@ -561,7 +791,15 @@ void GameRuleDirector::tick(
                         return candidate.group_id == node.condition_group_id &&
                             candidate.activated;
                     });
-                if (completed && node.hold_ticks > 0u) {
+                if (completed && node.unlock() != GameRuleUnlockType::kHold) {
+                    completed = node.unlock() == GameRuleUnlockType::kInstant ||
+                        tick_guards(
+                            kernel, navigation, budget, spawner, node, runtime.clock,
+                            &runtime.guards[offset]);
+                    if (completed) {
+                        grant_reward(kernel, navigation, rule, node, player_count, &runtime);
+                    }
+                } else if (completed) {
                     RuleRuntime::Boss& boss = runtime.bosses[offset];
                     if (runtime.hold_started[offset] == 0u) {
                         runtime.hold_started[offset] = 1u;
@@ -587,7 +825,7 @@ void GameRuleDirector::tick(
                         if (runtime.countdown_ticks[offset] == 0u) {
                             runtime.hold_done[offset] = 1u;
                             runtime.hold_paused[offset] = 0u;
-                            grant_hold_reward(kernel, navigation, rule, node, &runtime);
+                            grant_reward(kernel, navigation, rule, node, player_count, &runtime);
                             // The charge's own doors close; the late ones
                             // wait an interval before the first.
                             close_portals(kernel, spawner, &runtime.assaults[offset]);
@@ -726,7 +964,7 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
             if (!config.patrol_combat ||
                 runtime.node_states[node] != GameRuleNodeState::kActive ||
                 node >= runtime.hold_started.size() ||
-                runtime.hold_started[node] == 0u) {
+                (runtime.hold_started[node] == 0u && !runtime.guards[node].started)) {
                 continue;
             }
             // After the charge, a boss still out: the climbing share.
@@ -744,7 +982,7 @@ std::vector<PatrolCombatZone> GameRuleDirector::patrol_combat_zones() const {
                     config.spawn.position.x + config.hold_offset.x,
                     config.spawn.position.y + config.hold_offset.y,
                     config.spawn.position.z + config.hold_offset.z},
-                std::max(config.hold_radius,
+                std::max(config.guards.authored() ? config.guards.leash_meters : config.hold_radius,
                          config.boss.entity_template_id != 0u ? config.boss.combat_radius : 0.0f),
                 config.hold_on_canopy ? kCanopyHoldHeightMeters
                                       : std::numeric_limits<float>::infinity(),
@@ -781,6 +1019,56 @@ std::vector<GameRuleDirector::BossFight> GameRuleDirector::boss_fights() const {
         }
     }
     return fights;
+}
+
+std::vector<GameRuleDirector::AltarStatus> GameRuleDirector::altars() const {
+    std::vector<AltarStatus> altars;
+    for (std::size_t rule = 0; rule < runtimes_.size(); ++rule) {
+        const RuleRuntime& runtime = runtimes_[rule];
+        for (std::size_t node = 0; node < runtime.node_states.size(); ++node) {
+            const GameRuleNodeConfig& config = rules_[rule].nodes[node];
+            if (config.condition_type != GameRuleConditionType::kGroupActivated ||
+                runtime.node_states[node] == GameRuleNodeState::kInactive) {
+                continue;
+            }
+            AltarStatus altar;
+            altar.rule = rule;
+            altar.node_id = config.node_id;
+            altar.position = config.spawn.position;
+            altar.function = altar_function(config.reward);
+            altar.unlock = config.unlock();
+            altar.is_boss_altar = config.boss.entity_template_id != 0u;
+            for (const GroupRuntime& group : runtime.groups) {
+                if (group.group_id == config.condition_group_id && !group.member_net_ids.empty()) {
+                    altar.net_id = group.member_net_ids.front();
+                }
+            }
+            const RuleRuntime::Guards& guards = runtime.guards[node];
+            if (runtime.node_states[node] == GameRuleNodeState::kCompleted || runtime.hold_done[node] != 0u) {
+                altar.state = AltarStatus::State::kDone;
+                altar.progress = 1.0f;
+            } else if (runtime.hold_started[node] != 0u) {
+                altar.state = runtime.hold_paused[node] != 0u ? AltarStatus::State::kPaused
+                                                              : AltarStatus::State::kUnlocking;
+                altar.ticks_left = runtime.countdown_ticks[node];
+                altar.progress = 1.0f -
+                    static_cast<float>(altar.ticks_left) / static_cast<float>(config.hold_ticks);
+            } else if (guards.started) {
+                altar.state = AltarStatus::State::kUnlocking;
+                if (guards.total_hp > 0u) {
+                    altar.progress = std::clamp(
+                        1.0f - static_cast<float>(guards.left_hp) / static_cast<float>(guards.total_hp),
+                        0.0f, 1.0f);
+                }
+                for (const RuleRuntime::Guards::Member& member : guards.members) {
+                    altar.guard_net_ids.push_back(member.net_id);
+                }
+            }
+            altar.marked = runtime.revealed && altar.state != AltarStatus::State::kDone;
+            altars.push_back(std::move(altar));
+        }
+    }
+    return altars;
 }
 
 bool GameRuleDirector::required_boss_undefeated() const {

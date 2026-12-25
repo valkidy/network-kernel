@@ -43,6 +43,8 @@ inline constexpr std::uint32_t kGameRuleConditionGroupActivated = 3;
 inline constexpr std::uint32_t kGameRuleConditionCountdown = 4;
 inline constexpr std::size_t kMaxGameRuleNodes = 64;
 inline constexpr std::uint32_t kMaxGameRuleHoldDrops = 8;
+inline constexpr std::uint32_t kMaxGameRuleRewardItems = 8;
+inline constexpr std::uint32_t kMaxGameRuleGuards = 8;
 inline constexpr std::size_t kMaxGameRuleEdges = 256;
 inline constexpr std::size_t kMaxGameRuleEffects = 64;
 
@@ -531,9 +533,12 @@ struct ActorTemplateConfig {
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
-        // condition.hold_reward: the weapon item this hold leaves, resolved
-        // with the rule.
-        std::string hold_reward_ref;
+        // `unlock: {type: guards}` and `reward:`, resolved with the rule; a
+        // hold is hold_ticks whichever way it is written. The old
+        // condition.hold_reward is a reward of a weapon item.
+        GameRuleGuardsConfig guards;
+        GameRuleRewardConfig reward;
+        bool reward_must_be_weapon = false;
         GameRuleAssaultConfig assault;
         bool patrols_last_stage = false;
         // `patrol_combat: true`: players in this node's hold are in combat
@@ -1175,6 +1180,7 @@ struct GameServerGameplayConfig {
         KernelVec3 position{};
         float hold_radius = 0.0f;  // 0: the game_rule's own
         bool on_canopy = false;    // a canopy platform's, not a stamp's
+        float platform_radius = 0.0f;  // on_canopy: the platform's
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

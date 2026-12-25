@@ -531,12 +531,12 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
     bool has_canopy = false;
     std::vector<double> walk;
     for (const TerrainCatalogConfig::RequiredOnCanopy& up : terrain.required_on_canopy) {
-        struct Place { float x, y, z; };
+        struct Place { float x, y, z, radius; };
         std::vector<Place> standing;         // the ones on the ground, then those picked
         for (const terrain::TerrainPlacement& placement : recipe.placements) {
             if (placement.stamp != up.stamp) continue;
             const KernelVec3 at = stamp_frame(recipe, placement, terrain.library.stamps[placement.stamp]).at_centre;
-            standing.push_back({at.x, at.y, at.z});
+            standing.push_back({at.x, at.y, at.z, 0.0f});
         }
         const std::size_t ground = standing.size();
         const std::size_t all = static_cast<std::size_t>(up.count);
@@ -567,7 +567,8 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
             if (standing.size() == all) return true;
             for (std::size_t f = from; f < fits.size(); ++f) {
                 const terrain::CanopyNode& n = canopy.nodes[fits[f]];
-                const Place p{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f};
+                const Place p{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f,
+                    terrain::canopy_platform_radius_mm(n, params) / 1000.0f};
                 if (std::any_of(standing.begin(), standing.end(), [&](const Place& o) {
                         return std::hypot(o.x - p.x, o.z - p.z) < up.apart_m;
                     })) continue;
@@ -583,7 +584,7 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
             return {};
         }
         for (std::size_t i = ground; i < all; ++i)
-            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f, true});
+            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f, true, standing[i].radius});
     }
     return sites;
 }
@@ -611,6 +612,12 @@ void place_game_rule_spawns(
                 for (const GameServerGameplayConfig::LevelSite& site : config->level_sites) {
                     if (site.tag != anchor.site) continue;
                     if (seen++ == anchor.index) {
+                        // A pad has no room for guards: as if the map had not
+                        // got this place, so the next alternative is tried.
+                        if (node->guards.authored() && site.on_canopy &&
+                            site.platform_radius < kGuardPlatformMinRadiusMeters) {
+                            return false;
+                        }
                         *out = site.position;
                         if (site.hold_radius > 0.0f) node->hold_radius = site.hold_radius;
                         node->hold_on_canopy = site.on_canopy;
@@ -630,10 +637,14 @@ void place_game_rule_spawns(
                 if (!has_canopy) return false;
                 const terrain::CanopyNode* best = nullptr;
                 double best_d = 0.0;
-                for (const terrain::CanopyNode& node : canopy.nodes) {
-                    if (node.kind == terrain::CanopyNodeKind::kAnchor || node.layer != anchor.layer) continue;
-                    const double d = std::hypot(node.x_mm / 1000.0 - anchor.x, node.z_mm / 1000.0 - anchor.z);
-                    if (best == nullptr || d < best_d) best = &node, best_d = d;
+                for (const terrain::CanopyNode& deck : canopy.nodes) {
+                    if (deck.kind == terrain::CanopyNodeKind::kAnchor || deck.layer != anchor.layer) continue;
+                    if (node->guards.authored() &&
+                        terrain::canopy_platform_radius_mm(deck, params) / 1000.0f < kGuardPlatformMinRadiusMeters) {
+                        continue;
+                    }
+                    const double d = std::hypot(deck.x_mm / 1000.0 - anchor.x, deck.z_mm / 1000.0 - anchor.z);
+                    if (best == nullptr || d < best_d) best = &deck, best_d = d;
                 }
                 if (best == nullptr) return false;
                 *out = KernelVec3{best->x_mm / 1000.0f, best->y_mm / 1000.0f, best->z_mm / 1000.0f};

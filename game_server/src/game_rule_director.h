@@ -1,8 +1,10 @@
 #ifndef GAME_SERVER_GAME_RULE_DIRECTOR_H_
 #define GAME_SERVER_GAME_RULE_DIRECTOR_H_
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "game_server/src/agent_budget.h"
@@ -143,6 +145,74 @@ struct GameRuleBossConfig {
     GameRuleAssaultConfig after_charge_assault;
 };
 
+// How an activated altar is unlocked (docs: ALTAR_ADJUSTMENT_PLAN 4). Which one
+// a node has follows from what it authors; see GameRuleNodeConfig::unlock.
+enum class GameRuleUnlockType : std::uint8_t {
+    // Nothing more to do: activating it is enough.
+    kInstant = 0,
+    // Stay in its circle until the time is up; out of it the time stops.
+    kHold = 1,
+    // Kill the guards that come out for it, all of them.
+    kGuards = 2,
+};
+
+struct GameRuleGuardEntry {
+    std::string entity_template_ref;
+    std::uint32_t entity_template_id = 0;
+    std::uint32_t count = 0;
+    // The template's, read when it is resolved: progress counts a guard not
+    // out yet at full health.
+    std::uint32_t max_hp = 0;
+};
+
+// `unlock: {type: guards, squad}`: a squad that comes out once, whole, when
+// the altar is lit -- however long it has to wait for room in the agent budget
+// -- and is never topped up. One that leaves the altar (or falls off its deck)
+// for return_ticks is put back beside it, so no altar is stuck on a guard
+// nobody can reach.
+struct GameRuleGuardsConfig {
+    std::vector<GameRuleGuardEntry> members;
+    // As an assault's: an on_request carrier. Zero: they appear on the spot.
+    std::string portal_ref;
+    std::uint32_t portal_template_id = 0;
+    // From the altar.
+    float ring_min_meters = 8.0f;
+    float ring_max_meters = 14.0f;
+    // Further than this is away; on a canopy so is off the deck's height.
+    float leash_meters = 30.0f;
+    std::uint32_t return_ticks = 300;
+    std::uint32_t seed = 1;
+
+    bool authored() const { return !members.empty(); }
+};
+
+enum class GameRuleRewardType : std::uint8_t {
+    kNone = 0,
+    // World items beside the altar, how many by the party's size.
+    kItems = 1,
+    // The king's altar and every altar still to do are marked, for everyone.
+    kReveal = 2,
+};
+
+struct GameRuleRewardConfig {
+    GameRuleRewardType type = GameRuleRewardType::kNone;
+    std::string item_ref;
+    std::uint32_t item_template_id = 0;
+    // A staff: it keeps the map-weapon drop tag and goes back with the level.
+    bool is_weapon = false;
+    // For 1, 2, 3 and 4 players in the level when it is given.
+    std::array<std::uint32_t, 4> count_by_players{1u, 1u, 1u, 1u};
+};
+
+// What an altar is for, as a client tells altars apart.
+enum class GameRuleAltarFunction : std::uint8_t {
+    kNone = 0,
+    kStaff = 1,
+    // Any other item: the healing potions.
+    kSupplies = 2,
+    kReveal = 3,
+};
+
 struct GameRuleNodeConfig {
     std::uint32_t node_id = 0;
     GameRuleConditionType condition_type =
@@ -164,22 +234,37 @@ struct GameRuleNodeConfig {
     // so one knocked off the deck is out of it. On the ground only the
     // horizontal distance counts.
     bool hold_on_canopy = false;
-    // condition.hold_reward: the weapon item put down beside the spawn
-    // position when the hold completes (K7-4: each altar its own staff). 0: none.
-    std::uint32_t hold_reward_item_id = 0;
+    // `unlock: {type: guards}`, in place of a hold; empty otherwise.
+    GameRuleGuardsConfig guards;
+    // `reward:`, given once it is unlocked. condition.hold_reward is the old
+    // way to write one of a weapon item (K7-4: each altar its own staff).
+    GameRuleRewardConfig reward;
     GameRuleAssaultConfig assault;
     // `patrol_stage: last`: from the moment this node opens, staged patrols
     // are in their last stage whatever the time.
     bool patrols_last_stage = false;
     // `patrol_combat: true`: while this node's hold runs, players inside it
     // are fighting, and point-budget patrols pay their group less
-    // (patrol_combat_zones). Only on a node with a hold.
+    // (patrol_combat_zones). While guards are out, within their leash. Only on
+    // a node with a hold or guards.
     bool patrol_combat = false;
     // `optional: true`: the mission is done without it (the altars of Defeat
     // the King). It still opens, and can still be done, as any other.
     bool optional = false;
     GameRuleBossConfig boss;
+
+    // kGroupActivated only.
+    GameRuleUnlockType unlock() const {
+        return guards.authored() ? GameRuleUnlockType::kGuards
+            : hold_ticks > 0u ? GameRuleUnlockType::kHold
+                              : GameRuleUnlockType::kInstant;
+    }
 };
+
+// What is left to stand on for a door, its wave and a fight: guards need the
+// ground or a canopy platform at least this wide. A road's junction pad (4.6 m)
+// is not; the big round ones (17-22 m) are.
+inline constexpr float kGuardPlatformMinRadiusMeters = 17.0f;
 
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
 // condition and each optionally spawning a group when it opens.
@@ -230,8 +315,8 @@ public:
     // the node completes: patrols do not ease off when the way home opens.
     bool patrols_at_last_stage() const;
 
-    // Where players are fighting the mission now: the hold of every
-    // `patrol_combat` node whose hold has begun and whose node is not done --
+    // Where players are fighting the mission now: the hold (or the guards'
+    // leash) of every `patrol_combat` node lit and not done --
     // a boss node's for as long as its fight goes on, widened to the boss's
     // combat_radius.
     std::vector<PatrolCombatZone> patrol_combat_zones() const;
@@ -259,6 +344,38 @@ public:
     static std::uint8_t mission_objective_state(const BossFight& fight);
     // Every boss node of every rule that has opened, in node order.
     std::vector<BossFight> boss_fights() const;
+    // An altar as the mission state tells it (AL3): what it is for, how it is
+    // unlocked and how far along that is.
+    struct AltarStatus {
+        enum class State : std::uint8_t {
+            kOpen = 0,       // not lit
+            kUnlocking = 1,
+            kPaused = 2,     // a hold with nobody in its circle
+            kDone = 3,       // unlocked; its reward is given
+        };
+        std::size_t rule = 0;
+        std::uint32_t node_id = 0;
+        // The altar prop.
+        std::uint32_t net_id = 0;
+        KernelVec3 position{0.0f, 0.0f, 0.0f};
+        GameRuleAltarFunction function = GameRuleAltarFunction::kNone;
+        GameRuleUnlockType unlock = GameRuleUnlockType::kInstant;
+        State state = State::kOpen;
+        // 0 to 1: time held of all of it; health the guards have lost of all
+        // they came with; 1 once done.
+        float progress = 0.0f;
+        // A hold's, while it runs or is paused.
+        std::uint32_t ticks_left = 0;
+        // A boss node: the altar the mission is about.
+        bool is_boss_altar = false;
+        // Shown to everyone: a reveal altar was unlocked and this one is still
+        // to do.
+        bool marked = false;
+        // Guards out and alive.
+        std::vector<std::uint32_t> guard_net_ids;
+    };
+    // Every altar that has opened (group_activated nodes), in node order.
+    std::vector<AltarStatus> altars() const;
     // Whether going home now fails the mission: a `must_defeat` boss of some
     // rule is not dead (still fighting, timed out, or not out yet).
     bool required_boss_undefeated() const;
@@ -320,8 +437,43 @@ public:
         std::vector<Assault> assaults;
         // Per node: boss.after_charge_assault's.
         std::vector<Assault> after_charge_assaults;
+        struct Guards {
+            bool started = false;
+            // Still owed: not out, or a door that closed empty owes them again.
+            std::vector<std::uint32_t> pending_template_ids;
+            // The door they are behind; 0 when none is open.
+            std::uint32_t carrier_net_id = 0;
+            // On the rule's clock.
+            std::uint64_t retry_at = 0;
+            std::uint32_t failed_places = 0;
+            std::uint64_t random_state = 0;
+            struct Member {
+                std::uint32_t net_id = 0;
+                std::uint32_t hp = 0;
+                bool away = false;
+                std::uint64_t away_since = 0;
+                // The door it is about to be put back in front of.
+                std::uint32_t return_door = 0;
+                KernelVec3 return_position{0.0f, 0.0f, 0.0f};
+                std::uint64_t return_at = 0;
+            };
+            // Out and alive.
+            std::vector<Member> members;
+            // Doors a guard was put back through, and when each closes.
+            std::vector<std::pair<std::uint32_t, std::uint64_t>> closing_doors;
+            // Health left, those still owed counted whole, of all there was.
+            std::uint32_t left_hp = 0;
+            std::uint32_t total_hp = 0;
+        };
+        // Per node; not started on a node without guards.
+        std::vector<Guards> guards;
+        // Ticks this rule has run.
+        std::uint64_t clock = 0;
+        // A reveal altar was unlocked.
+        bool revealed = false;
+        // Staffs given: taken back when the party goes home.
         std::vector<KernelItemInstanceId> reward_items;
-        // graph.hold_drops put down so far; not taken back.
+        // Potions given (rewards and graph.hold_drops); not taken back.
         std::vector<KernelItemInstanceId> drop_items;
         std::vector<GroupRuntime> groups;
     };
@@ -342,12 +494,22 @@ private:
         const std::vector<KernelServerEntityState>& targets,
         const GameRuleAssaultConfig& assault,
         RuleRuntime::Assault* runtime);
-    void grant_hold_reward(
+    void grant_reward(
         KernelHandle* kernel,
         const PatrolNavigation* navigation,
         const GameRuleConfig& rule,
         const GameRuleNodeConfig& node,
+        std::uint32_t player_count,
         RuleRuntime* runtime);
+    // Runs a lit altar's guards; true once every one of them is dead.
+    bool tick_guards(
+        KernelHandle* kernel,
+        const PatrolNavigation* navigation,
+        AgentBudget* budget,
+        SpawnerDirector* spawner,
+        const GameRuleNodeConfig& node,
+        std::uint64_t now,
+        RuleRuntime::Guards* guards);
     // Brings out the node's boss beside its altar; false if it could not be.
     bool spawn_boss(
         KernelHandle* kernel,
