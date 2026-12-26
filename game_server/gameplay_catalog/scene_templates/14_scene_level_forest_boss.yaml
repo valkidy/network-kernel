@@ -20,7 +20,7 @@ level:
   description: Unlock the altars you want for staffs and healing, light the king's altar, hold it and kill the Gingerbread King, and leave through the gate.
 terrain:
   map_size: {x: 216.0, z: 216.0}
-  seed: 35
+  seed: 74
   recipe: terrain/level_forest_boss.nktr
   biome:
     pick: [{type: forest_demo, weight: 1}]

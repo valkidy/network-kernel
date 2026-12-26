@@ -1323,12 +1323,13 @@ int main() {
     joiner_with_level_out_of_revives(bundle);
     camp_level_terminal(bundle, index);
     level_as_start_scene(bundle);
-    // Scene 14, whose map is fixed, all the way; again with no altar lit and the
-    // king left alive; and scene 16 on a map with seven altars, two of them on
-    // the canopy (one a hold), and all four staffs.
+    // Scene 14, whose map is fixed (seven altars, all four staffs, two altars on
+    // the canopy, one of them a hold), all the way; again with no altar lit and
+    // the king left alive; and scene 16 on another seven, with what 14 lacks: the
+    // mages as guards, and a staff's hold on the canopy.
     boss_demo(bundle, BossRun{.scene = 14, .port = 8239});
     boss_demo(bundle, BossRun{.scene = 14, .port = 8240, .altars = false, .kill_king = false});
-    boss_demo(bundle, BossRun{.scene = 16, .port = 8241, .seed = 74});
+    boss_demo(bundle, BossRun{.scene = 16, .port = 8241, .seed = 1});
     std::printf("scene_flow_startup_test passed\n");
     return 0;
 }
