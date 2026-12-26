@@ -1049,6 +1049,10 @@ std::vector<GameRuleDirector::AltarStatus> GameRuleDirector::altars() const {
                 }
             }
             const RuleRuntime::Guards& guards = runtime.guards[node];
+            for (const GameRuleGuardEntry& entry : config.guards.members) altar.guards_total += entry.count;
+            altar.guards_left = guards.started
+                ? static_cast<std::uint32_t>(guards.pending_template_ids.size() + guards.members.size())
+                : altar.guards_total;
             if (runtime.node_states[node] == GameRuleNodeState::kCompleted || runtime.hold_done[node] != 0u) {
                 altar.state = AltarStatus::State::kDone;
                 altar.progress = 1.0f;

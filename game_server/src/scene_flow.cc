@@ -13,6 +13,7 @@
 
 #include "game_server/src/game_server.h"
 #include "game_server/src/level_arrival.h"
+#include "game_server/src/mission_state.h"
 #include "game_server/src/spawner_director.h"
 
 namespace network_example::game_server {
@@ -414,121 +415,22 @@ void GameServer::answer_open_ui(
     }
 }
 
-std::vector<std::uint8_t> GameServer::encode_mission_state() const {
-    std::vector<std::uint8_t> out;
+void GameServer::broadcast_mission_state() {
+    MissionState mission;
     const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
-    std::uint8_t phase = GAME_SERVER_MISSION_PHASE_NONE;
-    std::uint32_t countdown_ticks = 0;
-    bool countdown_active = false;
-    // The longest time limit left of a boss fight on: countdown_ms in BOSS
-    // while no countdown node runs.
-    std::uint32_t boss_ticks_left = 0;
-    std::uint8_t count = 0;
-    std::vector<std::uint8_t> objectives;
     if (level_entered_ && level_ai != nullptr) {
-        const GameRuleDirector& director = level_ai->game_rule_director();
-        for (std::size_t r = 0; r < director.rules().size(); ++r) {
-            const GameRuleConfig& rule = director.rules()[r];
-            const GameRuleDirector::RuleRuntime& runtime = director.runtimes()[r];
-            for (std::size_t n = 0; n < runtime.node_states.size(); ++n) {
-                const GameRuleNodeConfig& node = rule.nodes[n];
-                const bool active = runtime.node_states[n] == GameRuleNodeState::kActive;
-                if (runtime.node_states[n] == GameRuleNodeState::kInactive) continue;
-                if (node.condition_type == GameRuleConditionType::kCountdown) {
-                    if (active) {
-                        phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_COUNTDOWN);
-                        countdown_ticks = runtime.countdown_ticks[n];
-                        countdown_active = true;
-                    }
-                    continue;
-                }
-                if (!node.has_spawn_effect) continue;
-                const bool altar = node.condition_type == GameRuleConditionType::kGroupActivated;
-                if (active) {
-                    phase = std::max<std::uint8_t>(phase, altar
-                        ? GAME_SERVER_MISSION_PHASE_ALTARS : GAME_SERVER_MISSION_PHASE_BOSS);
-                }
-                // One entry a group, its first member: the demo's are altars
-                // and a boss, one each.
-                std::uint32_t net_id = 0;
-                for (const GameRuleDirector::GroupRuntime& group : runtime.groups) {
-                    if (group.group_id == node.condition_group_id && !group.member_net_ids.empty()) {
-                        net_id = group.member_net_ids.front();
-                    }
-                }
-                KernelServerEntityState state{};
-                state.struct_size = sizeof(state);
-                const bool alive = net_id != 0u &&
-                    Kernel_ServerGetEntityState(kernel_, net_id, &state) && state.valid != 0u;
-                const KernelVec3 position = alive ? state.position : node.spawn.position;
-                if (count == 0xffu) continue;
-                ++count;
-                put_u8(&objectives, altar ? GAME_SERVER_MISSION_OBJECTIVE_ALTAR
-                                          : GAME_SERVER_MISSION_OBJECTIVE_KILL);
-                const bool charged = runtime.hold_done[n] != 0u;
-                const bool holding = altar && active && runtime.hold_started[n] != 0u && !charged;
-                put_u8(&objectives, !active || charged ? GAME_SERVER_MISSION_OBJECTIVE_DONE
-                    : !holding ? GAME_SERVER_MISSION_OBJECTIVE_OPEN
-                    : runtime.hold_paused[n] != 0u ? GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED
-                                                   : GAME_SERVER_MISSION_OBJECTIVE_HOLDING);
-                put_u32(&objectives, alive ? net_id : 0u);
-                put_f32(&objectives, position.x);
-                put_f32(&objectives, position.y);
-                put_f32(&objectives, position.z);
-                const auto tenths = [this](std::uint32_t ticks) {
-                    return static_cast<std::uint16_t>(std::min(65535.0f,
-                        std::ceil(static_cast<float>(ticks) * Kernel_GetFixedDeltaSeconds(kernel_) * 10.0f)));
-                };
-                put_u16(&objectives, holding ? tenths(runtime.countdown_ticks[n])
-                    : alive && !altar ? state.hp : 0u);
-                put_u16(&objectives, holding ? tenths(node.hold_ticks)
-                    : alive && !altar ? state.max_hp : 0u);
-            }
-        }
-        // A boss node's boss (the king altar, R3): a kill objective of its
-        // own once it is out, beside its altar's.
-        for (const GameRuleDirector::BossFight& fight : director.boss_fights()) {
-            if (fight.state == GameRuleDirector::BossState::kNone || count == 0xffu) continue;
-            const bool fighting = fight.in_progress();
-            if (fighting) {
-                phase = std::max<std::uint8_t>(phase, GAME_SERVER_MISSION_PHASE_BOSS);
-                boss_ticks_left = std::max(boss_ticks_left, fight.ticks_left);
-            }
-            KernelServerEntityState state{};
-            state.struct_size = sizeof(state);
-            const bool alive = fighting &&
-                Kernel_ServerGetEntityState(kernel_, fight.net_id, &state) && state.valid != 0u;
-            const GameRuleNodeConfig* node = nullptr;
-            for (const GameRuleNodeConfig& candidate : director.rules()[fight.rule].nodes) {
-                if (candidate.node_id == fight.node_id) node = &candidate;
-            }
-            const KernelVec3 position = alive ? state.position
-                : node != nullptr ? node->spawn.position : KernelVec3{};
-            ++count;
-            put_u8(&objectives, GAME_SERVER_MISSION_OBJECTIVE_KILL);
-            put_u8(&objectives, GameRuleDirector::mission_objective_state(fight));
-            put_u32(&objectives, alive ? fight.net_id : 0u);
-            put_f32(&objectives, position.x);
-            put_f32(&objectives, position.y);
-            put_f32(&objectives, position.z);
-            put_u16(&objectives, alive ? state.hp : 0u);
-            put_u16(&objectives, alive ? state.max_hp : 0u);
-        }
-        if (!countdown_active) countdown_ticks = boss_ticks_left;
-        if (flow_ == GAME_SERVER_SCENE_FLOW_RETURN_OPEN) phase = GAME_SERVER_MISSION_PHASE_EXTRACT;
+        mission = describe_mission(kernel_, level_ai->game_rule_director());
+        if (flow_ == GAME_SERVER_SCENE_FLOW_RETURN_OPEN) mission.phase = GAME_SERVER_MISSION_PHASE_EXTRACT;
     }
-    put_u8(&out, phase);
-    put_u32(&out, static_cast<std::uint32_t>(level_elapsed_seconds_ * 1000.0f));
-    put_u32(&out, static_cast<std::uint32_t>(
-        static_cast<float>(countdown_ticks) * Kernel_GetFixedDeltaSeconds(kernel_) * 1000.0f));
-    put_u32(&out, static_cast<std::uint32_t>(respawn_.remaining_revives()));
-    put_u8(&out, count);
-    out.insert(out.end(), objectives.begin(), objectives.end());
-    return out;
-}
-
-void GameServer::broadcast_mission_state() const {
-    const std::vector<std::uint8_t> body = encode_mission_state();
+    mission.elapsed_ms = static_cast<std::uint32_t>(level_elapsed_seconds_ * 1000.0f);
+    mission.remaining_revives = respawn_.remaining_revives();
+    std::size_t dropped = 0;
+    const std::vector<std::uint8_t> body = encode_mission_state(mission, &dropped);
+    if (dropped != 0u && !mission_state_overflowed_) {
+        spdlog::warn("mission state too big objectives={} guards={} left out={}",
+            mission.objectives.size(), mission.guards.size(), dropped);
+    }
+    mission_state_overflowed_ = dropped != 0u;
     for (const auto& [peer, player] : peer_players_) {
         (void)player;
         // Unsent is fine: the next one is half a second away.

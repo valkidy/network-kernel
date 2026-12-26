@@ -427,6 +427,10 @@ public:
         bool marked = false;
         // Guards out and alive.
         std::vector<std::uint32_t> guard_net_ids;
+        // Guards to kill in all, and still to kill, those not out yet among
+        // them; 0 of an altar without guards.
+        std::uint32_t guards_total = 0;
+        std::uint32_t guards_left = 0;
     };
     // Every altar that has opened (group_activated nodes), in node order.
     std::vector<AltarStatus> altars() const;

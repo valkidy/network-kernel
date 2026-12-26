@@ -1,7 +1,8 @@
 // The altars' components (ALTAR_ADJUSTMENT_PLAN AL1), against the shipped
 // catalog on a flat ground: three ways to unlock one (hold, guards, instant)
 // and two things it can give (items by the party's size, and the marks), read
-// back through GameRuleDirector::altars(), which the mission state is made of.
+// back through GameRuleDirector::altars() and through MISSION_STATE, which is
+// made of it.
 
 #include <algorithm>
 #include <array>
@@ -20,9 +21,12 @@
 #include "game_server/src/game_rule_director.h"
 #include "game_server/src/game_server.h"
 #include "game_server/src/gameplay_config.h"
+#include "game_server/src/mission_state.h"
+#include "game_server/tests/mission_state_wire.h"
 #include "kernel/public/kernel_api.h"
 
 namespace gs = network_example::game_server;
+namespace wire = mission_state_wire;
 
 namespace {
 
@@ -151,6 +155,12 @@ struct World {
         run(4);
     }
     gs::GameRuleDirector::AltarStatus altar(std::size_t index = 0) { return director->altars().at(index); }
+    // As a client has it, off the wire.
+    wire::Mission mission() {
+        wire::Mission out;
+        require(wire::read(gs::encode_mission_state(gs::describe_mission(kernel, *director)), &out));
+        return out;
+    }
     void light(std::size_t index = 0) {
         director->note_activated(altar(index).net_id);
         run(2);
@@ -221,8 +231,20 @@ void an_instant_altar_gives_by_the_party_size(const gs::GameServerGameplayConfig
     require(world.altar(1).function == gs::GameRuleAltarFunction::kStaff);
     require(world.altar(0).unlock == gs::GameRuleUnlockType::kInstant);
     require(world.altar(0).state == State::kOpen && world.altar(0).progress == 0.0f);
+    wire::Mission mission = world.mission();
+    require(mission.phase == GAME_SERVER_MISSION_PHASE_ALTARS && mission.objectives.size() == 5u);
+    require(mission.objectives[0].kind == GAME_SERVER_MISSION_OBJECTIVE_ALTAR);
+    require(mission.objectives[0].function == GAME_SERVER_ALTAR_FUNCTION_SUPPLIES);
+    require(mission.objectives[1].function == GAME_SERVER_ALTAR_FUNCTION_STAFF);
+    require(mission.objectives[0].unlock == GAME_SERVER_ALTAR_UNLOCK_INSTANT);
+    require(mission.objectives[0].state == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
+    require(mission.objectives[0].hp == 0u && mission.objectives[0].max_hp == 1000u);
+    require(mission.objectives[0].net_id == world.altar(0).net_id && mission.objectives[0].at.x == -40.0f);
     world.light(0);
     require(world.altar(0).state == State::kDone && world.altar(0).progress == 1.0f);
+    mission = world.mission();
+    require(mission.objectives[0].state == GAME_SERVER_MISSION_OBJECTIVE_DONE);
+    require(mission.objectives[0].hp == 1000u && mission.objectives[0].total == 0u);
     require(world.runtime().drop_items.size() == 4u && world.runtime().reward_items.empty());
     // 1, 2, 4 (one of them dead) and 5 players: 1, 2, 3 and 3 staffs.
     const auto lit_gives = [&](std::size_t altar, std::size_t expected) {
@@ -268,8 +290,17 @@ void a_hold_pauses_and_a_reveal_marks_what_is_left(const gs::GameServerGameplayC
     require(world.altar(0).function == gs::GameRuleAltarFunction::kReveal);
     require(world.altar(0).unlock == gs::GameRuleUnlockType::kHold);
     require(world.altar(2).is_boss_altar && !world.altar(0).is_boss_altar);
+    // How long it takes is told before it is lit.
+    wire::Objective held = world.mission().objectives[0];
+    require(held.function == GAME_SERVER_ALTAR_FUNCTION_REVEAL && held.unlock == GAME_SERVER_ALTAR_UNLOCK_HOLD);
+    require(held.state == GAME_SERVER_MISSION_OBJECTIVE_OPEN && held.left == 20u && held.total == 20u);
+    require(world.mission().objectives[2].boss() && !held.boss());
     world.light(0);
     world.run(20);
+    held = world.mission().objectives[0];
+    require(held.state == GAME_SERVER_MISSION_OBJECTIVE_HOLDING);
+    require(held.hp > 200u && held.hp < 600u && held.max_hp == 1000u);
+    require(held.left > 8u && held.left < 17u && held.total == 20u);
     require(world.altar(0).state == State::kUnlocking);
     require(world.altar(0).progress > 0.2f && world.altar(0).progress < 0.6f);
     world.move(player, KernelVec3{20.0f, 0.0f, 0.0f});
@@ -278,11 +309,17 @@ void a_hold_pauses_and_a_reveal_marks_what_is_left(const gs::GameServerGameplayC
     world.run(90);
     require(world.altar(0).state == State::kPaused && world.altar(0).ticks_left == left);
     require(!world.altar(1).marked && !world.altar(2).marked);
+    require(world.mission().objectives[0].state == GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED);
+    for (const wire::Objective& objective : world.mission().objectives) require(!objective.marked());
     world.move(player, KernelVec3{3.0f, 0.0f, 0.0f});
     require(world.run_until(80, [&] { return world.altar(0).state == State::kDone; }));
     require(!world.altar(0).marked && world.altar(1).marked && world.altar(2).marked);
+    held = world.mission().objectives[0];
+    require(held.hp == 1000u && held.left == 0u && held.total == 20u && !held.marked());
+    require(world.mission().objectives[1].marked() && world.mission().objectives[2].marked());
     world.light(1);
     require(world.altar(1).state == State::kDone && !world.altar(1).marked && world.altar(2).marked);
+    require(!world.mission().objectives[1].marked() && world.mission().objectives[2].marked());
 }
 
 // Out through a door once, whole; the progress is the health they lost; dead
@@ -297,7 +334,12 @@ void guards_come_once_and_unlock_when_dead(const gs::GameServerGameplayConfig& s
     world.start({altar});
     require(world.altar().unlock == gs::GameRuleUnlockType::kGuards);
     require(world.doors() == 0u && world.director->patrol_combat_zones().empty());
+    const auto told = [&] { return world.mission().objectives[0]; };
+    require(told().unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS && told().left == 3u && told().total == 3u);
     world.light();
+    // Behind the door they are still to kill, but nobody to show.
+    require(told().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && told().hp == 0u && told().left == 3u);
+    require(world.mission().guards.empty());
     require(world.altar().state == State::kUnlocking && world.altar().progress == 0.0f);
     // The door is the warning: there, and nobody out of it yet.
     require(world.doors() == 1u && world.altar().guard_net_ids.empty());
@@ -305,6 +347,10 @@ void guards_come_once_and_unlock_when_dead(const gs::GameServerGameplayConfig& s
     require(world.run_until(300, [&] { return !world.altar().guard_net_ids.empty(); }));
     const std::vector<std::uint32_t> guards = world.altar().guard_net_ids;
     require(guards.size() == 3u);
+    require(world.mission().guards.size() == 3u);
+    for (std::size_t k = 0; k < 3u; ++k) {
+        require(world.mission().guards[k].net_id == guards[k] && world.mission().guards[k].objective == 0u);
+    }
     world.run(120);
     require(world.doors() == 0u);
     for (const std::uint32_t guard : guards) {
@@ -318,6 +364,8 @@ void guards_come_once_and_unlock_when_dead(const gs::GameServerGameplayConfig& s
     world.run(3);
     require(std::abs(world.altar().progress - 1.0f / 3.0f) < 1e-3f);
     require(world.altar().guard_net_ids.size() == 2u);
+    require(told().hp == 333u && told().left == 2u && told().total == 3u);
+    require(world.mission().guards.size() == 2u && world.mission().guards[0].net_id == guards[1]);
     require(Kernel_ServerSetEntityHealth(world.kernel, guards[1], 350u));
     world.run(3);
     require(std::abs(world.altar().progress - 0.5f) < 1e-3f);
@@ -334,6 +382,68 @@ void guards_come_once_and_unlock_when_dead(const gs::GameServerGameplayConfig& s
     require(world.altar().state == State::kDone && world.altar().progress == 1.0f);
     require(world.runtime().reward_items.size() == 1u);
     require(world.director->patrol_combat_zones().empty());
+    require(told().state == GAME_SERVER_MISSION_OBJECTIVE_DONE && told().hp == 1000u && told().left == 0u);
+    require(world.mission().guards.empty());
+}
+
+// The HUD's first line in each of its five states, and the king leaving
+// unbeaten, from the message alone.
+void the_king_is_told_stage_by_stage(const gs::GameServerGameplayConfig& shipped) {
+    using wire::MainTask;
+    // The king first or the charge first, or a king who runs out of time.
+    enum class Way { kKingFirst, kChargeFirst, kTimedOut };
+    for (const Way way : {Way::kKingFirst, Way::kChargeFirst, Way::kTimedOut}) {
+        World world(shipped, static_cast<std::uint16_t>(7467 + static_cast<int>(way)));
+        gs::GameRuleNodeConfig altar = altar_node(world, 1, KernelVec3{0.0f, 0.0f, 0.0f});
+        altar.optional = false;
+        altar.hold_ticks = way == Way::kTimedOut ? 90 : 60;
+        altar.hold_radius = 10.0f;
+        altar.boss.entity_template_id = template_id_of(world.config, "gingerbread_king");
+        altar.boss.distance_meters = 14.0f;
+        altar.boss.time_limit_ticks = way == Way::kTimedOut ? 45 : 9000;
+        altar.boss.must_defeat = true;
+        const std::uint32_t player = world.add_player(KernelVec3{3.0f, 0.0f, 0.0f});
+        // He is not what this is about: the player lives and stays.
+        const auto stay = [&](int most, const std::function<bool()>& done) {
+            for (int tick = 0; tick < most && !done(); ++tick) {
+                require(Kernel_ServerSetEntityHealth(world.kernel, player, 100u));
+                world.move(player, KernelVec3{3.0f, 0.0f, 0.0f});
+                world.run(1);
+            }
+            return done();
+        };
+        const auto task = [&] { return wire::main_task(world.mission()); };
+        world.start({altar});
+        require(world.mission().objectives.size() == 1u && task() == MainTask::kFindAltar);
+        world.light();
+        require(stay(10, [&] { return world.mission().objectives.size() == 2u; }));
+        const wire::Mission fight = world.mission();
+        const wire::Objective king = fight.objectives[1];
+        require(fight.phase == GAME_SERVER_MISSION_PHASE_BOSS && fight.countdown_ms > 0u);
+        require(king.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL && king.boss());
+        require(king.net_id != 0u && king.hp > 0u && king.hp <= king.max_hp);
+        require(task() == MainTask::kDefeatKing);
+        const auto charged = [&] {
+            return world.mission().objectives[0].state == GAME_SERVER_MISSION_OBJECTIVE_DONE;
+        };
+        if (way == Way::kChargeFirst) {
+            require(stay(120, charged));
+            require(task() == MainTask::kDefeatKingGateOpen);
+            require(Kernel_ServerSetEntityHealth(world.kernel, king.net_id, 0u));
+            world.run(3);
+        } else {
+            if (way == Way::kKingFirst) {
+                require(Kernel_ServerSetEntityHealth(world.kernel, king.net_id, 0u));
+            }
+            require(stay(80, [&] { return task() == MainTask::kFinishCharging; }));
+            require(world.mission().objectives[1].state ==
+                (way == Way::kTimedOut ? GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT
+                                       : GAME_SERVER_MISSION_OBJECTIVE_DONE));
+            require(world.mission().objectives[1].net_id == 0u && !charged());
+            require(stay(120, charged));
+        }
+        require(task() == MainTask::kLeave);
+    }
 }
 
 // No room: no door, no part of the squad, however long; and when the room goes
@@ -430,6 +540,7 @@ int main() {
     an_instant_altar_gives_by_the_party_size(shipped);
     a_hold_pauses_and_a_reveal_marks_what_is_left(shipped);
     guards_come_once_and_unlock_when_dead(shipped);
+    the_king_is_told_stage_by_stage(shipped);
     guards_wait_for_the_agent_budget(shipped);
     a_guard_that_leaves_is_put_back(shipped);
     a_guard_that_falls_off_the_canopy_is_put_back(shipped);
