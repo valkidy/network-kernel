@@ -600,6 +600,10 @@ struct WeaponCatalogConfig {
     // `harmless: true`: it hurts nobody (Jump, Teleport), so a player using
     // it is not firing at anyone (playtest 2026-12-18 item 21).
     std::array<bool, kWeaponIdCount> harmless{};
+    // `destroy_when_empty: true`: a weapon item of it is destroyed once its
+    // last round is cast, no mp potion refills it, and a demo's
+    // unlimited_reserve passes it over (WA3, 2026-12-26).
+    std::array<bool, kWeaponIdCount> destroy_when_empty{};
 };
 
 struct ActionTemplateConfig {

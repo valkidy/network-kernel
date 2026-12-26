@@ -494,6 +494,10 @@ struct WeaponState {
     // container; 0 for a loadout authored on the template. The slot's ammo
     // and reserve are written back to that item, wherever it has gone.
     std::array<std::uint64_t, kWeaponSlotCount> item_ids{};
+    // The slot's item is destroyed once its magazine and reserve are both
+    // empty and what it was doing is over (its template's
+    // use_policy.destroy_when_empty). Nothing refills one.
+    std::array<bool, kWeaponSlotCount> destroy_when_empty{};
     // Holstered auto-reload (K8, D21): the tick each slot was put away, while
     // it is away. Taking it back out after its reload time refills it as a
     // reload would have, one reserve for a full magazine. Taken out sooner,
@@ -634,7 +638,8 @@ struct WeaponTuning {
 // How many reserve magazines a refill puts into the active weapon: `count`, or
 // `percent` of the weapon template's reserve_magazines rounded half up and at
 // least 1, capped so the reserve never passes the template's. Zero when there
-// is nothing to refill -- no active weapon, or its reserve already full.
+// is nothing to refill -- no active weapon, one that is destroyed when empty,
+// or its reserve already full.
 inline std::uint16_t weapon_reserve_refill_amount(
     const WeaponState& weapon,
     const WeaponTuning& tuning,
@@ -645,6 +650,9 @@ inline std::uint16_t weapon_reserve_refill_amount(
         return 0u;
     }
     const std::size_t slot = weapon.active_weapon_slot;
+    if (weapon.destroy_when_empty[slot]) {
+        return 0u;
+    }
     const std::uint32_t weapon_id = weapon.weapon_ids[slot];
     if (weapon_id >= kWeaponIdCount || !tuning.configured[weapon_id]) {
         return 0u;

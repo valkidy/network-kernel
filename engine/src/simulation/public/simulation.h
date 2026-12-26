@@ -716,6 +716,15 @@ struct ActionOutcome {
     KernelLocalActionResultReason reason = KernelLocalActionResultReason_None;
 };
 
+// Puts the weapon in `slot` in hand. If it was holstered for its reload time
+// it comes out reloaded, as a reload action would have left it; if not, the
+// wait goes on from here once it is put away again.
+void take_out_weapon(
+    World& world,
+    entt::entity entity,
+    std::size_t slot,
+    std::uint32_t current_tick);
+
 std::vector<ActionCommit> simulate_actions(
     World& world,
     const std::vector<QueuedInput>& inputs,

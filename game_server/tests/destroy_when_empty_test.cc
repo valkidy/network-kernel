@@ -1,0 +1,613 @@
+// WA3 (2026-12-26): what a weapon spends, and the ones that break.
+//
+// A weapon marked destroy_when_empty -- every group 2 staff -- is destroyed
+// once its last round is cast and that cast is over. A demo's
+// unlimited_reserve passes it over and an mp potion does nothing to it; every
+// other weapon keeps both. Run on a listen host, the shipped catalog and the
+// real GameServer: the host is the one kernel that both predicts and decides.
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "game_server/src/game_server.h"
+#include "game_server/src/gameplay_config.h"
+#include "kernel/public/kernel_api.h"
+
+namespace {
+
+namespace gs = network_example::game_server;
+
+void require_impl(bool condition, int line, const char* text) {
+    if (condition) {
+        return;
+    }
+    std::fprintf(stderr, "require failed at line %d: %s\n", line, text);
+    std::abort();
+}
+
+#define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
+
+constexpr float kTick = 1.0f / 30.0f;
+
+std::filesystem::path catalog_root() {
+    const char* test_srcdir = std::getenv("TEST_SRCDIR");
+    const char* test_workspace = std::getenv("TEST_WORKSPACE");
+    require(test_srcdir != nullptr);
+    require(test_workspace != nullptr);
+    return std::filesystem::path(test_srcdir) / test_workspace / "game_server" /
+        "gameplay_catalog";
+}
+
+std::vector<std::uint8_t> read_ground_scene() {
+    const std::filesystem::path path =
+        catalog_root() / "mesh_assets" / "jolt" / "plane_200x200.joltmesh";
+    std::ifstream file(path, std::ios::binary);
+    require(file.good());
+    return std::vector<std::uint8_t>(
+        std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+std::uint32_t item_id(const gs::GameServerGameplayConfig& config, const std::string& name) {
+    for (const gs::ItemTemplateConfig& item : config.item_templates) {
+        if (item.name == name) return item.definition.item_template_id;
+    }
+    require(false);
+    return 0;
+}
+
+constexpr std::uint8_t kIceLance = 0;
+constexpr std::uint8_t kFireBall = 25;
+constexpr std::uint8_t kLightning = 26;
+constexpr std::uint8_t kTornado = 29;
+constexpr std::uint16_t kNoPress = 0xffffu;
+
+struct Host {
+    KernelHandle* kernel = nullptr;
+    gs::GameServer* server = nullptr;
+    std::uint32_t player = 0;
+    std::uint32_t peer = 0;
+    KernelInventoryContainerId weapons = 0;
+    KernelInventoryContainerId items = 0;
+    std::uint32_t next_seq = 1;
+    std::uint32_t next_action = 5000;
+    std::uint64_t next_request = 1;
+    KernelVec3 aim{1.0f, -0.07f, 0.0f};
+    std::uint8_t last_reason = 0;
+    std::array<KernelEvent, 4096> events{};
+
+    void step(std::uint8_t weapon, std::uint32_t action = 0, std::uint16_t press = kNoPress,
+              bool held = false) {
+        KernelPlayerInput input{};
+        input.input_seq = next_seq++;
+        input.client_action_time_us = static_cast<std::uint64_t>(input.input_seq) * 33333u;
+        input.aim_dir = aim;
+        input.selected_weapon = weapon;
+        if (press != kNoPress) input.action_intent = KernelActionIntent{action, press, 0u, 0u};
+        if (action != 0u) {
+            input.action_input =
+                KernelActionInput{action, static_cast<std::uint8_t>(held ? 1u : 0u), 0u, 0u};
+        }
+        Kernel_SubmitPlayerInput(kernel, peer, &input);
+        Kernel_Update(kernel, kTick);
+        const std::uint32_t n = Kernel_PollEvents(
+            kernel, events.data(), static_cast<std::uint32_t>(events.size()));
+        for (std::uint32_t i = 0; i < n; ++i) server->handle_event(events[i]);
+        server->tick(kTick);
+        KernelLocalActionResult results[8]{};
+        const std::uint32_t count = Kernel_PollLocalActionResults(kernel, results, 8u);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            if (results[i].result != KernelLocalActionResultType_Accepted) {
+                last_reason = results[i].reason;
+            }
+        }
+    }
+    void idle(std::uint8_t weapon, int ticks) {
+        for (int index = 0; index < ticks; ++index) step(weapon);
+    }
+
+    KernelServerEntityState me() {
+        KernelServerEntityState state{};
+        state.struct_size = sizeof(state);
+        require(Kernel_ServerGetEntityState(kernel, player, &state));
+        return state;
+    }
+    KernelItemInstanceView item(KernelItemInstanceId id) {
+        KernelItemInstanceView view{};
+        view.struct_size = sizeof(view);
+        require(Kernel_GetItemInstance(kernel, id, &view));
+        return view;
+    }
+    std::vector<std::uint32_t> loadout() {
+        const KernelServerEntityState state = me();
+        return {state.weapon_ids, state.weapon_ids + state.weapon_slot_count};
+    }
+    bool has(std::uint32_t weapon) {
+        const std::vector<std::uint32_t> held = loadout();
+        return std::count(held.begin(), held.end(), weapon) != 0;
+    }
+    // {magazine, reserve} of a weapon in the loadout.
+    std::pair<int, int> left(std::uint32_t weapon) {
+        const KernelServerEntityState state = me();
+        for (std::uint32_t slot = 0; slot < state.weapon_slot_count; ++slot) {
+            if (state.weapon_ids[slot] == weapon) {
+                return {state.ammo[slot], state.reserve_magazines[slot]};
+            }
+        }
+        return {-1, -1};
+    }
+    int in_hand() {
+        KernelLocalWeaponState state{};
+        state.struct_size = sizeof(state);
+        return Kernel_GetLocalWeaponState(kernel, &state) ? static_cast<int>(state.weapon_id) : -1;
+    }
+    std::uint8_t drawn_in_hand() {
+        std::vector<RenderEntityState> states(512);
+        const std::uint32_t count = Kernel_GetRenderStates(
+            kernel, states.data(), static_cast<std::uint32_t>(states.size()));
+        for (std::uint32_t index = 0; index < count; ++index) {
+            if (states[index].net_id == player) return states[index].held_weapon_id;
+        }
+        require(false);
+        return 0;
+    }
+    std::set<std::uint32_t> of_type(std::uint16_t type, std::uint32_t item_template = 0) {
+        std::vector<KernelServerEntityState> states(1024);
+        for (KernelServerEntityState& state : states) state.struct_size = sizeof(state);
+        const std::uint32_t count = Kernel_ServerQueryEntities(
+            kernel, type, states.data(), static_cast<std::uint32_t>(states.size()));
+        std::set<std::uint32_t> found;
+        for (std::uint32_t index = 0; index < count; ++index) {
+            if (type == KernelEntityType_Projectile && states[index].owner_peer != peer) continue;
+            if (item_template == 0u || states[index].item_template_id == item_template) {
+                found.insert(states[index].net_id);
+            }
+        }
+        return found;
+    }
+
+    KernelItemInstanceId give(std::uint32_t item_template, bool weapon = true,
+                              std::uint32_t quantity = 1) {
+        KernelItemInstanceId id = 0;
+        require(Kernel_ServerCreateInventoryItem(
+            kernel, item_template, quantity, weapon ? weapons : items, &id));
+        return id;
+    }
+    void arm(const std::vector<std::uint32_t>& item_templates) {
+        require(Kernel_ServerClearInventoryContainer(kernel, weapons));
+        for (const std::uint32_t item_template : item_templates) give(item_template);
+        idle(kIceLance, 12);
+    }
+    KernelGameplayRequestOutcome request(std::uint8_t action, KernelItemInstanceId id,
+                                         std::uint32_t target = 0, KernelVec3 at = {}) {
+        KernelGameplayRequest ask{};
+        ask.struct_size = sizeof(ask);
+        ask.requester_peer = peer;
+        ask.request_id = next_request++;
+        ask.instigator_net_id = player;
+        ask.domain_action = action;
+        ask.selected_item_instance_id = id;
+        ask.target_net_id = target;
+        ask.requested_quantity = 1u;
+        ask.placement_position = at;
+        require(Kernel_SubmitGameplayRequest(kernel, &ask));
+        KernelGameplayRequestOutcome outcome{};
+        outcome.struct_size = sizeof(outcome);
+        require(Kernel_PollGameplayRequestOutcomes(kernel, &outcome, 1) == 1u);
+        if (outcome.status != KernelGameplayRequestStatus_Committed) {
+            std::fprintf(stderr, "request action=%u rejected reason=%u\n",
+                         action, outcome.rejection_reason);
+        }
+        return outcome;
+    }
+    KernelVec3 beside() {
+        const KernelVec3 at = me().position;
+        return KernelVec3{at.x, at.y + 0.1f, at.z + 1.0f};
+    }
+    // Back to the middle: a shockwave or a tornado may have moved it.
+    void recentre() {
+        const KernelVec3 start{0.0f, 0.5f, 0.0f};
+        const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+        require(Kernel_ServerSetEntityTransform(kernel, player, &start, &facing));
+        require(Kernel_ServerSetEntityHealth(kernel, player, 1000u));
+    }
+
+    // Charges and lets go; returns on the tick the round is spent, or fails.
+    void cast(std::uint8_t weapon) {
+        const int before = left(weapon).first;
+        require(before > 0);
+        const std::uint32_t action = next_action++;
+        for (int index = 0; index < 50; ++index) {
+            step(weapon, action, index == 0 ? KernelActionBinding_PrimaryFire : kNoPress, true);
+        }
+        require(left(weapon).first == before);
+        for (int index = 0; index < 8; ++index) {
+            step(weapon, action, kNoPress, false);
+            if (left(weapon).first != before) return;
+        }
+        std::fprintf(stderr, "cast of %u refused: reason %u\n", weapon, last_reason);
+        require(false);
+    }
+    void reload(std::uint8_t weapon) {
+        idle(weapon, 20);
+        const int reserve = left(weapon).second;
+        step(weapon, next_action++, KernelActionBinding_Reload, false);
+        for (int index = 0; index < 700 && left(weapon).first == 0; ++index) {
+            // The level's agents find it in the minutes this takes.
+            require(Kernel_ServerSetEntityHealth(kernel, player, 1000u));
+            step(weapon);
+        }
+        if (left(weapon) != std::make_pair(1, reserve - 1)) {
+            std::fprintf(stderr, "reload of %u: %d+%d after %d, reason %u\n", weapon,
+                         left(weapon).first, left(weapon).second, reserve, last_reason);
+            require(false);
+        }
+        recentre();
+        idle(weapon, 5);
+    }
+    // Down to the last round, still unfired.
+    void to_last_round(std::uint8_t weapon) {
+        while (left(weapon).second > 0) {
+            cast(weapon);
+            reload(weapon);
+        }
+        require(left(weapon) == std::make_pair(1, 0));
+    }
+};
+
+void catalog_rules(const gs::GameServerGameplayConfig& plain,
+                   const gs::GameServerGameplayConfig& demo) {
+    int breaking = 0;
+    for (std::size_t id = 0; id < plain.weapons.definitions.size(); ++id) {
+        if (!plain.weapons.configured[id] || !plain.weapons.has_category[id]) continue;
+        // Group 2 is the one that breaks, all of it and nothing else (D4).
+        const bool breaks = plain.weapons.categories[id] == 2u;
+        require(plain.weapons.destroy_when_empty[id] == breaks);
+        breaking += breaks ? 1 : 0;
+        // The demo's bottomless reserve is for the rest.
+        require(demo.weapons.definitions[id].reserve_magazines ==
+                (breaks ? plain.weapons.definitions[id].reserve_magazines : 65535u));
+    }
+    require(breaking >= 3);
+    for (const gs::GameServerGameplayConfig* config : {&plain, &demo}) {
+        for (const gs::ItemTemplateConfig& item : config->item_templates) {
+            if (item.definition.is_weapon == 0u) continue;
+            const std::uint8_t id = item.definition.weapon_id;
+            require((item.definition.use_policy.destroy_when_empty != 0u) ==
+                    config->weapons.destroy_when_empty[id]);
+        }
+    }
+}
+
+}  // namespace
+
+int main() {
+    const gs::GameServerGameplayConfig demo = gs::default_game_server_gameplay_config(15);
+    gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config(100);
+    catalog_rules(config, demo);
+    // The default loadout carries one that breaks, for the respawn below.
+    for (gs::EntityTemplateConfig& candidate : config.entity_templates) {
+        if (candidate.name != "player") continue;
+        candidate.weapon_ids = {};
+        candidate.weapon_ids[0] = kIceLance;
+        candidate.weapon_ids[1] = kLightning;
+        candidate.weapon_slot_count = 2u;
+    }
+    for (gs::ActorTemplateConfig& candidate : config.actor_templates) {
+        if (candidate.name != "player") continue;
+        candidate.weapon_ids = {};
+        candidate.weapon_ids[0] = kIceLance;
+        candidate.weapon_ids[1] = kLightning;
+        candidate.weapon_slot_count = 2u;
+    }
+    const std::uint32_t lance_item = item_id(config, "stateful_weapon_ice_lance");
+    const std::uint32_t fire_ball_item = item_id(config, "stateful_weapon_fire_ball");
+    const std::uint32_t lightning_item = item_id(config, "stateful_weapon_call_lightning");
+    const std::uint32_t tornado_item = item_id(config, "stateful_weapon_tornado");
+    const std::uint32_t mp_potion = item_id(config, "fungible_mp_potion");
+    const std::vector<std::uint8_t> scene = read_ground_scene();
+    KernelConfig kernel_config{};
+    kernel_config.mode = KernelMode_ListenServer;
+    kernel_config.tick.server_tick_rate = 30;
+    kernel_config.tick.snapshot_rate = 15;
+    kernel_config.max_events = 4096;
+    kernel_config.max_render_states = 512;
+    KernelHandle* kernel = Kernel_Create(&kernel_config);
+    require(kernel != nullptr);
+    require(gs::load_kernel_gameplay_catalog(kernel, config));
+    KernelStaticCollisionSceneConfig scene_config{};
+    scene_config.struct_size = sizeof(scene_config);
+    scene_config.artifact_bytes = scene.data();
+    scene_config.artifact_size = static_cast<std::uint32_t>(scene.size());
+    scene_config.scene_id = config.static_collision_scene.scene_id;
+    scene_config.collider_id = config.static_collision_scene.collider_id;
+    scene_config.collision_layer = config.static_collision_scene.collision_layer;
+    require(Kernel_SetStaticCollisionScene(kernel, &scene_config));
+    require(Kernel_StartListenServer(kernel, 8144));
+    gs::GameServer server(kernel, config);
+    KernelLocalPlayerInfo local{};
+    require(Kernel_GetLocalPlayerInfo(kernel, &local));
+    Host host{kernel, &server, local.player_net_id, local.peer_id};
+    for (int index = 0; index < 30; ++index) host.step(kIceLance);
+    // Onto this test's ground; the level's own spawn is past its edge.
+    const KernelVec3 start{0.0f, 0.5f, 0.0f};
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, host.player, &start, &facing));
+    for (int index = 0; index < 10; ++index) host.step(kIceLance);
+
+    KernelInventoryContainerView owned[4]{};
+    for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
+    const std::uint32_t count =
+        Kernel_CopyOwnedInventoryContainers(kernel, host.player, owned, 4u);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        if (owned[index].container_kind == KernelInventoryContainerKind_Weapons) {
+            host.weapons = owned[index].inventory_container_id;
+        } else {
+            host.items = owned[index].inventory_container_id;
+        }
+    }
+    require(host.weapons != 0u);
+    require(host.items != 0u);
+    require(Kernel_ServerClearInventoryContainer(kernel, host.items));
+    require(host.loadout() == (std::vector<std::uint32_t>{kIceLance, kLightning}));
+
+    // --- Casts that do not happen spend nothing and break nothing ---
+    host.to_last_round(kLightning);
+    {
+        // Let go early.
+        const std::uint32_t action = host.next_action++;
+        for (int index = 0; index < 20; ++index) {
+            host.step(kLightning, action, index == 0 ? KernelActionBinding_PrimaryFire : kNoPress, true);
+        }
+        for (int index = 0; index < 25; ++index) host.step(kLightning, action, kNoPress, false);
+        require(host.last_reason == KernelLocalActionResultReason_Cancelled);
+        require(host.left(kLightning) == std::make_pair(1, 0));
+        // Charged, but at the sky: refused at the release.
+        const std::uint32_t sky = host.next_action++;
+        const KernelVec3 aim = host.aim;
+        host.aim = KernelVec3{0.0f, 1.0f, 0.0f};
+        for (int index = 0; index < 50; ++index) {
+            host.step(kLightning, sky, index == 0 ? KernelActionBinding_PrimaryFire : kNoPress, true);
+        }
+        for (int index = 0; index < 25; ++index) host.step(kLightning, sky, kNoPress, false);
+        host.aim = aim;
+        require(host.last_reason == KernelLocalActionResultReason_EffectFailed);
+        require(host.left(kLightning) == std::make_pair(1, 0));
+        // Interrupted while charging: the item takes the hands.
+        const KernelItemInstanceId potion = host.give(item_id(config, "fungible_potion"), false);
+        require(Kernel_ServerSetEntityHealth(kernel, host.player, 500u));
+        const std::uint32_t broken_off = host.next_action++;
+        for (int index = 0; index < 20; ++index) {
+            host.step(kLightning, broken_off, index == 0 ? KernelActionBinding_PrimaryFire : kNoPress, true);
+        }
+        require(host.request(KernelDomainAction_Consume, potion, host.player).status ==
+                KernelGameplayRequestStatus_Committed);
+        host.idle(kLightning, 25);
+        require(host.last_reason == KernelLocalActionResultReason_ItemAction);
+        require(host.left(kLightning) == std::make_pair(1, 0));
+    }
+
+    // --- An mp potion does nothing for it, and is not spent ---
+    const KernelItemInstanceId potions = host.give(mp_potion, false, 3u);
+    require(host.in_hand() == kLightning);
+    {
+        const KernelGameplayRequestOutcome refused =
+            host.request(KernelDomainAction_Consume, potions);
+        require(refused.status == KernelGameplayRequestStatus_Rejected);
+        require(refused.rejection_reason == KernelGameplayRequestRejection_GraphRejected);
+        host.idle(kLightning, 5);
+        require(host.left(kLightning) == std::make_pair(1, 0));
+        require(host.item(potions).quantity == 3u);
+    }
+
+    // --- The last cast: the staff stays through the recovery, then goes ---
+    // A magazine half used on the lance first, then away longer than its
+    // reload: it has to come out full, as it does from a switch.
+    {
+        const std::uint32_t burst = host.next_action++;
+        for (int index = 0; index < 12; ++index) {
+            host.step(kIceLance, burst, index == 0 ? KernelActionBinding_PrimaryFire : kNoPress, true);
+        }
+        for (int index = 0; index < 10; ++index) host.step(kIceLance, burst, kNoPress, false);
+    }
+    const std::pair<int, int> lance_away = host.left(kIceLance);
+    const int lance_full = config.weapons.definitions[kIceLance].magazine_size;
+    require(lance_away.first < lance_full);
+    host.idle(kLightning, 40);
+    require(host.left(kIceLance) == lance_away);
+    {
+        const std::set<std::uint32_t> old_shots = host.of_type(KernelEntityType_Projectile);
+        host.cast(kLightning);
+        require(host.left(kLightning) == std::make_pair(0, 0));
+        require(host.has(kLightning));
+        int stayed = 0;
+        std::vector<int> hands;
+        std::vector<int> drawn;
+        std::set<std::uint32_t> shots;
+        int gone_at_shots = 0;
+        // The client goes on naming the staff for 8 ticks after it is gone,
+        // as one a round trip away would, then follows the inventory.
+        int since_gone = 0;
+        for (int index = 0; index < 150; ++index) {
+            host.step(since_gone > 8 ? kIceLance : kLightning);
+            const bool has = host.has(kLightning);
+            stayed += has ? 1 : 0;
+            since_gone += has ? 0 : 1;
+            if (hands.empty() || hands.back() != host.in_hand()) hands.push_back(host.in_hand());
+            const int now_drawn = host.drawn_in_hand();
+            if (drawn.empty() || drawn.back() != now_drawn) drawn.push_back(now_drawn);
+            for (const std::uint32_t id : host.of_type(KernelEntityType_Projectile)) {
+                if (old_shots.count(id) == 0u) shots.insert(id);
+            }
+            if (since_gone == 1) gone_at_shots = static_cast<int>(shots.size());
+        }
+        std::printf("last cast: staff stayed %d ticks, %d projectiles before it went, %zu in all\n",
+                    stayed, gone_at_shots, shots.size());
+        // call_lightning_cast recovers for 15 ticks.
+        require(stayed >= 13 && stayed <= 16);
+        // One change of hands, to the first weapon left, and never back.
+        require(hands == (std::vector<int>{kLightning, kIceLance}));
+        require(drawn == hands);
+        // The volley came after: at least its 24 strikes.
+        require(gone_at_shots <= 2);
+        require(shots.size() >= 24u);
+    }
+    require(host.loadout() == (std::vector<std::uint32_t>{kIceLance}));
+    require(host.left(kIceLance) == std::make_pair(lance_full, lance_away.second - 1));
+    require(host.of_type(KernelEntityType_Prop, lightning_item).empty());
+    // The control for the potion: the lance takes it.
+    require(host.request(KernelDomainAction_Consume, potions).status ==
+            KernelGameplayRequestStatus_Committed);
+    host.idle(kIceLance, 3);
+    require(host.item(potions).quantity == 2u);
+
+    // --- Another of the same kind is taken as new; dropped, it keeps count ---
+    host.recentre();
+    host.idle(kIceLance, 5);
+    KernelItemInstanceId second = 0;
+    {
+        std::uint32_t prop = 0;
+        const KernelVec3 at = host.beside();
+        require(Kernel_ServerCreateWorldItem(kernel, lightning_item, 1u, &at, &second, &prop));
+        host.idle(kIceLance, 3);
+        require(host.request(KernelDomainAction_Pickup, second, prop).status ==
+                KernelGameplayRequestStatus_Committed);
+        require(host.left(kLightning) == std::make_pair(1, 3));
+        host.idle(kLightning, 5);
+        host.cast(kLightning);
+        host.reload(kLightning);
+        host.cast(kLightning);
+        host.idle(kLightning, 30);
+        require(host.left(kLightning) == std::make_pair(0, 2));
+        host.recentre();
+        host.idle(kLightning, 5);
+        require(host.request(KernelDomainAction_Place, second, 0u, host.beside()).status ==
+                KernelGameplayRequestStatus_Committed);
+        host.idle(kIceLance, 10);
+        require(!host.has(kLightning));
+        require(host.request(KernelDomainAction_Pickup, second,
+                             host.item(second).prop_entity_id).status ==
+                KernelGameplayRequestStatus_Committed);
+        require(host.left(kLightning) == std::make_pair(0, 2));
+    }
+
+    // --- Dropped during its last cast's recovery: gone, not on the ground ---
+    host.idle(kLightning, 5);
+    host.reload(kLightning);
+    host.to_last_round(kLightning);
+    host.cast(kLightning);
+    require(host.has(kLightning));
+    require(host.request(KernelDomainAction_Place, second, 0u, host.beside()).status ==
+            KernelGameplayRequestStatus_Rejected);
+    require(!host.has(kLightning));
+    require(host.item(second).residency == KernelItemResidency_Terminal);
+    host.idle(kIceLance, 120);
+    require(host.of_type(KernelEntityType_Prop, lightning_item).empty());
+
+    // --- Picking its like up during that recovery is not refused as a second ---
+    host.recentre();
+    host.arm({lance_item, lightning_item});
+    host.to_last_round(kLightning);
+    {
+        KernelItemInstanceId third = 0;
+        std::uint32_t prop = 0;
+        const KernelVec3 at = host.beside();
+        require(Kernel_ServerCreateWorldItem(kernel, lightning_item, 1u, &at, &third, &prop));
+        host.idle(kLightning, 3);
+        host.cast(kLightning);
+        require(host.request(KernelDomainAction_Pickup, third, prop).status ==
+                KernelGameplayRequestStatus_Committed);
+        require(host.left(kLightning) == std::make_pair(1, 3));
+        host.idle(kIceLance, 120);
+        require(host.left(kLightning) == std::make_pair(1, 3));
+    }
+
+    // --- The only weapon: unarmed after, and armed again by a pickup ---
+    // The gust it threw still raises its tornado.
+    host.recentre();
+    host.arm({tornado_item});
+    host.idle(kTornado, 5);
+    host.to_last_round(kTornado);
+    {
+        const KernelVec3 aim = host.aim;
+        host.aim = KernelVec3{1.0f, 0.6f, 0.0f};
+        host.cast(kTornado);
+        // The gust is in the air when the staff goes, and what it turns into
+        // comes after.
+        const std::set<std::uint32_t> gust = host.of_type(KernelEntityType_Projectile);
+        require(gust.size() == 1u);
+        bool flying_after = false;
+        bool tornado_after = false;
+        for (int index = 0; index < 200; ++index) {
+            host.step(kTornado);
+            if (host.has(kTornado)) continue;
+            for (const std::uint32_t id : host.of_type(KernelEntityType_Projectile)) {
+                flying_after = flying_after || gust.count(id) != 0u;
+                tornado_after = tornado_after || gust.count(id) == 0u;
+            }
+        }
+        host.aim = aim;
+        require(flying_after);
+        require(tornado_after);
+    }
+    require(host.loadout().empty());
+    require(host.in_hand() == -1);
+    require(host.drawn_in_hand() == KERNEL_HELD_WEAPON_NONE);
+    host.recentre();
+    host.idle(KERNEL_HELD_WEAPON_NONE, 5);
+    {
+        KernelItemInstanceId ball = 0;
+        std::uint32_t prop = 0;
+        const KernelVec3 at = host.beside();
+        require(Kernel_ServerCreateWorldItem(kernel, fire_ball_item, 1u, &at, &ball, &prop));
+        host.idle(KERNEL_HELD_WEAPON_NONE, 3);
+        require(host.request(KernelDomainAction_Pickup, ball, prop).status ==
+                KernelGameplayRequestStatus_Committed);
+        host.idle(kFireBall, 5);
+        require(host.in_hand() == kFireBall);
+        // Not marked: emptied, it stays.
+        require(config.weapons.destroy_when_empty[kFireBall] == false);
+    }
+
+    // --- Death (D2): the loadout's comes back whole; an altar's does not ---
+    host.arm({lance_item, lightning_item});
+    host.to_last_round(kLightning);
+    host.cast(kLightning);
+    host.idle(kIceLance, 120);
+    require(!host.has(kLightning));
+    const KernelItemInstanceId altar = host.give(tornado_item);
+    require(Kernel_ServerSetItemDropTag(kernel, altar, KERNEL_DROP_TAG_MAP_WEAPON));
+    host.recentre();
+    host.idle(kTornado, 5);
+    host.to_last_round(kTornado);
+    host.cast(kTornado);
+    // It dies inside the recovery: nothing empty is left on the ground.
+    require(host.has(kTornado));
+    require(Kernel_ServerSetEntityHealth(kernel, host.player, 0u));
+    {
+        KernelEvent died{};
+        died.type = KernelEventType_EntityDied;
+        died.net_id = host.player;
+        server.handle_event(died);
+    }
+    host.idle(kIceLance, static_cast<int>(std::lround(
+        config.player.respawn.delay_seconds * 30.0f)) + 5);
+    require(host.me().hp != 0u);
+    require(host.loadout() == (std::vector<std::uint32_t>{kIceLance, kLightning}));
+    require(host.left(kLightning) == std::make_pair(1, 3));
+    require(host.item(altar).residency == KernelItemResidency_Terminal);
+    require(host.of_type(KernelEntityType_Prop, tornado_item).empty());
+
+    Kernel_Destroy(kernel);
+    std::puts("destroy_when_empty_test passed");
+    return 0;
+}

@@ -3816,6 +3816,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "strike_target",
             "strike_lead_ticks",
             "harmless",
+            "destroy_when_empty",
         },
         path,
         source_kind,
@@ -9186,6 +9187,8 @@ void resolve_weapon_item_templates(
         definition.is_weapon = 1u;
         definition.weapon_id = *weapon_id;
         definition.weapon_category = weapons.categories[*weapon_id];
+        definition.use_policy.destroy_when_empty =
+            weapons.destroy_when_empty[*weapon_id] ? 1u : 0u;
         for (const auto& [field_id, value] :
              {std::pair{KERNEL_PORTABLE_FIELD_WEAPON_AMMO,
                         static_cast<std::uint32_t>(weapon.magazine_size)},
@@ -11924,6 +11927,10 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
         if (document["harmless"]) {
             weapons.harmless[weapon.weapon_id] = document["harmless"].as<bool>();
         }
+        if (document["destroy_when_empty"]) {
+            weapons.destroy_when_empty[weapon.weapon_id] =
+                document["destroy_when_empty"].as<bool>();
+        }
     }
     return weapons;
 }
@@ -13001,8 +13008,8 @@ YAML::Node apply_scene_template(
 
 // `demo:` on a start scene: what makes a session from it the demo. The player
 // template's weapons and inventory are replaced, so joining, reviving and an
-// empty loadout pick all give these; unlimited_reserve gives every weapon the
-// agents' bottomless 65535. A client loads the same entry as its server, so the
+// empty loadout pick all give these; unlimited_reserve gives every weapon but
+// the destroy_when_empty ones the agents' bottomless 65535. A client loads the same entry as its server, so the
 // two agree on all of it. `levels` (applied where the scene templates are
 // listed) is what the terminal offers.
 void apply_demo_config(
@@ -13050,7 +13057,8 @@ void apply_demo_config(
     }
     if (demo["unlimited_reserve"] && demo["unlimited_reserve"].as<bool>()) {
         for (std::size_t id = 0; id < config->weapons.definitions.size(); ++id) {
-            if (config->weapons.configured[id]) {
+            if (config->weapons.configured[id] &&
+                !config->weapons.destroy_when_empty[id]) {
                 config->weapons.definitions[id].reserve_magazines = UINT16_MAX;
             }
         }
@@ -15714,6 +15722,7 @@ std::uint64_t compute_gameplay_catalog_hash(const WeaponCatalogConfig& weapons) 
         hash_scalar(&hash, weapons.has_category[index]);
         hash_scalar(&hash, weapons.categories[index]);
         hash_scalar(&hash, weapons.harmless[index]);
+        hash_scalar(&hash, weapons.destroy_when_empty[index]);
         hash_weapon(&hash, weapons.definitions[index]);
     }
     return hash == 0 ? kFnvOffsetBasis : hash;

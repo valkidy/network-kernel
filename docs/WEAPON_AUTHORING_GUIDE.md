@@ -87,6 +87,7 @@ projectile_template: smg_shot
 | Field | Default |
 |---|---|
 | `reserve_magazines` | `6` |
+| `destroy_when_empty` | `false`; `true` destroys the weapon item once its last round is cast. No mp potion refills it, and a demo's `unlimited_reserve` passes it over. Every group 2 staff sets it |
 | `reload_action_template` | the catalog's `shared_reload`, 30 ticks |
 | `burst_count` | `1` (projectile weapons: shots per trigger pull) |
 | `burst_spread_degrees` | `0` |
