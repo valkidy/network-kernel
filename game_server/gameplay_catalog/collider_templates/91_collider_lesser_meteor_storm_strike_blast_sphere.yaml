@@ -1,0 +1,9 @@
+# The blast volume of lesser_meteor_storm_strike_blast: 1.75 times the full
+# storm's (30), for its one meteor.
+id: 91
+name: lesser_meteor_storm_strike_blast_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 7.0
+purpose: damage
+layer: area_effect

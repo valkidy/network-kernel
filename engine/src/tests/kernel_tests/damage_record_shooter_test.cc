@@ -86,6 +86,7 @@ int main() {
     hit.source_net_id = kProjectile;
     hit.target_net_id = kSwordsman;
     hit.damage = 12;
+    hit.source_code = 32;
     hit.hit_position = glm::vec3{1.0f, 2.0f, 3.0f};
     engine.applied_damage_.push_back(hit);
     KernelDamageRecord record{};
@@ -95,6 +96,7 @@ int main() {
     require(record.victim_net_id == kSwordsman);
     require(record.damage == 12u && record.tick == 7u);
     require(record.hit_position.y == 2.0f);
+    require(record.weapon_id == 32u);
     // An unsized buffer is refused, and a null one only counts.
     KernelDamageRecord unsized{};
     require(engine.server_query_damage_records(&unsized, 1u) == 0u);

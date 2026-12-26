@@ -1,6 +1,7 @@
-# The camp's Meteor Storm: 4 meteors of 750 a cast instead of 16-20 of 1000,
-# and two casts instead of four. Everything else -- charge, reload, marks,
-# 9 m scatter, 4 m blasts, hurting friend and caster -- is Meteor Storm's (14).
+# The camp's Meteor Storm: one meteor of 750 on the aimed point, with a 7 m
+# blast, instead of 16-20 of 1000 with 4 m blasts scattered over 9 m, and two
+# casts instead of four. Everything else -- charge, reload, hurting friend and
+# caster -- is Meteor Storm's (14).
 # A weapon of its own, so one player can carry both.
 id: 32
 name: Lesser Meteor Storm

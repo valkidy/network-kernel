@@ -1,9 +1,9 @@
-# The blast: meteor_storm_strike_blast (20) at 75% of its damage, same sphere and
-# same shove. Friend and foe, the caster included.
+# The blast: meteor_storm_strike_blast (20) at 75% of its damage, in a 7 m sphere
+# instead of 4 m, with the same shove. Friend and foe, the caster included.
 id: 88
 name: lesser_meteor_storm_strike_blast
 type: area_effect
-collider_template: meteor_storm_strike_blast_sphere
+collider_template: lesser_meteor_storm_strike_blast_sphere
 damage: 750
 lifetime_ticks: 2
 damage_behavior:

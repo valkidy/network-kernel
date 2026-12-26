@@ -5230,6 +5230,7 @@ std::uint32_t KernelEngine::server_query_damage_records(
         out.hit_position = KernelVec3{
             damage.hit_position.x, damage.hit_position.y, damage.hit_position.z};
         out.damage = damage.damage;
+        out.weapon_id = damage.source_code;
     }
     return count;
 }
