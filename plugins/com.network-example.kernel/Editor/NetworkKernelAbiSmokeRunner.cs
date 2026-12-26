@@ -30,6 +30,7 @@ namespace NetworkExample.Kernel.Editor
             Require(
                 KernelConstants.ActionRepeatLayoutDisc == 0 &&
                 KernelConstants.ActionRepeatLayoutLine == 1 &&
+                KernelConstants.ActionRepeatLayoutCylinder == 2 &&
                 KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_layout") == 90 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_scatter_radius") == 92,

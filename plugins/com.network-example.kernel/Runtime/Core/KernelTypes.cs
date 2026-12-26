@@ -36,6 +36,7 @@ namespace NetworkExample.Kernel
         public const uint MaxActionRepeat = 32U;
         public const ushort ActionRepeatLayoutDisc = 0;
         public const ushort ActionRepeatLayoutLine = 1;
+        public const ushort ActionRepeatLayoutCylinder = 2;
         public const int MaxPortableStateFields = 8;
         public const uint MaxImpulseLockoutTicks = 300U;
         public const uint MaxStaggerTicks = 300U;
@@ -1342,9 +1343,10 @@ namespace NetworkExample.Kernel
         // lock_repeat_count 0 or 1) picks its count, seeded, in [min, max].
         public byte repeat_count_min;
         public byte repeat_count_max;
-        // ActionRepeatLayout*: disc scatter or a ground-following line along
-        // the action direction. Line uses scatter radius as the first offset
-        // and spacing, with equal lifetime steps (additive within ABI 116).
+        // ActionRepeatLayout*: disc scatter, a ground-following line, or a
+        // cylinder. Line uses scatter radius as the first offset and spacing,
+        // with equal lifetime steps. Cylinder adds uniform height up to the
+        // scatter radius above the event position (additive within ABI 116).
         public ushort repeat_layout;
         public float repeat_scatter_radius;
         public uint repeat_stagger_lifetime_ticks;
