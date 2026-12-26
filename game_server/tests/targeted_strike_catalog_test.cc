@@ -736,6 +736,14 @@ void rolling_thunder_runs_ahead(
 // What one cast does to a grunt and to the king standing in it, and that the
 // caster is hurt by running into it.
 void rolling_thunder_hurts_what_it_reaches(const Catalog& catalog) {
+    // A strike reaches no further than one of Call Lightning's.
+    float thunder = 0.0f;
+    float call = 0.0f;
+    for (const auto& collider : catalog.config.colliders.templates) {
+        if (collider.name == "rolling_thunder_blast_sphere") thunder = collider.definition.shape_params.x;
+        if (collider.name == "call_lightning_strike_blast_sphere") call = collider.definition.shape_params.x;
+    }
+    require(thunder > 0.0f && thunder <= call);
     {
         Arena arena;
         open_arena(catalog, kRollingThunder, 7897, &arena);

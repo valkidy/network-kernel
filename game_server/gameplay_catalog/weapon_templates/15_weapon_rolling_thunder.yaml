@@ -1,7 +1,7 @@
 # Six lightning strikes in a line ahead of the caster, 3.5 m apart from 3.5 m
 # to 21 m, the first half a second after the release and one every 0.1 s after.
 # The aim gives the heading only, so it is a projectile weapon, not a
-# targeted_strike: aiming at the sky still casts. Each strike is a 2.5 m blast
+# targeted_strike: aiming at the sky still casts. Each strike is a 1.75 m blast
 # of 120, falling off linearly, that hits friend and foe, the caster included.
 # Was Sky Laser; ids kept.
 id: 15
