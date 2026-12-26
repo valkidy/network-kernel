@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -208,6 +209,7 @@ struct World {
     KernelHandle* server_kernel = nullptr;
     std::function<void(const KernelEvent&)> on_event;
     std::function<void()> on_tick;
+    std::function<void()> before_frame;  // what a test keeps up while it waits
     bool listen = false;
     std::uint32_t sequence = 1;
     std::vector<KernelHandle*> clients;
@@ -217,6 +219,7 @@ struct World {
     const char* entry = kEntry;
 
     void frame(bool sleep = true) {
+        if (before_frame) before_frame();
         if (sleep) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (listen) {
             KernelPlayerInput input{};
@@ -972,7 +975,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     }, 30.0));
     world.settle(0.3);  // their SCENE_READY reaches the server
     std::vector<std::uint32_t> party{player};
-    const auto tend = [&] {
+    // Kept alive every tick they are in the level, waits included: one who dies
+    // drops the altars' staffs where they fell, as they should.
+    world.before_frame = [&] {
         for (const std::uint32_t one : party) require(Kernel_ServerSetEntityHealth(server.kernel, one, 1000u));
     };
     struct Lying { KernelItemInstanceId id; std::uint32_t prop, item_template; KernelVec3 at; std::uint32_t tag, quantity; };
@@ -1026,7 +1031,6 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         // hold below, they are kept alive and beside it, and ask again.
         bool lit = false;
         for (int tick = 0; tick < 60 && !lit; ++tick) {
-            tend();
             if (tick % 15 == 0) {
                 stand_by();
                 activate(server.kernel, 1u, player, altar.net_id, request++);
@@ -1047,7 +1051,6 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
             };
             // Out of the door once its 7 s warning is over, all three.
             for (int tick = 0; tick < 450 && guards().size() < 3u; ++tick) {
-                tend();
                 if (tick % 15 == 0) stand_by();
                 world.frame(false);
             }
@@ -1061,7 +1064,6 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
                 require(now().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && now().left == 3u - k);
                 require(Kernel_ServerSetEntityHealth(server.kernel, squad[k], 0u));
                 for (int tick = 0; tick < 30 && now().left == 3u - k; ++tick) {
-                    tend();
                     world.frame(false);
                 }
                 require(now().left == 2u - k);
@@ -1106,7 +1108,6 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
                     nearest = std::min(nearest, std::hypot(
                         enemy.position.x - altar.at.x, enemy.position.z - altar.at.z));
                 }
-                tend();
                 if (ticks % 15 == 0) stand_by();  // knocked about, but they stay
                 world.frame(false);
                 ++ticks;
@@ -1119,7 +1120,6 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
 
         // What it gives, by who is here.
         world.settle(0.2);
-        tend();
         const std::vector<Lying> given = lying_by(altar);
         const std::size_t alone_or_four = party.size() == 1u ? 0u : 1u;
         const auto potions = std::count_if(given.begin(), given.end(), [](const Lying& l) { return l.item_template == 3043u; });
@@ -1160,7 +1160,6 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         require(!armed_with_staff());
         bool armed = false;
         for (int tick = 0; tick < 60 && !armed; ++tick) {
-            tend();
             if (tick % 15 == 0) {
                 stand_by();
                 KernelGameplayRequest take{};
@@ -1186,6 +1185,22 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     for (Follower* f : friends) world.leave(f);
     party.resize(1u);
     require(mission().objectives[left_unlit].state == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
+    // Never died: still carrying every staff taken up.
+    {
+        const KernelServerEntityState carrying = world.state_of(player);
+        for (const Staff& staff : staffs) {
+            if (staff_count.count(staff.item) == 0u) continue;
+            const auto* end = carrying.weapon_ids + carrying.weapon_slot_count;
+            require(std::find(carrying.weapon_ids, end, staff.weapon) != end);
+        }
+    }
+    // What there is before the king's altar is lit, wherever it lies.
+    std::set<KernelItemInstanceId> items_before_king;
+    for (KernelItemInstanceId id = 1; id < 5000u; ++id) {
+        KernelItemInstanceView item{};
+        item.struct_size = sizeof(item);
+        if (Kernel_GetItemInstance(server.kernel, id, &item)) items_before_king.insert(id);
+    }
     const Objective king_altar = objectives()[king_index];
     // The king's altar: lit, it brings the king out beside it and starts a
     // 90 s charge; the charge done, the gate opens beside it, king or not.
@@ -1258,12 +1273,19 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     require(mission_state_wire::main_task(mission()) == (run.kill_king
         ? mission_state_wire::MainTask::kLeave : mission_state_wire::MainTask::kDefeatKingGateOpen));
     // No hold leaves potions any more, the king's among them: the healing
-    // altars are what gives them.
-    require(lying_by(told_at_start[king_index]).empty());
+    // altars are what gives them. Only what was made since it was lit counts,
+    // not what somebody dropped there.
+    for (const Lying& l : lying_by(told_at_start[king_index])) {
+        if (items_before_king.count(l.id) != 0u) continue;
+        std::fprintf(stderr, "the king's altar left item %u (instance %llu, tag %u)\n", l.item_template,
+            static_cast<unsigned long long>(l.id), l.tag);
+        require(false);
+    }
     // The gate beside the king's altar, no exit stamp (issue 24).
     const float gate_from_king = std::hypot(host.state.gate.x - king_altar.at.x, host.state.gate.z - king_altar.at.z);
     std::printf("demo: return gate %.1f m from the king's altar\n", gate_from_king);
     require(gate_from_king <= 20.0f);
+    world.before_frame = nullptr;
     // Home: Defeat the King is done with him dead, and failed with him alive.
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));
