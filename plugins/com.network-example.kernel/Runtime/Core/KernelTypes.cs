@@ -25,8 +25,9 @@ namespace NetworkExample.Kernel
         // Slot 0 is the SetStaticCollisionScene scene; 1 up are added at runtime.
         public const uint StaticSceneSlotCount = 8U;
         // ABI 115: 4 -> 8, so a boss can carry more spells. Sizes the weapon
-        // arrays of KernelServerEntityState and KernelCombatStateDefinition. A
-        // player's weapon container stays WeaponCategoryCount (4).
+        // arrays of KernelServerEntityState and KernelCombatStateDefinition, and
+        // is a player's weapon container's slot count: how many weapons it can
+        // carry (it was WeaponCategoryCount, 4, until 2026-12-26).
         public const int MaxWeaponSlots = 8;
         public const int MaxSkeletonLegs = 8;
         public const int MaxFootholdCandidates = 8;
@@ -199,7 +200,10 @@ namespace NetworkExample.Kernel
         // drawn from origin rather than its shooter (which may be zero), as the
         // shot projectile_template_id names.
         public const ushort LockMissileFlagFromOrigin = 1;
-        // A weapon container's slot count; a weapon's category is its slot.
+        // How many weapon groups there are. A group only sorts weapons for
+        // display; it is neither a slot nor a carry limit. Size anything indexed
+        // by weapon slot with MaxWeaponSlots, and the camp's picks with
+        // GameServerConstants.MaxLoadoutWeaponPicks.
         public const int WeaponCategoryCount = 4;
         // KernelItemInstanceView.drop_tag (ABI 101): what drops at a death or
         // a disconnect. NONE stays with the player.
@@ -1513,7 +1517,7 @@ namespace NetworkExample.Kernel
         public KernelPortableStateFieldDefinition[] portable_state_fields;
         public KernelActionTriggerDefinition item_used_trigger;
         // ABI 101: a weapon item (is_weapon 1) names its weapon and its
-        // category 0-3, the weapon container slot it goes in.
+        // category 0-3, the group it is shown under (not its slot).
         public byte is_weapon;
         public byte weapon_id;
         public byte weapon_category;
@@ -1935,7 +1939,7 @@ namespace NetworkExample.Kernel
 
     /// <summary>
     /// What a container holds (ABI 101). A player has one Items and one
-    /// Weapons container (4 slots, slot = weapon category). Stock is a camp's,
+    /// Weapons container (MaxWeaponSlots slots, a weapon in any of them). Stock is a camp's,
     /// read with <c>CopyOwnedInventoryContainers(campNetId)</c> while inside it.
     /// </summary>
     public enum KernelInventoryContainerKind : byte
