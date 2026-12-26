@@ -37,6 +37,8 @@ constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kIceSpike = 13;
 constexpr std::uint8_t kMeteorStormStaff = 14;
 constexpr std::uint8_t kRollingThunder = 15;
+// rolling_thunder_fire's commit_offset_ticks.
+constexpr int kRollingThunderCharge = 30;
 
 void require_impl(bool condition, int line, const char* text) {
     if (condition) {
@@ -200,20 +202,6 @@ struct Arena {
         const KernelServerEntityState state = entity_state(kernel, player);
         return KernelVec3{
             state.position.x, state.position.y + 1.0f, state.position.z};
-    }
-
-    void fire(std::uint8_t weapon, const KernelVec3& aim_at) {
-        const KernelVec3 from = launch_point();
-        KernelPlayerInput input{};
-        input.input_seq = next_seq++;
-        input.aim_dir = KernelVec3{
-            aim_at.x - from.x, aim_at.y - from.y, aim_at.z - from.z};
-        input.selected_weapon = weapon;
-        const std::uint32_t action = 9000u + next_action++;
-        input.action_intent =
-            KernelActionIntent{action, KernelActionBinding_PrimaryFire, 0u, 0u};
-        input.action_input = KernelActionInput{action, 1u, 0u, 0u};
-        require(Kernel_ServerSubmitEntityInput(kernel, player, &input));
     }
 
     // A cast that charges (trigger_mode charge): held for its charge time,
@@ -693,8 +681,13 @@ void rolling_thunder_runs_ahead(
     const std::uint16_t full = arena.ammo();
     const std::uint16_t caster_hp = entity_state(arena.kernel, arena.player).hp;
     const std::uint16_t bystander_hp = entity_state(arena.kernel, arena.bystander).hp;
-    arena.fire(kRollingThunder, KernelVec3{
-        from.x + 10.0f * along.x, from.y + 10.0f * pitch, from.z + 10.0f * along.z});
+    const KernelVec3 aim{
+        from.x + 10.0f * along.x, from.y + 10.0f * pitch, from.z + 10.0f * along.z};
+    // Let go a tick early: nothing is cast and nothing spent.
+    arena.charge_and_release(kRollingThunder, aim, kRollingThunderCharge - 1);
+    arena.tick(5);
+    require(arena.ammo() == full);
+    arena.charge_and_release(kRollingThunder, aim, kRollingThunderCharge);
     // First and last tick each projectile resting on the ground was seen.
     std::map<std::uint32_t, std::pair<int, int>> seen;
     std::map<std::uint32_t, float> distance;
@@ -758,7 +751,8 @@ void rolling_thunder_hurts_what_it_reaches(const Catalog& catalog) {
         const int grunt_before = entity_state(arena.kernel, arena.target).hp;
         const int boss_before = entity_state(arena.kernel, boss).hp;
         const KernelVec3 from = arena.launch_point();
-        arena.fire(kRollingThunder, KernelVec3{from.x + 10.0f, from.y, from.z});
+        arena.charge_and_release(
+            kRollingThunder, KernelVec3{from.x + 10.0f, from.y, from.z}, kRollingThunderCharge);
         arena.tick(45);
         const int grunt = grunt_before - entity_state(arena.kernel, arena.target).hp;
         const int boss_damage = boss_before - entity_state(arena.kernel, boss).hp;
@@ -773,7 +767,8 @@ void rolling_thunder_hurts_what_it_reaches(const Catalog& catalog) {
     const std::uint16_t caster_hp = entity_state(arena.kernel, arena.player).hp;
     const KernelVec3 from = arena.launch_point();
     // Away from the grunt, which would stop the run.
-    arena.fire(kRollingThunder, KernelVec3{from.x, from.y, from.z - 10.0f});
+    arena.charge_and_release(
+        kRollingThunder, KernelVec3{from.x, from.y, from.z - 10.0f}, kRollingThunderCharge);
     arena.tick();
     for (int tick = 0; tick < 20; ++tick) {
         KernelPlayerInput input{};
