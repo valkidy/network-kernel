@@ -952,6 +952,9 @@ struct ActionSpawnProjectileDefinition {
     std::uint32_t repeat_stagger_lifetime_ticks = 0;
     // KERNEL_ACTION_REPEAT_LAYOUT_LINE: repeat_scatter_radius is the spacing.
     bool repeat_line = false;
+    // KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER: repeat_scatter_radius is also how
+    // high the disc reaches.
+    bool repeat_cylinder = false;
     // Where the action sits in its graph, so two repeated actions in one
     // graph draw different spreads.
     std::uint32_t action_index = 0;

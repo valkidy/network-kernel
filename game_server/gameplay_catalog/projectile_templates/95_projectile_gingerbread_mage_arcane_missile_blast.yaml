@@ -1,5 +1,5 @@
-# Where an arcane mage's missile strikes: 1 m round the point on the ground (an area
-# effect takes no centre offset), so a jump clears it. 30 each, players' side only.
+# Where an arcane mage's missile strikes: 1 m round the point, on the ground or
+# up to 2.5 m over it. 30 each, players' side only.
 id: 95
 name: gingerbread_mage_arcane_missile_blast
 type: area_effect

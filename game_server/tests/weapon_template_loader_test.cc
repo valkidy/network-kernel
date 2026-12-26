@@ -1609,11 +1609,35 @@ void spawn_repeat_is_authored() {
     require(line.repeat_scatter_radius == 3.5f);
     require(line.repeat_count_min == 6u && line.repeat_count_max == 6u);
 
+    const network_example::game_server::GameServerGameplayConfig cylinder_config =
+        network_example::game_server::load_gameplay_config_from_weapon_template_directory(
+            storm_dir(
+                "repeat_cylinder",
+                spawn +
+                    "    repeat:\n"
+                    "      count: 6\n"
+                    "      scatter_radius: 2.5\n"
+                    "      scatter_shape: cylinder\n")
+                .string());
+    const KernelActionDefinition& cylinder =
+        projectile_mechanics(cylinder_config, 40).expired_trigger.actions[0];
+    require(cylinder.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER);
+    require(cylinder.repeat_scatter_radius == 2.5f);
+
     struct Rejected {
         const char* name;
         std::string action;
     };
     const std::vector<Rejected> rejected = {
+        {"repeat_cylinder_flat",
+         spawn + "    repeat:\n      count: 3\n      scatter_radius: 0.0\n"
+                 "      scatter_shape: cylinder\n"},
+        {"repeat_cylinder_line",
+         spawn + "    repeat:\n      count: 3\n      line_spacing: 2.0\n"
+                 "      scatter_shape: cylinder\n"},
+        {"repeat_shape_unknown",
+         spawn + "    repeat:\n      count: 3\n      scatter_radius: 2.0\n"
+                 "      scatter_shape: cone\n"},
         {"repeat_over_cap", spawn + "    repeat:\n      count: 33\n"},
         {"repeat_reversed", spawn + "    repeat:\n      count: [5, 4]\n"},
         {"repeat_zero", spawn + "    repeat:\n      count: 0\n"},
@@ -2053,8 +2077,8 @@ void weapons_name_their_own_reload_action() {
     // Distinct templates, and none of them the catalog's shared fallback --
     // except the grunts' claw (132) and slam (133), the warrior's charge horns
     // (136), the giant's sweep and its allied twin's (137, 138),
-    // the allied sully's swipe (140) and the gingerbread king's four (141-144), which name
-    // `shared_reload` themselves: a bottomless AI weapon has no reload of its
+    // the allied sully's swipe (140) and the gingerbread king's and mages' (141-150),
+    // which name `shared_reload` themselves: a bottomless AI weapon has no reload of its
     // own to author.
     require(reload_of(network_example::game_server::kWeaponIceLance) !=
            reload_of(network_example::game_server::kWeaponShotgunning));
@@ -2064,7 +2088,7 @@ void weapons_name_their_own_reload_action() {
         }
         const bool names_shared_reload =
             id == 132u || id == 133u || id == 136u || id == 137u || id == 138u ||
-            (id >= 140u && id <= 144u);
+            (id >= 140u && id <= 150u);
         require(
             (config.weapons.definitions[id].reload_action_template_id == 4199u) ==
             names_shared_reload);

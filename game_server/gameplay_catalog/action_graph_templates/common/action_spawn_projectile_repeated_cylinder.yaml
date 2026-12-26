@@ -1,0 +1,23 @@
+# action_spawn_projectile_repeated over an upright cylinder in place of a flat
+# disc: each is also put somewhere from the event's height to `scatter_radius`
+# above it.
+id: action_spawn_projectile_repeated_cylinder
+parameters:
+  template: null
+  position: null
+  direction: null
+  lifetime: null
+  count: null
+  scatter_radius: null
+  lifetime_spread: 0
+actions:
+  - type: spawn_projectile
+    projectile_template: params.template
+    position: params.position
+    direction: params.direction
+    lifetime_ticks: params.lifetime
+    repeat:
+      count: params.count
+      scatter_radius: params.scatter_radius
+      scatter_shape: cylinder
+      lifetime_spread_ticks: params.lifetime_spread

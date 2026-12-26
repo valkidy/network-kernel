@@ -81,7 +81,8 @@ inline bool spawn_repeat_is_authorable(const KernelActionDefinition& action) {
         action.repeat_count_min <= action.repeat_count_max &&
         action.repeat_count_max <= KERNEL_MAX_ACTION_REPEAT &&
         std::isfinite(action.repeat_scatter_radius) &&
-        (action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_LINE
+        (action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_LINE ||
+                 action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER
              ? action.repeat_scatter_radius > 0.0f
              : action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_DISC &&
                    action.repeat_scatter_radius >= 0.0f);
