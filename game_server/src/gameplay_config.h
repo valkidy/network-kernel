@@ -43,6 +43,9 @@ inline constexpr std::uint32_t kGameRuleConditionGroupActivated = 3;
 inline constexpr std::uint32_t kGameRuleConditionCountdown = 4;
 inline constexpr std::size_t kMaxGameRuleNodes = 64;
 inline constexpr std::uint32_t kMaxGameRuleHoldDrops = 8;
+inline constexpr std::uint32_t kMaxGameRuleRewardItems = 8;
+inline constexpr std::uint32_t kMaxGameRuleGuards = 8;
+inline constexpr std::uint32_t kMaxGameRuleAltars = 16;
 inline constexpr std::size_t kMaxGameRuleEdges = 256;
 inline constexpr std::size_t kMaxGameRuleEffects = 64;
 
@@ -531,9 +534,12 @@ struct ActorTemplateConfig {
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
-        // condition.hold_reward: the weapon item this hold leaves, resolved
-        // with the rule.
-        std::string hold_reward_ref;
+        // `unlock: {type: guards}` and `reward:`, resolved with the rule; a
+        // hold is hold_ticks whichever way it is written. The old
+        // condition.hold_reward is a reward of a weapon item.
+        GameRuleGuardsConfig guards;
+        GameRuleRewardConfig reward;
+        bool reward_must_be_weapon = false;
         GameRuleAssaultConfig assault;
         bool patrols_last_stage = false;
         // `patrol_combat: true`: players in this node's hold are in combat
@@ -549,6 +555,8 @@ struct ActorTemplateConfig {
         std::vector<std::uint32_t> next_node_ids;
     };
     std::vector<GameRuleNodeConfig> game_rule_nodes;
+    // graph.altars, but for the reward items, resolved with the rule.
+    GameRuleAltarsConfig game_rule_altars;
     // graph.hold_drops: {item, count}, resolved with the rule.
     std::string game_rule_hold_drop_ref;
     std::uint32_t game_rule_hold_drop_count = 0;
@@ -913,6 +921,8 @@ struct TerrainCatalogConfig {
         float min_radius = 0.0f;                     // metres
         float apart_m = 0.0f;                        // in plan, to the others of this stamp
         std::string tag;
+        std::int32_t drawn = -1;                     // how many go up, already drawn (roll_altars); -1: from the seed
+        bool by_altars = false;                      // a game rule's `altars:` draws count and drawn
     };
     std::vector<RequiredOnCanopy> required_on_canopy;
     // `placements:` (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): a hand-placed map,
@@ -1178,6 +1188,8 @@ struct GameServerGameplayConfig {
         KernelVec3 position{};
         float hold_radius = 0.0f;  // 0: the game_rule's own
         bool on_canopy = false;    // a canopy platform's, not a stamp's
+        float platform_radius = 0.0f;  // on_canopy: the platform's
+        float walk_up_meters = 0.0f;   // on_canopy: the walk there from the ground
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

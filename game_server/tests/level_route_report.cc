@@ -97,11 +97,14 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
     KernelVec3 king = start;
     int on_canopy = 0;
     for (const gs::GameRuleConfig& rule : config.game_rules) {
+        // The level's own, not the catalog's others.
+        const auto& played = config.preload_director_template_ids;
+        if (std::find(played.begin(), played.end(), rule.director_template_id) == played.end()) continue;
         for (const gs::GameRuleNodeConfig& node : rule.nodes) {
-            if (node.spawn.at.empty()) continue;
+            // Written with a place to find, or drawn from the seed (`altars:`).
+            if (node.condition_type != gs::GameRuleConditionType::kGroupActivated) continue;
             // The king's altar (a boss node) is where the king fight is.
-            (node.hold_ticks > 0u && node.boss.entity_template_id == 0u ? altars.emplace_back() : king) =
-                local(node.spawn.position);
+            (node.boss.entity_template_id == 0u ? altars.emplace_back() : king) = local(node.spawn.position);
             on_canopy += node.hold_on_canopy ? 1 : 0;
         }
     }
@@ -152,7 +155,22 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
         std::snprintf(text, sizeof(text), " (%.0f,%.0f,%.0f)@%.0f~%.1f^%.0f", a.x, a.y, a.z, walk(navigation, start, a), high - low, trunk);
         legs += text;
     }
-    const float route = tour(altars);
+    // Every order of 8 altars is too many walks: skipped with ROUTE_TOUR=0.
+    const float route = std::string(env("ROUTE_TOUR", "1")) == "0" ? 0.0f : tour(altars);
+    // Drawn altars: how many, how many of them up, whether the first layout
+    // took them, and whether the marks (reveal) stand on the shortest walk.
+    for (const gs::GameRuleConfig& rule : config.game_rules) {
+        if (!rule.altars.authored()) continue;
+        float marks = 1e9f, nearest = 1e9f;
+        for (const gs::GameRuleNodeConfig& node : rule.nodes) {
+            if (node.condition_type != gs::GameRuleConditionType::kGroupActivated || node.boss.entity_template_id != 0u) continue;
+            const float w = walk(navigation, start, local(node.spawn.position));
+            nearest = std::min(nearest, w);
+            if (node.reward.type == gs::GameRuleRewardType::kReveal) marks = std::min(marks, w);
+        }
+        std::printf("seed %d altars %zu canopy %d layouts %d marks %.0f nearest %.0f\n", seed, altars.size(), on_canopy, tried, marks, nearest);
+    }
+    std::printf("seed %d map %016llx\n", seed, static_cast<unsigned long long>(terrain::height_grid_hash(s.terrain_heights)));
     std::printf("seed %d ok after %d:%s turns%s max %.2f | start (%.0f,%.0f) altars%s king (%.0f,%.0f) gate (%.0f,%.0f) | king-gate %.0f m walk %.0f | on canopy %d | route %.0f m %.0f s",
         seed, tried, turned_down.c_str(), turns.c_str(), most_turns, start.x, start.z, legs.c_str(), king.x, king.z, gate.x, gate.z,
         std::hypot(king.x - gate.x, king.z - gate.z), walk(navigation, king, gate), on_canopy, route, route / kRunMetersPerSecond);
