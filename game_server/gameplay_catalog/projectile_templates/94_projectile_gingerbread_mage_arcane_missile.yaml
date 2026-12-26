@@ -1,0 +1,21 @@
+# One of the arcane mage's missiles, as the server has it: the point it flies
+# to, for as long as it flies. Nothing travels and nothing is hit on the way;
+# clients draw the flight from the mage to here, landing when this ends. The
+# lifetime must stay the volley's (gingerbread_mage_arcane_volley): clients
+# read it from here.
+id: 94
+name: gingerbread_mage_arcane_missile
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 30
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: gingerbread_mage_arcane_missile_blast
+      position: event.position
+      direction: event.direction
