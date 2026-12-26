@@ -1,9 +1,11 @@
 // The altars drawn from a map's seed (ALTAR_ADJUSTMENT_PLAN AL2), on the test
-// level that has them (scene 105): how many and of what, where each stands and
+// level that has them (scene 105) and the levels that play them (14 and 16, the
+// Gingerbread King): how many and of what, where each stands and
 // how it is unlocked, the same for the same seed; and, with the king moved up
 // to the canopy, the altars that share his layer keeping away from him.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -333,6 +335,54 @@ void eight_altars_fit_with_the_king_up(const gs::GameServerGameplayConfig& shipp
     require(nearer_than_50 > 0);
 }
 
+// The levels that play them: the draw of the test level, what each altar gives
+// a party of one to four, the three ways to unlock one, no potions left by a
+// hold any more, and the king's altar as it was.
+void the_kings_levels_draw_the_same(const gs::GameServerGameplayConfig& test_level) {
+    for (const char* level : {"level_forest_boss", "level_forest_boss_random"}) {
+        const gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_catalog_file(kCatalog, level);
+        require(gs::validate_altars(config, rule_of(config).altars).empty());
+        the_draw_keeps_to_its_ranges(config);
+        for (std::int32_t seed = 1; seed <= 100; ++seed) {
+            std::int32_t up = 0, up_there = 0;
+            require(rolled(config, seed, &up) == rolled(test_level, seed, &up_there) && up == up_there);
+        }
+        const gs::GameRuleConfig& rule = rule_of(config);
+        require(rule.hold_drop_count == 0u && rule.nodes.size() == 2u);
+
+        std::map<std::string, std::array<std::uint32_t, 4>> gives;
+        std::set<std::string> guaranteed;
+        for (const auto& function : rule.altars.functions) {
+            for (const auto& r : function.rewards) {
+                if (r.reward.type != gs::GameRuleRewardType::kItems) continue;
+                gives[r.reward.item_ref] = r.reward.count_by_players;
+                if (r.guaranteed) guaranteed.insert(r.reward.item_ref);
+            }
+        }
+        require(gives == (std::map<std::string, std::array<std::uint32_t, 4>>{
+            {"stateful_weapon_meteor_storm", {1u, 2u, 2u, 3u}},
+            {"stateful_weapon_call_lightning", {1u, 2u, 2u, 3u}},
+            {"stateful_weapon_tornado", {1u, 1u, 2u, 2u}},
+            {"stateful_weapon_teleport", {1u, 1u, 2u, 2u}},
+            {"fungible_demo_potion", {4u, 4u, 8u, 8u}}}));
+        require(guaranteed == (std::set<std::string>{"stateful_weapon_meteor_storm", "stateful_weapon_call_lightning"}));
+
+        std::map<gs::GameRuleUnlockType, std::uint32_t> weight;
+        for (const auto& u : rule.altars.unlocks) {
+            weight[u.node.unlock()] += u.weight;
+            require(u.node.patrol_combat == (u.node.unlock() != gs::GameRuleUnlockType::kInstant));
+        }
+        require(weight[gs::GameRuleUnlockType::kHold] == 2u && weight[gs::GameRuleUnlockType::kGuards] == 2u &&
+                weight[gs::GameRuleUnlockType::kInstant] == 1u);
+
+        const gs::GameRuleNodeConfig& king = rule.nodes[1];
+        require(king.hold_ticks == 2700u && king.hold_radius == 14.0f && king.patrol_combat);
+        require(king.boss.entity_template_id != 0u && king.boss.time_limit_ticks == 11700u &&
+                king.boss.distance_meters == 14.0f && king.boss.must_defeat);
+        require(king.reward.type == gs::GameRuleRewardType::kNone);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -340,6 +390,7 @@ int main() {
     the_draw_keeps_to_its_ranges(config);
     a_level_that_cannot_hold_them_is_refused(config);
     places_are_dealt_by_rule(config);
+    the_kings_levels_draw_the_same(config);
     gs::SceneCatalogSource source;
     source.catalog_file = kCatalog;
     a_seed_makes_its_altars(source);

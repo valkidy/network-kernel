@@ -149,7 +149,7 @@ bool same(const Drawn& a, const Drawn& b) {
 }  // namespace
 
 // stamps.require on the boss demo: whatever the seed, the map holds its
-// entrance, exit, king arena and three altars, up to two of them on the
+// entrance, king arena and five to seven altars, up to two of them on the
 // canopy's platforms (its big discs when they have room), as far apart as
 // asked, and those known for the canopy's tighter hold; and no way up to the
 // canopy winds over 1.5 turns.
@@ -179,7 +179,14 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                 // apart between the two: a band instead.
                 const gs::terrain::RequiredStamp* near = rule->near_stamp == static_cast<std::int64_t>(o.stamp) ? rule
                     : o.rule->near_stamp == static_cast<std::int64_t>(p.stamp) ? o.rule : nullptr;
-                if (near != nullptr) {
+                // `avoid` (an altar and the king) is a distance of its own too.
+                double avoid = -1.0;
+                for (const auto& [from, to] : {std::pair{rule, o.stamp}, std::pair{o.rule, p.stamp}})
+                    for (const gs::terrain::RequiredStamp::Avoid& v : from->avoid)
+                        if (v.stamp == static_cast<std::int64_t>(to)) avoid = v.distance_m;
+                if (avoid >= 0.0) {
+                    require(d >= avoid - 0.01);
+                } else if (near != nullptr) {
                     require(d >= near->near_min_m - 0.01 && d <= near->near_max_m + 0.01);
                 } else {
                     require(d >= std::max(o.apart, rule->apart_m) - 0.01);
@@ -200,10 +207,12 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
         bool has = false;
         require(gs::terrain::recipe_canopy(recipe, &params, &canopy, &has, &error) && has);
         int spawns = 0, up = 0, kings = 0;
-        std::vector<KernelVec3> altars;
+        std::vector<const gs::GameRuleNodeConfig*> altars;
         for (const gs::GameRuleConfig& rule : config.game_rules)
             for (const gs::GameRuleNodeConfig& node : rule.nodes) {
-                if (node.spawn.at.empty()) continue;
+                // The king's (`at`), and those the seed drew (rule.altars).
+                if (node.spawn.at.empty() && !rule.altars.authored()) continue;
+                if (node.condition_type != gs::GameRuleConditionType::kGroupActivated) continue;
                 ++spawns;
                 bool on_a_site = false;
                 for (const gs::GameServerGameplayConfig::LevelSite& site : config.level_sites)
@@ -220,10 +229,11 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                     require(config.level_gate.entrance.authored && to_gate <= 20.0f);
                     continue;
                 }
-                if (node.hold_ticks == 0u) continue;
-                for (const KernelVec3& o : altars)
-                    require(std::hypot(o.x - node.spawn.position.x, o.z - node.spawn.position.z) >= 49.9f);
-                altars.push_back(node.spawn.position);
+                for (const gs::GameRuleNodeConfig* o : altars)
+                    if (o->hold_on_canopy == node.hold_on_canopy)
+                        require(std::hypot(o->spawn.position.x - node.spawn.position.x,
+                                    o->spawn.position.z - node.spawn.position.z) >= (node.hold_on_canopy ? 49.9f : 69.9f));
+                altars.push_back(&node);
                 bool platform = false;
                 for (const gs::terrain::CanopyNode& n : canopy.nodes)
                     platform = platform || (n.kind != gs::terrain::CanopyNodeKind::kAnchor && n.x_mm / 1000.0f == node.spawn.position.x &&
@@ -231,8 +241,9 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
                 require(platform == node.hold_on_canopy);
                 up += platform ? 1 : 0;
             }
-        require(spawns == 4 && altars.size() == 3u && kings == 1);
-        require(up <= 2 && on_ground == 3 - up);
+        const int total = static_cast<int>(altars.size());
+        require(total >= 5 && total <= 7 && spawns == total + 1 && kings == 1);
+        require(up <= 2 && on_ground == total - up && on_ground <= 5);
         ++drawn[up];
 
         const float rise_per_turn = params.spiral_grade_q16 / 65536.0f * 6.2831853f *
@@ -243,7 +254,7 @@ void required_stamps(const std::vector<std::uint8_t>& bundle) {
             const float foot = gs::terrain_ground_height(map.heights, n.x_mm / 1000.0f, n.z_mm / 1000.0f);
             most = std::max(most, (n.y_mm / 1000.0f - foot) / rise_per_turn);
         }
-        std::printf("boss demo seed %d: %d altars on the canopy, spirals %.2f turns at most\n", seed, up, most);
+        std::printf("boss demo seed %d: %d of %d altars on the canopy, spirals %.2f turns at most\n", seed, up, total, most);
         require(most > 0.5f && most <= 1.5f);
     }
     require(drawn[0] > 0 && drawn[1] > 0 && drawn[2] > 0);

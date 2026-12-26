@@ -119,9 +119,9 @@ void check_formations(std::set<std::string>* kinds_seen) {
             for (const auto& [name, count] : mages) require(count == 1);
         }
     }
-    // Scenes 14 and 16: every altar wave brings one mage at most, and the
-    // two scenes' waves are the same.
-    std::string assaults_14;
+    // Scenes 14 and 16: every altar wave brings one mage at most, the mages
+    // that guard an altar are one of each kind, and the two scenes' are the same.
+    std::string rules_14;
     for (const char* file : {"14_scene_level_forest_boss.yaml", "16_scene_level_forest_boss_random.yaml"}) {
         const YAML::Node scene = YAML::LoadFile((root / "scene_templates" / file).string());
         const YAML::Node rule = scene["game_rule"];
@@ -129,40 +129,37 @@ void check_formations(std::set<std::string>* kinds_seen) {
         for (const auto& entry : rule["assaults"]) {
             named[entry.first.as<std::string>()] = mage_ceilings(entry.second["composition"]);
         }
-        std::map<std::string, std::string> altar_mage;
-        for (const YAML::Node& node : rule["nodes"]) {
-            std::vector<YAML::Node> waves;
-            if (node["assault"]) waves.push_back(node["assault"]);
-            if (node["boss"] && node["boss"]["after_charge"] && node["boss"]["after_charge"]["assault"]) {
-                waves.push_back(node["boss"]["after_charge"]["assault"]);
-            }
-            for (const YAML::Node& wave : waves) {
-                std::map<std::string, int> mages;
-                if (wave.IsScalar()) {
-                    require(named.count(wave.as<std::string>()) == 1u);
-                    mages = named[wave.as<std::string>()];
-                } else if (wave["use"]) {
-                    require(named.count(wave["use"].as<std::string>()) == 1u);
-                    mages = named[wave["use"].as<std::string>()];
-                } else {
-                    mages = mage_ceilings(wave["composition"]);
-                }
-                require(total(mages) <= 1);
-                for (const auto& [name, count] : mages) {
-                    kinds_seen->insert(name);
-                    altar_mage[node["id"].as<std::string>()] = name;
+        std::vector<YAML::Node> waves;
+        for (const auto& holder : {rule["nodes"], rule["altars"]["unlocks"]}) {
+            for (const YAML::Node& node : holder) {
+                if (node["assault"]) waves.push_back(node["assault"]);
+                if (node["boss"] && node["boss"]["after_charge"] && node["boss"]["after_charge"]["assault"]) {
+                    waves.push_back(node["boss"]["after_charge"]["assault"]);
                 }
             }
         }
-        std::printf("[mage] %s: altar_2 %s, altar_3 %s\n", file, altar_mage["altar_2"].c_str(),
-                    altar_mage["altar_3"].c_str());
-        require(altar_mage["altar_2"] == "gingerbread_mage");
-        require(altar_mage["altar_3"] == "gingerbread_mage_lightning");
-        if (assaults_14.empty()) {
-            assaults_14 = YAML::Dump(rule["assaults"]);
-        } else {
-            require(assaults_14 == YAML::Dump(rule["assaults"]));
+        // An altar's hold and what comes after the king's charge.
+        require(waves.size() == 2u);
+        for (const YAML::Node& wave : waves) {
+            std::map<std::string, int> mages;
+            if (wave.IsScalar()) {
+                require(named.count(wave.as<std::string>()) == 1u);
+                mages = named[wave.as<std::string>()];
+            } else if (wave["use"]) {
+                require(named.count(wave["use"].as<std::string>()) == 1u);
+                mages = named[wave["use"].as<std::string>()];
+            } else {
+                mages = mage_ceilings(wave["composition"]);
+            }
+            require(total(mages) <= 1);
+            for (const auto& [name, count] : mages) kinds_seen->insert(name);
         }
+        const auto guards = mage_ceilings(rule["guard_squads"]["altar_mages"]["members"]);
+        require(guards.size() == kMages.size());
+        for (const auto& [name, count] : guards) require(count == 1);
+        const std::string rules = YAML::Dump(rule["assaults"]) + YAML::Dump(rule["guard_squads"]);
+        if (rules_14.empty()) rules_14 = rules;
+        require(rules == rules_14);
     }
 }
 
