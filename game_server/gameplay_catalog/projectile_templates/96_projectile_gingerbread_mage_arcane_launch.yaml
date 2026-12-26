@@ -1,0 +1,20 @@
+# One of the arcane mage's missiles before it leaves him: where it will strike is
+# settled, and it waits here for its turn (gingerbread_mage_arcane_volley's
+# spread). Nothing shows it. The wait is kept apart from the flight because
+# clients draw a flight for its template's lifetime, the same for them all.
+id: 96
+name: gingerbread_mage_arcane_launch
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 25
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: gingerbread_mage_arcane_missile
+      position: event.position
+      direction: event.direction

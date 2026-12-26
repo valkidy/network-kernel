@@ -33,7 +33,7 @@ interval_ticks: 900
 # enough to be a fight for one player on the terrain map. It is now larger
 # than the two-player tier and close to the three-player one; those were left
 # as they were.
-# Mages come in three (issue 22): fire (gingerbread_mage), ice and lightning,
+# Mages come in four: fire (gingerbread_mage), ice, lightning and arcane,
 # at most one of each, so a squad's mages are of different kinds.
 squad_by_group_size:
   - members: {min: 1, max: 1}
@@ -43,6 +43,7 @@ squad_by_group_size:
       - {entity_template: gingerbread_mage, min: 0, max: 1}
       - {entity_template: gingerbread_mage_ice, min: 0, max: 1}
       - {entity_template: gingerbread_mage_lightning, min: 0, max: 1}
+      - {entity_template: gingerbread_mage_arcane, min: 0, max: 1}
       - {entity_template: gingerbread, min: 6, max: 13}
   - members: {min: 2, max: 2}
     count: {min: 6, max: 9}
@@ -51,6 +52,7 @@ squad_by_group_size:
       - {entity_template: gingerbread_mage, min: 0, max: 1}
       - {entity_template: gingerbread_mage_ice, min: 0, max: 1}
       - {entity_template: gingerbread_mage_lightning, min: 0, max: 1}
+      - {entity_template: gingerbread_mage_arcane, min: 0, max: 1}
       - {entity_template: gingerbread, min: 4, max: 8}
   # Three or more: the warband as it was.
   - members: {min: 3}
@@ -60,6 +62,7 @@ squad_by_group_size:
       - {entity_template: gingerbread_mage, min: 1, max: 1}
       - {entity_template: gingerbread_mage_ice, min: 0, max: 1}
       - {entity_template: gingerbread_mage_lightning, min: 0, max: 1}
+      - {entity_template: gingerbread_mage_arcane, min: 0, max: 1}
       - {entity_template: gingerbread, min: 4, max: 8}
 # Three abreast, so 12 members stand four ranks deep -- about 5 m of
 # column behind the squad's point. The rank width is not authored; it is

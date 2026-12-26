@@ -947,7 +947,8 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         ++of_function[o.function];
         ++of_unlock[o.unlock];
         if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_HOLD) require(o.total == 450u);
-        if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS) require(o.total == 3u);
+        // Three warriors, or four mages, one of each kind.
+        if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS) require(o.total == 3u || o.total == 4u);
         std::printf("demo: altar %zu function %u unlock %u at %.1f %.2f %.1f\n",
             i, o.function, o.unlock, o.at.x, o.at.y, o.at.z);
     }
@@ -1048,32 +1049,36 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         if (altar.unlock == GAME_SERVER_ALTAR_UNLOCK_INSTANT) {
             require(now().state == GAME_SERVER_MISSION_OBJECTIVE_DONE);
         } else if (altar.unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS) {
-            require(now().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && now().left == 3u && now().hp == 0u);
+            require(now().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && now().left == altar.total && now().hp == 0u);
+            std::set<std::uint32_t> kinds;
             const auto guards = [&] {
                 std::vector<std::uint32_t> out;
                 for (const mission_state_wire::Guard& g : mission().guards)
                     if (g.objective == which) out.push_back(g.net_id);
                 return out;
             };
-            // Out of the door once its 7 s warning is over, all three.
-            for (int tick = 0; tick < 450 && guards().size() < 3u; ++tick) {
+            // Out of the door once its 7 s warning is over, all of them.
+            for (int tick = 0; tick < 450 && guards().size() < altar.total; ++tick) {
                 if (tick % 15 == 0) stand_by();
                 world.frame(false);
             }
             const std::vector<std::uint32_t> squad = guards();
-            require(squad.size() == 3u);
+            require(squad.size() == altar.total);
             for (std::size_t k = 0; k < squad.size(); ++k) {
                 const KernelVec3 at = world.state_of(squad[k]).position;
+                kinds.insert(world.state_of(squad[k]).entity_template_id);
                 std::printf("demo: altar %zu guard %u is entity %u, %.1f m from it\n", which, squad[k],
                     world.state_of(squad[k]).entity_template_id, std::hypot(at.x - altar.at.x, at.z - altar.at.z));
                 require(std::hypot(at.x - altar.at.x, at.z - altar.at.z) < 16.0f);
-                require(now().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && now().left == 3u - k);
+                require(now().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && now().left == altar.total - k);
                 require(Kernel_ServerSetEntityHealth(server.kernel, squad[k], 0u));
-                for (int tick = 0; tick < 30 && now().left == 3u - k; ++tick) {
+                for (int tick = 0; tick < 30 && now().left == altar.total - k; ++tick) {
                     world.frame(false);
                 }
-                require(now().left == 2u - k);
+                require(now().left == altar.total - 1u - k);
             }
+            // The warriors are all alike; the mages fire, ice, lightning and arcane.
+            require(altar.total == 3u ? kinds.size() == 1u : kinds == std::set<std::uint32_t>({31u, 45u, 46u, 47u}));
             require(now().state == GAME_SERVER_MISSION_OBJECTIVE_DONE);
         } else {
             require(now().state == GAME_SERVER_MISSION_OBJECTIVE_HOLDING);

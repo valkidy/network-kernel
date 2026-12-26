@@ -314,9 +314,8 @@ void bundle_templates() {
         require(points.income[i].points_per_second > points.income[i - 1].points_per_second);
         require(points.income[i].live_points > points.income[i - 1].live_points);
     }
-    // Eight since the mages came in three (issue 22): mage_cover and elite a
-    // card per kind.
-    require(points.cards.size() == 8u);
+    // Ten since the mages come in four: mage_cover and elite a card per kind.
+    require(points.cards.size() == 10u);
     require(points.cards.front().from_ticks == 0u);
     for (const gs::PatrolSquadCard& card : points.cards) {
         require(gs::patrol_card_full_cost(card) <= points.bank_points);
