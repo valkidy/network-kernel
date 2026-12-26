@@ -32,6 +32,7 @@
 #include "game_server/src/game_server.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
+#include "game_server/tests/mission_state_wire.h"
 #include "game_server/tests/scene_state_wire.h"
 #include "physics/public/physics_world.h"
 
@@ -841,16 +842,20 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     select_level(server.kernel, 14u);
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 60.0));
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
-    const auto phase = [&] { return host.mission.empty() ? 0u : static_cast<std::uint32_t>(host.mission[0]); };
-    struct Objective { std::uint8_t kind, done; std::uint32_t net_id; KernelVec3 at; std::uint32_t hp; };
+    const auto phase = [&] { return host.mission.empty() ? 0u : static_cast<std::uint32_t>(host.mission[1]); };
+    // `left`: a hold's tenths of a second; a kill's health.
+    struct Objective { std::uint8_t kind, done; std::uint32_t net_id; KernelVec3 at; std::uint32_t left; };
+    const auto mission = [&] {
+        mission_state_wire::Mission out;
+        require(mission_state_wire::read(host.mission, &out));
+        return out;
+    };
     const auto objectives = [&] {
         std::vector<Objective> out;
-        for (std::uint32_t i = 0; i < host.mission[13]; ++i) {
-            const std::uint8_t* q = host.mission.data() + 14u + i * 22u;
-            out.push_back({q[0], q[1], u32_at(q + 2), scene_state_wire::vec3_at(q + 6),
-                static_cast<std::uint32_t>(q[18] | (q[19] << 8))});
+        for (const mission_state_wire::Objective& o : mission().objectives) {
+            out.push_back({o.kind, o.state, o.net_id, o.at,
+                o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL ? o.hp : o.left});
         }
-        require(host.mission.size() == 14u + out.size() * 22u);
         return out;
     };
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
@@ -858,6 +863,12 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     std::vector<Objective> altars = objectives();
     require(altars.size() == 4u);
     const Objective king_altar = altars[3];
+    for (std::size_t i = 0; i < 4u; ++i) {
+        const mission_state_wire::Objective told = mission().objectives[i];
+        require(told.boss() == (i == 3u) && !told.marked());
+        require(told.function == (i == 3u ? GAME_SERVER_ALTAR_FUNCTION_NONE : GAME_SERVER_ALTAR_FUNCTION_STAFF));
+        require(told.unlock == GAME_SERVER_ALTAR_UNLOCK_HOLD && told.total == (i == 3u ? 900u : 450u));
+    }
     altars.pop_back();
     // This seed draws one for the canopy, and those come last.
     require(std::abs(altars[0].at.y - altars[1].at.y) < 8.0f);
@@ -897,7 +908,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
             lit = held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING;
         }
         require(lit);
-        require(held().hp > 400u && held().hp <= 450u);
+        require(held().left > 400u && held().left <= 450u);
         if (which == 2u) {
             // Knocked off the canopy's deck to below it: out of the circle
             // (issue 12), though within its radius.
@@ -912,9 +923,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
             const KernelVec3 away{altars[1].at.x + 1.2f, altars[1].at.y + 0.5f, altars[1].at.z};
             require(Kernel_ServerSetEntityTransform(server.kernel, player, &away, &facing));
             require(world.until([&] { return held().done == GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED; }, 2.0));
-            const std::uint32_t left = held().hp;
+            const std::uint32_t left = held().left;
             world.settle(2.0);
-            require(held().hp == left);
+            require(held().left == left);
             require(Kernel_ServerSetEntityTransform(server.kernel, player, &beside, &facing));
         }
         std::size_t out = 0;
@@ -1022,7 +1033,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         king_lit = king_hold().done == GAME_SERVER_MISSION_OBJECTIVE_HOLDING;
     }
     require(king_lit);
-    require(king_hold().hp > 850u && king_hold().hp <= 900u);
+    require(king_hold().left > 850u && king_hold().left <= 900u);
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_BOSS; }, 2.0));
     Objective king{};
     for (const Objective& o : objectives()) {
@@ -1030,12 +1041,12 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     }
     const float king_from_altar = std::hypot(king.at.x - king_altar.at.x, king.at.z - king_altar.at.z);
     std::printf("demo: king %u at %.1f %.2f %.1f hp %u, %.1f m from its altar\n",
-        king.net_id, king.at.x, king.at.y, king.at.z, king.hp, king_from_altar);
-    require(king.net_id != 0u && king.hp == 15000u);
+        king.net_id, king.at.x, king.at.y, king.at.z, king.left, king_from_altar);
+    require(king.net_id != 0u && king.left == 15000u);
     require(king.done == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
     require(king_from_altar > 8.0f && king_from_altar < 20.0f);
     // In BOSS, countdown_ms is the fight's 6:30 time limit left, and runs down.
-    const auto countdown_ms = [&] { return u32_at(host.mission.data() + 5); };
+    const auto countdown_ms = [&] { return mission().countdown_ms; };
     const std::uint32_t limit_left = countdown_ms();
     std::printf("demo: king fight %u ms left\n", limit_left);
     require(limit_left > 380000u && limit_left <= 390000u);
@@ -1062,6 +1073,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     for (const Objective& o : objectives()) {
         if (o.kind == GAME_SERVER_MISSION_OBJECTIVE_KILL) require(o.done == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
     }
+    require(mission_state_wire::main_task(mission()) == mission_state_wire::MainTask::kDefeatKingGateOpen);
     // The gate beside the king's altar, no exit stamp (issue 24).
     const float gate_from_king = std::hypot(host.state.gate.x - king_altar.at.x, host.state.gate.z - king_altar.at.z);
     std::printf("demo: return gate %.1f m from the king's altar\n", gate_from_king);

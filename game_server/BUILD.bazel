@@ -48,6 +48,7 @@ cc_library(
         "src/agent_runtime_manager_boss.cc",
         "src/ballistic_aim.cc",
         "src/game_rule_director.cc",
+        "src/mission_state.cc",
         "src/gameplay_config.cc",
         "src/game_server.cc",
         "src/patrol_allocation.cc",
@@ -82,6 +83,7 @@ cc_library(
         "src/agent_steering.h",
         "src/ballistic_aim.h",
         "src/game_rule_director.h",
+        "src/mission_state.h",
         "src/agent_budget.h",
         "src/gameplay_config.h",
         "src/game_server.h",
@@ -2313,7 +2315,10 @@ cc_test(
 
 cc_test(
     name = "altar_components_test",
-    srcs = ["tests/altar_components_test.cc"],
+    srcs = [
+        "tests/altar_components_test.cc",
+        "tests/mission_state_wire.h",
+    ],
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",
@@ -2323,6 +2328,19 @@ cc_test(
     ]) + [
         "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
         "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "mission_state_test",
+    size = "small",
+    srcs = [
+        "tests/mission_state_test.cc",
+        "tests/mission_state_wire.h",
     ],
     deps = [
         ":game_server",
@@ -3650,6 +3668,7 @@ cc_test(
     size = "medium",
     srcs = [
         "tests/scene_flow_startup_test.cc",
+        "tests/mission_state_wire.h",
         "tests/scene_state_wire.h",
     ],
     data = ["//game_server/gameplay_catalog_bundle:bundle"],
