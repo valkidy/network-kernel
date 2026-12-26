@@ -350,19 +350,28 @@ int main() {
         require(back.rejection_reason == KernelGameplayRequestRejection_NotAuthorized);
     }
 
-    // A weapon: into its category's slot; the one held there goes down where
-    // the player went in, untagged like everything from a camp (D22).
+    // A weapon, taken with all eight slots full: into the slot of the one in
+    // hand (the first), which goes down where the player went in, untagged like
+    // everything from a camp (D22).
     {
-        KernelItemInstanceView shotgun_view = harness.item(stock_shotgun);
-        std::uint32_t category = 0;
         for (const gs::ItemTemplateConfig& candidate : config.item_templates) {
-            if (candidate.definition.item_template_id == shotgun_item) {
-                category = candidate.definition.weapon_category;
+            if (harness.slots(weapons).size() == KERNEL_MAX_WEAPON_SLOTS) break;
+            if (candidate.definition.is_weapon == 0u ||
+                candidate.definition.item_template_id == shotgun_item) {
+                continue;
             }
+            // One already held is refused.
+            KernelItemInstanceId filler = 0;
+            (void)Kernel_ServerCreateInventoryItem(
+                kernel, candidate.definition.item_template_id, 1u, weapons, &filler);
         }
+        require(harness.slots(weapons).size() == KERNEL_MAX_WEAPON_SLOTS);
+        harness.step(1);
+        KernelItemInstanceView shotgun_view = harness.item(stock_shotgun);
+        const std::uint32_t in_hand = harness.state_of(harness.player).active_weapon_slot;
         KernelItemInstanceId held_before = 0;
         for (const KernelItemInstanceView& view : harness.slots(weapons)) {
-            if (view.slot == category) held_before = view.item_instance_id;
+            if (view.slot == in_hand) held_before = view.item_instance_id;
         }
         require(held_before != 0u);
         const KernelGameplayRequestOutcome taken =

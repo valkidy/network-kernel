@@ -469,6 +469,16 @@ int main() {
     require(harness.select_raw({0, 0, 0, 0, 2, 0}).first ==
             GAME_SERVER_LOADOUT_RESULT_MALFORMED);
     unchanged();
+    // A camp still hands out four, though a player carries eight (WA4): a fifth
+    // is refused and changes nothing.
+    {
+        require(GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS == 4u);
+        require(offers.weapon_options.size() >= 5u);
+        require(harness.select(camp, {}, {0, 1, 2, 3, 4}).first ==
+                GAME_SERVER_LOADOUT_RESULT_CATEGORY_TAKEN);
+        unchanged();
+    }
+
     // Only from inside: out of the camp, even standing right beside it where
     // leaving set the player down, a pick is refused.
     harness.leave(camp);
@@ -567,6 +577,26 @@ int main() {
         const std::vector<std::uint32_t> in_hand{
             item_id(config, "stateful_weapon_ice_lance"), shotgun};
         require(offers.current_weapons == in_hand);
+
+        // Four picked, and four more a level gave: all eight are in hand and
+        // offered as such, and the next pick starts from four again.
+        require(harness.select(camp, {}, {0, 1, 2, 3}).first ==
+                GAME_SERVER_LOADOUT_RESULT_APPLIED);
+        require(harness.last_weapon_picks == 4u);
+        require(harness.weapons().size() == 4u);
+        for (std::size_t option = 4; option < offers.weapon_options.size() &&
+             harness.weapons().size() < 8u; ++option) {
+            (void)Kernel_ServerCreateInventoryItem(
+                kernel, offers.weapon_options[option].item_template_id, 1u, weapons, &item);
+        }
+        require(harness.weapons().size() == 8u);
+        harness.leave(camp);
+        offers = harness.enter(camp);
+        require(offers.current_weapons.size() == 8u);
+        require(weapon_ids_of(offers.current_weapons) == harness.weapons());
+        require(harness.select(camp, {}, {0, 1, 2, 3}).first ==
+                GAME_SERVER_LOADOUT_RESULT_APPLIED);
+        require(harness.weapons().size() == 4u);
     }
 
     Kernel_Destroy(kernel);

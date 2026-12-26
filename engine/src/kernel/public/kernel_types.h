@@ -20,7 +20,9 @@
  *     advanced spells at once (gingerbread king, BOSS playtest 2026-12-14
  *     W5b). The weapon arrays of KernelServerEntityState and
  *     KernelCombatStateDefinition double; every managed mirror must follow.
- *     A player's weapon container stays KERNEL_WEAPON_CATEGORY_COUNT (4).
+ *     A player's weapon container stayed at 4 slots until 2026-12-26, when
+ *     it became KERNEL_MAX_WEAPON_SLOTS too (no layout, export or wire
+ *     change, so no new ABI version).
  *     Snapshot schema 36: the wire is unchanged, but a decoder now accepts
  *     an active weapon slot up to 7.
  * 114: the aimed pickup is seen by everyone. KernelGameplayRequest's
@@ -1673,9 +1675,11 @@ typedef struct KernelStatusEffectDefinition {
 
 #define KERNEL_MAX_PORTABLE_STATE_FIELDS 8
 
-/* Weapon items (ABI 101). A weapon container has one slot per category, and
- * the slot index is the category: a number, so the same rule serves wands and
- * guns alike. */
+/* Weapon items (ABI 101). How many weapon groups there are: a weapon item's
+ * weapon_category is below this. A group is a number, so the same rule serves
+ * wands and guns alike, and only sorts weapons for display: it is neither a
+ * slot nor a carry limit. A weapon container has KERNEL_MAX_WEAPON_SLOTS slots
+ * (it had one per category until 2026-12-26). */
 #define KERNEL_WEAPON_CATEGORY_COUNT 4u
 /* An item instance's drop tag (ABI 101): why it exists, which decides what
  * survives a loadout being reapplied and, later, what a death drops. Set when
@@ -2442,9 +2446,9 @@ typedef struct KernelInventoryContainerView {
 } KernelInventoryContainerView;
 
 /* What a container holds. A weapon container (ABI 101) has
- * KERNEL_WEAPON_CATEGORY_COUNT slots, holds only weapon items, each at the
- * slot its category names, and is its owner's loadout: what is in it is what
- * the owner can fire. A stock container (ABI 101) is a camp's: it holds
+ * KERNEL_MAX_WEAPON_SLOTS slots, holds only weapon items, in any slot and one
+ * of each weapon id, and is its owner's loadout: what is in it is what the
+ * owner can fire. A stock container (ABI 101) is a camp's: it holds
  * weapons and items alike, in any slot, and goes to whoever is inside the
  * building that owns it; they take from it with KernelDomainAction_Transfer. */
 typedef enum KernelInventoryContainerKind {

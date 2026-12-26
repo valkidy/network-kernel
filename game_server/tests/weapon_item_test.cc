@@ -1,9 +1,10 @@
 // Weapons as items (design D10-D13, P3, 2026-10-07), on the shipped catalog.
 //
-// A player's weapon container is its loadout: one slot per numeric category,
-// weapon items only. Creating it makes the player unarmed until something is
-// put in; a weapon picked up goes to its category's slot, and one already
-// there goes to the picker's feet; Place drops one. A weapon's magazine and
+// A player's weapon container is its loadout: eight slots (WA4, 2026-12-26;
+// four before), weapon items only, one of each. Creating it makes the player
+// unarmed until something is put in; a weapon picked up goes to the first empty
+// slot, and with none empty the one in hand goes to the picker's feet for it;
+// Place drops one. A weapon's magazine and
 // reserve live on its item whenever it is out of hand, so a weapon swapped out
 // and picked back up has the rounds it left with. Only players pick weapons up.
 //
@@ -44,6 +45,11 @@ constexpr std::uint8_t kShotgun = 1;
 constexpr std::uint8_t kCallLightning = 26;  // category 2
 constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint8_t kMeteorStorm = 14;
+constexpr std::uint8_t kBeamRifle = 5;
+constexpr std::uint8_t kMagicMissile = 19;
+constexpr std::uint8_t kTornado = 29;
+constexpr std::uint8_t kJump = 30;
+constexpr std::uint8_t kTeleport = 31;
 
 std::vector<std::uint8_t> read_ground_scene() {
     const char* test_srcdir = std::getenv("TEST_SRCDIR");
@@ -180,6 +186,11 @@ int main() {
     const std::uint32_t beam_item = item_id(config, "stateful_weapon_call_lightning");
     const std::uint32_t fire_ball_item = item_id(config, "stateful_weapon_fire_ball");
     const std::uint32_t meteor_item = item_id(config, "stateful_weapon_meteor_storm");
+    const std::uint32_t beam_rifle_item = item_id(config, "stateful_weapon_beam_rifle");
+    const std::uint32_t magic_missile_item = item_id(config, "stateful_weapon_magic_missile");
+    const std::uint32_t tornado_item = item_id(config, "stateful_weapon_tornado");
+    const std::uint32_t jump_item = item_id(config, "stateful_weapon_jump");
+    const std::uint32_t teleport_item = item_id(config, "stateful_weapon_teleport");
     const std::uint32_t potion_item = item_id(config, "fungible_potion");
     const gs::ActorTemplateConfig* grunt_template = nullptr;
     for (const auto& candidate : config.actor_templates) {
@@ -265,7 +276,7 @@ int main() {
         if (view.container_kind == KernelInventoryContainerKind_Weapons) {
             ++weapon_kinds;
             require(view.inventory_container_id == weapons);
-            require(view.slot_capacity == KERNEL_WEAPON_CATEGORY_COUNT);
+            require(view.slot_capacity == 8u);
         }
     }
     require(weapon_kinds == 1);
@@ -289,7 +300,7 @@ int main() {
     // In hand, the magazine is the snapshot's to report, not the item's.
     require(portable(arena.item(rifle), KERNEL_PORTABLE_FIELD_WEAPON_AMMO) == full);
 
-    // Four weapons of any kind: the shotgun shares the rifle's category and
+    // Eight weapons of any kind: the shotgun shares the rifle's category and
     // still goes into the next empty slot, the rifle staying.
     auto [shotgun, shotgun_prop] = arena.drop_in_world(shotgun_item);
     KernelGameplayRequestOutcome outcome = arena.request(
@@ -327,13 +338,27 @@ int main() {
     require(me.weapon_ids[2] == kCallLightning && me.weapon_ids[3] == kFireBall);
     require(arena.item(beam).slot == 2u);
 
+    // The fifth to the eighth go into the next slots, nothing swapped out.
+    const std::uint32_t more_items[4] = {tornado_item, jump_item, beam_rifle_item, teleport_item};
+    const std::uint8_t more_weapons[4] = {kTornado, kJump, kBeamRifle, kTeleport};
+    for (std::uint32_t index = 0; index < 4u; ++index) {
+        auto [more, more_prop] = arena.drop_in_world(more_items[index]);
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, more, more_prop)
+                    .status == KernelGameplayRequestStatus_Committed);
+        me = arena.state(arena.player);
+        require(me.weapon_slot_count == 5u + index);
+        require(me.weapon_ids[4u + index] == more_weapons[index]);
+        require(arena.item(more).slot == 4u + index);
+        require(arena.item(rifle).residency == KernelItemResidency_Inventory);
+    }
+
     // Full: the one in hand (the rifle) goes to the picker's feet with the
     // rounds it had, and the new one takes its slot.
     auto [meteor, meteor_prop] = arena.drop_in_world(meteor_item);
     outcome = arena.request(arena.player, kPeer, KernelDomainAction_Pickup, meteor, meteor_prop);
     require(outcome.status == KernelGameplayRequestStatus_Committed);
     me = arena.state(arena.player);
-    require(me.weapon_slot_count == 4u);
+    require(me.weapon_slot_count == 8u);
     require(me.weapon_ids[0] == kMeteorStorm);
     require(me.weapon_ids[1] == kShotgun);
     KernelItemInstanceView rifle_view = arena.item(rifle);
@@ -375,7 +400,7 @@ int main() {
         arena.player, kPeer, KernelDomainAction_Place, rifle, 0u, drop_at);
     require(outcome.status == KernelGameplayRequestStatus_Committed);
     me = arena.state(arena.player);
-    require(me.weapon_slot_count == 3u);
+    require(me.weapon_slot_count == 7u);
     require(me.weapon_ids[0] == kShotgun);
     require(me.weapon_ids[1] == kCallLightning);
     rifle_view = arena.item(rifle);
@@ -415,13 +440,13 @@ int main() {
         arena.tick(2);
         auto [taken, taken_prop] = arena.drop_in_world(rifle_item);
         me = arena.state(arena.player);
-        require(me.weapon_slot_count == 4u);
+        require(me.weapon_slot_count == 8u);
         require(me.position.y > standing_y + 5.0f);
         const std::uint32_t in_hand = me.weapon_ids[me.active_weapon_slot];
-        KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
+        KernelItemInstanceView held[KERNEL_MAX_WEAPON_SLOTS]{};
         for (auto& view : held) view.struct_size = sizeof(view);
         require(Kernel_CopyInventorySlots(
-                    arena.kernel, weapons, held, KERNEL_WEAPON_CATEGORY_COUNT) == 4u);
+                    arena.kernel, weapons, held, KERNEL_MAX_WEAPON_SLOTS) == 8u);
         KernelItemInstanceId in_hand_item = 0;
         for (const auto& view : held) {
             for (const gs::ItemTemplateConfig& candidate : config.item_templates) {
@@ -446,6 +471,79 @@ int main() {
     // Clearing the weapon container leaves the player unarmed.
     require(Kernel_ServerClearInventoryContainer(arena.kernel, weapons));
     require(arena.state(arena.player).weapon_slot_count == 0u);
+
+    // Slots 4 to 7 are used like the first four: each is drawn, cast from its
+    // own magazine and nothing else's, and dropped.
+    {
+        const std::uint32_t loadout[8] = {
+            rifle_item, shotgun_item, beam_item, fire_ball_item,
+            tornado_item, jump_item, beam_rifle_item, teleport_item};
+        const std::uint8_t loadout_ids[8] = {
+            kRifle, kShotgun, kCallLightning, kFireBall,
+            kTornado, kJump, kBeamRifle, kTeleport};
+        KernelItemInstanceId held[8]{};
+        for (int slot = 0; slot < 8; ++slot) {
+            require(Kernel_ServerCreateInventoryItem(
+                arena.kernel, loadout[slot], 1, weapons, &held[slot]));
+        }
+        KernelItemInstanceId ninth = 0;
+        require(!Kernel_ServerCreateInventoryItem(
+            arena.kernel, magic_missile_item, 1, weapons, &ninth));
+        arena.tick(60);
+        for (std::uint8_t slot = 4; slot < 8u; ++slot) {
+            // Held past every wind-up: the tornado charges 30 ticks, the beam
+            // starts after 45.
+            const KernelServerEntityState before = arena.state(arena.player);
+            require(before.weapon_ids[slot] == loadout_ids[slot]);
+            require(before.ammo[slot] ==
+                    config.weapons.definitions[loadout_ids[slot]].magazine_size);
+            arena.fire(loadout_ids[slot], KernelActionBinding_PrimaryFire, 60);
+            const KernelServerEntityState after = arena.state(arena.player);
+            require(after.hp != 0u);
+            require(after.active_weapon_slot == slot);
+            require(after.ammo[slot] < before.ammo[slot]);
+            for (std::uint8_t other = 0; other < 4u; ++other) {
+                require(after.ammo[other] == before.ammo[other]);
+            }
+            arena.tick(60);
+        }
+
+        // The ninth takes the place of the eighth, which is in hand.
+        me = arena.state(arena.player);
+        require(me.active_weapon_slot == 7u);
+        auto [missile, missile_prop] = arena.drop_in_world(magic_missile_item);
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, missile, missile_prop)
+                    .status == KernelGameplayRequestStatus_Committed);
+        me = arena.state(arena.player);
+        require(me.weapon_slot_count == 8u);
+        require(me.weapon_ids[7] == kMagicMissile);
+        require(arena.item(held[7]).residency == KernelItemResidency_World);
+        for (int slot = 0; slot < 7; ++slot) {
+            require(me.weapon_ids[slot] == loadout_ids[slot]);
+        }
+        // The player's next input draws it, as after any swap.
+        arena.fire(kMagicMissile, KernelActionBinding_PrimaryFire, 5);
+        me = arena.state(arena.player);
+        require(me.active_weapon_slot == 7u);
+
+        // Dropped from the last slot and from the fifth, state kept.
+        arena.tick(3);
+        const KernelVec3 last_at{me.position.x - 2.5f, me.position.y + 0.1f, me.position.z + 2.5f};
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Place, missile, 0u, last_at)
+                    .status == KernelGameplayRequestStatus_Committed);
+        me = arena.state(arena.player);
+        require(me.weapon_slot_count == 7u);
+        require(arena.item(missile).residency == KernelItemResidency_World);
+        const std::uint16_t tornado_left = me.ammo[4];
+        const KernelVec3 fifth_at{me.position.x - 2.5f, me.position.y + 0.1f, me.position.z - 2.5f};
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Place, held[4], 0u, fifth_at)
+                    .status == KernelGameplayRequestStatus_Committed);
+        me = arena.state(arena.player);
+        require(me.weapon_slot_count == 6u);
+        require(me.weapon_ids[4] == kJump && me.weapon_ids[5] == kBeamRifle);
+        require(arena.item(held[4]).residency == KernelItemResidency_World);
+        require(portable(arena.item(held[4]), KERNEL_PORTABLE_FIELD_WEAPON_AMMO) == tornado_left);
+    }
 
     std::puts("weapon_item_test passed");
     return 0;

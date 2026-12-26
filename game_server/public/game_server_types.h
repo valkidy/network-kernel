@@ -92,17 +92,20 @@
  *   weapon_option_count x { u32 item_template_id; u8 category; }
  *   u8  current_count        the player's current item picks, 0 = the default
  *   current_count x { u32 item_template_id; u16 quantity; }
- *   u8  current_weapon_count the player's current weapon picks
+ *   u8  current_weapon_count the weapons in hand, 0..KERNEL_MAX_WEAPON_SLOTS: more
+ *                            than may be picked when a level gave some
  *   current_weapon_count x u32 item_template_id
  *
  * LOADOUT_SELECT, client -> server. Picks by index into the camp's lists. An
- * item index may repeat, each pick filling one inventory slot; at most one
- * weapon per category. No picks at all restores the default; item picks with
+ * item index may repeat, each pick filling one inventory slot; at most
+ * GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS weapons, of any category, one of each.
+ * A camp hands out fewer than a player can carry (KERNEL_MAX_WEAPON_SLOTS):
+ * the rest is for what a level gives. No picks at all restores the default; item picks with
  * no weapon picks leave the player unarmed.
  *   u32 camp_net_id
  *   u8  pick_count           0..slot_capacity
  *   pick_count x u8 option_index
- *   u8  weapon_pick_count    0..4
+ *   u8  weapon_pick_count    0..GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS
  *   weapon_pick_count x u8 weapon_option_index
  *
  * LOADOUT_RESULT, server -> client. The answer to every LOADOUT_SELECT.
@@ -118,6 +121,9 @@
 #define GAME_SERVER_MESSAGE_LOADOUT_SELECT 2u
 #define GAME_SERVER_MESSAGE_LOADOUT_RESULT 3u
 
+/* The most weapons one LOADOUT_SELECT may pick. */
+#define GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS 4u
+
 #define GAME_SERVER_LOADOUT_RESULT_APPLIED 0u
 #define GAME_SERVER_LOADOUT_RESULT_MALFORMED 1u
 #define GAME_SERVER_LOADOUT_RESULT_NOT_A_CAMP 2u
@@ -127,6 +133,7 @@
 #define GAME_SERVER_LOADOUT_RESULT_BAD_OPTION 5u
 #define GAME_SERVER_LOADOUT_RESULT_DEAD 6u
 #define GAME_SERVER_LOADOUT_RESULT_APPLY_FAILED 7u
+/* The same weapon twice, or more than GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS. */
 #define GAME_SERVER_LOADOUT_RESULT_CATEGORY_TAKEN 8u
 
 /*
