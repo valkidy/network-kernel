@@ -1,8 +1,6 @@
 # One of the arcane mage's missiles, as the server has it: the point it flies
 # to, for as long as it flies. Nothing travels and nothing is hit on the way;
-# clients draw the flight from the mage to here, landing when this ends. The
-# lifetime must stay the volley's (gingerbread_mage_arcane_volley): clients
-# read it from here.
+# clients draw the flight from the mage to here, landing when this ends.
 id: 94
 name: gingerbread_mage_arcane_missile
 type: standard

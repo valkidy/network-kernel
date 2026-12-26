@@ -1,5 +1,5 @@
 # The arcane gingerbread mage: the fire mage (31) casting one volley of six to
-# eight magic missiles from frame 44 of magic-attack, all at once. They fly at
+# eight magic missiles after 2.5 s of charge, one after another. They fly at
 # points round where the player was at the commit, not at the player, so moving
 # off dodges them. Everything else is the fire mage's but the cooldown, twice
 # the others'.

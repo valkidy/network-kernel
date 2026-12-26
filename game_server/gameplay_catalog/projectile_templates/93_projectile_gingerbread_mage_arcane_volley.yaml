@@ -1,5 +1,6 @@
 # The arcane mage's volley: six to eight points in a 2.5 m circle round where
-# the player stood at the commit, one missile at each. Server only, as
+# the player stood at the commit, one missile at each. They leave one after
+# another over 0.8 s, unevenly, and so land that way. Server only, as
 # gingerbread_mage_lightning_scatter.
 id: 93
 name: gingerbread_mage_arcane_volley
@@ -14,10 +15,10 @@ triggers:
   on_expired:
     action_graph: action_spawn_projectile_repeated
     parameters:
-      template: gingerbread_mage_arcane_missile
+      template: gingerbread_mage_arcane_launch
       position: event.position
       direction: event.direction
-      lifetime: 30
+      lifetime: 1
       count: [6, 8]
       scatter_radius: 2.5
-      lifetime_spread: 0
+      lifetime_spread: 24

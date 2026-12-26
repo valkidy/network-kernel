@@ -1,0 +1,15 @@
+# The arcane gingerbread mage's cast: 2.5 s of charge before the volley leaves,
+# against the 44 ticks of the other mages' (gingerbread_mage_cast). The client
+# slows the magic-attack clip through the charge so that its frame 44 still
+# falls on the release (NetworkArcaneMissileCaster), and the recovery is the
+# clip's remaining 37 frames.
+id: 4175
+name: gingerbread_mage_arcane_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 75
+commit_interval_ticks: 76
+max_commit_count: 1
+recovery_ticks: 37
+hold_input_timeout_ticks: 0

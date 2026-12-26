@@ -6,8 +6,8 @@
 //   - their spells hurt the player and never a gingerbread standing beside
 //     them, nor the mage, and hit for the mage numbers (fire <= 80, ice 100,
 //     lightning <= 60);
-//   - the arcane mage's (47) volley leaves at 44 and every missile of it that
-//     lands does so 30 a hit; it is in no formation yet;
+//   - the arcane mage's (47) volley leaves at 75 (2.5 s of charge) and every
+//     missile of it that lands does so 30 a hit; it is in no formation yet;
 //   - the ice mage leaves no ice pillar (king_ice_cone);
 //   - formations: no patrol card, patrol tier or altar wave of scenes 14 and
 //     16 brings more than one mage of a kind, a card or a wave never more than
@@ -330,22 +330,24 @@ int main() {
     const Outcome fire = fight("gingerbread_mage", 4158u, 8161);
     const Outcome ice = fight("gingerbread_mage_ice", 4158u, 8162);
     const Outcome lightning = fight("gingerbread_mage_lightning", 4159u, 8163);
-    const Outcome arcane = fight("gingerbread_mage_arcane", 4158u, 8164);
+    const Outcome arcane = fight("gingerbread_mage_arcane", 4175u, 8164);
     for (const Outcome* outcome : {&fire, &ice, &lightning, &arcane}) {
         require(outcome->casts >= 3);
-        require(outcome->action_ticks == 81);
         require(outcome->player_hits > 0);
         require(outcome->bystander_hits == 0);
         require(outcome->self_hits == 0);
         require(outcome->pillars == 0);
     }
+    for (const Outcome* outcome : {&fire, &ice, &lightning}) require(outcome->action_ticks == 81);
+    // 2.5 s of charge, then what is left of the clip.
+    require(arcane.action_ticks == 75 + 37);
     require(fire.commit_ticks == std::vector<int>({44}));
     require(ice.commit_ticks == std::vector<int>({44}));
     require(lightning.commit_ticks == std::vector<int>({44, 53, 62}));
     require(fire.most_damage <= 80);
     require(ice.least_damage == 100 && ice.most_damage == 100);
     require(lightning.most_damage <= 60);
-    require(arcane.commit_ticks == std::vector<int>({44}));
+    require(arcane.commit_ticks == std::vector<int>({75}));
     require(arcane.least_damage == 30 && arcane.most_damage == 30);
     // Six to eight missiles round the player, who stands still here: more than
     // one of a volley reaches them, never all of it every time.

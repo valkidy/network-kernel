@@ -128,9 +128,11 @@ void catalog_checks() {
         const gs::AgentRetreatTuning& tuning = actor.chaser.retreat;
         // The mage and the archer turn and sprint off since P4b
         // (docs/SLIP_SPRINT_STAMINA_PLAN.md §11); ai_sprint_test runs them.
-        // The ice and lightning mages (issue 22) are the fire mage's copies.
+        // The ice and lightning mages (issue 22) and the arcane one are the
+        // fire mage's copies.
         if (actor.name == "gingerbread_mage" || actor.name == "gingerbread_mage_ice" ||
-            actor.name == "gingerbread_mage_lightning") {
+            actor.name == "gingerbread_mage_lightning" ||
+            actor.name == "gingerbread_mage_arcane") {
             require(tuning.style == gs::AgentRetreatStyle::kTurnAndRun);
             require(tuning.trigger_distance_meters == 8.0f);
             require(tuning.run_ticks == 45u && tuning.cooldown_ticks == 150u);
