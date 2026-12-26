@@ -437,6 +437,7 @@ public static class NetworkKernelManagedAbiSmoke
             KernelConstants.MaxHoverHeight == 20.0f &&
             KernelConstants.FallDeathHeightMeters == -10.0f &&
             KernelDamageRecord.StructSize == 32 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelDamageRecord>("weapon_id") == 30 &&
             KernelAgentCommand.StructSize == 48 &&
             KernelAgentCommandOutcome.StructSize == 24 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelAgentCommand>("request_id") == 16 &&

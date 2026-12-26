@@ -2025,7 +2025,9 @@ namespace NetworkExample.Kernel
         public uint attacker_net_id;
         public KernelVec3 hit_position;
         public ushort damage;
-        public ushort reserved0;
+        // The weapon that dealt the hit. Zero is also a valid weapon id,
+        // and is used by action-graph damage with no weapon (such as a burn).
+        public ushort weapon_id;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelDamageRecord>();
     }

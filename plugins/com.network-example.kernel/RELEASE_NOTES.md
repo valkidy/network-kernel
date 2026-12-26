@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- exposes weapon ids in managed damage records
+- updates Rolling Thunder charge casting, lesser staff attacks and fresh loadouts after levels
+
+
+0.7.0 release notes:
+
 - aligns GameServer ABI 8 mission state and weapon carry rules
 - exposes disc and line action repeat layouts in C#
 
