@@ -211,7 +211,29 @@ std::pair<KernelItemInstanceId, std::uint32_t> world_item(
 }  // namespace
 
 int main() {
-    const std::filesystem::path catalog = catalog_root() / "gameplay_catalog.yaml";
+    // The shipped stock holds no weapon (Shotgunning was taken out 2026-12-26),
+    // so a copy of the catalog adds one: a weapon has to be takeable from a camp.
+    const char* tmp = std::getenv("TEST_TMPDIR");
+    require(tmp != nullptr);
+    const std::filesystem::path root = std::filesystem::path(tmp) / "camp_with_weapon";
+    std::filesystem::remove_all(root);
+    std::filesystem::copy(catalog_root(), root, std::filesystem::copy_options::recursive);
+    const std::filesystem::path camp_file =
+        root / "entity_templates" / "223_prop_field_camp.yaml";
+    std::string camp_yaml;
+    {
+        std::ifstream in(camp_file);
+        require(in.good());
+        camp_yaml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const std::string stock_key = "  stock:\n";
+    const std::size_t stock_at = camp_yaml.find(stock_key);
+    require(stock_at != std::string::npos);
+    camp_yaml.insert(stock_at + stock_key.size(),
+                     "    - item_template: stateful_weapon_shotgunning\n      quantity: 1\n");
+    std::filesystem::remove(camp_file);
+    std::ofstream(camp_file) << camp_yaml;
+    const std::filesystem::path catalog = root / "gameplay_catalog.yaml";
     const gs::GameServerGameplayConfig config =
         gs::load_gameplay_config_from_catalog_file(catalog.string());
     const gs::EntityTemplateConfig* camp_template = nullptr;

@@ -1024,28 +1024,28 @@ int main() {
             network_example::scale_damage_by_hit_zone(60000u, 60000u) ==
             std::numeric_limits<std::uint16_t>::max());
 
-        // A rocket strikes the leg in its path instead of sailing between
+        // A fire ball strikes the leg in its path instead of sailing between
         // them, and the hit resolves to the actor wearing it -- projectile hit
         // records carry hit.identity.entity_net_id, which every limb above
         // asserts is the rig. Since ABI 106 it gets there through
         // `damageable` alone: the limb token is no longer in the catalog.
-        const network_example::game_server::ProjectileTemplateConfig* rocket =
+        const network_example::game_server::ProjectileTemplateConfig* fire_ball =
             nullptr;
         for (const network_example::game_server::ProjectileTemplateConfig&
                  projectile : config.projectile_templates) {
-            if (projectile.name == "rocket") {
-                rocket = &projectile;
+            if (projectile.name == "fire_ball") {
+                fire_ball = &projectile;
             }
         }
-        require(rocket != nullptr);
-        const std::uint32_t rocket_mask =
-            rocket->definition.mechanics.collision_mask;
-        require((rocket_mask & KERNEL_COLLISION_LAYER_LIMB) == 0u);
-        require((rocket_mask & KERNEL_COLLISION_MASK_DAMAGEABLE) != 0u);
-        const network_example::physics::CollisionQueryFilter rocket_filter =
-            network_example::collision_filter_from_mask(rocket_mask);
-        require((rocket_filter.collision_mask & limb_layer) != 0u);
-        require((rocket_filter.object_kind_mask & limb_kind) != 0u);
+        require(fire_ball != nullptr);
+        const std::uint32_t fire_ball_mask =
+            fire_ball->definition.mechanics.collision_mask;
+        require((fire_ball_mask & KERNEL_COLLISION_LAYER_LIMB) == 0u);
+        require((fire_ball_mask & KERNEL_COLLISION_MASK_DAMAGEABLE) != 0u);
+        const network_example::physics::CollisionQueryFilter fire_ball_filter =
+            network_example::collision_filter_from_mask(fire_ball_mask);
+        require((fire_ball_filter.collision_mask & limb_layer) != 0u);
+        require((fire_ball_filter.object_kind_mask & limb_kind) != 0u);
 
         // The rifle and the shotgun reach the same bones the same way, and a
         // rewound shot tests a rig's bones whenever it enters the rig's bounds
@@ -1071,12 +1071,12 @@ int main() {
             require((filter.object_kind_mask & limb_kind) != 0u);
         }
 
-        // The rocket into a quadruped's leg, which is what all of this was for:
+        // The fire ball into a quadruped's leg, which is what all of this was for:
         // 45 damage on a 0.5 leg is 23.
         require(
             network_example::scale_damage_by_hit_zone(
                 static_cast<std::uint16_t>(
-                    rocket->definition.mechanics.damage),
+                    fire_ball->definition.mechanics.damage),
                 quadruped->skeleton.colliders[0].hit_zone) == 23u);
 
         // Everything that did not ask is untouched, including the default any

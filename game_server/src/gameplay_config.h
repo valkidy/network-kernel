@@ -28,8 +28,8 @@ namespace network_example::game_server {
 // 255 is unarmed; see weapon_from_yaml for what changes past 255 weapons.
 inline constexpr std::uint8_t kWeaponIceLance = 0;
 inline constexpr std::uint8_t kWeaponShotgunning = 1;
-inline constexpr std::uint8_t kWeaponRocket = 3;
 inline constexpr std::uint8_t kWeaponBeamRifle = 5;
+inline constexpr std::uint8_t kWeaponFireBall = 25;
 inline constexpr std::uint8_t kWeaponSpammer = 128;
 inline constexpr std::uint8_t kWeaponGrenade = 129;
 inline constexpr std::size_t kWeaponIdCount = 256;

@@ -33,7 +33,7 @@ void require_impl(bool condition, int line, const char* text) {
 #define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
 
 constexpr float kTick = 1.0f / 30.0f;
-constexpr std::uint32_t kJumpStaffItem = 3045u;
+constexpr std::uint32_t kStaffItem = 3046u;
 
 std::filesystem::path catalog_root() {
     const char* test_srcdir = std::getenv("TEST_SRCDIR");
@@ -114,8 +114,15 @@ struct Harness {
 }  // namespace
 
 int main() {
-    const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
+    gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
         (catalog_root() / "gameplay_catalog.yaml").string());
+    // The shipped camp lays out no weapon: a Teleport staff, which the player
+    // does not start with, on the mound in its corner.
+    gs::SceneItemConfig map_item{};
+    map_item.item_template_ref = "stateful_weapon_teleport";
+    map_item.item_template_id = kStaffItem;
+    map_item.position = KernelVec3{-13.76f, 4.0f, -14.11f};
+    config.scene_items.push_back(map_item);
     const std::vector<std::uint8_t> ground =
         read_file(catalog_root() / config.static_collision_scene.entry_path);
 
@@ -147,7 +154,7 @@ int main() {
     harness.player = local.player_net_id;
     harness.peer = local.peer_id;
 
-    // The Jump staff the initial camp lays near the spawn.
+    // The staff laid out on the mound.
     std::vector<KernelServerEntityState> props(512);
     for (KernelServerEntityState& state : props) state.struct_size = sizeof(state);
     const std::uint32_t count = Kernel_ServerQueryEntities(
@@ -155,7 +162,7 @@ int main() {
     KernelItemInstanceId staff = 0;
     std::uint32_t staff_prop = 0;
     for (std::uint32_t index = 0; index < count; ++index) {
-        if (props[index].item_template_id == kJumpStaffItem) {
+        if (props[index].item_template_id == kStaffItem) {
             staff = props[index].item_instance_id;
             staff_prop = props[index].net_id;
         }

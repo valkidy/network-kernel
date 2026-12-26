@@ -462,8 +462,8 @@ std::vector<KernelItemInstanceId> weapon_items(KernelHandle* kernel, std::uint32
 std::vector<KernelItemInstanceId> carry_eight(KernelHandle* server, std::uint32_t player) {
     const KernelInventoryContainerId container = weapon_container(server, player);
     require(container != 0u);
-    // Chain Lightning, Magic Missile, Call Lightning, Meteor Storm, Sky Laser,
-    // Tornado, Teleport, Lock-on Magic Missile; one already held is refused.
+    // Chain Lightning, Magic Missile, Call Lightning, Meteor Storm,
+    // Rolling Thunder, Tornado, Teleport, Lock-on Magic Missile; one already held is refused.
     for (const std::uint32_t item_template : {3028u, 3029u, 3039u, 3025u, 3024u, 3044u, 3046u, 3040u}) {
         if (weapon_items(server, player).size() >= 7u) break;
         KernelItemInstanceId item = 0;

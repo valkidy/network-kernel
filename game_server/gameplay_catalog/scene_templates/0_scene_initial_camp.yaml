@@ -13,12 +13,6 @@ scene_props:
     position: {x: -13.43, y: 0.0, z: -3.89}
     rotation: {x: 0.0, y: 0.5, z: 0.0, w: 0.866025}
     grounded: true
-# A staff lying on the mound in the camp's corner, 24 m from the player spawn, to try an
-# aimed pickup (aim + T) without a trip to the camp first. A map weapon: a loadout
-# reapplied leaves it be.
-scene_items:
-  - item_template: stateful_weapon_jump
-    position: {x: -13.76, y: 4.0, z: -14.11}
 player_barriers:
   # 24 walls along the terrain's outline (outlineBarrier)
   - {center: {x: -15.0, y: 3.5, z: -17.5}, half_extents: {x: 4.0, y: 4.5, z: 0.5}}
