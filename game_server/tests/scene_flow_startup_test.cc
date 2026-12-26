@@ -884,19 +884,24 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
 
     world.settle(0.2);
-    if (!run.seed.has_value()) {
+    // From demo_camp: Ice Lance in hand, and with it Fire Ball, Lesser Meteor
+    // Storm and Jump: on joining, on arriving in the level and on coming home.
+    const auto demo_loadout = [](const KernelServerEntityState& state) {
+        const std::vector<std::uint32_t> held(state.weapon_ids, state.weapon_ids + state.weapon_slot_count);
+        return held == std::vector<std::uint32_t>{0u, 25u, 32u, 30u} && state.active_weapon_slot == 0u &&
+            state.ammo[2] == 1u && state.reserve_magazines[2] == 1u;
+    };
+    const bool from_demo_camp = !run.seed.has_value();
+    if (from_demo_camp) {
         require(GameServer_GetSceneTemplateCount(server.kernel) == 1u);
         const KernelServerEntityState armed = world.state_of(player);
-        bool lance = false, fire_ball = false;
         for (std::uint32_t slot = 0; slot < armed.weapon_slot_count; ++slot) {
-            if (armed.ammo[slot] == 0u) continue;  // an empty category slot
-            lance = lance || armed.weapon_ids[slot] == 0u;
-            fire_ball = fire_ball || armed.weapon_ids[slot] == 25u;
             std::printf("demo: slot %u weapon %u ammo %u reserve %u\n", slot, armed.weapon_ids[slot],
                 armed.ammo[slot], armed.reserve_magazines[slot]);
-            require(armed.reserve_magazines[slot] == 65535u);
+            // Bottomless, but for the one that breaks.
+            require(armed.reserve_magazines[slot] == (armed.weapon_ids[slot] == 32u ? 1u : 65535u));
         }
-        require(lance && fire_ball);
+        require(demo_loadout(armed));
     }
 
     select_level(server.kernel, run.scene);
@@ -920,6 +925,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         return out;
     };
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
+    if (from_demo_camp) require(demo_loadout(world.state_of(player)));
     // Every altar from the start, the king's among them (issue 19).
     using Told = mission_state_wire::Objective;
     const std::vector<Told> told_at_start = mission().objectives;
@@ -1293,15 +1299,13 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_NONE; }, 5.0));
     // The staffs stayed in the level: the demo's own weapons again.
     const KernelServerEntityState home = world.state_of(player);
-    bool lance_again = false;
     for (std::uint32_t slot = 0; slot < home.weapon_slot_count; ++slot) {
-        if (home.ammo[slot] == 0u) continue;
-        std::printf("demo: home with weapon %u\n", home.weapon_ids[slot]);
-        lance_again = lance_again || home.weapon_ids[slot] == 0u;
-        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 25u ||
-                home.weapon_ids[slot] == 30u);
+        std::printf("demo: home with weapon %u ammo %u reserve %u\n", home.weapon_ids[slot], home.ammo[slot],
+            home.reserve_magazines[slot]);
+        for (const Staff& staff : staffs) require(home.weapon_ids[slot] != staff.weapon);
     }
-    require(lance_again);
+    require(home.weapon_slot_count != 0u && home.weapon_ids[0] == 0u);
+    if (from_demo_camp) require(demo_loadout(home));
     std::printf("demo: scene %u home, mission %s\n", run.scene, run.kill_king ? "completed" : "failed");
     world.followers.clear();
     if (native != nullptr) {

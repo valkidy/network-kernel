@@ -249,6 +249,18 @@ void bundle_templates() {
         require(player->inventory_slots.size() == 1u);
         require(player->inventory_slots[0].item_template_id == 3043u);
         require(player->inventory_slots[0].quantity == 4u);
+        // Its own weapons too: the Lesser Meteor Storm is the demo's alone.
+        const auto weapons_of = [](const gs::EntityTemplateConfig& t) {
+            return std::vector<std::uint32_t>(
+                t.weapon_ids.begin(), t.weapon_ids.begin() + t.weapon_slot_count);
+        };
+        require(weapons_of(*player) == (std::vector<std::uint32_t>{0u, 25u, 32u, 30u}));
+        require(player->active_weapon_slot == 0u);
+        const auto root_player = std::find_if(root.entity_templates.begin(), root.entity_templates.end(),
+            [](const gs::EntityTemplateConfig& t) { return t.name == "player"; });
+        require(root_player != root.entity_templates.end());
+        require(weapons_of(*root_player) == (std::vector<std::uint32_t>{0u, 25u, 30u}));
+        require(demo.weapons.definitions[32].reserve_magazines == 1u);
         // The initial camp is where weapons are tried out (2026-12-10), so it
         // has the demo's bottomless reserve too.
         require(demo.weapons.definitions[0].reserve_magazines == 65535u);
@@ -574,7 +586,7 @@ void catalog_rules() {
         const auto demo_why = [&](const char* weapons) {
             try {
                 (void)gs::load_scene_template_config_from_catalog_file(
-                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 30]", weapons))),
+                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 32, 30]", weapons))),
                     "demo_camp");
             } catch (const std::exception& e) {
                 return std::string(e.what());

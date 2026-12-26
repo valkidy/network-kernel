@@ -1,0 +1,17 @@
+# The camp's Call Lightning: 8 strikes of 225 a cast instead of 24-32 of 300,
+# and two casts instead of four. Everything else -- charge, reload, marks, 5 m
+# scatter, 2 m blasts, the 25% paralysis, hurting friend and caster -- is Call
+# Lightning's (26). A weapon of its own, so one player can carry both.
+id: 33
+name: Lesser Call Lightning
+# Weapon group / container slot 0-3.
+category: 2
+weapon_type: targeted_strike
+magazine_size: 1
+reserve_magazines: 1
+# Gone once the last of its two casts is done.
+destroy_when_empty: true
+max_range: 65.0
+fire_action_template: call_lightning_cast
+reload_action_template: call_lightning_reload
+projectile_template: lesser_call_lightning_barrage_marker
