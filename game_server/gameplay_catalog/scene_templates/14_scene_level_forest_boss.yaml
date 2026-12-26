@@ -79,6 +79,7 @@ game_rule:
         - {entity_template: gingerbread_mage, count: 1}
         - {entity_template: gingerbread_mage_ice, count: 1}
         - {entity_template: gingerbread_mage_lightning, count: 1}
+        - {entity_template: gingerbread_mage_arcane, count: 1}
   # The optional altars, drawn from the map's seed: how many, what each gives,
   # which stands where and how it is unlocked. The king's is not one of them.
   # With the king on the canopy there is room for one more (his `require` entry

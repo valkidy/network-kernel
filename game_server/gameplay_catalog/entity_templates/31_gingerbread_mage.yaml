@@ -1,6 +1,6 @@
-# The fire gingerbread mage (issue 22). 45_gingerbread_mage_ice and
-# 46_gingerbread_mage_lightning are copies of it with another spell: keep the
-# three in step.
+# The fire gingerbread mage (issue 22). 45_gingerbread_mage_ice,
+# 46_gingerbread_mage_lightning and 47_gingerbread_mage_arcane are copies of it
+# with another spell (47 a longer cooldown too): keep the four in step.
 id: 31
 name: gingerbread_mage
 entity_type: actor

@@ -1,5 +1,5 @@
-// The three gingerbread mages (BOSS_DEMO_PLAYTEST_20261218 issues 22, 23):
-// fire (31), ice (45), lightning (46).
+// The four gingerbread mages (BOSS_DEMO_PLAYTEST_20261218 issues 22, 23):
+// fire (31), ice (45), lightning (46), and arcane (47).
 //   - each casts on the magic-attack clip: the spell leaves 44 ticks into the
 //     action and the action lasts the clip's 81; the lightning mage's three
 //     bolts leave at 44, 53 and 62;
@@ -7,7 +7,7 @@
 //     them, nor the mage, and hit for the mage numbers (fire <= 80, ice 100,
 //     lightning <= 60);
 //   - the arcane mage's (47) volley leaves at 75 (2.5 s of charge) and every
-//     missile of it that lands does so 30 a hit; it is in no formation yet;
+//     missile of it that lands does so 30 a hit;
 //   - the ice mage leaves no ice pillar (king_ice_cone);
 //   - formations: no patrol card, patrol tier or altar wave of scenes 14 and
 //     16 brings more than one mage of a kind, a card or a wave never more than
@@ -47,8 +47,9 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr KernelQuat kIdentityRotation{0.0f, 0.0f, 0.0f, 1.0f};
-const std::array<const char*, 3> kMages{
-    "gingerbread_mage", "gingerbread_mage_ice", "gingerbread_mage_lightning"};
+const std::array<const char*, 4> kMages{
+    "gingerbread_mage", "gingerbread_mage_ice", "gingerbread_mage_lightning",
+    "gingerbread_mage_arcane"};
 
 fs::path catalog_root() {
     return fs::path(std::getenv("TEST_SRCDIR")) / std::getenv("TEST_WORKSPACE") / "game_server" /
@@ -108,7 +109,7 @@ void check_formations(std::set<std::string>* kinds_seen) {
             weight += card["weight"].as<int>();
             if (total(mages) > 0) mage_weight += card["weight"].as<int>();
         }
-        // The split kept the mage cards' share: 3 of 10, as before.
+        // The splits kept the mage cards' share: 3 of 10, as before.
         std::printf("[mage] patrol 8: mage cards weigh %d of %d\n", mage_weight, weight);
         require(mage_weight * 10 == weight * 3);
     }
