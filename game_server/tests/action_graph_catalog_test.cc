@@ -303,12 +303,12 @@ void an_id_that_is_not_snake_case_is_refused() {
          "action_TestCamel"}));
 }
 
-// The rocket's own file, with its impact graph renamed to one that does not
+// The grenade shell's own file, with its impact graph renamed to one that does not
 // exist: the error names the graph and the projectile that asked for it.
 void an_unknown_graph_names_who_referenced_it() {
-    const fs::path rocket =
-        shipped_catalog() / "projectile_templates" / "3_projectile_rocket.yaml";
-    std::string text = read_file(rocket);
+    const fs::path shell =
+        shipped_catalog() / "projectile_templates" / "7_projectile_grenade_shell.yaml";
+    std::string text = read_file(shell);
     const std::string from = "action_graph: action_spawn_projectile";
     const std::size_t at = text.find(from);
     require(at != std::string::npos);
@@ -316,9 +316,9 @@ void an_unknown_graph_names_who_referenced_it() {
     require(refused_for(
         catalog_with(
             "unknown_ref",
-            {{"projectile_templates/3_projectile_rocket.yaml", text}}),
+            {{"projectile_templates/7_projectile_grenade_shell.yaml", text}}),
         {"unknown action_graph reference: action_test_missing",
-         "projectile rocket",
+         "projectile grenade_shell",
          "on_projectile_impact"}));
 }
 
@@ -863,15 +863,15 @@ void possibility_comes_from_the_binding() {
 // area effect's impacts are actors, which report no face.
 void surface_normal_spawn_direction_is_impact_and_standard_only() {
     const fs::path projectiles = shipped_catalog() / "projectile_templates";
-    const fs::path rocket = projectiles / "3_projectile_rocket.yaml";
-    const std::string rocket_on_normal =
-        with_replaced(rocket, "direction: event.direction", "direction: event.surface_normal");
+    const fs::path shell = projectiles / "7_projectile_grenade_shell.yaml";
+    const std::string shell_on_normal =
+        with_replaced(shell, "direction: event.direction", "direction: event.surface_normal");
     const fs::path accepted = catalog_with(
         "surface_normal_on_impact",
-        {{"projectile_templates/3_projectile_rocket.yaml", rocket_on_normal}});
+        {{"projectile_templates/7_projectile_grenade_shell.yaml", shell_on_normal}});
     const gs::KernelGameplayCatalogStorage storage = built(accepted);
     const KernelActionDefinition& spawn =
-        compiled_projectile(storage, 3u).projectile_impact_trigger.actions[0];
+        compiled_projectile(storage, 7u).projectile_impact_trigger.actions[0];
     require(spawn.action_type == KernelEntityTriggerActionType_SpawnProjectile);
     require(spawn.direction_source == KernelEventVec3Source_SurfaceNormal);
     require(kernel_accepts(storage));
@@ -879,9 +879,9 @@ void surface_normal_spawn_direction_is_impact_and_standard_only() {
     require(refused_for(
         catalog_with(
             "surface_normal_on_expired",
-            {{"projectile_templates/3_projectile_rocket.yaml",
+            {{"projectile_templates/7_projectile_grenade_shell.yaml",
               with_replaced(
-                  rocket,
+                  shell,
                   "  on_projectile_impact:\n    action_graph: action_spawn_projectile\n"
                   "    parameters:\n      template: rocket_explosion\n"
                   "      position: event.position\n      direction: event.direction",
@@ -909,37 +909,25 @@ void surface_normal_spawn_direction_is_impact_and_standard_only() {
         {"event.surface_normal needs a standard projectile", "shockwave_blast"}));
 }
 
-// The shipped water jet holds the invariants its push depends on
-// (docs/WATER_JET_PLAN.md D9, D10): a surface strike (ABI 110) lands its mark
-// on the chosen face with the face's normal as its direction, the mark expires
-// into the column along that direction; the column carries the face in a
-// nonzero heading the world never parks, is built on clients, and pushes along
-// it with a lift.
-void the_water_jet_holds_its_push_invariants() {
-    const gs::KernelGameplayCatalogStorage storage =
-        built(shipped_catalog() / "gameplay_catalog.yaml");
-    const gs::GameServerGameplayConfig config =
-        gs::load_gameplay_config_from_catalog_file(
-            (shipped_catalog() / "gameplay_catalog.yaml").string());
-    const KernelWeaponMechanicsDefinition& jet = config.weapons.definitions[21];
-    require(jet.fire_mode == KernelWeaponFireMode_TargetedStrikeSurface);
-    require(jet.max_range == 45.0f);
-    require(jet.projectile_template_id == 50u);
-    const KernelProjectileMechanicsDefinition& marker = compiled_projectile(storage, 50u);
-    require(marker.speed == 0.0f);
-    require(marker.sync_mode == KernelProjectileSyncMode_ServerSnapshotOnly);
-    const KernelActionDefinition& spawn = marker.expired_trigger.actions[0];
-    require(spawn.action_type == KernelEntityTriggerActionType_SpawnProjectile);
-    require(spawn.spawn_projectile_template_id == 38u);
-    require(spawn.direction_source == KernelEventVec3Source_Direction);
-
-    // strike_target is a targeted strike's alone, and only ground or surface.
-    const fs::path weapon = shipped_catalog() / "weapon_templates" / "21_weapon_water_jet.yaml";
+// strike_target is a targeted strike's alone, and only ground, surface or
+// actor. No shipped weapon strikes a surface since the Water Jet was removed
+// (2026-12-26); the kernel mode stays, so the loader still has to take it.
+void strike_target_is_a_targeted_strikes_alone() {
+    const char* file = "weapon_templates/26_weapon_call_lightning.yaml";
+    const auto call_lightning_at = [&](const char* name, const std::string& target) {
+        return catalog_with(
+            name,
+            {{file,
+              with_replaced(
+                  shipped_catalog() / file, "weapon_type: targeted_strike",
+                  "weapon_type: targeted_strike\nstrike_target: " + target)}});
+    };
+    const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
+        call_lightning_at("strike_target_surface", "surface").string());
+    require(config.weapons.definitions[26].fire_mode ==
+            KernelWeaponFireMode_TargetedStrikeSurface);
     require(refused_for(
-        catalog_with(
-            "strike_target_unknown",
-            {{"weapon_templates/21_weapon_water_jet.yaml",
-              with_replaced(weapon, "\nstrike_target: surface", "\nstrike_target: wall")}}),
+        call_lightning_at("strike_target_unknown", "wall"),
         {"strike_target must be ground, surface or actor"}));
     require(refused_for(
         catalog_with(
@@ -949,19 +937,6 @@ void the_water_jet_holds_its_push_invariants() {
                   shipped_catalog() / "weapon_templates" / "0_weapon_ice_lance.yaml",
                   "weapon_type: hitscan", "weapon_type: hitscan\nstrike_target: surface")}}),
         {"strike_target is only supported on targeted_strike weapons"}));
-
-    const KernelProjectileMechanicsDefinition& column = compiled_projectile(storage, 38u);
-    require(column.projectile_type == KernelProjectileType_AreaEffect);
-    require(column.speed > 0.0f);
-    require(column.area_effect.motion_collision_mask == 0u);
-    require(column.sync_mode != KernelProjectileSyncMode_ServerSnapshotOnly);
-    const KernelActionDefinition& push = column.projectile_impact_trigger.actions[0];
-    require(push.action_type == KernelEntityTriggerActionType_ApplyImpulse);
-    require(push.direction_source == KernelEventVec3Source_SubjectDirection);
-    // Split with a lift: off a wall the normal is flat, and a flat push on a
-    // grounded actor dies the next tick.
-    require(push.impulse_strength_mode == KERNEL_IMPULSE_STRENGTH_MODE_SPLIT);
-    require(push.impulse_strength_vertical > 0.0f);
 }
 
 // Lock-on Magic Missile (I2, ABI 110): an actor strike locking with its
@@ -1055,7 +1030,7 @@ int main() {
     spawn_repeat_comes_from_the_binding();
     possibility_comes_from_the_binding();
     surface_normal_spawn_direction_is_impact_and_standard_only();
-    the_water_jet_holds_its_push_invariants();
+    strike_target_is_a_targeted_strikes_alone();
     the_lock_on_magic_missile_strikes_its_target_alone();
     the_bundle_carries_the_same_graphs();
     return 0;

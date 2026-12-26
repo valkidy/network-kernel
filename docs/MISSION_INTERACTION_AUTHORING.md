@@ -2,7 +2,9 @@
 
 How a level's objective buildings are put together. The forest boss level
 (`scene_templates/14_scene_level_forest_boss.yaml`) is the worked example. The
-second half lists what adding a new kind of interaction takes.
+second half lists what adding a new kind of interaction takes. Its optional
+altars are not written out one by one: `game_rule.altars` draws them from the
+map's seed (see "Altars drawn from the seed").
 
 ## The pieces
 
@@ -52,6 +54,10 @@ hold (hold_ticks, hold_radius, hold_offset) + assault ─► hold_reward + hold_
    spawn position, and `graph.hold_drops: {item, count}` puts that many of the
    item, one each, round it for the players to pick up. Then the node's `next`
    nodes open.
+   An altar may instead say `unlock:` (hold, guards or instant) and `reward:`
+   (items by the party's size, or reveal), in any mix; `hold_ticks`,
+   `hold_reward` and `hold_drops` are the older way, and scenes 14 and 16 no
+   longer use them for their optional altars: potions come from healing altars.
 6. **The HUD** reads every group node in `scene_flow.cc`, mission objectives:
    altar or kill, open, holding or paused, net id and position.
 
@@ -108,8 +114,9 @@ stamps every map holds, and how far apart, with `terrain.stamps.require`:
 stamps:
   require:
     - {id: 6, apart: 60.0}            # king arena
-    - {id: 5, count: 3, apart: 70.0,  # altars, none to two of them on the canopy
-       canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 14.0, apart: 50.0}}
+    - {id: 5, count: 7, apart: 70.0,  # altars, none to two of them on the canopy
+       avoid: [{id: 6, distance: 30.0}],
+       canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}
 ```
 
 `apart` is metres between centres to every other required stamp; of two, the
@@ -118,8 +125,8 @@ all of them is drawn again, never played short. `count` or `density` may stand
 beside `require` and draw more stamps from the `pool`. In a `tagged_only` biome
 a required stamp must name that biome. Run `//game_server:level_route_report`
 to see how often a rule fits and how long the mission's walk is. Scene 14 is
-built this way: its game rule takes `altar_ground` 0-2 and `king_arena` 0, with
-no coordinates.
+built this way, with no coordinates: the king's altar stands at `king_arena` 0
+and the drawn altars at every `altar_ground`.
 
 `canopy` puts `min` to `max` of the `count` on canopy platforms instead of
 stamps. The seed draws how many, evenly; a layout without platforms for them is
@@ -131,6 +138,16 @@ no prop or hold radius of its own (the node's is used). `layer` is 1 by
 default. Set `max` below `count` to keep one on the ground, and look at the
 biome's `canopy.disc_gap`: at 110 m only a third of `forest_demo`'s maps had
 two big platforms.
+
+### Altars drawn from the seed
+
+`game_rule.altars` says how many altars a map has (`total`), how many of each
+function (`functions`: staff, healing, reveal), which rewards are guaranteed,
+and what may unlock them (`unlocks`, by weight). `roll_altars`
+(`altar_layout.cc`) draws from it before the map is made and each altar becomes
+an ordinary node, so the same seed gives the same altars. The `count` of their
+stamp in `require` must be the most `total` allows. Scenes 14, 16 and the test
+map 105 have the same block; change all three together.
 
 ## Adding a new kind of interaction
 

@@ -290,14 +290,14 @@ int main() {
     require(player_states[0].hp == 1000);
     require(player_states[0].max_hp == 1000);
     const std::uint32_t player_net_id = player_states[0].net_id;
-    KernelWeaponMechanicsDefinition player_rocket{};
-    player_rocket.struct_size = sizeof(player_rocket);
+    KernelWeaponMechanicsDefinition player_fire_ball{};
+    player_fire_ball.struct_size = sizeof(player_fire_ball);
     require(Kernel_ServerGetEntityWeaponMechanics(
         kernel,
         player_net_id,
-        network_example::game_server::kWeaponRocket,
-        &player_rocket));
-    require(player_rocket.weapon_id == network_example::game_server::kWeaponRocket);
+        network_example::game_server::kWeaponFireBall,
+        &player_fire_ball));
+    require(player_fire_ball.weapon_id == network_example::game_server::kWeaponFireBall);
     KernelWeaponMechanicsDefinition player_shotgun{};
     player_shotgun.struct_size = sizeof(player_shotgun);
     require(Kernel_ServerGetEntityWeaponMechanics(

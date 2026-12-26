@@ -403,10 +403,10 @@ int main() {
         return 0;
     };
     const std::uint8_t pick_rifle = weapon_option("stateful_weapon_ice_lance");
-    const std::uint8_t pick_shotgun = weapon_option("stateful_weapon_shotgunning");
-    const std::uint8_t pick_beam = weapon_option("stateful_weapon_call_lightning");
+    const std::uint8_t pick_chain = weapon_option("stateful_weapon_chain_lightning");
+    const std::uint8_t pick_beam = weapon_option("stateful_weapon_lesser_call_lightning");
     require(offers.weapon_options[pick_rifle].category == 0u);
-    require(offers.weapon_options[pick_shotgun].category == 0u);
+    require(offers.weapon_options[pick_chain].category == 0u);
     require(offers.weapon_options[pick_beam].category == 2u);
 
     // Items with no weapons: the items, and unarmed (D18).
@@ -425,7 +425,7 @@ int main() {
     require(picked == 3u);
     require(harness.last_weapon_picks == 2u);
     // In pick order: any weapon takes the next empty slot.
-    const std::vector<std::uint32_t> picked_weapons{26u, 0u};
+    const std::vector<std::uint32_t> picked_weapons{33u, 0u};
     require(harness.weapons() == picked_weapons);
     std::map<std::uint32_t, std::uint32_t> held = harness.inventory();
     require(held[potion] == 6u);
@@ -440,7 +440,7 @@ int main() {
     require(offers.current[0].item_template_id == potion);
     require(offers.current[2].item_template_id == mp_potion);
     const std::vector<std::uint32_t> picked_items{
-        item_id(config, "stateful_weapon_call_lightning"),
+        item_id(config, "stateful_weapon_lesser_call_lightning"),
         item_id(config, "stateful_weapon_ice_lance")};
     require(offers.current_weapons == picked_items);
 
@@ -535,7 +535,7 @@ int main() {
     {
         const KernelServerEntityState me = harness.state_of(harness.player);
         require(me.ammo[1] == config.weapons.definitions[0].magazine_size);
-        require(me.reserve_magazines[0] == config.weapons.definitions[26].reserve_magazines);
+        require(me.reserve_magazines[0] == config.weapons.definitions[33].reserve_magazines);
     }
 
     // A dead player cannot pick.

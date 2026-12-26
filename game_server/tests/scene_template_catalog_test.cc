@@ -249,14 +249,26 @@ void bundle_templates() {
         require(player->inventory_slots.size() == 1u);
         require(player->inventory_slots[0].item_template_id == 3043u);
         require(player->inventory_slots[0].quantity == 4u);
+        // Its own weapons too: the Lesser Meteor Storm is the demo's alone.
+        const auto weapons_of = [](const gs::EntityTemplateConfig& t) {
+            return std::vector<std::uint32_t>(
+                t.weapon_ids.begin(), t.weapon_ids.begin() + t.weapon_slot_count);
+        };
+        require(weapons_of(*player) == (std::vector<std::uint32_t>{0u, 25u, 32u, 30u}));
+        require(player->active_weapon_slot == 0u);
+        const auto root_player = std::find_if(root.entity_templates.begin(), root.entity_templates.end(),
+            [](const gs::EntityTemplateConfig& t) { return t.name == "player"; });
+        require(root_player != root.entity_templates.end());
+        require(weapons_of(*root_player) == (std::vector<std::uint32_t>{0u, 25u, 30u}));
+        require(demo.weapons.definitions[32].reserve_magazines == 1u);
         // The initial camp is where weapons are tried out (2026-12-10), so it
         // has the demo's bottomless reserve too.
         require(demo.weapons.definitions[0].reserve_magazines == 65535u);
         require(root.weapons.definitions[0].reserve_magazines == 65535u);
     }
-    // And a staff on the ground near the spawn, for the aimed pickup.
-    require(root.scene_items.size() == 1u);
-    require(root.scene_items[0].item_template_id == 3045u);
+    // Nothing lies on the camp's ground (the Jump staff went 2026-12-26: the
+    // player starts with one).
+    require(root.scene_items.empty());
 
     const gs::GameServerGameplayConfig level =
         gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, kLevel);
@@ -318,7 +330,8 @@ void bundle_templates() {
     // with the king's altar's charge (R3, ROR2's rules), beside which the king
     // is fought. Every hold is a patrol combat zone; the boss's the widest.
     // Defeat the King (issue 19): every altar but the king's is optional, and
-    // all open with the arrival.
+    // all open with the arrival. Those are drawn from the seed when the map is
+    // made (altar_layout_test), so here they are only what they are drawn from.
     std::size_t boss_nodes = 0;
     std::size_t combat_nodes_shipped = 0;
     for (const gs::GameRuleNodeConfig& node : boss_rule->nodes) {
@@ -328,7 +341,7 @@ void bundle_templates() {
         combat_nodes_shipped += node.patrol_combat ? 1u : 0u;
         require(node.next_node_ids.empty() == (node.hold_ticks > 0u));
         if (node.boss.entity_template_id == 0u) {
-            require(node.optional == (node.hold_ticks > 0u));
+            require(!node.optional && node.hold_ticks == 0u);
             continue;
         }
         ++boss_nodes;
@@ -342,9 +355,15 @@ void bundle_templates() {
         require(node.boss.after_charge_assault.authored &&
                 node.boss.after_charge_assault.portal_template_id != 0u);
     }
-    require(boss_nodes == 1u && combat_nodes_shipped == 4u);
+    require(boss_nodes == 1u && combat_nodes_shipped == 1u);
     // The king's altar opens with the arrival, beside the altars.
-    require(boss_rule->nodes.front().next_node_ids.size() == 4u);
+    require(boss_rule->nodes.front().next_node_ids.size() == 1u);
+    require(boss_rule->altars.authored() && boss_rule->altars.after_node_id == boss_rule->nodes.front().node_id);
+    require(boss_rule->altars.total.min == 5u && boss_rule->altars.total.max == 7u);
+    for (const auto& unlock : boss_rule->altars.unlocks) {
+        require(!unlock.node.patrols_last_stage);
+        require(unlock.node.patrol_combat == (unlock.node.hold_ticks > 0u || unlock.node.guards.authored()));
+    }
     // No exit stamp: the way home stands by the king's altar (issue 24).
     for (const gs::terrain::RequiredStamp& q : boss.terrain.layout.required) {
         require(boss.terrain.stamp_template_ids.at(q.stamp) != 8u && q.near_stamp < 0);
@@ -463,8 +482,34 @@ void catalog_rules() {
     const std::string boss = "14_scene_level_forest_boss.yaml";
     // It requires stamps 5-7; this library has 1-4 (four_stamps).
     const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}";
-    const std::string boss_yaml = replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
-        "{id: 6, apart", "{id: 3, apart"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
+    // The shipped level draws its altars from the seed (altar_layout_test plays
+    // those rules). Below they are three written out by hand instead, the older
+    // way of writing one (hold_ticks, hold_reward, hold_drops), which still loads.
+    const std::string& shipped_boss = levels.at(boss);
+    const std::string boss_yaml = [&] {
+        const auto swap = [](std::string* text, const std::string& from, const std::string& to, const std::string& by) {
+            const std::size_t at = text->find(from);
+            const std::size_t end = text->find(to, at);
+            require(at != std::string::npos && end != std::string::npos);
+            text->replace(at, end - at, by);
+        };
+        const auto by_hand = [](const char* id, const char* staff, const char* assault) {
+            const std::string name(id);
+            return "    - id: " + name + "\n      optional: true\n      on_activate:\n"
+                "        - {type: spawn_group, group: " + name + ", count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 0}]}\n"
+                "      condition: {type: group_activated, group: " + name + ", hold_ticks: 1350, hold_radius: 14.0, hold_reward: " + staff + "}\n"
+                "      patrol_combat: true\n      assault: " + assault + "\n";
+        };
+        std::string text = replaced(replaced(shipped_boss, "{id: 7,", "{id: 1,"), "{id: 6, apart", "{id: 3, apart");
+        swap(&text, "{id: 5, count: 7,", "\n", altars);
+        swap(&text, "  # Who comes out for `unlock", "  nodes:\n", "");
+        text = replaced(text, "game_rule:\n", "game_rule:\n  hold_drops: {item: fungible_demo_potion, count: 2}\n");
+        text = replaced(text, "      next: [king]\n", "      next: [king, altar_1, altar_2, altar_3]\n" +
+            by_hand("altar_1", "stateful_weapon_fire_ball", "{use: altar_squad, seed: 101}") +
+            by_hand("altar_2", "stateful_weapon_call_lightning", "altar_squad") +
+            by_hand("altar_3", "stateful_weapon_tornado", "{use: altar_squad, seed: 103}"));
+        return text;
+    }();
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
@@ -541,7 +586,7 @@ void catalog_rules() {
         const auto demo_why = [&](const char* weapons) {
             try {
                 (void)gs::load_scene_template_config_from_catalog_file(
-                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 28, 30]", weapons))),
+                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 32, 30]", weapons))),
                     "demo_camp");
             } catch (const std::exception& e) {
                 return std::string(e.what());
@@ -663,7 +708,7 @@ void catalog_rules() {
                  {"entity_template: gingerbread_warrior, count: 3}", "entity_template: mission_altar, count: 3}", "guards must be agents with health"},
                  {"max_meters: 12.0}, leash", "max_meters: 30.0}, leash", "distance min <= max < leash"}}) {
             // A squad is resolved where a node names it, so name it.
-            const std::string named = replaced(with_squads, "hold_reward: stateful_weapon_tornado}\n      patrol_combat: true\n      assault: {use: altar_squad_lightning, seed: 103}\n",
+            const std::string named = replaced(with_squads, "hold_reward: stateful_weapon_tornado}\n      patrol_combat: true\n      assault: {use: altar_squad, seed: 103}\n",
                 "XX");
             const std::string text = replaced(named,
                 "group: altar_3, hold_ticks: 1350, hold_radius: 14.0, XX", "group: altar_3}\n      unlock: {type: guards, squad: altar_warriors}\n");

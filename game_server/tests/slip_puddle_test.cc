@@ -1,17 +1,17 @@
-// The Slip Flask end to end on the shipped catalog
+// The slip puddle end to end on the shipped catalog
 // (docs/SLIP_SPRINT_STAMINA_PLAN.md P3, §4.5-4.6):
 //
-//   - weapon 28 throws slip_flask, which spills slip_puddle where it lands;
+//   - a thrown shell spills slip_puddle where it lands;
 //   - the puddle puts slip on everyone inside, the thrower included (Q6), and
 //     keeps it on them for its 210 ticks, plus the status's 6 after; one
 //     who leaves loses it on its own;
 //   - on the puddle a sprint slips at once (the puddle's status is the
-//     shipped one, so this is the P2 slip, reached through the weapon);
+//     shipped one, so this is the P2 slip, reached through a throw);
 //   - the gate: the puddle's strength is 1.0, the legged walkers, the drone
 //     and the airship resist 1.0 or more, the player nothing, and every other
 //     shipped force stays above 1.0 (read from the loaded catalog).
 //
-// The shooter throws the flask at its own feet, 2 m from the target, so both
+// The shooter throws the shell at its own feet, 2 m from the target, so both
 // stand in the puddle.
 //
 // Every check uses require(), never assert(): -c opt compiles assert out along
@@ -48,8 +48,8 @@ void require_impl(bool condition, int line, const char* text) {
 #define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
-constexpr std::uint8_t kSlipFlask = 28;
-constexpr std::uint8_t kRocket = 3;
+constexpr std::uint8_t kLauncher = 129;  // throws the puddle, see below
+constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint32_t kSlipId = 1009;
 constexpr std::uint32_t kShooterPeer = 1;
 constexpr std::uint32_t kTargetPeer = 2;
@@ -60,6 +60,35 @@ fs::path runfiles_catalog() {
     require(test_srcdir != nullptr);
     require(test_workspace != nullptr);
     return fs::path(test_srcdir) / test_workspace / "game_server" / "gameplay_catalog";
+}
+
+// No shipped weapon spills the puddle since the Slip Flask was removed
+// (2026-12-26), so the Grenade Launcher's shell -- a parabolic throw that bursts
+// on whatever it hits -- is pointed at slip_puddle instead of its explosion.
+gs::GameServerGameplayConfig catalog_with_puddle_shell() {
+    gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
+        (runfiles_catalog() / "gameplay_catalog.yaml").string());
+    std::uint32_t puddle = 0;
+    for (const auto& projectile : config.projectile_templates) {
+        if (projectile.name == "slip_puddle") {
+            puddle = projectile.definition.projectile_template_id;
+        }
+    }
+    require(puddle != 0u);
+    bool pointed = false;
+    for (auto& projectile : config.projectile_templates) {
+        if (projectile.name != "grenade_shell") continue;
+        KernelActionTriggerDefinition& impact =
+            projectile.definition.mechanics.projectile_impact_trigger;
+        require(impact.action_count == 1u);
+        require(impact.actions[0].action_type ==
+                KernelEntityTriggerActionType_SpawnProjectile);
+        impact.actions[0].spawn_projectile_template_id = puddle;
+        impact.spawn_projectile_template_id = puddle;
+        pointed = true;
+    }
+    require(pointed);
+    return config;
 }
 
 std::vector<std::uint8_t> read_bytes(const fs::path& path) {
@@ -120,7 +149,7 @@ struct Arena {
     static KernelPlayerInput idle_input(KernelVec3 aim) {
         KernelPlayerInput input{};
         input.aim_dir = aim;
-        input.selected_weapon = kSlipFlask;
+        input.selected_weapon = kLauncher;
         return input;
     }
 
@@ -130,7 +159,7 @@ struct Arena {
         }
     }
 
-    // One press of the shooter's slip flask, thrown along `aim`.
+    // One press of the shooter's launcher, thrown along `aim`.
     void shooter_throws(KernelVec3 aim) {
         const std::uint32_t action = 4000u + next_action++;
         for (int index = 0; index < 2; ++index) {
@@ -213,12 +242,12 @@ std::uint32_t spawn_player(
     std::uint32_t net_id = 0;
     require(Kernel_ServerCreateEntity(kernel, &create, &net_id));
     require(Kernel_ServerSetEntityActorTemplate(kernel, net_id, config.player.actor_template_id));
-    // Two weapons, slot 0 the slip flask and slot 1 the rocket, full.
+    // Two weapons, slot 0 the launcher and slot 1 the fire ball, full.
     KernelCombatStateDefinition combat = gs::make_player_combat_state(config);
     combat.weapon_slot_count = 2;
     combat.active_weapon_slot = 0;
-    combat.weapon_ids[0] = kSlipFlask;
-    combat.weapon_ids[1] = kRocket;
+    combat.weapon_ids[0] = kLauncher;
+    combat.weapon_ids[1] = kFireBall;
     for (std::uint8_t slot = 0; slot < 2; ++slot) {
         const KernelWeaponMechanicsDefinition& weapon =
             config.weapons.definitions[combat.weapon_ids[slot]];
@@ -234,10 +263,7 @@ std::uint32_t spawn_player(
 }  // namespace
 
 int main() {
-    const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
-        (runfiles_catalog() / "gameplay_catalog.yaml").string());
-    const KernelWeaponMechanicsDefinition& flask = config.weapons.definitions[kSlipFlask];
-    require(flask.magazine_size == 3u);
+    const gs::GameServerGameplayConfig config = catalog_with_puddle_shell();
 
     // The resistance gate, from the loaded catalog.
     const gs::ActorTemplateConfig* player =
@@ -246,7 +272,7 @@ int main() {
     for (const std::uint32_t spared : {21u, 22u, 23u, 36u, 37u, 39u, 40u, 43u, 211u}) {
         const gs::ActorTemplateConfig* actor = gs::find_actor_template(config, spared);
         require(actor != nullptr);
-        std::fprintf(stderr, "slip_flask: template %u resists %.1f\n", spared,
+        std::fprintf(stderr, "slip_puddle: template %u resists %.1f\n", spared,
                      actor->force_resistance);
         require(actor->force_resistance >= 1.0f);
     }
@@ -290,7 +316,7 @@ int main() {
         arena.idle(1);
         ++waited;
     }
-    std::fprintf(stderr, "slip_flask: target slipped %d ticks after the throw\n", waited);
+    std::fprintf(stderr, "slip_puddle: target slipped %d ticks after the throw\n", waited);
     require(has_slip(arena.kernel, arena.target.net_id));
     require(state_of(arena.kernel, arena.shooter.net_id).ammo[0] == ammo - 1u);
     // The thrower too, friend and foe alike.
@@ -304,7 +330,7 @@ int main() {
     // Let the slip play out (slide + 15 down), then stand still back in it.
     int slipping = 1;
     while (arena.target_tick({0.0f, 0.0f}, false) && slipping < 200) ++slipping;
-    std::fprintf(stderr, "slip_flask: sprint slip held %d ticks\n", slipping);
+    std::fprintf(stderr, "slip_puddle: sprint slip held %d ticks\n", slipping);
     require(slipping > 15);
     // The slide (4 m at 6 m/s) took the target out of the 3.5 m puddle, and
     // off it the status lapses on its own.
@@ -318,10 +344,10 @@ int main() {
         arena.idle(1);
         ++held;
     }
-    std::fprintf(stderr, "slip_flask: thrower's status held ~%d ticks from the throw\n", held);
+    std::fprintf(stderr, "slip_puddle: thrower's status held ~%d ticks from the throw\n", held);
     require(!has_slip(arena.kernel, arena.shooter.net_id));
     require(held >= 210 && held <= 210 + 6 + 5);
 
-    std::puts("slip_flask_test passed");
+    std::puts("slip_puddle_test passed");
     return 0;
 }

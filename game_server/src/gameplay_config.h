@@ -28,8 +28,8 @@ namespace network_example::game_server {
 // 255 is unarmed; see weapon_from_yaml for what changes past 255 weapons.
 inline constexpr std::uint8_t kWeaponIceLance = 0;
 inline constexpr std::uint8_t kWeaponShotgunning = 1;
-inline constexpr std::uint8_t kWeaponRocket = 3;
 inline constexpr std::uint8_t kWeaponBeamRifle = 5;
+inline constexpr std::uint8_t kWeaponFireBall = 25;
 inline constexpr std::uint8_t kWeaponSpammer = 128;
 inline constexpr std::uint8_t kWeaponGrenade = 129;
 inline constexpr std::size_t kWeaponIdCount = 256;
@@ -600,6 +600,10 @@ struct WeaponCatalogConfig {
     // `harmless: true`: it hurts nobody (Jump, Teleport), so a player using
     // it is not firing at anyone (playtest 2026-12-18 item 21).
     std::array<bool, kWeaponIdCount> harmless{};
+    // `destroy_when_empty: true`: a weapon item of it is destroyed once its
+    // last round is cast, no mp potion refills it, and a demo's
+    // unlimited_reserve passes it over (WA3, 2026-12-26).
+    std::array<bool, kWeaponIdCount> destroy_when_empty{};
 };
 
 struct ActionTemplateConfig {

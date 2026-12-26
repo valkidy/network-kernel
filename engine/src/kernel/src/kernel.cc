@@ -6612,6 +6612,16 @@ bool KernelEngine::server_drop_inventory_item(
         return false;
     }
     const ItemInstanceRecord* item = item_store_.find_item(id);
+    if (item != nullptr && !item->terminal &&
+        item->residency.kind == KernelItemResidency_Inventory) {
+        const InventoryContainerRecord* container =
+            item_store_.find_container(item->residency.container_id);
+        if (const auto owner = container == nullptr
+                ? std::nullopt
+                : world_.find_entity(container->owner_entity_id)) {
+            destroy_spent_weapons(*owner, true);
+        }
+    }
     const KernelItemTemplateDefinition* definition =
         item == nullptr ? nullptr : item_store_.find_template(item->item_template_id);
     if (item == nullptr || item->terminal ||
@@ -6660,6 +6670,7 @@ bool KernelEngine::server_drop_tagged_items(
     if (!is_server_mode(config_.mode) || !owner.has_value()) {
         return false;
     }
+    destroy_spent_weapons(*owner, true);
     glm::vec3 centre{0.0f};
     if (position != nullptr) {
         centre = glm::vec3{position->x, position->y, position->z};
@@ -6799,11 +6810,27 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
     const WeaponState before = weapon;
     WeaponState rebuilt{};
     rebuilt.active_effect_net_id = before.active_effect_net_id;
+    // A listen host's own prediction gates are per slot too, and move with
+    // their weapon.
+    const std::array<std::uint32_t, kWeaponSlotCount> gates_before =
+        predicted_next_primary_commit_tick_;
+    const bool is_local_player = container.owner_entity_id == local_player_net_id_;
+    if (is_local_player) {
+        predicted_next_primary_commit_tick_.fill(0u);
+    }
     // Packed in container order: the loadout is the occupied slots, and the
     // fire path finds a weapon by id among the first weapon_slot_count. The
     // container has exactly as many slots as the loadout (create_container).
     static_assert(KERNEL_MAX_WEAPON_SLOTS == kWeaponSlotCount);
-    for (const KernelItemInstanceId item_id : container.slots) {
+    // With the weapon in hand gone, one that took its container slot (a swap)
+    // takes its place in hand; with the slot empty, the first one left that is
+    // not a support staff. A client falls back by the same rule.
+    bool active_kept = false;
+    std::optional<std::size_t> same_container_slot;
+    std::optional<std::size_t> first_not_support;
+    for (std::size_t container_slot = 0; container_slot < container.slots.size();
+         ++container_slot) {
+        const KernelItemInstanceId item_id = container.slots[container_slot];
         const ItemInstanceRecord* item =
             item_id == 0u ? nullptr : item_store_.find_item(item_id);
         const KernelItemTemplateDefinition* definition =
@@ -6812,6 +6839,17 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
         const std::size_t slot = rebuilt.weapon_slot_count++;
         rebuilt.weapon_ids[slot] = definition->weapon_id;
         rebuilt.item_ids[slot] = item_id;
+        rebuilt.container_slots[slot] = static_cast<std::uint8_t>(container_slot);
+        if (had_active &&
+            before.container_slots[before.active_weapon_slot] == container_slot) {
+            same_container_slot = slot;
+        }
+        if (!first_not_support.has_value() &&
+            definition->weapon_category != kSupportWeaponCategory) {
+            first_not_support = slot;
+        }
+        rebuilt.destroy_when_empty[slot] =
+            definition->use_policy.destroy_when_empty != 0u;
         for (const KernelPortableStateFieldDefinition& field : item->portable_state) {
             if (field.field_id == KERNEL_PORTABLE_FIELD_WEAPON_AMMO) {
                 rebuilt.ammo[slot] = static_cast<std::uint16_t>(field.uint32_default);
@@ -6828,14 +6866,59 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
                 rebuilt.holstered[slot] = before.holstered[old];
                 rebuilt.holstered_tick[slot] = before.holstered_tick[old];
                 rebuilt.holstered_elapsed[slot] = before.holstered_elapsed[old];
+                if (is_local_player) {
+                    predicted_next_primary_commit_tick_[slot] = gates_before[old];
+                }
             }
         }
         if (had_active && definition->weapon_id == active_id) {
             rebuilt.active_weapon_slot = static_cast<std::uint8_t>(slot);
             rebuilt.is_reloading = before.is_reloading;
+            active_kept = true;
         }
     }
+    if (!active_kept) {
+        rebuilt.active_weapon_slot = static_cast<std::uint8_t>(
+            same_container_slot.value_or(first_not_support.value_or(0u)));
+    }
     weapon = rebuilt;
+}
+
+void KernelEngine::destroy_spent_weapons(entt::entity owner, bool now) {
+    const WeaponState* weapon = world_.registry().try_get<WeaponState>(owner);
+    if (weapon == nullptr) {
+        return;
+    }
+    const ActionRuntimeState* action =
+        world_.registry().try_get<ActionRuntimeState>(owner);
+    std::vector<KernelItemInstanceId> spent;
+    bool in_hand = false;
+    for (std::size_t slot = 0;
+         slot < weapon->weapon_slot_count && slot < kWeaponSlotCount; ++slot) {
+        if (!weapon->destroy_when_empty[slot] || weapon->item_ids[slot] == 0u ||
+            weapon->ammo[slot] != 0u || weapon->reserve_magazines[slot] != 0u) {
+            continue;
+        }
+        if (!now && action != nullptr && action->phase != KernelActionPhase_None &&
+            action->source_weapon_id == weapon->weapon_ids[slot]) {
+            continue;
+        }
+        spent.push_back(weapon->item_ids[slot]);
+        in_hand = in_hand || slot == weapon->active_weapon_slot;
+    }
+    if (spent.empty()) {
+        return;
+    }
+    for (const KernelItemInstanceId id : spent) {
+        (void)item_store_.terminate(id);
+    }
+    sync_weapon_loadouts();
+    // The rebuild put another weapon in hand. It was holstered: take it out as
+    // a switch would, so its reload is not lost.
+    if (in_hand && weapon->active_weapon_slot < weapon->weapon_slot_count) {
+        take_out_weapon(
+            world_, owner, weapon->active_weapon_slot, tick_loop_.current_tick());
+    }
 }
 
 void KernelEngine::write_back_weapon_states() {
@@ -6960,6 +7043,13 @@ bool KernelEngine::server_create_world_item(
 bool KernelEngine::server_submit_gameplay_request(
     const KernelGameplayRequest& request) {
     if (!is_server_mode(config_.mode)) return false;
+    if (request.domain_action == KernelDomainAction_Pickup ||
+        request.domain_action == KernelDomainAction_Place ||
+        request.domain_action == KernelDomainAction_Transfer) {
+        if (const auto instigator = world_.find_entity(request.instigator_net_id)) {
+            destroy_spent_weapons(*instigator, true);
+        }
+    }
     const bool submitted = ItemGameplaySystem{}.submit_request(*this, request);
     // A pickup, swap or drop of a weapon item changes a loadout now, not on
     // the next tick: the very next input may fire it.
@@ -7856,6 +7946,7 @@ bool KernelEngine::server_set_entity_combat_state(
         weapon.reserve_magazines[slot] = combat_state.reserve_magazines[slot];
         // These slots are not items; nothing here may be written back to one.
         weapon.item_ids[slot] = 0u;
+        weapon.destroy_when_empty[slot] = false;
     }
     // An owner with a weapon container is armed with what it holds, whatever
     // this call said: rebuild from it now.
@@ -15865,6 +15956,13 @@ void KernelEngine::simulate_tick() {
     }
     pending_server_remote_presentations_.clear();
     broadcast_combat_events(first_tick_event, last_tick_event);
+    // Before the snapshot, so the weapon in hand and the inventory it left
+    // change on the same tick for a client.
+    for (const InventoryContainerRecord* container : item_store_.weapon_containers()) {
+        if (const auto owner = world_.find_entity(container->owner_entity_id)) {
+            destroy_spent_weapons(*owner, false);
+        }
+    }
     history_buffer_.write_frame(world_, tick_loop_.current_tick());
     const bool wrote_snapshot =
         released_first_physics_actor ||

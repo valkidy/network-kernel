@@ -3,23 +3,24 @@
 # gingerbread king and starts its charge, which runs only while a player is in
 # its circle; the charge done, the way home opens beside it. The king leaves
 # 6:30 after the lighting, longer than the charge takes. Going home before he
-# is dead, or after he left, fails the mission. Three optional altars to light
-# and hold give their staffs. Opened from demo_camp (15) or the initial camp's
-# level list; 16 is this with a random seed.
+# is dead, or after he left, fails the mission. Five to seven optional altars
+# give staffs, healing potions or the marks of the others, each unlocked its own
+# way (a hold, guards or at once). Opened from demo_camp (15) or the initial
+# camp's level list; 16 is this with a random seed.
 #
-# The level is made of stamps by rule (`stamps.require` below), and none, one or
-# two of its three altars stand on the canopy instead, drawn from the seed. No
-# place here is a map's own, so any seed plays (tests/level_route_report.cc;
+# The level is made of stamps by rule (`stamps.require` below), and which altars
+# it has is drawn from the seed (`altars` below); up to two stand on the canopy.
+# No place here is a map's own, so any seed plays (tests/level_route_report.cc;
 # rerun it after changing a stamp, the biome or a distance). There is no exit
 # stamp since the way home stands at the king's altar (issue 24).
 id: 14
 name: level_forest_boss
 level:
   display_name: Gingerbread King
-  description: Light and hold the three altars, take their staffs, light the king's altar, hold it and kill the Gingerbread King, and leave through the gate.
+  description: Unlock the altars you want for staffs and healing, light the king's altar, hold it and kill the Gingerbread King, and leave through the gate.
 terrain:
   map_size: {x: 216.0, z: 216.0}
-  seed: 35
+  seed: 74
   recipe: terrain/level_forest_boss.nktr
   biome:
     pick: [{type: forest_demo, weight: 1}]
@@ -29,13 +30,10 @@ terrain:
     require:
       - {id: 7, apart: 40.0}            # level entrance
       - {id: 6, apart: 60.0}            # king arena
-      # Altars, up to two of the three on the canopy: its big round platforms
-      # (17-22 m) first, a road's junction pad (4.6 m) only when they have no
-      # room. A canopy has no platform sizes in between, so any min_radius from
-      # 5 to 17 takes the discs alone: 162 of 200 seeds at the first layout,
-      # the worst after 9; 4.5 lets pads in, 200 of 200 at the first
-      # (tests/level_route_report.cc ROUTE_FITS, 2026-12-17).
-      - {id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}
+      # Altars: `altars:` below draws how many, and how many go up; count is the
+      # most it draws. Where both stand on one layer the king keeps 30 m from
+      # them, not the 70 m they keep from each other.
+      - {id: 5, count: 7, apart: 70.0, avoid: [{id: 6, distance: 30.0}], canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}
   grounds: {max: 4, stamp_retries: 3}
   terrace: {levels: 32, level_height: 1.2, black: 12.0, riser_slope_degrees: 28.0, cliff_share: 0.15, cliff_width: 0.3, cliff_wavelength: 25.0}
   detail: {amplitude: 0.4, wavelength: 12.0}
@@ -45,14 +43,6 @@ terrain:
 stamp_template_dir: stamp_templates
 preload_directors: []
 game_rule:
-  # An altar is lit, then held for 45 s: the time runs only while a living
-  # player is within the altar stamp's hold_radius (13 m; the node's own on
-  # the canopy), and assault waves come at them all the while. On the canopy
-  # the player must also be within 4 m of the deck's height: one knocked off
-  # is out of the circle and the time stops. Each altar held leaves its own
-  # staff (condition.hold_reward) beside it, taken back when the party goes
-  # home, and these potions round it for the players to pick up.
-  hold_drops: {item: fungible_demo_potion, count: 2}
   # Where each spawn_group stands comes from the map (spawn_group.at): the
   # place a required stamp carries that tag, or a platform of the canopy.
   # Every assault comes through a reinforcement portal (item 17): a door opens
@@ -73,59 +63,68 @@ game_rule:
         - {entity_template: gingerbread_warrior, min: 0, max: 1}
         - {entity_template: gingerbread_mage, min: 0, max: 1}
         - {entity_template: gingerbread, min: 3, max: 4}
-    # Mages come in three (issue 22), and a wave of these brings one kind at
-    # most: altar 2 the fire mage (altar_squad), altar 3 the lightning one.
-    # The ice mage comes with the patrols.
-    altar_squad_lightning:
+  # Who comes out for `unlock: {type: guards}`: once, whole, through a door.
+  guard_squads:
+    altar_warriors:
       portal: reinforcement_portal
-      interval_ticks: 240
-      max_live: 6
-      ring: {min_meters: 20.0, max_meters: 28.0}
-      count: {min: 4, max: 6}
-      seed: 102
-      composition:
-        - {entity_template: gingerbread_warrior, min: 0, max: 1}
-        - {entity_template: gingerbread_mage_lightning, min: 0, max: 1}
-        - {entity_template: gingerbread, min: 3, max: 4}
+      distance: {min_meters: 8.0, max_meters: 14.0}
+      leash: {meters: 30.0, ticks: 300}
+      members:
+        - {entity_template: gingerbread_warrior, count: 3}
+    altar_mages:
+      portal: reinforcement_portal
+      distance: {min_meters: 8.0, max_meters: 14.0}
+      leash: {meters: 30.0, ticks: 300}
+      members:
+        - {entity_template: gingerbread_mage, count: 1}
+        - {entity_template: gingerbread_mage_ice, count: 1}
+        - {entity_template: gingerbread_mage_lightning, count: 1}
+  # The optional altars, drawn from the map's seed: how many, what each gives,
+  # which stands where and how it is unlocked. The king's is not one of them.
+  # With the king on the canopy there is room for one more (his `require` entry
+  # given a canopy share under the tag king_arena, stamp 5 a count of 8 and a
+  # canopy max of 3): total_king_on_canopy: {min: 5, max: 8}. Stamp 5's canopy
+  # apart is 40 m then, not 50: at 50, 4% of the maps with 8 altars cannot be
+  # made.
+  altars:
+    after: arrive
+    stamp: 5
+    site: altar_ground
+    total: {min: 5, max: 7}
+    most_on_ground: 5
+    functions:
+      # A staff each, none twice; how many of it by the party's size.
+      - id: staff
+        entity_template: mission_altar_staff
+        count: {min: 2, max: 4}
+        rewards:
+          - {type: items, item: stateful_weapon_meteor_storm, count_by_players: [1, 2, 2, 3], guaranteed: true}
+          - {type: items, item: stateful_weapon_call_lightning, count_by_players: [1, 2, 2, 3], guaranteed: true}
+          - {type: items, item: stateful_weapon_tornado, count_by_players: [1, 1, 2, 2]}
+          - {type: items, item: stateful_weapon_teleport, count_by_players: [1, 1, 2, 2]}
+      - id: healing
+        entity_template: mission_altar_healing
+        count: {min: 1, max: 3}
+        rewards:
+          - {type: items, item: fungible_demo_potion, count_by_players: [4, 4, 8, 8]}
+      # Always one until the altars' light can be seen from afar (min: 0 then).
+      - id: reveal
+        entity_template: mission_altar_reveal
+        count: {min: 1, max: 1}
+        nearest_entrance: true
+        rewards:
+          - {type: reveal}
+    # What unlocks each, by weight. A canopy's small platforms (4.6 m) never
+    # draw guards.
+    unlocks:
+      - {weight: 2, unlock: {type: hold, ticks: 1350, radius: 14.0}, assault: altar_squad, patrol_combat: true}
+      - {weight: 1, unlock: {type: guards, squad: altar_warriors}, patrol_combat: true}
+      - {weight: 1, unlock: {type: guards, squad: altar_mages}, patrol_combat: true}
+      - {weight: 1, unlock: {type: instant}}
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}
-      next: [king, altar_1, altar_2, altar_3]
-    # The altars are optional (Defeat the King): each held gives its staff,
-    # and the king can be fought without any. They can still be lit and held
-    # while he is out.
-    - id: altar_1
-      optional: true
-      on_activate:
-        - {type: spawn_group, group: altar_1, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 0}]}
-      condition: {type: group_activated, group: altar_1, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_fire_ball}
-      # Patrols pay this player group less while the hold runs (R4).
-      patrol_combat: true
-      assault:
-        portal: reinforcement_portal
-        interval_ticks: 240
-        max_live: 5
-        ring: {min_meters: 20.0, max_meters: 28.0}
-        count: {min: 2, max: 3}
-        seed: 101
-        composition:
-          - {entity_template: gingerbread, min: 2, max: 3}
-          - {entity_template: gingerbread_warrior, min: 0, max: 1}
-    - id: altar_2
-      optional: true
-      on_activate:
-        - {type: spawn_group, group: altar_2, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 1}]}
-      condition: {type: group_activated, group: altar_2, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_call_lightning}
-      patrol_combat: true
-      assault: altar_squad
-    # On the canopy when the map has any altar there: those come last.
-    - id: altar_3
-      optional: true
-      on_activate:
-        - {type: spawn_group, group: altar_3, count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 2}]}
-      condition: {type: group_activated, group: altar_3, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_tornado}
-      patrol_combat: true
-      assault: {use: altar_squad_lightning, seed: 103}
+      next: [king]
     # The king's altar: lighting it brings out the king 14 m beyond it and
     # starts a 90 s charge, held only from within 14 m (issue 2: leaving the
     # circle pauses it, on purpose). The charge done, the way home opens 8 m

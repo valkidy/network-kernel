@@ -1607,6 +1607,11 @@ private:
     std::unordered_map<KernelInventoryContainerId, std::uint64_t>
         synced_weapon_revisions_;
     void rebuild_weapon_loadout(const InventoryContainerRecord& container);
+    // Destroys the weapons `owner` holds that are destroy_when_empty and have
+    // nothing left. One whose own action is still under way, recovery
+    // included, stays until that is over -- unless `now`, for when the item is
+    // about to change hands: an empty one must never reach the ground.
+    void destroy_spent_weapons(entt::entity owner, bool now);
     std::deque<KernelGameMessage> server_game_messages_;
     std::deque<KernelGameMessage> client_game_messages_;
     // Agent commands waiting for game_server, and answers waiting for the

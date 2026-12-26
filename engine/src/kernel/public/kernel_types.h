@@ -1759,7 +1759,10 @@ typedef struct KernelItemTemplateDefinition {
      * weapon per category), and while it is there weapon_id is in the
      * owner's loadout. It must be stateful, and carries its magazine and
      * reserve in the portable state fields KERNEL_PORTABLE_FIELD_WEAPON_AMMO
-     * and _RESERVE (uint32), whose defaults are a fresh weapon's. */
+     * and _RESERVE (uint32), whose defaults are a fresh weapon's. With
+     * use_policy.destroy_when_empty set (2026-12-26) the item is destroyed
+     * once both are zero and its last action is over, and
+     * refill_weapon_reserve does nothing to it. */
     uint8_t is_weapon;
     uint8_t weapon_id;
     uint8_t weapon_category;

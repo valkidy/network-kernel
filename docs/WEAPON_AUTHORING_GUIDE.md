@@ -21,7 +21,7 @@ at most 4 weapons.
 Ids must be unique within each directory. Weapon ids are 0-255.
 
 Name the files `$id_projectile_$name.yaml` and `$id_weapon_$key.yaml`, as in
-`3_projectile_rocket.yaml` and `3_weapon_rocket.yaml`. A weapon's YAML `name`
+`44_projectile_fire_ball.yaml` and `25_weapon_fire_ball.yaml`. A weapon's YAML `name`
 is its display string and does not have to match the file. Action template
 files keep their plain names. The full rule is in
 [Template File Naming](DATA_DRIVEN_TEMPLATE_DESIGN.md#template-file-naming).
@@ -87,6 +87,7 @@ projectile_template: smg_shot
 | Field | Default |
 |---|---|
 | `reserve_magazines` | `6` |
+| `destroy_when_empty` | `false`; `true` destroys the weapon item once its last round is cast. No mp potion refills it, and a demo's `unlimited_reserve` passes it over. Every group 2 staff sets it |
 | `reload_action_template` | the catalog's `shared_reload`, 30 ticks |
 | `burst_count` | `1` (projectile weapons: shots per trigger pull) |
 | `burst_spread_degrees` | `0` |
@@ -203,7 +204,7 @@ template may also be landed directly.
 #### strike_target: surface
 
 `strike_target` picks what the strike lands on. `ground` (the default) is the
-two rays above. `surface` (ABI 110, the Water Jet) is a different rule:
+two rays above. `surface` (ABI 110; no shipped weapon uses it since the Water Jet was removed) is a different rule:
 
 1. One ray along the aim, up to `max_range`, against terrain and static
    obstacles only. Actors do not stop it.
@@ -215,13 +216,13 @@ two rays above. `surface` (ABI 110, the Water Jet) is a different rule:
 The projectile is spawned on the target with the **face's normal as its
 direction** (up for a dropped point). A speed-0 marker keeps that direction
 to its expiry, so `direction: event.direction` in its `on_expired` binding
-hands the normal on: the water jet's column pushes off the face that way.
+hands the normal on: an area effect it spawns can push off the face that way.
 
 ```yaml
 weapon_type: targeted_strike
 strike_target: surface
 max_range: 45.0
-projectile_template: water_jet_marker
+projectile_template: my_surface_marker
 ```
 
 `strike_target` on any other weapon type is a load error. A client preview

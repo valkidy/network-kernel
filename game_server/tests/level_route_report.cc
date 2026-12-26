@@ -131,12 +131,19 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
     const auto tour = [&](std::vector<KernelVec3> stops) {
         std::vector<std::size_t> order(stops.size());
         for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        // Each leg walked once: from the start (the last row) or a stop, to a
+        // stop or the king (the last column).
+        const std::size_t n = stops.size();
+        std::vector<std::vector<float>> leg(n + 1u, std::vector<float>(n + 1u));
+        for (std::size_t from = 0; from <= n; ++from)
+            for (std::size_t to = 0; to <= n; ++to)
+                leg[from][to] = walk(navigation, from == n ? start : stops[from], to == n ? king : stops[to]);
         float best = 1e9f;
         do {
             float total = 0.0f;
-            KernelVec3 at = start;
-            for (const std::size_t i : order) total += walk(navigation, at, stops[i]), at = stops[i];
-            best = std::min(best, total + walk(navigation, at, king));
+            std::size_t at = n;
+            for (const std::size_t i : order) total += leg[at][i], at = i;
+            best = std::min(best, total + leg[at][n]);
         } while (std::next_permutation(order.begin(), order.end()));
         return best + walk(navigation, king, gate);
     };
@@ -155,7 +162,7 @@ void report(gs::SceneCatalogSource source, const std::string& scene, std::int32_
         std::snprintf(text, sizeof(text), " (%.0f,%.0f,%.0f)@%.0f~%.1f^%.0f", a.x, a.y, a.z, walk(navigation, start, a), high - low, trunk);
         legs += text;
     }
-    // Every order of 8 altars is too many walks: skipped with ROUTE_TOUR=0.
+    // ROUTE_TOUR=0 leaves it out.
     const float route = std::string(env("ROUTE_TOUR", "1")) == "0" ? 0.0f : tour(altars);
     // Drawn altars: how many, how many of them up, whether the first layout
     // took them, and whether the marks (reveal) stand on the shortest walk.

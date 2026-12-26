@@ -925,8 +925,8 @@ int main() {
     require(game_server_create_with_weapon_template_directory(kernel, nullptr) == nullptr);
     GameServerWeaponTemplateInfo template_info{};
     template_info.struct_size = sizeof(template_info);
-    // The Rocket: Fire Floor (4), which this used to query, is retired.
-    require(game_server_query_weapon_template(game_server, 3, &template_info));
+    // Fire Ball: the Rocket (3), which this used to query, is retired.
+    require(game_server_query_weapon_template(game_server, 25, &template_info));
     require(template_info.mechanics.fire_mode == KernelWeaponFireMode_Projectile);
     require(template_info.mechanics.projectile_template_id != 0u);
     require(kernel_get_local_player_info(kernel, &local_info));
@@ -978,29 +978,29 @@ int main() {
     combat_state.max_hp = 240;
     combat_state.active_weapon_slot = 0;
     combat_state.weapon_slot_count = 1;
-    combat_state.weapon_ids[0] = 3;
+    combat_state.weapon_ids[0] = 25;
     combat_state.collider_template_id = 2;
     combat_state.hitbox_center = KernelVec3{0.0f, 0.8f, 0.0f};
     combat_state.hitbox_half_extents = KernelVec3{0.4f, 0.8f, 0.4f};
     combat_state.ammo[0] = 3;
     combat_state.reserve_magazines[0] = 6;
     require(kernel_server_set_entity_combat_state(kernel, enemy, &combat_state));
-    KernelWeaponMechanicsDefinition rocket{};
-    rocket.struct_size = sizeof(rocket);
-    rocket.weapon_id = 3;
-    rocket.fire_mode = KernelWeaponFireMode_Projectile;
-    rocket.magazine_size = 3;
-    rocket.reserve_magazines = 6;
-    rocket.damage = 5;
-    rocket.fire_action_template_id = 1001u;
-    rocket.reload_action_template_id = 2001u;
-    rocket.projectile_template_id = 3;
-    require(kernel_server_validate_mechanics_config(&rocket));
-    require(!kernel_server_set_entity_weapon_mechanics(kernel, enemy, &rocket));
+    KernelWeaponMechanicsDefinition fire_ball{};
+    fire_ball.struct_size = sizeof(fire_ball);
+    fire_ball.weapon_id = 25;
+    fire_ball.fire_mode = KernelWeaponFireMode_Projectile;
+    fire_ball.magazine_size = 3;
+    fire_ball.reserve_magazines = 6;
+    fire_ball.damage = 5;
+    fire_ball.fire_action_template_id = 1001u;
+    fire_ball.reload_action_template_id = 2001u;
+    fire_ball.projectile_template_id = 44;
+    require(kernel_server_validate_mechanics_config(&fire_ball));
+    require(!kernel_server_set_entity_weapon_mechanics(kernel, enemy, &fire_ball));
     KernelWeaponMechanicsDefinition queried_weapon{};
     queried_weapon.struct_size = sizeof(queried_weapon);
     require(!kernel_server_get_entity_weapon_mechanics(
-        kernel, enemy, 3, &queried_weapon));
+        kernel, enemy, 25, &queried_weapon));
     require(kernel_server_set_entity_state(kernel, enemy, 4, 8));
     KernelServerEntityState server_state{};
     server_state.struct_size = sizeof(server_state);
@@ -1019,7 +1019,7 @@ int main() {
         kernel,
         enemy,
         KernelDespawnReason_Destroyed));
-    require(!kernel_server_clear_entity_weapon_mechanics(kernel, enemy, 3));
+    require(!kernel_server_clear_entity_weapon_mechanics(kernel, enemy, 25));
 
     KernelPlayerInput input{};
     input.input_seq = 1;
