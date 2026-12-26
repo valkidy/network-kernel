@@ -90,7 +90,7 @@ binding 提供數值（graph default 是持有者沒寫時的值）：
 | `spawn_entity` | `placement` |
 | `apply_status` | `strength`（binding 提供時 `0` = 不比較 resistance） |
 | `refill_weapon_reserve` | `count`、`percent` |
-| `spawn_projectile` | `lifetime_ticks`、`repeat` 的 `count`、`scatter_radius`、`lifetime_spread_ticks` |
+| `spawn_projectile` | `lifetime_ticks`、`repeat` 的 `count`、`scatter_radius` 或 `line_spacing`、`lifetime_spread_ticks` |
 | `lock_strike` | `mode`、`origin_lift`、`repeat` 的 `interval_ticks`、`count` |
 
 Binding 提供的值會整段解析（`12abc` 不是 12）並做與字面值相同的範圍檢查，錯誤訊息
@@ -327,6 +327,11 @@ template 沒有 `CancelBeforeFirstCommit` 也不會先打出一次；硬直期�
     lifetime_spread_ticks: 60     # 每個多活的 ticks，依序分散在這個區間
 ```
 
+- `line_spacing: 3.5` 取代 `scatter_radius`，改成沿 `direction` 的水平方向排成一直線：
+  第一個離 event 3.5 m，之後每 3.5 m 一個，多活的 ticks 是固定等差，沒有隨機。
+  每個都貼地：以前一個的地面為準，往上 5 m、往下 8 m 內找地面，找不到就略過那一個。
+  通用 graph 是 `action_spawn_projectile_line`，例子見 `rolling_thunder_line`。
+  spawn record 不帶方向，所以直線生成的東西不能是 `replication: derived`。
 - `repeat` 會在同一個 batch 內展開成最多 32 個 command
   （`KERNEL_MAX_ACTION_REPEAT`）。它仍然只佔一個 dedup entry，也仍然是
   all-or-nothing。

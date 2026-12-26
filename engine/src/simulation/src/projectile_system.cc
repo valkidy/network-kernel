@@ -871,9 +871,20 @@ void execute_queued_trigger_events(
             continue;
         }
         bool committed = true;
+        float line_ground_y = 0.0f;
         for (const ActionGraphCommand& graph_command : batch.commands) {
             const auto* command =
                 std::get_if<ActionSpawnProjectileCommand>(&graph_command);
+            glm::vec3 spawn_position = command->position;
+            if (command->line_index != 0u &&
+                !settle_line_spawn(
+                    world.collision_world(),
+                    command->line_index,
+                    command->line_origin,
+                    &line_ground_y,
+                    &spawn_position)) {
+                continue;
+            }
             const RuntimeProjectileTemplate* projectile_template =
                 world.find_projectile_template(command->projectile_template_id);
             if (!spawn_projectile_from_template(
@@ -883,7 +894,7 @@ void execute_queued_trigger_events(
                 command->provenance.instigator,
                 command->provenance.source_weapon_id,
                 command->provenance.action_instance_id,
-                command->position,
+                spawn_position,
                 command->direction,
                 command->provenance.server_tick,
                 fixed_delta_seconds,
@@ -1368,6 +1379,45 @@ ProjectileLaunch descent_launch(
         ? travel * (path_length / fall_seconds)
         : glm::vec3{0.0f};
     return launch;
+}
+
+bool settle_line_spawn(
+    const physics::PhysicsWorld* ground,
+    std::uint32_t line_index,
+    const glm::vec3& line_origin,
+    float* ground_y,
+    glm::vec3* position) {
+    constexpr float kRise = 5.0f;
+    constexpr float kDrop = 8.0f;
+    // Far enough under the origin for a caster in mid-jump.
+    constexpr float kOriginDrop = 40.0f;
+    if (ground == nullptr) {
+        return true;
+    }
+    physics::RayCastRequest probe{};
+    probe.direction = glm::vec3{0.0f, -1.0f, 0.0f};
+    probe.filter = collision_filter_from_mask(
+        KERNEL_COLLISION_LAYER_TERRAIN |
+        KERNEL_COLLISION_LAYER_STATIC_OBSTACLE);
+    physics::CollisionHit hit{};
+    if (line_index == 1u) {
+        probe.origin = line_origin + glm::vec3{0.0f, 0.1f, 0.0f};
+        probe.max_distance = kOriginDrop;
+        *ground_y = ground->ray_cast_closest(probe, &hit)
+            ? hit.position.y
+            : line_origin.y;
+    }
+    probe.origin = glm::vec3{position->x, *ground_y + kRise, position->z};
+    probe.max_distance = kRise + kDrop;
+    hit = {};
+    // A hit at no distance is a probe that began inside a solid: something
+    // taller than the rise stands there.
+    if (!ground->ray_cast_closest(probe, &hit) || hit.distance <= 1e-3f) {
+        return false;
+    }
+    *ground_y = hit.position.y;
+    *position = hit.position;
+    return true;
 }
 
 bool spawn_action_graph_projectile(

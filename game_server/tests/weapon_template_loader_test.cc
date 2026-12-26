@@ -1606,6 +1606,22 @@ void spawn_repeat_is_authored() {
     require(action.repeat_count_max == 15u);
     require(action.repeat_scatter_radius == 6.0f);
     require(action.repeat_stagger_lifetime_ticks == 60u);
+    require(action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_DISC);
+
+    const network_example::game_server::GameServerGameplayConfig line_config =
+        network_example::game_server::load_gameplay_config_from_weapon_template_directory(
+            storm_dir(
+                "repeat_line",
+                spawn +
+                    "    repeat:\n"
+                    "      count: 6\n"
+                    "      line_spacing: 3.5\n")
+                .string());
+    const KernelActionDefinition& line =
+        projectile_mechanics(line_config, 40).expired_trigger.actions[0];
+    require(line.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_LINE);
+    require(line.repeat_scatter_radius == 3.5f);
+    require(line.repeat_count_min == 6u && line.repeat_count_max == 6u);
 
     struct Rejected {
         const char* name;
@@ -1618,6 +1634,12 @@ void spawn_repeat_is_authored() {
         {"repeat_no_count", spawn + "    repeat:\n      scatter_radius: 2.0\n"},
         {"repeat_negative_scatter",
          spawn + "    repeat:\n      count: 3\n      scatter_radius: -1.0\n"},
+        {"repeat_line_zero",
+         spawn + "    repeat:\n      count: 3\n      line_spacing: 0.0\n"},
+        {"repeat_line_and_scatter",
+         spawn + "    repeat:\n      count: 3\n      line_spacing: 2.0\n"
+                 "      scatter_radius: 2.0\n"},
+        {"repeat_line_no_count", spawn + "    repeat:\n      line_spacing: 2.0\n"},
         {"spawn_lifetime_zero", spawn + "    lifetime_ticks: 0\n"},
     };
     for (const Rejected& variant : rejected) {
@@ -2131,10 +2153,10 @@ void damage_is_authored_once_per_projectile_template() {
     require(beam_rifle.beam.damage_per_tick == beam_rifle.damage);
 
     // Area effect: `damage` read as per-interval, likewise.
-    const KernelProjectileMechanicsDefinition& sky_laser_burn =
-        projectile_mechanics(config, 25);
-    require(sky_laser_burn.damage == 12);
-    require(sky_laser_burn.area_effect.damage_per_interval == sky_laser_burn.damage);
+    const KernelProjectileMechanicsDefinition& rolling_thunder_blast =
+        projectile_mechanics(config, 83);
+    require(rolling_thunder_blast.damage == 120);
+    require(rolling_thunder_blast.area_effect.damage_per_interval == rolling_thunder_blast.damage);
 
     // An instant weapon is no different: its shot template owns the number, and
     // the weapon definition mirrors it rather than authoring a second one.

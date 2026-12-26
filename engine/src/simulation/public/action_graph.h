@@ -57,7 +57,8 @@ inline bool spawn_repeat_is_authorable(const KernelActionDefinition& action) {
     const bool repeat_absent = action.repeat_count_max == 0u &&
         action.repeat_count_min == 0u &&
         action.repeat_scatter_radius == 0.0f &&
-        action.repeat_stagger_lifetime_ticks == 0u;
+        action.repeat_stagger_lifetime_ticks == 0u &&
+        action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_DISC;
     if (action.action_type == KernelEntityTriggerActionType_SpawnEntity) {
         return repeat_absent;
     }
@@ -67,6 +68,7 @@ inline bool spawn_repeat_is_authorable(const KernelActionDefinition& action) {
     if (action.action_type == KernelEntityTriggerActionType_LockStrike) {
         return action.repeat_scatter_radius == 0.0f &&
             action.repeat_stagger_lifetime_ticks == 0u &&
+            action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_DISC &&
             action.spawn_lifetime_ticks == 0u;
     }
     if (action.action_type != KernelEntityTriggerActionType_SpawnProjectile) {
@@ -79,7 +81,10 @@ inline bool spawn_repeat_is_authorable(const KernelActionDefinition& action) {
         action.repeat_count_min <= action.repeat_count_max &&
         action.repeat_count_max <= KERNEL_MAX_ACTION_REPEAT &&
         std::isfinite(action.repeat_scatter_radius) &&
-        action.repeat_scatter_radius >= 0.0f;
+        (action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_LINE
+             ? action.repeat_scatter_radius > 0.0f
+             : action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_DISC &&
+                   action.repeat_scatter_radius >= 0.0f);
 }
 
 // The magnitude an impulse is weighed at against a target's
@@ -292,6 +297,11 @@ struct ActionSpawnProjectileCommand {
     // Zero keeps the template's lifetime; extra is added either way.
     std::uint32_t lifetime_ticks = 0;
     std::uint32_t extra_lifetime_ticks = 0;
+    // One of a line (KERNEL_ACTION_REPEAT_LAYOUT_LINE): which, counted from
+    // one, and where the line starts. Whoever runs the command puts it on the
+    // ground first (settle_line_spawn). Zero is not one.
+    std::uint32_t line_index = 0;
+    glm::vec3 line_origin{0.0f};
 };
 
 struct ActionApplyDamageCommand {

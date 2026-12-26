@@ -261,7 +261,7 @@ int main() {
     require(config.scene_items.size() == 3u);
     const std::uint32_t relic_item = item_id(config, "stateful_quest_relic");
     const std::uint32_t beam_item = item_id(config, "stateful_weapon_fire_ball");
-    const std::uint32_t sky_item = item_id(config, "stateful_weapon_sky_laser");
+    const std::uint32_t sky_item = item_id(config, "stateful_weapon_rolling_thunder");
     const std::uint32_t potion_item = item_id(config, "fungible_potion");
     const gs::ActorTemplateConfig* camp_template = nullptr;
     for (const gs::EntityTemplateConfig& candidate : config.entity_templates) {

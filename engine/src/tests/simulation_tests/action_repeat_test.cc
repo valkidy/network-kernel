@@ -13,10 +13,12 @@
 #include <map>
 #include <set>
 #include <source_location>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
 
+#include "physics/public/physics_world.h"
 #include "simulation/public/action_graph.h"
 #include "simulation/public/simulation.h"
 #include "world/public/world.h"
@@ -247,6 +249,18 @@ void repeat_limits_are_enforced() {
     lone.action_type = KernelEntityTriggerActionType_SpawnProjectile;
     lone.repeat_scatter_radius = 2.0f;
     require(!network_example::spawn_repeat_is_authorable(lone));
+    // A line needs a spacing and a repeat; no layout past it exists.
+    KernelActionDefinition line{};
+    line.action_type = KernelEntityTriggerActionType_SpawnProjectile;
+    line.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_LINE;
+    require(!network_example::spawn_repeat_is_authorable(line));
+    line.repeat_count_min = 6;
+    line.repeat_count_max = 6;
+    require(!network_example::spawn_repeat_is_authorable(line));
+    line.repeat_scatter_radius = 3.5f;
+    require(network_example::spawn_repeat_is_authorable(line));
+    line.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_LINE + 1u;
+    require(!network_example::spawn_repeat_is_authorable(line));
     // And none of it belongs on another action.
     KernelActionDefinition damage{};
     damage.action_type = KernelEntityTriggerActionType_ApplyDamage;
@@ -346,9 +360,160 @@ void root_whose_chain_fails_is_not_held() {
     require(!world.find_entity(root).has_value());
 }
 
+// A line of six, 3.5 m apart, from a marker at `origin` along `direction`,
+// over whatever `physics` holds. In spawn order.
+std::vector<Fuse> run_line(
+    network_example::physics::PhysicsWorld* physics,
+    const glm::vec3& origin,
+    const glm::vec3& direction) {
+    KernelActionTriggerDefinition trigger{};
+    trigger.struct_size = sizeof(KernelActionTriggerDefinition);
+    trigger.action_count = 1;
+    KernelActionDefinition& action = trigger.actions[0];
+    action.action_type = KernelEntityTriggerActionType_SpawnProjectile;
+    action.spawn_projectile_template_id = kFuseTemplate;
+    action.position_source = KernelEventVec3Source_Position;
+    action.direction_source = KernelEventVec3Source_Direction;
+    action.spawn_lifetime_ticks = 15;
+    action.repeat_count_min = 6;
+    action.repeat_count_max = 6;
+    action.repeat_scatter_radius = 3.5f;
+    action.repeat_stagger_lifetime_ticks = 18;
+    action.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_LINE;
+    network_example::RuntimeProjectileTemplate root =
+        marker_template(kStormTemplate, 1);
+    root.expired_binding = network_example::compile_action_trigger_definition(
+        network_example::TriggerEventType::kExpired, trigger);
+    require(root.expired_binding.has_value());
+
+    // No collision world of its own: an empty one is ground nowhere.
+    network_example::World world(false);
+    world.set_projectile_templates({root, marker_template(kFuseTemplate, 99)});
+    if (physics != nullptr) {
+        world.set_collision_world(physics);
+    }
+    require(network_example::spawn_action_graph_projectile(
+        world, kStormTemplate, 1, 77, 5001, origin, direction, 0, kTickSeconds));
+    std::vector<KernelEvent> events;
+    network_example::simulate_projectiles(world, kTickSeconds, 1, &events);
+    std::map<network_example::NetId, Fuse> fuses;
+    auto view = world.registry()
+                    .view<network_example::NetworkIdentity,
+                          network_example::ProjectileState>();
+    for (const entt::entity entity : view) {
+        const network_example::ProjectileState& state =
+            view.get<network_example::ProjectileState>(entity);
+        if (state.projectile_template_id == kFuseTemplate) {
+            fuses[view.get<network_example::NetworkIdentity>(entity).net_id] =
+                Fuse{state.spawn_position, state.max_lifetime_ticks, state.launch_salt};
+        }
+    }
+    std::vector<Fuse> result;
+    for (const auto& [net_id, fuse] : fuses) {
+        result.push_back(fuse);
+    }
+    return result;
+}
+
+void add_box(
+    network_example::physics::PhysicsWorld* physics,
+    std::uint32_t collider_id,
+    const glm::vec3& center,
+    const glm::vec3& half_extents) {
+    namespace phys = network_example::physics;
+    phys::CollisionObjectDescriptor box;
+    box.identity = phys::CollisionObjectIdentity{
+        0, collider_id, 0, phys::CollisionObjectKind::kTerrain,
+        phys::CollisionLayer::kTerrain};
+    box.shape.type = phys::CollisionShapeType::kBox;
+    box.shape.half_extents = half_extents;
+    box.position = center;
+    std::string error;
+    require(physics->upsert_object(box, &error));
+}
+
+bool has_mark(const std::vector<Fuse>& marks, float x, float y) {
+    return std::any_of(marks.begin(), marks.end(), [&](const Fuse& mark) {
+        return glm::length(mark.position - glm::vec3{x, y, 0.0f}) < 0.01f;
+    });
+}
+
+// Level, evenly spaced and in order whatever the aim's pitch, each expiring
+// three ticks after the one before.
+void line_runs_straight_ahead() {
+    const glm::vec3 origin{2.0f, 1.0f, -3.0f};
+    const glm::vec3 heading = glm::normalize(glm::vec3{3.0f, 0.0f, 4.0f});
+    for (const float pitch : {0.0f, 2.0f, -2.0f}) {
+        const std::vector<Fuse> line =
+            run_line(nullptr, origin, heading + glm::vec3{0.0f, pitch, 0.0f});
+        require(line.size() == 6u);
+        for (std::size_t index = 0; index < line.size(); ++index) {
+            const glm::vec3 expected =
+                origin + heading * (3.5f * static_cast<float>(index + 1u));
+            require(glm::length(line[index].position - expected) < 1e-3f);
+            require(line[index].lifetime == 15u + 3u * index);
+        }
+    }
+}
+
+// Up a stair of 3 m steps and down again: each mark on its own step, though
+// the top is past what a probe from the caster's own height would reach.
+void line_follows_the_ground() {
+    network_example::physics::PhysicsWorld physics;
+    const float tops[7] = {0.0f, 3.0f, 6.0f, 9.0f, 6.0f, 0.0f, -7.0f};
+    for (std::uint32_t step = 0; step < 7u; ++step) {
+        add_box(&physics, 100u + step,
+                {3.5f * static_cast<float>(step), tops[step] - 10.0f, 0.0f},
+                {1.75f, 10.0f, 5.0f});
+    }
+    // A deck overhead, as the forest canopy is: never what a mark lands on.
+    add_box(&physics, 200, {10.0f, 24.0f, 0.0f}, {40.0f, 0.5f, 40.0f});
+    const std::vector<Fuse> line =
+        run_line(&physics, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
+    require(line.size() == 6u);
+    for (std::uint32_t step = 1; step < 7u; ++step) {
+        require(has_mark(line, 3.5f * static_cast<float>(step), tops[step]));
+    }
+}
+
+// From a deck 24 m up with a gap in it from x = 8 to x = 16: the marks over
+// the gap are skipped, not dropped to the ground below, and the far side
+// still gets its own. The ones that remain keep their times.
+void line_skips_what_has_no_ground() {
+    network_example::physics::PhysicsWorld physics;
+    add_box(&physics, 100, {0.0f, -0.5f, 0.0f}, {100.0f, 0.5f, 100.0f});
+    add_box(&physics, 101, {-1.0f, 23.5f, 0.0f}, {9.0f, 0.5f, 5.0f});
+    add_box(&physics, 102, {26.0f, 23.5f, 0.0f}, {10.0f, 0.5f, 5.0f});
+    const std::vector<Fuse> line =
+        run_line(&physics, {0.0f, 25.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
+    require(line.size() == 4u);
+    require(has_mark(line, 3.5f, 24.0f) && line[0].lifetime == 15u);
+    require(has_mark(line, 7.0f, 24.0f) && line[1].lifetime == 18u);
+    require(has_mark(line, 17.5f, 24.0f) && line[2].lifetime == 27u);
+    require(has_mark(line, 21.0f, 24.0f) && line[3].lifetime == 30u);
+}
+
+// A 10 m block over the third mark: that one is skipped, the ones behind it
+// land. A 2 m one is landed on.
+void line_passes_a_wall() {
+    network_example::physics::PhysicsWorld physics;
+    add_box(&physics, 100, {0.0f, -0.5f, 0.0f}, {100.0f, 0.5f, 100.0f});
+    add_box(&physics, 101, {10.5f, 5.0f, 0.0f}, {1.0f, 5.0f, 5.0f});
+    add_box(&physics, 102, {17.5f, 1.0f, 0.0f}, {1.0f, 1.0f, 5.0f});
+    const std::vector<Fuse> line =
+        run_line(&physics, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f});
+    require(line.size() == 5u);
+    require(has_mark(line, 7.0f, 0.0f) && has_mark(line, 14.0f, 0.0f));
+    require(has_mark(line, 17.5f, 2.0f) && has_mark(line, 21.0f, 0.0f));
+}
+
 }  // namespace
 
 int main() {
+    line_runs_straight_ahead();
+    line_follows_the_ground();
+    line_skips_what_has_no_ground();
+    line_passes_a_wall();
     repeat_spawns_a_scattered_staggered_set();
     each_fuse_drops_its_own_meteor();
     repeat_is_deterministic_per_event();

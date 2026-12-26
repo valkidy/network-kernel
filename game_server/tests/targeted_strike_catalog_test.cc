@@ -36,7 +36,7 @@ namespace {
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kIceSpike = 13;
 constexpr std::uint8_t kMeteorStormStaff = 14;
-constexpr std::uint8_t kSkyLaser = 15;
+constexpr std::uint8_t kRollingThunder = 15;
 
 void require_impl(bool condition, int line, const char* text) {
     if (condition) {
@@ -680,34 +680,114 @@ void meteor_storm_scatters_around_the_aim(const Catalog& catalog) {
     require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
 }
 
-// Sky Laser at the grunt: half a second of warning, a two-tick fall, then a
-// burn that hits it again and again.
-void sky_laser_burns_the_target(const Catalog& catalog) {
+// Rolling Thunder from the caster along `heading`: six marks 3.5 m apart on the
+// ground, one blast on each, three ticks apart. `pitch` is the aim's rise: the
+// sky or the floor, the line is the same.
+void rolling_thunder_runs_ahead(
+    const Catalog& catalog, float heading_degrees, float pitch, std::uint16_t port) {
     Arena arena;
-    open_arena(catalog, kSkyLaser, 7894, &arena);
-    const KernelServerEntityState target = entity_state(arena.kernel, arena.target);
-    arena.fire(kSkyLaser, KernelVec3{
-        target.position.x, target.position.y + 0.8f, target.position.z});
-    int first_hit = -1;
-    int hits = 0;
-    std::uint16_t hp = target.hp;
-    for (int tick = 1; tick <= 70; ++tick) {
+    open_arena(catalog, kRollingThunder, port, &arena);
+    const float heading = heading_degrees * 3.14159265f / 180.0f;
+    const KernelVec3 along{std::cos(heading), 0.0f, std::sin(heading)};
+    const KernelVec3 from = arena.launch_point();
+    const std::uint16_t full = arena.ammo();
+    const std::uint16_t caster_hp = entity_state(arena.kernel, arena.player).hp;
+    const std::uint16_t bystander_hp = entity_state(arena.kernel, arena.bystander).hp;
+    arena.fire(kRollingThunder, KernelVec3{
+        from.x + 10.0f * along.x, from.y + 10.0f * pitch, from.z + 10.0f * along.z});
+    // First and last tick each projectile resting on the ground was seen.
+    std::map<std::uint32_t, std::pair<int, int>> seen;
+    std::map<std::uint32_t, float> distance;
+    for (int tick = 1; tick <= 45; ++tick) {
         arena.tick();
-        const std::uint16_t now = entity_state(arena.kernel, arena.target).hp;
-        if (now < hp) {
-            if (first_hit < 0) {
-                first_hit = tick;
-            }
-            ++hits;
-            hp = now;
+        for (const KernelServerEntityState& piece : projectiles(arena.kernel)) {
+            const float x = piece.position.x - from.x;
+            const float z = piece.position.z - from.z;
+            const float ahead = x * along.x + z * along.z;
+            if (ahead < 1.0f) continue;  // the root, at the caster
+            require(std::fabs(x * along.z - z * along.x) < 0.02f);
+            require(std::fabs(piece.position.y - arena.ground) < 0.1f);
+            require(speed(piece) < 1e-3f);
+            if (seen.count(piece.net_id) == 0u) seen[piece.net_id] = {tick, tick};
+            seen[piece.net_id].second = tick;
+            distance[piece.net_id] = ahead;
         }
     }
-    std::printf(
-        "sky_laser: first damage +%d ticks, %d hits (%u -> %u hp)\n",
-        first_hit, hits, static_cast<unsigned>(target.hp),
-        static_cast<unsigned>(hp));
-    require(first_hit >= 16 && first_hit <= 20);
-    require(hits >= 5);
+    std::vector<std::uint32_t> marks;
+    std::vector<std::uint32_t> blasts;
+    const int first_tick = seen.empty() ? 0 : seen.begin()->second.first;
+    for (const auto& [net_id, ticks] : seen) {
+        (ticks.first == first_tick ? marks : blasts).push_back(net_id);
+    }
+    require(marks.size() == 6u && blasts.size() == 6u);
+    std::printf("rolling_thunder %.0f deg pitch %.1f: marks +%d, blasts", heading_degrees,
+                pitch, first_tick);
+    for (std::size_t index = 0; index < 6u; ++index) {
+        const float expected = 3.5f * static_cast<float>(index + 1u);
+        require(std::fabs(distance[marks[index]] - expected) < 0.02f);
+        require(std::fabs(distance[blasts[index]] - expected) < 0.02f);
+        const int blast_tick = seen[blasts[index]].first;
+        std::printf(" +%d", blast_tick);
+        require(blast_tick - seen[blasts[0]].first == static_cast<int>(3u * index));
+    }
+    std::printf("\n");
+    require(first_tick >= 1 && first_tick <= 3);
+    require(seen[blasts[0]].first - first_tick >= 14 &&
+            seen[blasts[0]].first - first_tick <= 16);
+    require(arena.ammo() + 1u == full);
+    // Standing still it is out of its own first strike.
+    require(entity_state(arena.kernel, arena.player).hp == caster_hp);
+    require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
+}
+
+// What one cast does to a grunt and to the king standing in it, and that the
+// caster is hurt by running into it.
+void rolling_thunder_hurts_what_it_reaches(const Catalog& catalog) {
+    {
+        Arena arena;
+        open_arena(catalog, kRollingThunder, 7897, &arena);
+        const network_example::game_server::ActorTemplateConfig* king = nullptr;
+        for (const auto& candidate : catalog.config.actor_templates) {
+            if (candidate.name == "gingerbread_king") king = &candidate;
+        }
+        require(king != nullptr);
+        const std::uint32_t boss = spawn_actor(
+            arena.kernel, king->actor_template_id,
+            network_example::game_server::kActorTypeAgent, KernelVec3{14.0f, 1.0f, 0.0f});
+        arena.tick(30);
+        const int grunt_before = entity_state(arena.kernel, arena.target).hp;
+        const int boss_before = entity_state(arena.kernel, boss).hp;
+        const KernelVec3 from = arena.launch_point();
+        arena.fire(kRollingThunder, KernelVec3{from.x + 10.0f, from.y, from.z});
+        arena.tick(45);
+        const int grunt = grunt_before - entity_state(arena.kernel, arena.target).hp;
+        const int boss_damage = boss_before - entity_state(arena.kernel, boss).hp;
+        std::printf("rolling_thunder: grunt at 8 m -%d, king at 14 m -%d a cast\n",
+                    grunt, boss_damage);
+        require(grunt > 0);
+        // More than one strike reaches him, never all six.
+        require(boss_damage > 120 && boss_damage < 360);
+    }
+    Arena arena;
+    open_arena(catalog, kRollingThunder, 7898, &arena);
+    const std::uint16_t caster_hp = entity_state(arena.kernel, arena.player).hp;
+    const KernelVec3 from = arena.launch_point();
+    // Away from the grunt, which would stop the run.
+    arena.fire(kRollingThunder, KernelVec3{from.x, from.y, from.z - 10.0f});
+    arena.tick();
+    for (int tick = 0; tick < 20; ++tick) {
+        KernelPlayerInput input{};
+        input.input_seq = arena.next_seq++;
+        input.move = KernelVec2{0.0f, -1.0f};
+        input.aim_dir = KernelVec3{0.0f, 0.0f, -1.0f};
+        input.selected_weapon = kRollingThunder;
+        require(Kernel_ServerSubmitEntityInput(arena.kernel, arena.player, &input));
+        arena.tick();
+    }
+    const KernelServerEntityState after = entity_state(arena.kernel, arena.player);
+    std::printf("rolling_thunder: running caster went %.1f m, hp %u -> %u\n",
+                horizontal_distance(after.position, from), caster_hp, after.hp);
+    require(after.hp < caster_hp);
 }
 
 }  // namespace
@@ -718,7 +798,10 @@ int main() {
     ice_spike_slows_some_and_never_the_king(catalog);
     ice_spike_refuses_the_sky(catalog);
     meteor_storm_scatters_around_the_aim(catalog);
-    sky_laser_burns_the_target(catalog);
+    rolling_thunder_runs_ahead(catalog, 90.0f + 53.0f, 0.0f, 7894);
+    rolling_thunder_runs_ahead(catalog, -120.0f, 1.5f, 7895);
+    rolling_thunder_runs_ahead(catalog, -60.0f, -0.5f, 7896);
+    rolling_thunder_hurts_what_it_reaches(catalog);
     std::printf("targeted_strike_catalog_test passed\n");
     return 0;
 }

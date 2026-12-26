@@ -1395,6 +1395,9 @@ typedef enum KernelActionConditionType {
  * from 16 within ABI 110. Not KERNEL_MAX_LOCK_STRIKE_REPEAT, which caps
  * lock_strike on its own. */
 #define KERNEL_MAX_ACTION_REPEAT 32u
+/* KernelActionDefinition::repeat_layout. */
+#define KERNEL_ACTION_REPEAT_LAYOUT_DISC 0u
+#define KERNEL_ACTION_REPEAT_LAYOUT_LINE 1u
 
 /* Ceiling on apply_impulse's impulse_lockout_ticks. Ten seconds at the 30 Hz
  * server tick -- far past any knockback, but low enough that a typo cannot
@@ -1514,11 +1517,21 @@ typedef struct KernelActionDefinition {
      * expiries arrive in order over that window. The picks are seeded from
      * the instigator, the action instance and the iteration, so the same
      * event always produces the same spread.
+     *
+     * repeat_layout is a KERNEL_ACTION_REPEAT_LAYOUT_* (additive within ABI
+     * 116: it was reserved, and zero is the disc above). LINE sets the spawns
+     * out along the level part of the action's direction instead:
+     * repeat_scatter_radius, then > 0, is both how far the first is from the
+     * event position and how far each is from the one before; and the extra
+     * lifetimes are exact equal steps, not seeded. Each is put on the ground,
+     * looked for from 5 m above to 8 m below the ground of the one before it
+     * (the first: the ground under the event); one that finds none is not
+     * spawned, and the rest carry on from the last ground found.
      */
     uint32_t spawn_lifetime_ticks;
     uint8_t repeat_count_min;
     uint8_t repeat_count_max;
-    uint16_t reserved3;
+    uint16_t repeat_layout;
     float repeat_scatter_radius;
     uint32_t repeat_stagger_lifetime_ticks;
     /*
