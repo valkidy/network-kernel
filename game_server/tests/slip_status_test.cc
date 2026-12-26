@@ -1,20 +1,20 @@
 // The slip status end to end (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the
 // shipped status (1009), applied by a real hit, on the shipped player
 // (run 4 m/s, sprint 6 m/s; action_slip_apply: run 3 m, fall 12 ticks, slide
-// 7 m in 30 ticks, grace 6, recover 15, immune 30 ticks; ABI 116):
+// 30 ticks, 8 m in all, grace 6, recover 15, immune 30 ticks; ABI 116):
 //
 //   - standing still never slips;
 //   - a run slips once it has asked for 3 m (23 ticks at 4 m/s), and carries
 //     KERNEL_VISUAL_FLAG_SLIPPING from that tick;
-//   - it spins on for 12 ticks and 1 m (SLIP_FALLING), then slides along the
-//     run's direction whatever the stick says, 7 m slowing to a stop, then
+//   - it speeds up for 12 ticks (SLIP_FALLING), then slides along the run's
+//     direction whatever the stick says, slowing to a stop, 8 m in all, then
 //     is down for 15 ticks (SLIP_DOWN), then it is its own again;
 //   - a weapon will not fire while it slips, and one held down since before
 //     stops -- firing or still winding up -- and stays stopped once it is up,
 //     until it is pressed again;
 //   - up again, a sprint does not slip for 30 ticks;
-//   - a sprint slips on its first tick, falls, and slides at the slide's own
-//     speed (14 m/s at its fastest), not the sprint's;
+//   - a sprint slips on its first tick, falls, and slides, 8 m in all as from
+//     a run;
 //   - a slide off the edge of the ground falls on, its horizontal speed kept;
 //   - once the status ends, a long run never slips.
 //
@@ -58,7 +58,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kWaterBubble = 17;
-constexpr std::uint8_t kRocket = 3;
+constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint8_t kIceLance = 0;    // fires on while held
 constexpr std::uint8_t kBeamRifle = 5;   // winds up 45 ticks while held
 constexpr std::uint32_t kSlipId = 1009;
@@ -280,7 +280,7 @@ std::uint32_t spawn_player(
     combat.weapon_slot_count = 2;
     combat.active_weapon_slot = 0;
     combat.weapon_ids[0] = kWaterBubble;
-    combat.weapon_ids[1] = kRocket;
+    combat.weapon_ids[1] = kFireBall;
     for (std::uint8_t slot = 0; slot < 2; ++slot) {
         const KernelWeaponMechanicsDefinition& weapon =
             config.weapons.definitions[combat.weapon_ids[slot]];
@@ -401,10 +401,10 @@ int main() {
     require(state_of(arena.kernel, arena.target.net_id).ammo[0] == ammo_before);
     require(back_step < 0.01f);  // the stick moved nothing
     require(falling_ticks == 12);
-    // The trigger tick's 0.13 m is before slide_from.
-    require(fall_moved > 0.8f && fall_moved < 1.05f);
-    // 7 m in all; the last step may overshoot a little.
-    require(slide > 6.9f && slide < 7.05f);
+    // 2.86 m of fall, 0.14 of it on the trigger tick, before slide_from; 5.14
+    // of slide, whose last step may overshoot a little.
+    require(std::fabs(fall_moved - 2.72f) < 0.05f);
+    require(std::fabs(slide - 5.14f) < 0.05f);
     // The last slide tick's step already reads as down.
     require(down_ticks >= 15 && down_ticks <= 16);
     // 12 of fall, 30 of slide and 15 down, give or take the ends.
@@ -420,16 +420,16 @@ int main() {
     arena.put_back(home);
     for (int index = 0; index < 25; ++index) require(!arena.target_tick(forward, true));
 
-    // Sprint: slips on its first tick once the immunity is over, spins
-    // on for the run's own 1 m, then slides at the slide's own speed.
+    // Sprint: slips on its first tick once the immunity is over, speeds
+    // up from 6 m/s, never slower than that, then slides.
     arena.put_back(home);
     arena.idle(10);
     require(arena.target_tick(forward, true));
     slide_from = arena.target_at();
     for (int index = 0; index < 11; ++index) arena.target_tick(back, false);
     const float sprint_spin = horizontal_distance(slide_from, arena.target_at());
-    require(sprint_spin > 0.8f && sprint_spin < 1.05f);
-    // From 1 m/s up over 4 ticks, not at once; fastest on the fifth.
+    require(std::fabs(sprint_spin - 2.94f) < 0.05f);
+    // The slide's first step is its longest.
     float sprint_first = 0.0f;
     float sprint_step = 0.0f;
     float sprint_z = arena.target_at().z;
@@ -441,10 +441,10 @@ int main() {
         sprint_z = z;
         ++sprint_locked;
     }
-    const float expect_step = 14.0f * (25.5f / 26.0f) * kTickSeconds;
+    const float expect_step = 13.6f / 1.4f * (29.5f / 30.0f) * kTickSeconds;
     std::fprintf(stderr, "slip: sprint spun %.3f m, slide first step %.4f m, longest %.4f (expect %.4f)\n",
                  sprint_spin, sprint_first, sprint_step, expect_step);
-    require(sprint_first < 0.1f);
+    require(sprint_first == sprint_step);
     require(std::fabs(sprint_step - expect_step) < 0.02f);
     std::fprintf(stderr, "slip: sprint slip held %d ticks\n", sprint_locked);
     // The same 12 + 30 + 15 as the run's: the slide's length is its own.

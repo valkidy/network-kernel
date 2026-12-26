@@ -1,0 +1,8 @@
+# The blast volume of rolling_thunder_blast.
+id: 85
+name: rolling_thunder_blast_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 2.5
+purpose: damage
+layer: area_effect

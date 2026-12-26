@@ -123,22 +123,29 @@ int main() {
     // Unknown body: timed to the walk's whole budget, late but never early.
     require(gs::spawner_crossing_ticks(door, nullptr, 20u, 75u) == 95u);
 
-    // Every scene 14 assault comes through it: the three altars' holds (the
-    // extraction countdown and its waves went with W4b; the king's altar has
-    // none). Counted, so a scene that lost its assaults
-    // cannot pass this by having none to check.
+    // Everyone scene 14's altars bring comes through it: a hold's waves and the
+    // two guard squads (the altars are drawn from the seed, so this is what they
+    // are drawn from). Counted, so a scene that lost them cannot pass this by
+    // having none to check.
     {
         const gs::GameServerGameplayConfig boss = gs::default_game_server_gameplay_config(14u);
-        std::uint32_t assaults = 0;
-        for (const gs::GameRuleConfig& rule : boss.game_rules) {
-            for (const gs::GameRuleNodeConfig& node : rule.nodes) {
-                if (!node.assault.authored) continue;
+        std::uint32_t assaults = 0, squads = 0;
+        const auto check = [&](const gs::GameRuleNodeConfig& node) {
+            if (node.assault.authored) {
                 ++assaults;
                 require(node.assault.portal_template_id == portal_template);
             }
+            if (node.guards.authored()) {
+                ++squads;
+                require(node.guards.portal_template_id == portal_template);
+            }
+        };
+        for (const gs::GameRuleConfig& rule : boss.game_rules) {
+            for (const gs::GameRuleNodeConfig& node : rule.nodes) check(node);
+            for (const auto& unlock : rule.altars.unlocks) check(unlock.node);
         }
-        std::printf("[scene 14] %u assaults, all through the portal\n", assaults);
-        require(assaults == 3u);
+        std::printf("[scene 14] %u assaults and %u guard squads, all through the portal\n", assaults, squads);
+        require(assaults == 1u && squads == 2u);
     }
 
     const std::vector<std::uint8_t> scene = read_ground_scene();

@@ -1,0 +1,20 @@
+# Ice Spike's landing mark, as the king's (king_ice_cone_marker): it sits where
+# the cast resolved the strike for 45 ticks (1.5 s), then the cone breaks
+# through the ground there. The blast alone: no pillar is left standing.
+# Nothing falls, so a canopy over the mark does not stop it.
+id: 78
+name: ice_spike_cone_marker
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 45
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: ice_spike_cone_blast
+      position: event.position
+      direction: event.direction

@@ -6,7 +6,7 @@
 
 #include "kernel/public/kernel_types.h"
 
-#define GAME_SERVER_ABI_VERSION 7u
+#define GAME_SERVER_ABI_VERSION 8u
 
 #define GAME_SERVER_CAPABILITY_ENEMY_MANAGER UINT64_C(0x0000000000000001)
 #define GAME_SERVER_CAPABILITY_EVENT_HANDLING UINT64_C(0x0000000000000002)
@@ -92,17 +92,20 @@
  *   weapon_option_count x { u32 item_template_id; u8 category; }
  *   u8  current_count        the player's current item picks, 0 = the default
  *   current_count x { u32 item_template_id; u16 quantity; }
- *   u8  current_weapon_count the player's current weapon picks
+ *   u8  current_weapon_count the weapons in hand, 0..KERNEL_MAX_WEAPON_SLOTS: more
+ *                            than may be picked when a level gave some
  *   current_weapon_count x u32 item_template_id
  *
  * LOADOUT_SELECT, client -> server. Picks by index into the camp's lists. An
- * item index may repeat, each pick filling one inventory slot; at most one
- * weapon per category. No picks at all restores the default; item picks with
+ * item index may repeat, each pick filling one inventory slot; at most
+ * GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS weapons, of any category, one of each.
+ * A camp hands out fewer than a player can carry (KERNEL_MAX_WEAPON_SLOTS):
+ * the rest is for what a level gives. No picks at all restores the default; item picks with
  * no weapon picks leave the player unarmed.
  *   u32 camp_net_id
  *   u8  pick_count           0..slot_capacity
  *   pick_count x u8 option_index
- *   u8  weapon_pick_count    0..4
+ *   u8  weapon_pick_count    0..GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS
  *   weapon_pick_count x u8 weapon_option_index
  *
  * LOADOUT_RESULT, server -> client. The answer to every LOADOUT_SELECT.
@@ -118,6 +121,9 @@
 #define GAME_SERVER_MESSAGE_LOADOUT_SELECT 2u
 #define GAME_SERVER_MESSAGE_LOADOUT_RESULT 3u
 
+/* The most weapons one LOADOUT_SELECT may pick. */
+#define GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS 4u
+
 #define GAME_SERVER_LOADOUT_RESULT_APPLIED 0u
 #define GAME_SERVER_LOADOUT_RESULT_MALFORMED 1u
 #define GAME_SERVER_LOADOUT_RESULT_NOT_A_CAMP 2u
@@ -127,6 +133,7 @@
 #define GAME_SERVER_LOADOUT_RESULT_BAD_OPTION 5u
 #define GAME_SERVER_LOADOUT_RESULT_DEAD 6u
 #define GAME_SERVER_LOADOUT_RESULT_APPLY_FAILED 7u
+/* The same weapon twice, or more than GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS. */
 #define GAME_SERVER_LOADOUT_RESULT_CATEGORY_TAKEN 8u
 
 /*
@@ -218,6 +225,10 @@
  * MISSION_STATE, server -> client. The party level's mission, for a level that
  * has one (game_rule): twice a second to everyone while someone has entered
  * it, and once with phase NONE when it ends. The whole state every time.
+ * The layout below is GAME_SERVER_ABI_VERSION 8's; any change to it takes a new
+ * GAME_SERVER_MISSION_STATE_VERSION. A client reads version first and, when it
+ * is not its own, says so and reads no further: the two builds do not match.
+ *   u8  version              GAME_SERVER_MISSION_STATE_VERSION
  *   u8  phase                GAME_SERVER_MISSION_PHASE_*
  *   u32 elapsed_ms           since the party entered the level
  *   u32 countdown_ms         left of the extraction countdown while one runs;
@@ -225,14 +236,29 @@
  *                            limit; 0 otherwise
  *   i32 remaining_revives    the party's; -1 for unlimited
  *   u8  objective_count
+ *   u8  guard_count
  *   objective_count x {      those the mission has opened so far
  *     u8  kind               GAME_SERVER_MISSION_OBJECTIVE_*
  *     u8  state              GAME_SERVER_MISSION_OBJECTIVE_OPEN ...
+ *     u8  function           GAME_SERVER_ALTAR_FUNCTION_*: what an altar gives
+ *     u8  unlock             GAME_SERVER_ALTAR_UNLOCK_*: what it asks once lit
+ *     u8  flags              GAME_SERVER_MISSION_OBJECTIVE_FLAG_*
  *     u32 net_id             0 once it is gone
  *     f32 x, y, z            where it stands now; where it was put once gone
- *     u16 hp, max_hp         an altar's are 0, or while it is held the tenths of
- *                            a second left and in all
+ *     u16 hp, max_hp         a kill's health; an altar's progress, whichever
+ *                            way it is unlocked: hp of max_hp (1000), full only
+ *                            once it is DONE
+ *     u16 left, total        an altar's, also before it is lit: a hold's tenths
+ *                            of a second; how many guards still to kill, those
+ *                            not out yet among them, and in all; else 0
  *   }
+ *   guard_count x {          guards out and alive
+ *     u8  objective_index    the altar, among the objectives above
+ *     u32 net_id
+ *   }
+ *   The body is exactly that long and at most KERNEL_MAX_GAME_MESSAGE_BYTES.
+ *   Ten objectives leave room for 41 guards; more are left out, last first
+ *   (left still counts them).
  *
  * SCENE_LOAD_FAILED, client -> server. This client could not build the slot.
  * It stays out of the level; the party does not wait for it.
@@ -247,6 +273,10 @@
 #define GAME_SERVER_MESSAGE_SCENE_LOAD_FAILED 10u
 #define GAME_SERVER_MESSAGE_OPEN_UI 11u
 #define GAME_SERVER_MESSAGE_MISSION_STATE 12u
+
+/* MISSION_STATE's first byte. Counts from 16: before it had a version its first
+ * byte was the phase, 0..4. */
+#define GAME_SERVER_MISSION_STATE_VERSION 16u
 
 #define GAME_SERVER_MISSION_PHASE_NONE 0u
 /* Altars left to activate. */
@@ -270,6 +300,26 @@
 /* A boss whose fight's time limit ran out before it was killed: it left, and
  * the mission goes on as for a kill. */
 #define GAME_SERVER_MISSION_OBJECTIVE_TIMED_OUT 4u
+/* An activated altar whose guards are not all dead; they may still be behind
+ * their door. */
+#define GAME_SERVER_MISSION_OBJECTIVE_GUARDS 5u
+
+/* Shown to everyone: a reveal altar was unlocked, and this one is to do. */
+#define GAME_SERVER_MISSION_OBJECTIVE_FLAG_MARKED 0x1u
+/* The altar the mission is about (the king's), and the boss it brings out. */
+#define GAME_SERVER_MISSION_OBJECTIVE_FLAG_BOSS 0x2u
+
+#define GAME_SERVER_ALTAR_FUNCTION_NONE 0u
+#define GAME_SERVER_ALTAR_FUNCTION_STAFF 1u
+/* Any other item: the healing potions. */
+#define GAME_SERVER_ALTAR_FUNCTION_SUPPLIES 2u
+/* Marks the boss's altar and every altar still to do. */
+#define GAME_SERVER_ALTAR_FUNCTION_REVEAL 3u
+
+/* Activating it is all it takes. */
+#define GAME_SERVER_ALTAR_UNLOCK_INSTANT 0u
+#define GAME_SERVER_ALTAR_UNLOCK_HOLD 1u
+#define GAME_SERVER_ALTAR_UNLOCK_GUARDS 2u
 
 /* The interface a prop's open_ui names (1 rest, 2 loadout and 3 camp are the
  * buildings'): the level list. Answered with OPEN_UI, not by going inside. */

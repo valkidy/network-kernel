@@ -244,7 +244,7 @@ void loadout_yaml_allows_an_unarmed_player_only() {
     const std::string agent_error =
         load_with_empty_weapon_slots("26_chaser_grunt.yaml", &ignored);
     std::fprintf(stderr, "chaser_grunt weapon_slots []: %s\n", agent_error.c_str());
-    require(agent_error.find("weapon_slots count must be 1 to 4") != std::string::npos);
+    require(agent_error.find("weapon_slots count must be 1 to 8") != std::string::npos);
 }
 
 }  // namespace
@@ -362,7 +362,7 @@ int main() {
     // The control for every "unchanged" above: the staff does fire.
     require(entity_state(arena.kernel, arena.player).ammo[0] == 2u);
 
-    // Ice Spike's mark stands 90 ticks and the spike falls 15 more.
+    // Ice Spike's mark stands 45 ticks, then its cone breaks through.
     arena.tick(120);
     print_state("after 120 idle ticks", arena);
     const std::uint16_t grunt_end = entity_state(arena.kernel, arena.grunt).hp;

@@ -1,0 +1,29 @@
+# The meteor: meteor_storm_strike_body (19) for the lesser storm.
+id: 87
+name: lesser_meteor_storm_strike_body
+type: standard
+collider_template: projectile_sphere
+damage: 0
+damage_shape: none
+collision_mask: terrain | static_obstacle
+lifetime_ticks: 18
+launch:
+  type: descent
+  elevation_degrees: [45, 60]
+  height: 40.0
+  fall_ticks: 15
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: lesser_meteor_storm_strike_blast
+      position: event.position
+      direction: event.direction
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: lesser_meteor_storm_strike_blast
+      position: event.position
+      direction: event.direction
+# Never sent: clients derive it from the marker at the root of its chain.
+replication: derived

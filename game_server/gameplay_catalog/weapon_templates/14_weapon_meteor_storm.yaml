@@ -9,6 +9,8 @@ category: 2
 weapon_type: targeted_strike
 magazine_size: 1
 reserve_magazines: 3
+# Gone once the last of its four casts is done.
+destroy_when_empty: true
 max_range: 65.0
 fire_action_template: meteor_storm_cast
 reload_action_template: meteor_storm_reload

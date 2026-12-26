@@ -28,8 +28,8 @@ namespace network_example::game_server {
 // 255 is unarmed; see weapon_from_yaml for what changes past 255 weapons.
 inline constexpr std::uint8_t kWeaponIceLance = 0;
 inline constexpr std::uint8_t kWeaponShotgunning = 1;
-inline constexpr std::uint8_t kWeaponRocket = 3;
 inline constexpr std::uint8_t kWeaponBeamRifle = 5;
+inline constexpr std::uint8_t kWeaponFireBall = 25;
 inline constexpr std::uint8_t kWeaponSpammer = 128;
 inline constexpr std::uint8_t kWeaponGrenade = 129;
 inline constexpr std::size_t kWeaponIdCount = 256;
@@ -43,6 +43,9 @@ inline constexpr std::uint32_t kGameRuleConditionGroupActivated = 3;
 inline constexpr std::uint32_t kGameRuleConditionCountdown = 4;
 inline constexpr std::size_t kMaxGameRuleNodes = 64;
 inline constexpr std::uint32_t kMaxGameRuleHoldDrops = 8;
+inline constexpr std::uint32_t kMaxGameRuleRewardItems = 8;
+inline constexpr std::uint32_t kMaxGameRuleGuards = 8;
+inline constexpr std::uint32_t kMaxGameRuleAltars = 16;
 inline constexpr std::size_t kMaxGameRuleEdges = 256;
 inline constexpr std::size_t kMaxGameRuleEffects = 64;
 
@@ -531,9 +534,12 @@ struct ActorTemplateConfig {
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
-        // condition.hold_reward: the weapon item this hold leaves, resolved
-        // with the rule.
-        std::string hold_reward_ref;
+        // `unlock: {type: guards}` and `reward:`, resolved with the rule; a
+        // hold is hold_ticks whichever way it is written. The old
+        // condition.hold_reward is a reward of a weapon item.
+        GameRuleGuardsConfig guards;
+        GameRuleRewardConfig reward;
+        bool reward_must_be_weapon = false;
         GameRuleAssaultConfig assault;
         bool patrols_last_stage = false;
         // `patrol_combat: true`: players in this node's hold are in combat
@@ -549,6 +555,8 @@ struct ActorTemplateConfig {
         std::vector<std::uint32_t> next_node_ids;
     };
     std::vector<GameRuleNodeConfig> game_rule_nodes;
+    // graph.altars, but for the reward items, resolved with the rule.
+    GameRuleAltarsConfig game_rule_altars;
     // graph.hold_drops: {item, count}, resolved with the rule.
     std::string game_rule_hold_drop_ref;
     std::uint32_t game_rule_hold_drop_count = 0;
@@ -584,14 +592,18 @@ struct WeaponCatalogConfig {
     std::array<std::string, kWeaponIdCount> names{};
     std::array<std::uint8_t, kWeaponIdCount> projectile_sync_modes{};
     std::array<std::uint32_t, kWeaponIdCount> collider_template_ids{};
-    // `category:` 0..KERNEL_WEAPON_CATEGORY_COUNT-1, the weapon container slot
-    // a weapon item of this weapon goes in. Numbers, not names: the same four
-    // slots serve wands and guns. Needed only by weapons a weapon item names.
+    // `category:` 0..KERNEL_WEAPON_CATEGORY_COUNT-1, the group a weapon item of
+    // this weapon is shown under. Numbers, not names: the same groups serve
+    // wands and guns. Needed only by weapons a weapon item names.
     std::array<bool, kWeaponIdCount> has_category{};
     std::array<std::uint8_t, kWeaponIdCount> categories{};
     // `harmless: true`: it hurts nobody (Jump, Teleport), so a player using
     // it is not firing at anyone (playtest 2026-12-18 item 21).
     std::array<bool, kWeaponIdCount> harmless{};
+    // `destroy_when_empty: true`: a weapon item of it is destroyed once its
+    // last round is cast, no mp potion refills it, and a demo's
+    // unlimited_reserve passes it over (WA3, 2026-12-26).
+    std::array<bool, kWeaponIdCount> destroy_when_empty{};
 };
 
 struct ActionTemplateConfig {
@@ -662,6 +674,9 @@ struct ActionGraphActionConfig {
     std::uint32_t repeat_count_min = 0;
     std::uint32_t repeat_count_max = 0;
     float repeat_scatter_radius = 0.0f;
+    // `line_spacing` in place of `scatter_radius`: the field above, and its
+    // parameter below, hold the spacing.
+    bool repeat_line = false;
     std::uint32_t repeat_stagger_lifetime_ticks = 0;
     // Set when the matching field above is authored as params.<name>; the
     // binding then supplies it. A bound count is one number or [min, max].
@@ -910,6 +925,8 @@ struct TerrainCatalogConfig {
         float min_radius = 0.0f;                     // metres
         float apart_m = 0.0f;                        // in plan, to the others of this stamp
         std::string tag;
+        std::int32_t drawn = -1;                     // how many go up, already drawn (roll_altars); -1: from the seed
+        bool by_altars = false;                      // a game rule's `altars:` draws count and drawn
     };
     std::vector<RequiredOnCanopy> required_on_canopy;
     // `placements:` (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G5): a hand-placed map,
@@ -1175,6 +1192,8 @@ struct GameServerGameplayConfig {
         KernelVec3 position{};
         float hold_radius = 0.0f;  // 0: the game_rule's own
         bool on_canopy = false;    // a canopy platform's, not a stamp's
+        float platform_radius = 0.0f;  // on_canopy: the platform's
+        float walk_up_meters = 0.0f;   // on_canopy: the walk there from the ground
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

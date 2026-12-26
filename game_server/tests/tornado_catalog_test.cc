@@ -29,10 +29,10 @@
 namespace {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
-// Rocket: a plain projectile weapon. The tornado has no weapon of its own, so
-// this test points the Rocket at it (Fire Floor, which it used to borrow, is
-// retired).
-constexpr std::uint8_t kFireFloor = 3;
+// Grenade Launcher: a plain projectile weapon that fires on the press. The
+// Tornado staff throws a gust first, so this test points the launcher straight
+// at the tornado.
+constexpr std::uint8_t kLauncher = 129;
 constexpr std::uint16_t kPort = 8030;
 
 void require_impl(bool condition, int line, const char* text) {
@@ -265,9 +265,9 @@ void open_arena(
         KernelVec3{0.0f, 1.0f, 0.0f});
     spawn_targets(arena);
 
-    require(catalog.config.weapons.configured[kFireFloor]);
+    require(catalog.config.weapons.configured[kLauncher]);
     KernelWeaponMechanicsDefinition mechanics =
-        catalog.config.weapons.definitions[kFireFloor];
+        catalog.config.weapons.definitions[kLauncher];
     mechanics.projectile_template_id = tornado->definition.projectile_template_id;
     require(Kernel_ServerSetEntityWeaponMechanics(
         arena.kernel, arena.player, &mechanics));
@@ -282,7 +282,7 @@ void open_arena(
     combat.move_speed_meters_per_second = 5.0f;
     combat.hitbox_center = KernelVec3{0.0f, 0.9f, 0.0f};
     combat.hitbox_half_extents = KernelVec3{0.35f, 0.9f, 0.35f};
-    combat.weapon_ids[0] = kFireFloor;
+    combat.weapon_ids[0] = kLauncher;
     combat.ammo[0] = mechanics.magazine_size;
     combat.reserve_magazines[0] = 2;
     require(Kernel_ServerSetEntityCombatState(arena.kernel, arena.player, &combat));
@@ -322,7 +322,7 @@ void the_tornado_pulls_and_hurts_only_what_it_reaches() {
     const float bystander_y = entity_state(arena.kernel, arena.bystander).position.y;
 
     const KernelServerEntityState target = entity_state(arena.kernel, arena.target);
-    arena.fire(kFireFloor, KernelVec3{target.position.x, arena.ground + 1.0f, 0.0f});
+    arena.fire(kLauncher, KernelVec3{target.position.x, arena.ground + 1.0f, 0.0f});
 
     float target_highest = -1000.0f;
     float bystander_highest = -1000.0f;
@@ -413,7 +413,7 @@ void the_tornado_reaches_a_hovering_airship() {
     require(altitude > 12.0f);
     const std::uint16_t airship_hp = hovering.hp;
 
-    arena.fire(kFireFloor, KernelVec3{hovering.position.x, arena.ground + 1.0f, 0.0f});
+    arena.fire(kLauncher, KernelVec3{hovering.position.x, arena.ground + 1.0f, 0.0f});
     float lowest = 1000.0f;
     float highest = -1000.0f;
     float moved = 0.0f;

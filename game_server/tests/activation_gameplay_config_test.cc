@@ -128,18 +128,18 @@ int main() {
     }
     require(invalid_event_expression_rejected);
 
-    const auto rocket = std::find_if(
+    const auto grenade = std::find_if(
         catalog.projectile_templates.begin(),
         catalog.projectile_templates.end(),
         [](const KernelProjectileTemplateDefinition& value) {
-            return value.projectile_template_id == 3;
+            return value.projectile_template_id == 7;
         });
-    require(rocket != catalog.projectile_templates.end());
+    require(grenade != catalog.projectile_templates.end());
     require(
-        rocket->mechanics.projectile_impact_trigger.action_type ==
+        grenade->mechanics.projectile_impact_trigger.action_type ==
         KernelEntityTriggerActionType_SpawnProjectile);
     require(
-        rocket->mechanics.projectile_impact_trigger
+        grenade->mechanics.projectile_impact_trigger
             .spawn_projectile_template_id == 8);
 
     KernelConfig kernel_config{};

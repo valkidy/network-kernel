@@ -692,7 +692,7 @@ bool ItemGameplaySystem::submit_request(
                 reject(&outcome, KernelGameplayRequestRejection_InventoryFull);
                 goto record_outcome;
             }
-            // Four weapons, any kind, one of each: a full container gives up
+            // Weapons of any kind, one of each: a full container gives up
             // the one in hand, which goes down where the taker went in,
             // which is where it comes out (D11).
             if (weapon_item && holds_weapon_id(engine.item_store_, *own, definition->weapon_id)) {
@@ -1101,7 +1101,7 @@ bool ItemGameplaySystem::submit_request(
                 reject(&outcome, KernelGameplayRequestRejection_InventoryFull);
                 goto record_outcome;
             }
-            // Four weapons, any kind, one of each. A full container gives up
+            // Weapons of any kind, one of each. A full container gives up
             // the one in hand, to the picker's feet (D11) or, in the air, the
             // ground below them. Its magazine is written back to it when the
             // loadout is rebuilt, after this request.

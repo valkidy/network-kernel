@@ -1,19 +1,21 @@
 // Drop tags (K12, design D19/D22/D23, 2026-10-07), end to end on a listen host
 // with the shipped catalog.
 //
-// The scene puts a fire ball (a map weapon) and a quest relic near the spawn:
+// The scene puts a Meteor Storm (a map weapon) and a quest relic near the spawn:
 // the shipped catalog with them added to the initial camp's `scene_items:`, in
-// a temporary copy -- the shipped camp lays out only a Jump staff, since every
+// a temporary copy -- the shipped camp lays out nothing, since every
 // entity placed moves the net ids that order-sensitive tests key on.
 // Their tags are set where they are made -- the relic's by its template, the
 // rifle's because the map placed it -- and travel with them. Reapplying a
 // loadout (a camp pick, a respawn) clears only untagged things: the relic
-// stays, and the map weapon stays unless the pick wants its category, in which
-// case it goes to the player's feet, as a same-category pickup would put it.
+// stays, and the map weapons stay unless they and the pick are more than the
+// eight a player carries, in which case the last goes to the player's feet, as a
+// pickup into a full container would put one.
 // Fungible stacks merge only on an equal tag, and a split keeps its source's.
 // A death (K11) puts the tagged on the ground round the body and leaves the
 // untagged for the respawn to replace.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -56,10 +58,9 @@ std::filesystem::path catalog_root() {
         "gameplay_catalog";
 }
 
-// The shipped catalog with a fire ball and a quest relic laid near the spawn.
+// The shipped catalog with a Meteor Storm and a quest relic laid near the spawn.
 // They go into the initial camp's own `scene_items:` -- the scene the root
-// starts on, whose list replaces any the root has -- after the Jump staff it
-// already lays out (2026-12-10).
+// starts on, whose list replaces any the root has.
 gs::GameServerGameplayConfig catalog_with_scene_items() {
     const char* tmp = std::getenv("TEST_TMPDIR");
     require(tmp != nullptr);
@@ -72,11 +73,12 @@ gs::GameServerGameplayConfig catalog_with_scene_items() {
     require(in.good());
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    const std::string key = "\nscene_items:\n";
+    const std::string key = "\nplayer_barriers:\n";
     const std::size_t items = text.find(key);
     require(items != std::string::npos);
-    text.insert(items + key.size(),
-                "  - item_template: stateful_weapon_fire_ball\n"
+    text.insert(items + 1u,
+                "scene_items:\n"
+                "  - item_template: stateful_weapon_meteor_storm\n"
                 "    position: {x: -6.0, y: 0.1, z: 0.0}\n"
                 "  - item_template: stateful_quest_relic\n"
                 "    position: {x: -6.0, y: 0.1, z: 3.0}\n");
@@ -226,6 +228,14 @@ struct Harness {
     }
 };
 
+std::uint32_t weapon_of(const gs::GameServerGameplayConfig& config, std::uint32_t item_template) {
+    for (const gs::ItemTemplateConfig& item : config.item_templates) {
+        if (item.definition.item_template_id == item_template) return item.definition.weapon_id;
+    }
+    require(false);
+    return 0;
+}
+
 // Finds the world item of `item_template` and returns {item, prop}.
 std::pair<KernelItemInstanceId, std::uint32_t> world_item(
     Harness& harness, std::uint32_t item_template) {
@@ -247,11 +257,10 @@ std::pair<KernelItemInstanceId, std::uint32_t> world_item(
 
 int main() {
     const gs::GameServerGameplayConfig config = catalog_with_scene_items();
-    // Its two, after the camp's own Jump staff.
-    require(config.scene_items.size() == 3u);
+    require(config.scene_items.size() == 2u);
     const std::uint32_t relic_item = item_id(config, "stateful_quest_relic");
-    const std::uint32_t beam_item = item_id(config, "stateful_weapon_fire_ball");
-    const std::uint32_t sky_item = item_id(config, "stateful_weapon_sky_laser");
+    const std::uint32_t beam_item = item_id(config, "stateful_weapon_meteor_storm");
+    const std::uint32_t sky_item = item_id(config, "stateful_weapon_rolling_thunder");
     const std::uint32_t potion_item = item_id(config, "fungible_potion");
     const gs::ActorTemplateConfig* camp_template = nullptr;
     for (const gs::EntityTemplateConfig& candidate : config.entity_templates) {
@@ -269,8 +278,10 @@ int main() {
     };
     const std::uint8_t pick_rifle = weapon_option(item_id(config, "stateful_weapon_ice_lance"));
     const std::uint8_t pick_sky = weapon_option(sky_item);
-    const std::uint8_t pick_shotgun = weapon_option(item_id(config, "stateful_weapon_shotgunning"));
-    const std::uint8_t pick_rocket = weapon_option(item_id(config, "stateful_weapon_rocket"));
+    const std::uint8_t pick_chain =
+        weapon_option(item_id(config, "stateful_weapon_chain_lightning"));
+    const std::uint8_t pick_missile =
+        weapon_option(item_id(config, "stateful_weapon_magic_missile"));
 
     const std::vector<std::uint8_t> scene = read_ground_scene();
     KernelConfig kernel_config{};
@@ -315,9 +326,8 @@ int main() {
     require(harness.item(beam).drop_tag == KERNEL_DROP_TAG_MAP_WEAPON);
     require(harness.item(relic).drop_tag == KERNEL_DROP_TAG_QUEST);
 
-    // Picked up, both keep their tags. The default loadout fills all four
-    // weapon slots, so the fire ball takes the place of the one in hand (the
-    // first), which goes to the feet.
+    // Picked up, both keep their tags. The map weapon takes the slot after the
+    // default loadout's.
     harness.stand_at(harness.state_of(beam_prop).position);
     require(harness.request(KernelDomainAction_Pickup, beam, beam_prop).status ==
             KernelGameplayRequestStatus_Committed);
@@ -328,10 +338,28 @@ int main() {
     require(harness.holds(items, relic));
     require(harness.item(beam).drop_tag == KERNEL_DROP_TAG_MAP_WEAPON);
     require(harness.item(relic).drop_tag == KERNEL_DROP_TAG_QUEST);
-    require(default_weapons.size() == 4u && default_weapons[0] != 25u);
-    std::vector<std::uint32_t> with_fire_ball = default_weapons;
-    with_fire_ball[0] = 25u;
-    require(harness.weapons() == with_fire_ball);
+    require(std::count(default_weapons.begin(), default_weapons.end(), 14u) == 0);
+    std::vector<std::uint32_t> carried = default_weapons;
+    carried.push_back(14u);
+    require(harness.weapons() == carried);
+
+    // More map weapons, up to the eight a player carries (WA4).
+    std::vector<KernelItemInstanceId> map_weapons{beam};
+    std::vector<std::uint32_t> map_weapon_ids{14u};
+    for (const char* name : {"stateful_weapon_call_lightning", "stateful_weapon_teleport",
+                             "stateful_weapon_tornado", "stateful_weapon_lock_on_magic_missile"}) {
+        if (carried.size() == KERNEL_MAX_WEAPON_SLOTS) break;
+        const std::uint32_t weapon = weapon_of(config, item_id(config, name));
+        if (std::count(carried.begin(), carried.end(), weapon) != 0) continue;
+        KernelItemInstanceId item = 0;
+        require(Kernel_ServerCreateInventoryItem(kernel, item_id(config, name), 1u, weapons, &item));
+        require(Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON));
+        map_weapons.push_back(item);
+        map_weapon_ids.push_back(weapon);
+        carried.push_back(weapon);
+    }
+    require(carried.size() == 8u);
+    require(harness.weapons() == carried);
 
     // Death (K11): the tagged go to the ground round the body, as
     // themselves; the untagged stay for the respawn to replace. The player
@@ -357,11 +385,14 @@ int main() {
     require(relic_view.drop_tag == KERNEL_DROP_TAG_QUEST);
     require(!harness.holds(weapons, beam));
     require(!harness.holds(items, relic));
+    for (const KernelItemInstanceId item : map_weapons) {
+        require(harness.item(item).residency == KernelItemResidency_World);
+        require(!harness.holds(weapons, item));
+    }
     // The control: everything untagged is still on the body -- one item fewer
-    // (the relic), and the default weapons other than the map one.
+    // (the relic), and the default weapons.
     require(harness.slots(items).size() == items_before_death - 1u);
-    require((harness.weapons() ==
-             std::vector<std::uint32_t>(default_weapons.begin() + 1, default_weapons.end())));
+    require(harness.weapons() == default_weapons);
     {
         const KernelServerEntityState lying_beam = harness.state_of(beam_view.prop_entity_id);
         const KernelServerEntityState lying_relic = harness.state_of(relic_view.prop_entity_id);
@@ -370,9 +401,9 @@ int main() {
                                lying->position.z - death_point.z) < 1.5f);
             require(lying->position.y < 1.0f);
         }
-        // Spread, not stacked.
+        // Spread, not stacked: six drops on a 1 m ring lie 1 m apart.
         require(std::hypot(lying_beam.position.x - lying_relic.position.x,
-                           lying_beam.position.z - lying_relic.position.z) > 1.0f);
+                           lying_beam.position.z - lying_relic.position.z) > 0.9f);
     }
 
     // The respawn reapplies the default loadout over what is left.
@@ -382,18 +413,23 @@ int main() {
     require(harness.item(beam).residency == KernelItemResidency_World);
     require(harness.item(relic).residency == KernelItemResidency_World);
 
-    // Both can be picked back up, still tagged; the fire ball swaps the
-    // weapon in hand out again.
+    // All can be picked back up, still tagged: eight in hand again.
     harness.stand_at(harness.state_of(relic_view.prop_entity_id).position);
     require(harness.request(KernelDomainAction_Pickup, relic, relic_view.prop_entity_id).status ==
             KernelGameplayRequestStatus_Committed);
     require(harness.holds(items, relic));
     require(harness.item(relic).drop_tag == KERNEL_DROP_TAG_QUEST);
 
-    // A camp pick that leaves a slot free keeps the map weapon.
-    harness.stand_at(harness.state_of(beam_view.prop_entity_id).position);
-    require(harness.request(KernelDomainAction_Pickup, beam, beam_view.prop_entity_id).status ==
-            KernelGameplayRequestStatus_Committed);
+    for (const KernelItemInstanceId item : map_weapons) {
+        const std::uint32_t prop = harness.item(item).prop_entity_id;
+        harness.stand_at(harness.state_of(prop).position);
+        require(harness.request(KernelDomainAction_Pickup, item, prop).status ==
+                KernelGameplayRequestStatus_Committed);
+        require(harness.item(item).drop_tag == KERNEL_DROP_TAG_MAP_WEAPON);
+    }
+    require(harness.weapons() == carried);
+
+    // A camp pick that leaves slots free keeps the map weapons.
     std::uint32_t camp = 0;
     {
         std::vector<KernelServerEntityState> props(512);
@@ -418,18 +454,45 @@ int main() {
     auto [applied, weapon_count] = harness.select(camp, {0}, {pick_rifle});
     require(applied == GAME_SERVER_LOADOUT_RESULT_APPLIED);
     require(weapon_count == 1u);
-    require((harness.weapons() == std::vector<std::uint32_t>{25u, 0u}));
-    require(harness.holds(weapons, beam));
+    {
+        // The pick fills the first slot the default loadout left.
+        std::vector<std::uint32_t> expected = map_weapon_ids;
+        expected.insert(expected.begin(), 0u);
+        require(harness.weapons() == expected);
+    }
+    for (const KernelItemInstanceId item : map_weapons) require(harness.holds(weapons, item));
     require(harness.holds(items, relic));
 
-    // A pick of four fills every slot: the map weapon goes to the feet, tag
-    // and all, and the last pick takes its slot.
+    // A pick of four beside five map weapons is one too many: the map weapon
+    // in the last slot goes to the feet, tag and all, and the last pick takes its slot.
+    while (map_weapons.size() < 5u) {
+        // One the default loadout, the picks and the map weapons all lack.
+        KernelItemInstanceId item = 0;
+        for (const char* name : {"stateful_weapon_beam_rifle", "stateful_weapon_magic_missile",
+                                 "stateful_weapon_chain_lightning"}) {
+            if (Kernel_ServerCreateInventoryItem(
+                    kernel, item_id(config, name), 1u, weapons, &item)) break;
+        }
+        require(item != 0u);
+        require(Kernel_ServerSetItemDropTag(kernel, item, KERNEL_DROP_TAG_MAP_WEAPON));
+        map_weapons.push_back(item);
+    }
+    const KernelItemInstanceId last_map_weapon = harness.slots(weapons).back().item_instance_id;
     auto [applied_sky, sky_count] =
-        harness.select(camp, {0}, {pick_rifle, pick_sky, pick_shotgun, pick_rocket});
+        harness.select(camp, {0}, {pick_rifle, pick_sky, pick_chain, pick_missile});
     require(applied_sky == GAME_SERVER_LOADOUT_RESULT_APPLIED);
     require(sky_count == 4u);
-    require((harness.weapons() == std::vector<std::uint32_t>{3u, 0u, 15u, 1u}));
-    beam_view = harness.item(beam);
+    {
+        const std::vector<std::uint32_t> now = harness.weapons();
+        require(now.size() == 8u);
+        for (const std::uint32_t id : {0u, 15u, 18u, 19u}) {
+            require(std::count(now.begin(), now.end(), id) == 1);
+        }
+        for (const KernelItemInstanceId item : map_weapons) {
+            require(harness.holds(weapons, item) == (item != last_map_weapon));
+        }
+    }
+    beam_view = harness.item(last_map_weapon);
     require(beam_view.residency == KernelItemResidency_World);
     require(beam_view.drop_tag == KERNEL_DROP_TAG_MAP_WEAPON);
     {

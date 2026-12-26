@@ -8,12 +8,12 @@ LevelEditor.unity 匯出，並由 `stamps.require` 保證每張地圖都有。
 
 | stamp | 檔名（`game_server/gameplay_catalog/stamp_templates/`） | 邊長 | 提供 | 每張地圖 |
 |---|---|---|---|---|
-| 祭壇 | `5_stamp_altar_ground_0001` | 12 m | tag `altar_ground`，`hold_radius: 13` | 1–3 座 |
+| 祭壇 | `5_stamp_altar_ground_0001` | 12 m | tag `altar_ground`，`hold_radius: 13` | 3–5 座 |
 | 國王場地 | `6_stamp_king_arena_0001` | 48 m | tag `king_arena` | 1 |
 | 關卡入口 | `7_stamp_level_entrance_0001` | 12 m | `level_gate_exit`（玩家抵達處） | 1 |
 | 關卡出口 | `8_stamp_level_exit_0001` | 12 m | `level_gate_entrance`（回營地的門） | 1 |
 
-祭壇一共 3 座，其中 0–2 座由 seed 決定改放樹冠平台，**那些不用 stamp**：stamp 是地面的高度圖，
+祭壇一共 5–7 座（2026-12-26 起，數量與功能由 seed 決定），其中 0–2 座由 seed 決定改放樹冠平台，**那些不用 stamp**：stamp 是地面的高度圖，
 放不到離地 24 m 的平台上。
 
 ## 2. 高度圖（全部適用）
@@ -105,7 +105,7 @@ layout 的硬限制不變：離地圖邊緣至少 12 m，外圈 4–24 m 不能�
 | 1 座 | 809 m | 657–996 m |
 | 2 座 | 816 m | 660–967 m |
 
-場景 14 固定用 seed 35：一座在樹冠上，727 m，祭壇彼此至少隔 77 m。
+場景 14 固定用 seed 74（2026-12-26 起）：7 座祭壇，兩座在樹冠上，路線 803 m。
 
 ## 7. 改了 stamp 之後
 

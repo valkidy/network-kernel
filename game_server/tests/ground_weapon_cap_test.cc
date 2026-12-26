@@ -2,7 +2,7 @@
 // kMaxGroundWeaponsPerScene in one scene, the one that landed first goes.
 //
 // On a listen host with the shipped catalog. Only what a loadout gives counts:
-// a map weapon (the camp's Jump staff, or one tagged as a hold reward is) is
+// a map weapon (one the map laid out, or one tagged as a hold reward is) is
 // neither counted nor removed, and other items are not weapons. Picked up and
 // put down again, a weapon has just landed. Each scene slot has its own count.
 
@@ -108,7 +108,13 @@ struct Harness {
 }  // namespace
 
 int main() {
-    const gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config();
+    gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config();
+    // The shipped camp lays out no weapon, so this one puts a Jump staff there.
+    gs::SceneItemConfig map_item{};
+    map_item.item_template_ref = "stateful_weapon_jump";
+    map_item.item_template_id = item_id(config, "stateful_weapon_jump");
+    map_item.position = KernelVec3{-13.76f, 4.0f, -14.11f};
+    config.scene_items.push_back(map_item);
     const std::uint32_t staff = item_id(config, "stateful_weapon_ice_spike");
     const std::uint32_t reward = item_id(config, "stateful_weapon_fire_ball");
     const std::uint32_t potion = item_id(config, "fungible_potion");
@@ -142,7 +148,7 @@ int main() {
     KernelLocalPlayerInfo local{};
     require(Kernel_GetLocalPlayerInfo(kernel, &local));
 
-    // The camp's own Jump staff, laid out by the map.
+    // The Jump staff laid out by the map.
     KernelItemInstanceId map_staff = 0;
     {
         std::vector<KernelServerEntityState> props(512);

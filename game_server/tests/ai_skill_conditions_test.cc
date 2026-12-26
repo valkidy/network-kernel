@@ -1,6 +1,6 @@
 // W5b (M3, AI `when` for every skill type): a weapon skill obeys its
 // `when`, `once` and `shared` like an item skill does. The shipped mage gets
-// the rocket as a second weapon, usable only with speed_up on.
+// the Grenade Launcher ("rocket" below) as a second weapon, usable only with speed_up on.
 //   - without the status it never fires the rocket;
 //   - with it, once: exactly one rocket however long the status lasts;
 //   - two mages sharing a group of one place: one rocket between them.
@@ -35,6 +35,8 @@ void require_impl(bool condition, int line, const char* text) {
 }
 #define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
 
+// Grenade Launcher (the player Rocket this used was removed 2026-12-26).
+constexpr std::uint32_t kLauncher = 129u;
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr KernelQuat kIdentityRotation{0.0f, 0.0f, 0.0f, 1.0f};
 
@@ -107,10 +109,10 @@ std::uint32_t rockets_fired(const Scenario& scenario, int quiet, int boosted,
     fs::copy(catalog_root(), root, fs::copy_options::recursive);
     const fs::path mage_file = root / "entity_templates" / "31_gingerbread_mage.yaml";
     YAML::Node mage = YAML::LoadFile(mage_file.string());
-    mage["weapon_slots"].push_back(3);
+    mage["weapon_slots"].push_back(static_cast<int>(kLauncher));
     YAML::Node rocket;
     rocket["use"]["type"] = "weapon";
-    rocket["use"]["value"] = 3;
+    rocket["use"]["value"] = static_cast<int>(kLauncher);
     rocket["when"]["range_meters"]["min"] = 4.0;
     rocket["when"]["range_meters"]["max"] = 25.0;
     rocket["when"]["status"] = "speed_up";
@@ -187,7 +189,7 @@ std::uint32_t rockets_fired(const Scenario& scenario, int quiet, int boosted,
     step();
     std::vector<KernelServerEntityState> before;
     for (std::uint32_t id : mages) before.push_back(state_of(id));
-    const std::size_t rocket_slot = slot_of(before.front(), 3u);
+    const std::size_t rocket_slot = slot_of(before.front(), kLauncher);
     require(rocket_slot < KERNEL_MAX_WEAPON_SLOTS);
     std::uint32_t rockets = 0;
     for (int tick = 0; tick < quiet + boosted; ++tick) {

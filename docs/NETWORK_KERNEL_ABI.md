@@ -34,7 +34,10 @@ containers: `KernelItemTemplateDefinition` appended `is_weapon`, `weapon_id`,
 `weapon_category` and a reserved byte; `KERNEL_WEAPON_CATEGORY_COUNT` (4),
 `KERNEL_PORTABLE_FIELD_WEAPON_AMMO` / `_RESERVE` and `KERNEL_HELD_WEAPON_NONE`
 (255; no weapon may use the id) are new; `Kernel_ServerCreateWeaponContainer`
-gives an owner a weapon container whose contents are its loadout;
+gives an owner a weapon container whose contents are its loadout
+(`KERNEL_MAX_WEAPON_SLOTS`, 8, slots since 2026-12-26, one per category before;
+the category count is now only how many display groups there are, and no ABI
+version marks the change: no layout, export or wire format moved);
 `KernelInventoryContainerView.reserved0` became `container_kind`; and
 `RenderEntityState`'s reserved bytes after `shelter_seat` became
 `held_weapon_id` and `has_held_weapon` (size unchanged). Snapshot schema 28

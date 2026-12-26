@@ -829,7 +829,22 @@ int main() {
     require(!weapon_decoded.entities[1].has_owner_weapon_state);
 
 
-    // A slot past the four a combat state can hold is not a weapon anyone owns;
+    // Every slot a combat state can hold decodes, the last included.
+    for (std::uint8_t slot = 4; slot < KERNEL_MAX_WEAPON_SLOTS; ++slot) {
+        network_example::WorldSnapshot slot_snapshot;
+        network_example::EntitySnapshot slot_player = player;
+        slot_player.active_weapon_slot = slot;
+        slot_snapshot.entities.push_back(slot_player);
+        const std::vector<std::uint8_t> slot_packet =
+            network_example::encode_snapshot_packet(slot_snapshot, 44);
+        network_example::WorldSnapshot slot_decoded;
+        require(network_example::decode_snapshot_packet(
+            slot_packet.data(), slot_packet.size(), &slot_decoded));
+        require(slot_decoded.entities.size() == 1u);
+        require(slot_decoded.entities[0].active_weapon_slot == slot);
+    }
+
+    // A slot past the eight a combat state can hold is not a weapon anyone owns;
     // the decoder refuses the packet rather than hand the client an index it
     // would read out of bounds.
     network_example::WorldSnapshot bad_slot_snapshot;

@@ -52,11 +52,8 @@ movement:
   # player_barrier: a scene's invisible edge walls (player_barriers,
   # map_edge_barrier) stop the player and nothing else.
   collision_mask: terrain | static_obstacle | actor | limb | player_barrier
-weapon_slots:
-  - 13 # 3
-  - 14 # 1
-  - 17 # 15 # 7
-  - 0
+# Ice Lance, Fire Ball, Jump, from every entrance.
+weapon_slots: [0, 25, 30]
 active_weapon_slot: 0
 inventory_slot_capacity: 16
 inventory_slots:
