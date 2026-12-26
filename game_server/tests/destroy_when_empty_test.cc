@@ -328,6 +328,124 @@ void catalog_rules(const gs::GameServerGameplayConfig& plain,
     }
 }
 
+// A listen host on the test's flat ground, its player standing in the middle.
+Host open_host(const gs::GameServerGameplayConfig& config, std::uint16_t port) {
+    const std::vector<std::uint8_t> scene = read_ground_scene();
+    KernelConfig kernel_config{};
+    kernel_config.mode = KernelMode_ListenServer;
+    kernel_config.tick.server_tick_rate = 30;
+    kernel_config.tick.snapshot_rate = 15;
+    kernel_config.max_events = 4096;
+    kernel_config.max_render_states = 512;
+    KernelHandle* kernel = Kernel_Create(&kernel_config);
+    require(kernel != nullptr);
+    require(gs::load_kernel_gameplay_catalog(kernel, config));
+    KernelStaticCollisionSceneConfig scene_config{};
+    scene_config.struct_size = sizeof(scene_config);
+    scene_config.artifact_bytes = scene.data();
+    scene_config.artifact_size = static_cast<std::uint32_t>(scene.size());
+    scene_config.scene_id = config.static_collision_scene.scene_id;
+    scene_config.collider_id = config.static_collision_scene.collider_id;
+    scene_config.collision_layer = config.static_collision_scene.collision_layer;
+    require(Kernel_SetStaticCollisionScene(kernel, &scene_config));
+    require(Kernel_StartListenServer(kernel, port));
+    KernelLocalPlayerInfo local{};
+    require(Kernel_GetLocalPlayerInfo(kernel, &local));
+    Host host{kernel, new gs::GameServer(kernel, config), local.player_net_id, local.peer_id};
+    for (int index = 0; index < 30; ++index) host.step(kIceLance);
+    // Onto this test's ground; the level's own spawn is past its edge.
+    const KernelVec3 start{0.0f, 0.5f, 0.0f};
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    require(Kernel_ServerSetEntityTransform(kernel, host.player, &start, &facing));
+    for (int index = 0; index < 10; ++index) host.step(kIceLance);
+
+    KernelInventoryContainerView owned[4]{};
+    for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
+    const std::uint32_t count =
+        Kernel_CopyOwnedInventoryContainers(kernel, host.player, owned, 4u);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        if (owned[index].container_kind == KernelInventoryContainerKind_Weapons) {
+            host.weapons = owned[index].inventory_container_id;
+        } else {
+            host.items = owned[index].inventory_container_id;
+        }
+    }
+    require(host.weapons != 0u);
+    require(host.items != 0u);
+    return host;
+}
+
+void close_host(Host* host) {
+    Kernel_Destroy(host->kernel);
+    delete host->server;
+}
+
+// Kills the player and waits out the respawn, asking for no weapon, so what
+// the respawn put in hand is still there.
+void die_and_respawn(const gs::GameServerGameplayConfig& config, Host* host) {
+    require(Kernel_ServerSetEntityHealth(host->kernel, host->player, 0u));
+    KernelEvent died{};
+    died.type = KernelEventType_EntityDied;
+    died.net_id = host->player;
+    host->server->handle_event(died);
+    host->idle(KERNEL_HELD_WEAPON_NONE, static_cast<int>(std::lround(
+        config.player.respawn.delay_seconds * 30.0f)) + 5);
+    require(host->me().hp != 0u);
+}
+
+// The demo camp's (scene 15) own loadout, bottomless reserves and all: its
+// Lesser Meteor Storm still has two casts and breaks, sits beside a full
+// Meteor Storm, and is back whole after a death, with Ice Lance in hand.
+void demo_respawn(const gs::GameServerGameplayConfig& demo) {
+    Host host = open_host(demo, 8145);
+    const std::vector<std::uint32_t> issued{kIceLance, kFireBall, kLesserMeteor, kJump};
+    require(host.loadout() == issued);
+    require(host.server_hand() == kIceLance && host.in_hand() == kIceLance);
+    require(host.left(kLesserMeteor) == std::make_pair(1, 1));
+    require(host.left(kFireBall).second == 65535);
+
+    KernelItemInstanceId full = 0;
+    std::uint32_t prop = 0;
+    const KernelVec3 at = host.beside();
+    require(Kernel_ServerCreateWorldItem(
+        host.kernel, item_id(demo, "stateful_weapon_meteor_storm"), 1u, &at, &full, &prop));
+    host.idle(kIceLance, 3);
+    require(host.request(KernelDomainAction_Pickup, full, prop).status ==
+            KernelGameplayRequestStatus_Committed);
+    require(host.has(kMeteor) && host.has(kLesserMeteor));
+    require(host.left(kMeteor) == std::make_pair(1, 3));
+
+    host.idle(kLesserMeteor, 5);
+    host.cast(kLesserMeteor);
+    host.reload(kLesserMeteor);
+    require(host.left(kLesserMeteor) == std::make_pair(1, 0));
+    host.cast(kLesserMeteor);
+    host.idle(kLesserMeteor, 25);
+    require(!host.has(kLesserMeteor) && host.has(kMeteor));
+    // The first weapon left that is no support staff.
+    require(host.server_hand() == kIceLance);
+    host.idle(kIceLance, 120);
+
+    // As an altar's would be: it stays where its owner died.
+    require(Kernel_ServerSetItemDropTag(host.kernel, full, KERNEL_DROP_TAG_MAP_WEAPON));
+    die_and_respawn(demo, &host);
+    require(host.loadout() == issued);
+    require(host.server_hand() == kIceLance);
+    require(host.left(kLesserMeteor) == std::make_pair(1, 1));
+
+    // One cast in, a death tops it up to two again.
+    host.recentre();
+    host.idle(kLesserMeteor, 90);
+    host.cast(kLesserMeteor);
+    host.idle(kLesserMeteor, 120);
+    require(host.left(kLesserMeteor).second <= 1 && host.left(kLesserMeteor).first == 0);
+    die_and_respawn(demo, &host);
+    require(host.loadout() == issued);
+    require(host.server_hand() == kIceLance);
+    require(host.left(kLesserMeteor) == std::make_pair(1, 1));
+    close_host(&host);
+}
+
 }  // namespace
 
 int main() {
@@ -356,49 +474,8 @@ int main() {
     const std::uint32_t lightning_item = item_id(config, "stateful_weapon_call_lightning");
     const std::uint32_t tornado_item = item_id(config, "stateful_weapon_tornado");
     const std::uint32_t mp_potion = item_id(config, "fungible_mp_potion");
-    const std::vector<std::uint8_t> scene = read_ground_scene();
-    KernelConfig kernel_config{};
-    kernel_config.mode = KernelMode_ListenServer;
-    kernel_config.tick.server_tick_rate = 30;
-    kernel_config.tick.snapshot_rate = 15;
-    kernel_config.max_events = 4096;
-    kernel_config.max_render_states = 512;
-    KernelHandle* kernel = Kernel_Create(&kernel_config);
-    require(kernel != nullptr);
-    require(gs::load_kernel_gameplay_catalog(kernel, config));
-    KernelStaticCollisionSceneConfig scene_config{};
-    scene_config.struct_size = sizeof(scene_config);
-    scene_config.artifact_bytes = scene.data();
-    scene_config.artifact_size = static_cast<std::uint32_t>(scene.size());
-    scene_config.scene_id = config.static_collision_scene.scene_id;
-    scene_config.collider_id = config.static_collision_scene.collider_id;
-    scene_config.collision_layer = config.static_collision_scene.collision_layer;
-    require(Kernel_SetStaticCollisionScene(kernel, &scene_config));
-    require(Kernel_StartListenServer(kernel, 8144));
-    gs::GameServer server(kernel, config);
-    KernelLocalPlayerInfo local{};
-    require(Kernel_GetLocalPlayerInfo(kernel, &local));
-    Host host{kernel, &server, local.player_net_id, local.peer_id};
-    for (int index = 0; index < 30; ++index) host.step(kIceLance);
-    // Onto this test's ground; the level's own spawn is past its edge.
-    const KernelVec3 start{0.0f, 0.5f, 0.0f};
-    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
-    require(Kernel_ServerSetEntityTransform(kernel, host.player, &start, &facing));
-    for (int index = 0; index < 10; ++index) host.step(kIceLance);
-
-    KernelInventoryContainerView owned[4]{};
-    for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
-    const std::uint32_t count =
-        Kernel_CopyOwnedInventoryContainers(kernel, host.player, owned, 4u);
-    for (std::uint32_t index = 0; index < count; ++index) {
-        if (owned[index].container_kind == KernelInventoryContainerKind_Weapons) {
-            host.weapons = owned[index].inventory_container_id;
-        } else {
-            host.items = owned[index].inventory_container_id;
-        }
-    }
-    require(host.weapons != 0u);
-    require(host.items != 0u);
+    Host host = open_host(config, 8144);
+    KernelHandle* kernel = host.kernel;
     require(Kernel_ServerClearInventoryContainer(kernel, host.items));
     require(host.loadout() == (std::vector<std::uint32_t>{kJump, kIceLance, kLightning}));
     host.arm({lance_item, lightning_item});
@@ -763,24 +840,15 @@ int main() {
     host.cast(kTornado);
     // It dies inside the recovery: nothing empty is left on the ground.
     require(host.has(kTornado));
-    require(Kernel_ServerSetEntityHealth(kernel, host.player, 0u));
-    {
-        KernelEvent died{};
-        died.type = KernelEventType_EntityDied;
-        died.net_id = host.player;
-        server.handle_event(died);
-    }
-    // Asking for nothing, so what the respawn put in hand is still there.
-    host.idle(KERNEL_HELD_WEAPON_NONE, static_cast<int>(std::lround(
-        config.player.respawn.delay_seconds * 30.0f)) + 5);
-    require(host.me().hp != 0u);
+    die_and_respawn(config, &host);
     require(host.loadout() == (std::vector<std::uint32_t>{kJump, kIceLance, kLightning}));
     require(host.server_hand() == kJump);
     require(host.left(kLightning) == std::make_pair(1, 3));
     require(host.item(altar).residency == KernelItemResidency_Terminal);
     require(host.of_type(KernelEntityType_Prop, tornado_item).empty());
 
-    Kernel_Destroy(kernel);
+    close_host(&host);
+    demo_respawn(demo);
     std::puts("destroy_when_empty_test passed");
     return 0;
 }

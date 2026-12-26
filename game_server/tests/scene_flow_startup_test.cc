@@ -828,16 +828,20 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(GameServer_GetSceneTemplateCount(server.kernel) == 1u);
     world.settle(0.2);
     const KernelServerEntityState armed = world.state_of(player);
-    bool lance = false, fire_ball = false;
+    // Ice Lance in hand, and with it Fire Ball, Lesser Meteor Storm and Jump:
+    // on joining, on arriving in the level and on coming home.
+    const auto demo_loadout = [](const KernelServerEntityState& state) {
+        const std::vector<std::uint32_t> held(state.weapon_ids, state.weapon_ids + state.weapon_slot_count);
+        return held == std::vector<std::uint32_t>{0u, 25u, 32u, 30u} && state.active_weapon_slot == 0u &&
+            state.ammo[2] == 1u && state.reserve_magazines[2] == 1u;
+    };
+    require(demo_loadout(armed));
     for (std::uint32_t slot = 0; slot < armed.weapon_slot_count; ++slot) {
-        if (armed.ammo[slot] == 0u) continue;  // an empty category slot
-        lance = lance || armed.weapon_ids[slot] == 0u;
-        fire_ball = fire_ball || armed.weapon_ids[slot] == 25u;
         std::printf("demo: slot %u weapon %u ammo %u reserve %u\n", slot, armed.weapon_ids[slot],
             armed.ammo[slot], armed.reserve_magazines[slot]);
-        require(armed.reserve_magazines[slot] == 65535u);
+        // Bottomless, but for the one that breaks.
+        require(armed.reserve_magazines[slot] == (armed.weapon_ids[slot] == 32u ? 1u : 65535u));
     }
-    require(lance && fire_ball);
 
     select_level(server.kernel, 14u);
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 60.0));
@@ -860,6 +864,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     };
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_ALTARS; }, 10.0));
     // Every altar from the start, the king's (last) among them (issue 19).
+    require(demo_loadout(world.state_of(player)));
     std::vector<Objective> altars = objectives();
     require(altars.size() == 4u);
     const Objective king_altar = altars[3];
@@ -1085,15 +1090,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(world.until([&] { return phase() == GAME_SERVER_MISSION_PHASE_NONE; }, 5.0));
     // The staffs stayed in the level: the demo's own weapons again.
     const KernelServerEntityState home = world.state_of(player);
-    bool lance_again = false;
-    for (std::uint32_t slot = 0; slot < home.weapon_slot_count; ++slot) {
-        if (home.ammo[slot] == 0u) continue;
-        std::printf("demo: home with weapon %u\n", home.weapon_ids[slot]);
-        lance_again = lance_again || home.weapon_ids[slot] == 0u;
-        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 25u ||
-                home.weapon_ids[slot] == 30u);
-    }
-    require(lance_again);
+    require(demo_loadout(home));
     std::printf("demo: home\n");
     world.followers.clear();
     stop(&world, server);
