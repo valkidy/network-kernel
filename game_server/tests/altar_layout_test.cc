@@ -71,6 +71,16 @@ void king_may_go_up(gs::GameServerGameplayConfig* config, int min) {
     config->terrain.required_on_canopy.insert(config->terrain.required_on_canopy.begin(), king);
 }
 
+// And the room up there used for one more altar: 5-8, up to three of them on
+// the canopy, 40 m apart there. At the 50 m of a level with him on the ground,
+// 8 altars found no map for 6 seeds in 153.
+void up_to_eight_altars(gs::GameServerGameplayConfig* config) {
+    rule_of(*config).altars.total_king_on_canopy = {5u, 8u};
+    required_of(*config, kAltarStamp).count = 8;
+    up_of(*config, kAltarStamp).max = 3;
+    up_of(*config, kAltarStamp).apart_m = 40.0f;
+}
+
 std::vector<std::uint32_t> rolled(gs::GameServerGameplayConfig config, std::int32_t seed, std::int32_t* on_canopy) {
     config.terrain.seed = seed;
     std::string error;
@@ -110,9 +120,7 @@ void the_draw_keeps_to_its_ranges(const gs::GameServerGameplayConfig& config) {
     // The king's own seed-drawn place decides which range is drawn from.
     gs::GameServerGameplayConfig either = config;
     king_may_go_up(&either, 0);
-    rule_of(either).altars.total_king_on_canopy = {5u, 8u};
-    required_of(either, kAltarStamp).count = 8;
-    up_of(either, kAltarStamp).max = 3;
+    up_to_eight_altars(&either);
     int eights = 0, kings_up = 0;
     for (int seed = 1; seed <= 600; ++seed) {
         std::int32_t up = 0;
@@ -291,6 +299,40 @@ void altars_keep_off_the_kings_deck(const gs::GameServerGameplayConfig& shipped,
     require(on_canopy >= 4 && (distance < 100.0f || nearer_on_ground > 0));
 }
 
+// Seeds that draw 8 altars, three of them up, and that 50 m made no map for.
+void eight_altars_fit_with_the_king_up(const gs::GameServerGameplayConfig& shipped) {
+    int nearer_than_50 = 0;
+    for (const std::int32_t seed : {216, 305, 404, 443}) {
+        gs::GameServerGameplayConfig config = shipped;
+        config.terrain.seed = seed;
+        king_may_go_up(&config, 1);
+        up_to_eight_altars(&config);
+        gs::PreparedTerrain map;
+        std::string error;
+        if (!gs::prepare_catalog_terrain(&config, {}, gs::TerrainRole::kServer, &map, &error)) {
+            std::fprintf(stderr, "seed %d: %s\n", seed, error.c_str());
+        }
+        require(error.empty());
+        gs::place_level_content(&config, map.heights, map.recipe.recipe);
+        const auto& nodes = rule_of(config).nodes;
+        require(nodes.size() == 2u + 8u && nodes[1].hold_on_canopy);
+        std::vector<KernelVec3> up;
+        for (std::size_t k = 2; k < nodes.size(); ++k) {
+            if (!nodes[k].hold_on_canopy) continue;
+            const KernelVec3& at = nodes[k].spawn.position;
+            require(apart(at, nodes[1].spawn.position) >= 30.0f);
+            for (const KernelVec3& other : up) {
+                std::printf("[eight] seed %d canopy altars %.1f m apart\n", seed, apart(at, other));
+                require(apart(at, other) >= 40.0f);
+                nearer_than_50 += apart(at, other) < 50.0f ? 1 : 0;
+            }
+            up.push_back(at);
+        }
+        require(up.size() == 3u);
+    }
+    require(nearer_than_50 > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -304,6 +346,7 @@ int main() {
     altars_keep_off_the_kings_deck(config, 30.0f);
     // Far enough that seed 1's second altar (53 m) has to go elsewhere.
     altars_keep_off_the_kings_deck(config, 100.0f);
+    eight_altars_fit_with_the_king_up(config);
     std::printf("altar_layout_test passed\n");
     return 0;
 }

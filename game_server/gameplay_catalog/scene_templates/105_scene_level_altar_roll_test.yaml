@@ -70,7 +70,9 @@ game_rule:
   # which stands where and how it is unlocked. The king's is not one of them.
   # With the king on the canopy there is room for one more (his `require` entry
   # given a canopy share under the tag king_arena, stamp 5 a count of 8 and a
-  # canopy max of 3): total_king_on_canopy: {min: 5, max: 8}.
+  # canopy max of 3): total_king_on_canopy: {min: 5, max: 8}. Stamp 5's canopy
+  # apart is 40 m then, not 50: at 50, 4% of the maps with 8 altars cannot be
+  # made.
   altars:
     after: arrive
     stamp: 5
