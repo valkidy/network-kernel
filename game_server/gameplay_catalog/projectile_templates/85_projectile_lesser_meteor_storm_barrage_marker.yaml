@@ -1,0 +1,23 @@
+# Lesser Meteor Storm's centre mark: meteor_storm_barrage_marker (21) with 4
+# fuses instead of 16-20.
+id: 85
+name: lesser_meteor_storm_barrage_marker
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 30
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_repeated
+    parameters:
+      template: lesser_meteor_storm_strike_fuse
+      position: event.position
+      direction: event.direction
+      # Over the same 9 m and 90 ticks as the full storm: one every 22.5 ticks.
+      lifetime: 10
+      count: 4
+      scatter_radius: 9.0
+      lifetime_spread: 90

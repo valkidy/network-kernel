@@ -71,6 +71,8 @@ constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint8_t kLightning = 26;
 constexpr std::uint8_t kTornado = 29;
 constexpr std::uint8_t kJump = 30;
+constexpr std::uint8_t kLesserMeteor = 32;
+constexpr std::uint8_t kLesserLightning = 33;
 constexpr std::uint16_t kNoPress = 0xffffu;
 
 struct Host {
@@ -244,7 +246,7 @@ struct Host {
         require(before > 0);
         const std::uint32_t action = next_action++;
         // Past the longest charge: Meteor Storm's is 75.
-        const int charge = weapon == kMeteor ? 85 : 50;
+        const int charge = weapon == kMeteor || weapon == kLesserMeteor ? 85 : 50;
         for (int index = 0; index < charge; ++index) {
             step(weapon, action, index == 0 ? KernelActionBinding_PrimaryFire : kNoPress, true);
         }
@@ -296,7 +298,26 @@ void catalog_rules(const gs::GameServerGameplayConfig& plain,
         require(demo.weapons.definitions[id].reserve_magazines ==
                 (breaks ? plain.weapons.definitions[id].reserve_magazines : 65535u));
     }
-    require(breaking >= 3);
+    require(breaking >= 5);
+    // The camp (219) offers the lesser two, two casts each, in place of the full
+    // ones; Tornado and Teleport are the level's to give (WA7).
+    for (const std::uint8_t id : {kLesserMeteor, kLesserLightning}) {
+        require(plain.weapons.definitions[id].magazine_size == 1u);
+        require(plain.weapons.definitions[id].reserve_magazines == 1u);
+    }
+    const auto camp = std::find_if(
+        plain.entity_templates.begin(), plain.entity_templates.end(),
+        [](const gs::EntityTemplateConfig& candidate) { return candidate.name == "initial_camp"; });
+    require(camp != plain.entity_templates.end());
+    std::set<std::uint32_t> offered;
+    for (const auto& option : camp->loadout_weapon_options) offered.insert(option.item_template_id);
+    for (const char* name : {"meteor_storm", "call_lightning", "tornado", "teleport"}) {
+        require(offered.count(item_id(plain, std::string("stateful_weapon_") + name)) == 0u);
+    }
+    for (const char* name : {"lesser_meteor_storm", "lesser_call_lightning", "jump"}) {
+        require(offered.count(item_id(plain, std::string("stateful_weapon_") + name)) == 1u);
+    }
+    require(offered.size() == 11u);
     for (const gs::GameServerGameplayConfig* config : {&plain, &demo}) {
         for (const gs::ItemTemplateConfig& item : config->item_templates) {
             if (item.definition.is_weapon == 0u) continue;
@@ -552,6 +573,29 @@ int main() {
         host.idle(kIceLance, 120);
         require(host.left(kLightning) == std::make_pair(1, 3));
     }
+
+    // --- The camp's lesser staffs: beside the full ones, gone after two casts ---
+    host.recentre();
+    host.arm({lance_item, item_id(config, "stateful_weapon_meteor_storm"), lightning_item,
+              item_id(config, "stateful_weapon_lesser_meteor_storm"),
+              item_id(config, "stateful_weapon_lesser_call_lightning")});
+    require(host.loadout() == (std::vector<std::uint32_t>{
+        kIceLance, kMeteor, kLightning, kLesserMeteor, kLesserLightning}));
+    for (const std::uint8_t lesser : {kLesserMeteor, kLesserLightning}) {
+        host.idle(lesser, 5);
+        require(host.left(lesser) == std::make_pair(1, 1));
+        host.cast(lesser);
+        host.reload(lesser);
+        require(host.left(lesser) == std::make_pair(1, 0));
+        host.cast(lesser);
+        host.idle(lesser, 25);
+        require(!host.has(lesser));
+        host.idle(kIceLance, 120);
+        host.recentre();
+    }
+    require(host.loadout() == (std::vector<std::uint32_t>{kIceLance, kMeteor, kLightning}));
+    require(host.left(kMeteor) == std::make_pair(1, 3));
+    require(host.left(kLightning) == std::make_pair(1, 3));
 
     // --- What comes to hand is never a support staff while another is held ---
     const std::uint32_t jump_item = item_id(config, "stateful_weapon_jump");
