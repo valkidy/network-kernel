@@ -294,14 +294,21 @@ void boss_damage_log(const gs::GameServerGameplayConfig& config) {
     Kernel_Destroy(kernel);
 }
 
-void same_but_for_damage(const gs::GameServerGameplayConfig& config, const std::string& staff) {
+// `share` percent of the full blast's damage, reaching `radius` metres.
+void weaker_by(
+    const gs::GameServerGameplayConfig& config, const std::string& staff, std::uint32_t share,
+    float radius) {
     const auto& full = mechanics_of(config, staff + "_strike_blast");
     const auto& lesser = mechanics_of(config, "lesser_" + staff + "_strike_blast");
-    require(lesser.damage * 4u == full.damage * 3u);
+    require(lesser.damage * 100u == full.damage * share);
     require(lesser.area_effect.damage_per_interval == lesser.damage);
     require(lesser.damage_falloff == full.damage_falloff);
     require(lesser.collision_mask == full.collision_mask);
-    require(lesser.collider_template_id == full.collider_template_id);
+    const auto sphere = std::find_if(
+        config.colliders.templates.begin(), config.colliders.templates.end(),
+        [&](const auto& collider) { return collider.definition.template_id == lesser.collider_template_id; });
+    require(sphere != config.colliders.templates.end());
+    require(sphere->definition.shape_params.x == radius);
 }
 
 }  // namespace
@@ -309,20 +316,20 @@ void same_but_for_damage(const gs::GameServerGameplayConfig& config, const std::
 int main() {
     const gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config();
     boss_damage_log(config);
-    same_but_for_damage(config, "meteor_storm");
-    same_but_for_damage(config, "call_lightning");
+    weaker_by(config, "meteor_storm", 75u, 7.0f);
+    weaker_by(config, "call_lightning", 50u, 2.0f);
 
     const Staff meteor{"Meteor Storm", 14, 16, 20};
-    const Staff lesser_meteor{"Lesser Meteor Storm", 32, 4, 4};
+    const Staff lesser_meteor{"Lesser Meteor Storm", 32, 1, 1};
     const Staff lightning{"Call Lightning", 26, 24, 32};
     const Staff lesser_lightning{"Lesser Call Lightning", 33, 8, 8};
     const double full_meteor = on_the_king(config, meteor, 8151);
     const double half_meteor = on_the_king(config, lesser_meteor, 8152);
     const double full_lightning = on_the_king(config, lightning, 8153);
     const double half_lightning = on_the_king(config, lesser_lightning, 8154);
-    // By count and damage: 4/18 and 8/28 of the strikes at 75%, so 0.17 and 0.21.
-    require(half_meteor > 0.08 * full_meteor && half_meteor < 0.30 * full_meteor);
-    require(half_lightning > 0.12 * full_lightning && half_lightning < 0.35 * full_lightning);
+    // One meteor of 750 on the aimed point, and eight bolts of 150 that all reach him.
+    require(half_meteor > 0.15 * full_meteor && half_meteor < 0.25 * full_meteor);
+    require(half_lightning > 0.30 * full_lightning && half_lightning < 0.45 * full_lightning);
 
     hurts_its_caster(config, lesser_meteor, 8155);
     hurts_its_caster(config, lesser_lightning, 8156);

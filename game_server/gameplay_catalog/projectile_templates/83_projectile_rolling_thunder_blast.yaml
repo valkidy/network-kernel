@@ -1,5 +1,5 @@
 # One strike, exactly on its mark: one evaluation, falling off linearly to the
-# edge of a 2.5 m sphere. Friend and foe, the caster included. There is no
+# edge of a 1.75 m sphere. Friend and foe, the caster included. There is no
 # falling body: clients draw the bolt down to here.
 id: 83
 name: rolling_thunder_blast

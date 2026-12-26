@@ -1,8 +1,9 @@
-# The blast volume of rolling_thunder_blast.
+# The blast volume of rolling_thunder_blast: half the 3.5 m between strikes, so
+# they touch along the line, and no wider than Call Lightning's 2 m (68).
 id: 85
 name: rolling_thunder_blast_sphere
 shape: sphere
 center: {x: 0.0, y: 0.0, z: 0.0}
-radius: 2.5
+radius: 1.75
 purpose: damage
 layer: area_effect
