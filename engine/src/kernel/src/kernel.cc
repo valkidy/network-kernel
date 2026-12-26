@@ -6822,7 +6822,15 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
     // fire path finds a weapon by id among the first weapon_slot_count. The
     // container has exactly as many slots as the loadout (create_container).
     static_assert(KERNEL_MAX_WEAPON_SLOTS == kWeaponSlotCount);
-    for (const KernelItemInstanceId item_id : container.slots) {
+    // With the weapon in hand gone, one that took its container slot (a swap)
+    // takes its place in hand; with the slot empty, the first one left that is
+    // not a support staff. A client falls back by the same rule.
+    bool active_kept = false;
+    std::optional<std::size_t> same_container_slot;
+    std::optional<std::size_t> first_not_support;
+    for (std::size_t container_slot = 0; container_slot < container.slots.size();
+         ++container_slot) {
+        const KernelItemInstanceId item_id = container.slots[container_slot];
         const ItemInstanceRecord* item =
             item_id == 0u ? nullptr : item_store_.find_item(item_id);
         const KernelItemTemplateDefinition* definition =
@@ -6831,6 +6839,15 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
         const std::size_t slot = rebuilt.weapon_slot_count++;
         rebuilt.weapon_ids[slot] = definition->weapon_id;
         rebuilt.item_ids[slot] = item_id;
+        rebuilt.container_slots[slot] = static_cast<std::uint8_t>(container_slot);
+        if (had_active &&
+            before.container_slots[before.active_weapon_slot] == container_slot) {
+            same_container_slot = slot;
+        }
+        if (!first_not_support.has_value() &&
+            definition->weapon_category != kSupportWeaponCategory) {
+            first_not_support = slot;
+        }
         rebuilt.destroy_when_empty[slot] =
             definition->use_policy.destroy_when_empty != 0u;
         for (const KernelPortableStateFieldDefinition& field : item->portable_state) {
@@ -6857,7 +6874,12 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
         if (had_active && definition->weapon_id == active_id) {
             rebuilt.active_weapon_slot = static_cast<std::uint8_t>(slot);
             rebuilt.is_reloading = before.is_reloading;
+            active_kept = true;
         }
+    }
+    if (!active_kept) {
+        rebuilt.active_weapon_slot = static_cast<std::uint8_t>(
+            same_container_slot.value_or(first_not_support.value_or(0u)));
     }
     weapon = rebuilt;
 }
@@ -6891,9 +6913,8 @@ void KernelEngine::destroy_spent_weapons(entt::entity owner, bool now) {
         (void)item_store_.terminate(id);
     }
     sync_weapon_loadouts();
-    // The rebuild leaves the first weapon in hand, which is also what a client
-    // falls back to when the slot it had selected empties. It was holstered:
-    // take it out as a switch would, so its reload is not lost.
+    // The rebuild put another weapon in hand. It was holstered: take it out as
+    // a switch would, so its reload is not lost.
     if (in_hand && weapon->active_weapon_slot < weapon->weapon_slot_count) {
         take_out_weapon(
             world_, owner, weapon->active_weapon_slot, tick_loop_.current_tick());

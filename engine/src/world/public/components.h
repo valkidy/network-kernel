@@ -479,6 +479,11 @@ inline constexpr std::uint32_t kCollisionMaskDamageable =
 inline constexpr std::uint32_t kCollisionMaskStaticWorld =
     kCollisionLayerTerrain | kCollisionLayerStaticObstacle;
 
+// The weapon group of the support staffs (Jump, Teleport). They have a button
+// of their own, so one never comes to hand by itself while another weapon is
+// held (user, 2026-12-26).
+inline constexpr std::uint8_t kSupportWeaponCategory = 3u;
+
 struct WeaponState {
     std::uint8_t active_weapon_slot = 0;
     std::uint8_t weapon_slot_count = 0;
@@ -498,6 +503,8 @@ struct WeaponState {
     // empty and what it was doing is over (its template's
     // use_policy.destroy_when_empty). Nothing refills one.
     std::array<bool, kWeaponSlotCount> destroy_when_empty{};
+    // The weapon container slot each came from; the loadout packs them.
+    std::array<std::uint8_t, kWeaponSlotCount> container_slots{};
     // Holstered auto-reload (K8, D21): the tick each slot was put away, while
     // it is away. Taking it back out after its reload time refills it as a
     // reload would have, one reserve for a full magazine. Taken out sooner,
