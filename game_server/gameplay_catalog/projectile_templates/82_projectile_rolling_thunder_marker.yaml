@@ -1,0 +1,20 @@
+# The warning on the ground where one strike will land. The line graph sets its
+# lifetime, so the value here is only what it would live if spawned any other
+# way. Replicated, not derived: a client is not told the heading of the line,
+# so it could not work out where the marks are.
+id: 82
+name: rolling_thunder_marker
+type: standard
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 15
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: rolling_thunder_blast
+      position: event.position
+      direction: event.direction

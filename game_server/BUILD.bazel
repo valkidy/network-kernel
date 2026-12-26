@@ -60,6 +60,7 @@ cc_library(
         "src/placeable_registry.cc",
         "src/scene_placement.cc",
         "src/level_arrival.cc",
+        "src/altar_layout.cc",
         "src/scene_table.cc",
         "src/scene_flow.cc",
         "src/shelter_director.cc",
@@ -89,6 +90,7 @@ cc_library(
         "src/placeable_registry.h",
         "src/scene_placement.h",
         "src/level_arrival.h",
+        "src/altar_layout.h",
         "src/scene_table.h",
         "src/shelter_director.h",
         "src/loadout_director.h",
@@ -2263,6 +2265,44 @@ cc_test(
     name = "reinforcement_portal_test",
     srcs = ["tests/reinforcement_portal_test.cc"],
     # The whole catalog: it loads scene 14 to check its assaults.
+    data = glob([
+        "gameplay_catalog/**/*.yaml",
+        "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
+        "gameplay_catalog/terrain_assets/*.nkgm",
+        "gameplay_catalog/terrain_assets/*.nkgl",
+    ]) + [
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "altar_components_test",
+    srcs = ["tests/altar_components_test.cc"],
+    data = glob([
+        "gameplay_catalog/**/*.yaml",
+        "gameplay_catalog/stamp_templates/*.hf",
+        "gameplay_catalog/stamp_templates/*.nksm",
+        "gameplay_catalog/terrain_assets/*.nkgm",
+        "gameplay_catalog/terrain_assets/*.nkgl",
+    ]) + [
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "altar_layout_test",
+    srcs = ["tests/altar_layout_test.cc"],
     data = glob([
         "gameplay_catalog/**/*.yaml",
         "gameplay_catalog/stamp_templates/*.hf",

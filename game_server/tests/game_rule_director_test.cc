@@ -437,7 +437,8 @@ void a_hold_runs_only_with_someone_near() {
 }
 
 // Issue 12: on the canopy the hold also wants the deck's height, within 4 m,
-// so a player knocked off it is out; on the ground only the distance counts.
+// so a player knocked off it is out; on the ground one far above it is on a
+// deck over it, and out too, while below it only the distance counts.
 void a_canopy_hold_wants_the_deck_height() {
     for (const bool canopy : {true, false}) {
         KernelHandle* kernel = start_server(canopy ? 7861 : 7862);
@@ -467,9 +468,11 @@ void a_canopy_hold_wants_the_deck_height() {
         require(!paused_at(0.0f) && runtime.hold_started[0] == 1u);
         require(!paused_at(3.0f));
         require(!paused_at(-3.0f));
-        // Knocked off the deck, 6 m down, or on a deck over a ground altar.
+        // Knocked off the deck, 6 m down; as high on a slope or in a jump.
         require(paused_at(-6.0f) == canopy);
-        require(paused_at(20.0f) == canopy);
+        require(paused_at(6.0f) == canopy);
+        // On a deck over it.
+        require(paused_at(20.0f));
         require(!paused_at(0.0f));
         Kernel_Destroy(kernel);
     }

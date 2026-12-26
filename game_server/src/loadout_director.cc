@@ -149,8 +149,9 @@ void LoadoutDirector::handle_message(const KernelGameMessage& message) {
         }
         picked.items.push_back(camp_config->loadout_options[option]);
     }
-    // Four weapons of any kind, one of each: a second pick of the same weapon
-    // (or a fifth) is refused as a category clash was.
+    // GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS weapons of any kind, one of each: a
+    // second pick of the same weapon (or one too many) is refused as a
+    // category clash was.
     for (std::uint32_t index = 0; index < weapon_pick_count; ++index) {
         const std::uint8_t option = message.payload[6u + pick_count + index];
         if (option >= camp_config->loadout_weapon_options.size()) {
@@ -161,7 +162,7 @@ void LoadoutDirector::handle_message(const KernelGameMessage& message) {
             camp_config->loadout_weapon_options[option].item_template_id;
         const std::uint32_t weapon_id = weapon_id_of(item_template_id);
         bool taken = weapon_id == 0xffffffffu ||
-            picked.weapon_items.size() >= KERNEL_WEAPON_CATEGORY_COUNT;
+            picked.weapon_items.size() >= GAME_SERVER_MAX_LOADOUT_WEAPON_PICKS;
         for (const std::uint32_t earlier : picked.weapon_items) {
             taken = taken || weapon_id_of(earlier) == weapon_id;
         }
@@ -225,13 +226,13 @@ bool LoadoutDirector::held_weapon_items(
         if (owned[index].container_kind != KernelInventoryContainerKind_Weapons) {
             continue;
         }
-        KernelItemInstanceView held[KERNEL_WEAPON_CATEGORY_COUNT]{};
+        KernelItemInstanceView held[KERNEL_MAX_WEAPON_SLOTS]{};
         for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
         const std::uint32_t held_count = Kernel_CopyInventorySlots(
             kernel_, owned[index].inventory_container_id, held,
-            KERNEL_WEAPON_CATEGORY_COUNT);
+            KERNEL_MAX_WEAPON_SLOTS);
         for (std::uint32_t slot = 0;
-             slot < held_count && slot < KERNEL_WEAPON_CATEGORY_COUNT; ++slot) {
+             slot < held_count && slot < KERNEL_MAX_WEAPON_SLOTS; ++slot) {
             if (held[slot].item_instance_id != 0u) {
                 out->push_back(held[slot].item_template_id);
             }

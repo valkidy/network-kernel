@@ -16,6 +16,10 @@ void require_impl(bool condition, const char* expression, int line) {
 
 #define require(condition) require_impl((condition), #condition, __LINE__)
 
+constexpr std::uint32_t kChargeActionId = 4004u;
+constexpr std::uint32_t kChargeTicks = 10u;
+constexpr std::uint32_t kChargeRecoveryTicks = 15u;
+
 RenderEntityState find_player(const std::array<RenderEntityState, 16>& states, std::uint32_t count) {
     for (std::uint32_t index = 0; index < count; ++index) {
         if (states[index].entity_type == 1 &&
@@ -219,10 +223,23 @@ void load_minimal_gameplay_catalog(KernelHandle* kernel) {
     held_fire_action.max_commit_count = 0u;
     held_fire_action.recovery_ticks = 4u;
     held_fire_action.hold_input_timeout_ticks = 6u;
-    const std::array<KernelActionTemplateDefinition, 3> action_templates = {
+    // meteor_storm_cast, shortened: held to charge, cast on release.
+    KernelActionTemplateDefinition charge_action{};
+    charge_action.struct_size = sizeof(charge_action);
+    charge_action.action_template_id = kChargeActionId;
+    charge_action.trigger_mode = KernelActionTriggerMode_Charge;
+    charge_action.flags = KernelActionTemplateFlag_CancelBeforeFirstCommit;
+    charge_action.ammo_cost_per_commit = 1u;
+    charge_action.commit_offset_ticks = kChargeTicks;
+    charge_action.commit_interval_ticks = 150u;
+    charge_action.max_commit_count = 1u;
+    charge_action.recovery_ticks = kChargeRecoveryTicks;
+    charge_action.hold_input_timeout_ticks = 6u;
+    const std::array<KernelActionTemplateDefinition, 4> action_templates = {
         fire_action,
         reload_action,
         held_fire_action,
+        charge_action,
     };
     KernelActorTemplateDefinition player_actor_template{};
     player_actor_template.struct_size = sizeof(player_actor_template);
@@ -528,9 +545,222 @@ void listen_host_hold_keeps_the_ammo_it_spent() {
     Kernel_Destroy(kernel);
 }
 
+/*
+ * A charged strike released at nothing is refused (EffectFailed) after its
+ * commit: it costs nothing, but the authority still runs its recovery. The
+ * refusal dropped the host's own prediction of that recovery along with its
+ * end tick, so every snapshot drew Recovery and the next predicted tick, with
+ * no end to wait for, drew None -- the drawn phase flipped once a tick for the
+ * whole recovery, and Unity's upper body shook with it (Unity issue
+ * 20261226_063341, meteor storm at the sky). It must read as one recovery,
+ * then none, on every rendered frame.
+ */
+void listen_host_failed_cast_draws_one_recovery(int frames_per_tick, std::uint16_t port) {
+    KernelConfig config{};
+    config.mode = KernelMode_ListenServer;
+    config.tick.server_tick_rate = 30;
+    config.tick.snapshot_rate = 15;
+
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    load_minimal_gameplay_catalog(kernel);
+    require(Kernel_StartListenServer(kernel, port));
+
+    KernelLocalPlayerInfo local_info{};
+    require(Kernel_GetLocalPlayerInfo(kernel, &local_info));
+    configure_local_player(kernel, local_info.player_net_id);
+    KernelWeaponMechanicsDefinition strike{};
+    strike.struct_size = sizeof(strike);
+    strike.weapon_id = 0;
+    strike.fire_mode = KernelWeaponFireMode_TargetedStrike;
+    strike.magazine_size = 30;
+    strike.max_range = 65.0f;
+    strike.pellet_count = 1;
+    strike.projectile_template_id = 3;
+    strike.fire_action_template_id = kChargeActionId;
+    strike.reload_action_template_id = 4002u;
+    require(Kernel_ServerSetEntityWeaponMechanics(
+        kernel, local_info.player_net_id, &strike));
+    // No ground here: start high, clear of the fall-death floor.
+    const KernelVec3 high{0.0f, 500.0f, 0.0f};
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    require(Kernel_ServerSetEntityTransform(
+        kernel, local_info.player_net_id, &high, &facing));
+
+    constexpr std::uint32_t kInstance = 3300u;
+    const float frame_seconds = 1.0f / (30.0f * static_cast<float>(frames_per_tick));
+    std::uint32_t input_seq = 1;
+    double seconds = 0.0;
+    bool refused = false;
+    // One rendered frame, as GameRunner runs it: input every frame, then the
+    // update, then the drawn state.
+    const auto frame = [&](bool press, bool held) {
+        KernelPlayerInput input{};
+        input.input_seq = input_seq++;
+        input.client_action_time_us = static_cast<std::uint64_t>(seconds * 1000000.0);
+        input.aim_dir = KernelVec3{0.0f, 1.0f, 0.0f};
+        input.selected_weapon = 0;
+        if (press) {
+            input.action_intent = KernelActionIntent{
+                kInstance, KernelActionBinding_PrimaryFire, 0u, 0u};
+        }
+        input.action_input = KernelActionInput{
+            kInstance, static_cast<std::uint8_t>(held ? 1u : 0u), 0u, 0u};
+        Kernel_SubmitPlayerInput(kernel, 1, &input);
+        Kernel_Update(kernel, frame_seconds);
+        seconds += frame_seconds;
+
+        std::array<KernelLocalActionResult, 8> results{};
+        const std::uint32_t result_count = Kernel_PollLocalActionResults(
+            kernel, results.data(), static_cast<std::uint32_t>(results.size()));
+        for (std::uint32_t index = 0; index < result_count; ++index) {
+            refused = refused ||
+                (results[index].result == KernelLocalActionResultType_Corrected &&
+                 results[index].reason == KernelLocalActionResultReason_EffectFailed);
+        }
+        std::array<RenderEntityState, 16> states{};
+        const std::uint32_t count = Kernel_GetRenderStatesAtTime(
+            kernel,
+            static_cast<std::uint64_t>(seconds * 1000000.0),
+            states.data(),
+            static_cast<std::uint32_t>(states.size()));
+        // Nothing is drawn until the first snapshot lands.
+        return count == 0u
+            ? static_cast<int>(KernelActionPhase_None)
+            : static_cast<int>(find_player(states, count).action.phase);
+    };
+
+    for (int index = 0; index < 10 * frames_per_tick; ++index) {
+        frame(false, false);
+    }
+    for (int index = 0; index < 20 * frames_per_tick; ++index) {
+        frame(index == 0, true);
+    }
+    require(frame(false, true) == KernelActionPhase_Windup);
+
+    int changes = 0;
+    int recovery_frames = 0;
+    int last = KernelActionPhase_Windup;
+    for (int index = 0; index < 40 * frames_per_tick; ++index) {
+        const int phase = frame(false, false);
+        if (phase != last) {
+            ++changes;
+        }
+        if (phase == KernelActionPhase_Recovery) {
+            ++recovery_frames;
+        }
+        last = phase;
+    }
+    std::printf(
+        "failed cast, %d frames a tick: %d phase changes, %d recovery frames\n",
+        frames_per_tick, changes, recovery_frames);
+    require(refused);
+    // Windup -> Recovery -> None, and nothing in between.
+    require(last == KernelActionPhase_None);
+    require(changes == 2);
+    const int recovery_ticks = recovery_frames / frames_per_tick;
+    require(recovery_ticks + 2 >= static_cast<int>(kChargeRecoveryTicks));
+    require(recovery_ticks <= static_cast<int>(kChargeRecoveryTicks) + 2);
+
+    Kernel_Destroy(kernel);
+}
+
+/*
+ * The same recovery, reached by a hold let go of: the authority ends it with
+ * a Cancelled correction and recovers, and nothing predicted that recovery.
+ */
+void listen_host_released_hold_draws_one_recovery(int frames_per_tick, std::uint16_t port) {
+    KernelConfig config{};
+    config.mode = KernelMode_ListenServer;
+    config.tick.server_tick_rate = 30;
+    config.tick.snapshot_rate = 15;
+
+    KernelHandle* kernel = Kernel_Create(&config);
+    require(kernel != nullptr);
+    load_minimal_gameplay_catalog(kernel);
+    require(Kernel_StartListenServer(kernel, port));
+    KernelLocalPlayerInfo local_info{};
+    require(Kernel_GetLocalPlayerInfo(kernel, &local_info));
+    configure_local_player(kernel, local_info.player_net_id);
+    KernelWeaponMechanicsDefinition held_rifle{};
+    held_rifle.struct_size = sizeof(held_rifle);
+    held_rifle.weapon_id = 0;
+    held_rifle.fire_mode = KernelWeaponFireMode_Hitscan;
+    held_rifle.magazine_size = 30;
+    held_rifle.damage = 25;
+    held_rifle.max_range = 100.0f;
+    held_rifle.pellet_count = 1;
+    held_rifle.segment_collider_template_id = 5;
+    held_rifle.fire_action_template_id = 4003u;
+    held_rifle.reload_action_template_id = 4002u;
+    require(Kernel_ServerSetEntityWeaponMechanics(
+        kernel, local_info.player_net_id, &held_rifle));
+    const KernelVec3 high{0.0f, 500.0f, 0.0f};
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    require(Kernel_ServerSetEntityTransform(
+        kernel, local_info.player_net_id, &high, &facing));
+
+    constexpr std::uint32_t kInstance = 3400u;
+    const float frame_seconds = 1.0f / (30.0f * static_cast<float>(frames_per_tick));
+    std::uint32_t input_seq = 1;
+    double seconds = 0.0;
+    const auto frame = [&](bool press, bool held) {
+        KernelPlayerInput input{};
+        input.input_seq = input_seq++;
+        input.client_action_time_us = static_cast<std::uint64_t>(seconds * 1000000.0);
+        input.aim_dir = KernelVec3{1.0f, 0.0f, 0.0f};
+        input.selected_weapon = 0;
+        if (press) {
+            input.action_intent = KernelActionIntent{
+                kInstance, KernelActionBinding_PrimaryFire, 0u, 0u};
+        }
+        input.action_input = KernelActionInput{
+            kInstance, static_cast<std::uint8_t>(held ? 1u : 0u), 0u, 0u};
+        Kernel_SubmitPlayerInput(kernel, 1, &input);
+        Kernel_Update(kernel, frame_seconds);
+        seconds += frame_seconds;
+        std::array<RenderEntityState, 16> states{};
+        const std::uint32_t count = Kernel_GetRenderStatesAtTime(
+            kernel,
+            static_cast<std::uint64_t>(seconds * 1000000.0),
+            states.data(),
+            static_cast<std::uint32_t>(states.size()));
+        return count == 0u
+            ? static_cast<int>(KernelActionPhase_None)
+            : static_cast<int>(find_player(states, count).action.phase);
+    };
+    for (int index = 0; index < 10 * frames_per_tick; ++index) {
+        frame(false, false);
+    }
+    for (int index = 0; index < 20 * frames_per_tick; ++index) {
+        frame(index == 0, true);
+    }
+    // Entries into Recovery after the release. One: it is never left and
+    // come back to.
+    int recoveries = 0;
+    int last = frame(false, true);
+    require(last != KernelActionPhase_None);
+    for (int index = 0; index < 20 * frames_per_tick; ++index) {
+        const int phase = frame(false, false);
+        if (phase == KernelActionPhase_Recovery && last != KernelActionPhase_Recovery) {
+            ++recoveries;
+        }
+        last = phase;
+    }
+    std::printf(
+        "released hold, %d frames a tick: %d recoveries\n", frames_per_tick, recoveries);
+    require(last == KernelActionPhase_None);
+    require(recoveries == 1);
+    Kernel_Destroy(kernel);
+}
+
 }  // namespace
 
 int main() {
+    listen_host_failed_cast_draws_one_recovery(1, 7781);
+    listen_host_failed_cast_draws_one_recovery(16, 7782);
+    listen_host_released_hold_draws_one_recovery(1, 7783);
+    listen_host_released_hold_draws_one_recovery(16, 7784);
     catalog_loaded_before_the_server_starts_survives_the_reset();
     listen_host_hold_keeps_the_ammo_it_spent();
 

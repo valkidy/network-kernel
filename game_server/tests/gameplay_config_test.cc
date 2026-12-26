@@ -1154,8 +1154,8 @@ int main() {
         }
         return false;
     };
-    // A player carries one weapon per category (4); the kernel's 8 weapon
-    // slots (ABI 115) are for agents such as the king.
+    // A player carries as many weapons as its container has slots, the kernel's
+    // 8 (WA4, 2026-12-26; one per category, 4, before).
     const auto player_slots_error = [&](const std::string& slots_yaml) {
         try {
             const std::vector<std::uint8_t> bundle =
@@ -1171,9 +1171,11 @@ int main() {
         }
         return std::string();
     };
-    require(player_slots_error("  - 25\n  - 1\n  - 0\n  - 13\n").empty());
-    require(player_slots_error("  - 25\n  - 1\n  - 0\n  - 13\n  - 14\n")
-                .find("weapon_slots count must be 0 to 4: player") != std::string::npos);
+    const std::string eight_slots =
+        "  - 5\n  - 1\n  - 0\n  - 13\n  - 14\n  - 15\n  - 25\n  - 26\n";
+    require(player_slots_error(eight_slots).empty());
+    require(player_slots_error(eight_slots + "  - 30\n")
+                .find("weapon_slots count must be 0 to 8: player") != std::string::npos);
     require(rejects_game_rule(replace_once(
         valid_game_rule_yaml, "kind: game_rule", "kind: unknown_rule")));
     require(rejects_game_rule(replace_once(

@@ -1,5 +1,5 @@
 # Ice Spike's cast: hold to charge, release to cast. Held for 30 ticks (1 s),
-# the release calls the spike down where the aim is then; holding past full
+# the release marks the ground where the aim is then; holding past full
 # waits for the release. Letting go before full, a weapon change, death, or
 # held input that stops arriving for 6 ticks (how the client cancels a full
 # charge) all end it at no cost. Casts at least a second apart.

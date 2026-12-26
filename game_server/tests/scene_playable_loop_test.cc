@@ -97,6 +97,8 @@ struct Follower {
     std::uint32_t player = 0;
     bool walking = false;
     KernelVec3 walk_to{};
+    std::uint8_t selected = 0;
+    bool firing = false;
     std::vector<std::uint8_t> ui_results;
     int chunks_seen = 0;
     std::chrono::steady_clock::time_point last_pump = std::chrono::steady_clock::now();
@@ -235,10 +237,15 @@ struct World {
         ++sequence;
         for (Follower* follower : followers) {
             const bool host = follower->kernel == server_kernel;
-            if (!host && !follower->walking) continue;
+            if (!host && !follower->walking && !follower->firing) continue;
             KernelPlayerInput input{};
             input.input_seq = sequence;
             input.aim_dir = KernelVec3{0.0f, 0.0f, 1.0f};
+            input.selected_weapon = follower->selected;
+            if (follower->firing) {
+                input.action_intent = KernelActionIntent{77u, KernelActionBinding_PrimaryFire, 0u, 0u};
+                input.action_input = KernelActionInput{77u, 1u, 0u, 0u};
+            }
             if (follower->walking && follower->player != 0u) {
                 const KernelServerEntityState at = state_of(follower->player);
                 const float dx = follower->walk_to.x - at.position.x;
@@ -425,6 +432,54 @@ void activate(KernelHandle* from, std::uint32_t player, std::uint32_t prop, std:
     require(Kernel_SubmitGameplayRequest(from, &request));
 }
 
+KernelInventoryContainerId weapon_container(KernelHandle* kernel, std::uint32_t player) {
+    KernelInventoryContainerView owned[4]{};
+    for (auto& view : owned) view.struct_size = sizeof(view);
+    const std::uint32_t count = Kernel_CopyOwnedInventoryContainers(kernel, player, owned, 4u);
+    for (std::uint32_t k = 0; k < count; ++k) {
+        if (owned[k].container_kind != KernelInventoryContainerKind_Weapons) continue;
+        require(owned[k].slot_capacity == 8u);
+        return owned[k].inventory_container_id;
+    }
+    return 0u;
+}
+
+// The weapon items `player` holds, by slot, as `kernel` -- the server or the
+// player's own client -- knows them.
+std::vector<KernelItemInstanceId> weapon_items(KernelHandle* kernel, std::uint32_t player) {
+    std::vector<KernelItemInstanceId> held;
+    const KernelInventoryContainerId container = weapon_container(kernel, player);
+    if (container == 0u) return held;
+    KernelItemInstanceView views[16]{};
+    for (auto& view : views) view.struct_size = sizeof(view);
+    const std::uint32_t count = Kernel_CopyInventorySlots(kernel, container, views, 16u);
+    for (std::uint32_t k = 0; k < count; ++k) held.push_back(views[k].item_instance_id);
+    return held;
+}
+
+// Tops `player` up to eight weapons, as a level's altars and pickups would,
+// and returns them (WA4). The beam rifle comes last, to be fired from slot 7.
+std::vector<KernelItemInstanceId> carry_eight(KernelHandle* server, std::uint32_t player) {
+    const KernelInventoryContainerId container = weapon_container(server, player);
+    require(container != 0u);
+    // Chain Lightning, Magic Missile, Call Lightning, Meteor Storm,
+    // Rolling Thunder, Tornado, Teleport, Lock-on Magic Missile; one already held is refused.
+    for (const std::uint32_t item_template : {3028u, 3029u, 3039u, 3025u, 3024u, 3044u, 3046u, 3040u}) {
+        if (weapon_items(server, player).size() >= 7u) break;
+        KernelItemInstanceId item = 0;
+        if (Kernel_ServerCreateInventoryItem(server, item_template, 1u, container, &item)) {
+            require(Kernel_ServerSetItemDropTag(server, item, KERNEL_DROP_TAG_MAP_WEAPON));
+        }
+    }
+    KernelItemInstanceId last = 0;
+    if (Kernel_ServerCreateInventoryItem(server, 3026u, 1u, container, &last)) {
+        require(Kernel_ServerSetItemDropTag(server, last, KERNEL_DROP_TAG_MAP_WEAPON));
+    }
+    const std::vector<KernelItemInstanceId> held = weapon_items(server, player);
+    require(held.size() == 8u);
+    return held;
+}
+
 // Everything the level left behind is gone, for the server and for this client.
 void require_level_gone(World* world, Follower* client, std::size_t actors_in_camp, std::size_t props_in_camp) {
     const gs::SceneBounds level = gs::scene_slot_bounds(1u);
@@ -470,6 +525,22 @@ void run(bool listen, std::uint16_t port, const std::vector<std::uint8_t>& bundl
     const std::size_t props_in_camp = props.size();
 
     std::uint64_t request = 1u;
+    // What each of the party carried into a crossing is what it has after, on
+    // the server and on its own client.
+    std::vector<std::vector<KernelItemInstanceId>> carried(party.size());
+    const auto carry = [&] {
+        for (std::size_t k = 0; k < party.size(); ++k) carried[k] = carry_eight(server.kernel, party[k]->player);
+    };
+    const auto require_carried = [&] {
+        for (std::size_t k = 0; k < party.size(); ++k) {
+            require(weapon_items(server.kernel, party[k]->player) == carried[k]);
+            require(world.state_of(party[k]->player).weapon_slot_count == 8u);
+            require(world.until([&] {
+                return weapon_items(party[k]->kernel, party[k]->player) == carried[k];
+            }, wait(5.0)));
+        }
+    };
+
     const auto open_level = [&]() -> SlotEntry {
         // Over to the terminal, ask for the list, choose: the guest is not asked.
         walk(&world, owner, terminal_at, [&] {
@@ -495,7 +566,27 @@ void run(bool listen, std::uint16_t port, const std::vector<std::uint8_t>& bundl
     };
 
     // ---- first level: clear it and walk out.
+    carry();
     const SlotEntry first = open_level();
+    require_carried();
+    // The guest, a real client, draws and fires the eighth weapon: its own
+    // kernel takes the slot from the snapshot.
+    {
+        const KernelServerEntityState before = world.state_of(guest->player);
+        require(before.weapon_ids[7] == 5u);
+        guest->selected = 5u;
+        guest->firing = true;
+        const bool fired = world.until([&] {
+            const KernelServerEntityState now = world.state_of(guest->player);
+            KernelLocalWeaponState mine{};
+            mine.struct_size = sizeof(mine);
+            return now.active_weapon_slot == 7u && now.ammo[7] < before.ammo[7] &&
+                Kernel_GetLocalWeaponState(guest->kernel, &mine) && mine.active_weapon_slot == 7u &&
+                mine.weapon_id == 5u && mine.authoritative_ammo < before.ammo[7];
+        }, wait(10.0));
+        guest->firing = false;
+        require(fired);
+    }
     std::printf("level 1 open, hash %016llx, party inside\n", static_cast<unsigned long long>(first.hash));
     require(guest->state.target == 20u);
     require(world.until([&] {
@@ -518,11 +609,13 @@ void run(bool listen, std::uint16_t port, const std::vector<std::uint8_t>& bundl
         }
         return true;
     }, wait(30.0)));
+    carry();  // a death in the fight put its map weapons on the ground
     for (Follower* one : party) {
         walk(&world, one, back, [&] { return camp.contains(world.state_of(one->player).position.x); });
     }
     require(world.until([&] { return guest->state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, wait(10.0)));
     require(guest->state.outcome == GAME_SERVER_SCENE_OUTCOME_COMPLETED);
+    require_carried();
     require_level_gone(&world, guest, actors_in_camp, props_in_camp);
     std::printf("level 1 done: party back in the camp, nothing left behind\n");
 

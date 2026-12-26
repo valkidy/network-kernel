@@ -1,5 +1,7 @@
 #include "game_server/src/terrain_catalog.h"
 
+#include "game_server/src/altar_layout.h"
+
 #include <DetourNavMesh.h>
 #include <zip.h>
 
@@ -63,6 +65,13 @@ std::vector<std::uint8_t> read_cooked_terrain_recipe(
     return out;
 }
 
+std::int32_t canopy_share(
+    const TerrainCatalogConfig& t, const TerrainCatalogConfig::RequiredOnCanopy& up, std::int32_t seed) {
+    if (up.drawn >= 0) return up.drawn;
+    return up.min + static_cast<std::int32_t>(
+        terrain::program_rng_seed(seed, 0, 0xCA200000u + t.stamp_template_ids[up.stamp]) % static_cast<std::uint64_t>(up.max - up.min + 1));
+}
+
 bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* out, dtNavMesh** navmesh, std::string* error,
     const terrain::ContentCheck& content_check) {
     out->report.clear();
@@ -72,8 +81,7 @@ bool generate_catalog_terrain(const TerrainCatalogConfig& t, PreparedTerrain* ou
     req.seed = t.seed;
     req.layout = t.layout;
     for (const auto& up : t.required_on_canopy) {
-        const std::int32_t high = up.min + static_cast<std::int32_t>(
-            terrain::program_rng_seed(t.seed, 0, 0xCA200000u + t.stamp_template_ids[up.stamp]) % static_cast<std::uint64_t>(up.max - up.min + 1));
+        const std::int32_t high = canopy_share(t, up, t.seed);
         for (terrain::RequiredStamp& q : req.layout.required)
             if (q.stamp == up.stamp) q.count = up.count - high;
         out->report.push_back("stamp " + t.library.stamps[up.stamp].name + ": " + std::to_string(high) + " of " +
@@ -198,6 +206,8 @@ bool prepare_catalog_terrain(GameServerGameplayConfig* config, std::span<const s
         *error = "catalog has no terrain";
         return false;
     }
+    // How many altars there are decides what the map must hold.
+    if (!roll_altars(config, error)) return false;
     dtNavMesh* nav = nullptr;
     // A recipe with a ground program: its fields, built once here for the
     // compose and (on a server) the navmesh bake's blocked samples.

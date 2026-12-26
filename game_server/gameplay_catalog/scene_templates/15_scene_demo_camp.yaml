@@ -48,8 +48,7 @@ level_gate:
   arrival: {position: {x: 15.0, y: 0.0, z: 12.55}, forward: {x: -1.0, y: 0.0, z: 0.0}}
   entrance: {position: {x: 2.35, y: 0.0, z: 16.15}, forward: {x: 0.0, y: 0.0, z: 1.0}}
 demo:
-  # Ice Lance, Fire Ball, Jump: one slot left for the first altar's staff;
-  # the ones after it take the place of whatever is in hand.
+  # Ice Lance, Fire Ball, Jump: five slots left for what the level gives.
   weapons: [0, 25, 30]
   items:
     - {item_template: fungible_demo_potion, quantity: 4}

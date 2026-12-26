@@ -1,5 +1,7 @@
 #include "game_server/src/scene_table.h"
 
+#include "game_server/src/altar_layout.h"
+
 #include <cmath>
 #include <algorithm>
 #include <cstring>
@@ -530,17 +532,31 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
     terrain::CanopyStructures canopy;
     bool has_canopy = false;
     std::vector<double> walk;
+    // Another stamp's places up there, which only `avoid` keeps apart, and only
+    // on its own layer: an altar may stand right under the king's deck.
+    struct Taken { const TerrainCatalogConfig::RequiredOnCanopy* up; std::uint8_t layer; float x, z; };
+    std::vector<Taken> taken;
+    const auto avoided = [&](const TerrainCatalogConfig::RequiredOnCanopy& a, const TerrainCatalogConfig::RequiredOnCanopy& b) {
+        double most = 0.0;
+        for (const terrain::RequiredStamp& q : terrain.layout.required)
+            for (const terrain::RequiredStamp::Avoid& v : q.avoid)
+                if ((q.stamp == a.stamp && v.stamp == b.stamp) || (q.stamp == b.stamp && v.stamp == a.stamp))
+                    most = std::max(most, v.distance_m);
+        return most;
+    };
     for (const TerrainCatalogConfig::RequiredOnCanopy& up : terrain.required_on_canopy) {
-        struct Place { float x, y, z; };
+        struct Place { float x, y, z, radius, walk; };
         std::vector<Place> standing;         // the ones on the ground, then those picked
         for (const terrain::TerrainPlacement& placement : recipe.placements) {
             if (placement.stamp != up.stamp) continue;
             const KernelVec3 at = stamp_frame(recipe, placement, terrain.library.stamps[placement.stamp]).at_centre;
-            standing.push_back({at.x, at.y, at.z});
+            standing.push_back({at.x, at.y, at.z, 0.0f, 0.0f});
         }
         const std::size_t ground = standing.size();
         const std::size_t all = static_cast<std::size_t>(up.count);
-        if (ground >= all) continue;
+        // Altars nobody drew (a client's copy of a random map): it has the
+        // stamps, and nothing it does needs the rest.
+        if (ground >= all || (up.by_altars && up.drawn < 0)) continue;
         if (walk.empty()) {
             std::string error;
             if (!terrain::recipe_canopy(recipe, &params, &canopy, &has_canopy, &error)) {
@@ -567,9 +583,13 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
             if (standing.size() == all) return true;
             for (std::size_t f = from; f < fits.size(); ++f) {
                 const terrain::CanopyNode& n = canopy.nodes[fits[f]];
-                const Place p{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f};
+                const Place p{n.x_mm / 1000.0f, n.y_mm / 1000.0f, n.z_mm / 1000.0f,
+                    terrain::canopy_platform_radius_mm(n, params) / 1000.0f,
+                    static_cast<float>(walk[fits[f]])};
                 if (std::any_of(standing.begin(), standing.end(), [&](const Place& o) {
                         return std::hypot(o.x - p.x, o.z - p.z) < up.apart_m;
+                    }) || std::any_of(taken.begin(), taken.end(), [&](const Taken& o) {
+                        return o.layer == up.layer && std::hypot(o.x - p.x, o.z - p.z) < avoided(*o.up, up);
                     })) continue;
                 standing.push_back(p);
                 if (self(self, f + 1u)) return true;
@@ -582,8 +602,9 @@ std::vector<GameServerGameplayConfig::LevelSite> place_on_canopy(
                 " on the canopy, which has " + std::to_string(fits.size()) + " platforms wide enough and not enough apart";
             return {};
         }
+        for (std::size_t i = ground; i < all; ++i) taken.push_back({&up, up.layer, standing[i].x, standing[i].z});
         for (std::size_t i = ground; i < all; ++i)
-            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f, true});
+            sites.push_back({up.tag, KernelVec3{standing[i].x, standing[i].y, standing[i].z}, 0.0f, true, standing[i].radius, standing[i].walk});
     }
     return sites;
 }
@@ -611,6 +632,12 @@ void place_game_rule_spawns(
                 for (const GameServerGameplayConfig::LevelSite& site : config->level_sites) {
                     if (site.tag != anchor.site) continue;
                     if (seen++ == anchor.index) {
+                        // A pad has no room for guards: as if the map had not
+                        // got this place, so the next alternative is tried.
+                        if (node->guards.authored() && site.on_canopy &&
+                            site.platform_radius < kGuardPlatformMinRadiusMeters) {
+                            return false;
+                        }
                         *out = site.position;
                         if (site.hold_radius > 0.0f) node->hold_radius = site.hold_radius;
                         node->hold_on_canopy = site.on_canopy;
@@ -630,10 +657,14 @@ void place_game_rule_spawns(
                 if (!has_canopy) return false;
                 const terrain::CanopyNode* best = nullptr;
                 double best_d = 0.0;
-                for (const terrain::CanopyNode& node : canopy.nodes) {
-                    if (node.kind == terrain::CanopyNodeKind::kAnchor || node.layer != anchor.layer) continue;
-                    const double d = std::hypot(node.x_mm / 1000.0 - anchor.x, node.z_mm / 1000.0 - anchor.z);
-                    if (best == nullptr || d < best_d) best = &node, best_d = d;
+                for (const terrain::CanopyNode& deck : canopy.nodes) {
+                    if (deck.kind == terrain::CanopyNodeKind::kAnchor || deck.layer != anchor.layer) continue;
+                    if (node->guards.authored() &&
+                        terrain::canopy_platform_radius_mm(deck, params) / 1000.0f < kGuardPlatformMinRadiusMeters) {
+                        continue;
+                    }
+                    const double d = std::hypot(deck.x_mm / 1000.0 - anchor.x, deck.z_mm / 1000.0 - anchor.z);
+                    if (best == nullptr || d < best_d) best = &deck, best_d = d;
                 }
                 if (best == nullptr) return false;
                 *out = KernelVec3{best->x_mm / 1000.0f, best->y_mm / 1000.0f, best->z_mm / 1000.0f};
@@ -693,6 +724,7 @@ void place_level_content(
             config->level_sites.push_back(std::move(site));
         if (!why.empty()) throw std::runtime_error(why);
     }
+    place_altars(config, entrance.has_value() ? entrance->position : player.spawn_position);
     place_game_rule_spawns(config, heights, recipe);
     // A boss node's exit_gate: the way back beside its altar (issue 24), when
     // no stamp or author put it elsewhere. Towards the map's middle, so it

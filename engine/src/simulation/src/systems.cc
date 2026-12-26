@@ -1047,6 +1047,8 @@ bool execute_action_graph_commands(
     if (!active_transaction->reserve_all(batches_to_reserve)) {
         return false;
     }
+    // The ground a line of spawns has reached (settle_line_spawn).
+    float line_ground_y = 0.0f;
     for (std::size_t index = 0; index < commands.size(); ++index) {
         const ActionGraphCommand& command = commands[index];
         if (const auto* damage =
@@ -1116,13 +1118,23 @@ bool execute_action_graph_commands(
         }
         if (const auto* projectile =
                 std::get_if<ActionSpawnProjectileCommand>(&command)) {
+            glm::vec3 spawn_position = projectile->position;
+            if (projectile->line_index != 0u &&
+                !settle_line_spawn(
+                    world.collision_world(),
+                    projectile->line_index,
+                    projectile->line_origin,
+                    &line_ground_y,
+                    &spawn_position)) {
+                continue;
+            }
             if (!spawn_action_graph_projectile(
                     world,
                     projectile->projectile_template_id,
                     projectile->provenance.owner_peer,
                     projectile->provenance.instigator,
                     projectile->provenance.action_instance_id,
-                    projectile->position,
+                    spawn_position,
                     projectile->direction,
                     projectile->provenance.server_tick,
                     engine.fixed_delta_seconds(),

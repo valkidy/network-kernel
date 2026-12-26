@@ -1,6 +1,6 @@
-# One beam per press, 1.5 s apart.
+# One line of bolts per press, 1.5 s apart.
 id: 4122
-name: sky_laser_fire
+name: rolling_thunder_fire
 trigger_mode: press
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1

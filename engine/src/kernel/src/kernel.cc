@@ -6743,7 +6743,7 @@ bool KernelEngine::server_create_weapon_container(
     }
     const auto created = item_store_.create_container(
         owner_entity_id,
-        KERNEL_WEAPON_CATEGORY_COUNT,
+        KERNEL_MAX_WEAPON_SLOTS,
         KernelInventoryContainerKind_Weapons);
     if (!created.has_value()) return false;
     *out_container_id = *created;
@@ -6799,10 +6799,11 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
     const WeaponState before = weapon;
     WeaponState rebuilt{};
     rebuilt.active_effect_net_id = before.active_effect_net_id;
-    // Packed in category order: the loadout is the occupied slots, and the
-    // fire path finds a weapon by id among the first weapon_slot_count.
-    for (std::size_t category = 0; category < container.slots.size(); ++category) {
-        const KernelItemInstanceId item_id = container.slots[category];
+    // Packed in container order: the loadout is the occupied slots, and the
+    // fire path finds a weapon by id among the first weapon_slot_count. The
+    // container has exactly as many slots as the loadout (create_container).
+    static_assert(KERNEL_MAX_WEAPON_SLOTS == kWeaponSlotCount);
+    for (const KernelItemInstanceId item_id : container.slots) {
         const ItemInstanceRecord* item =
             item_id == 0u ? nullptr : item_store_.find_item(item_id);
         const KernelItemTemplateDefinition* definition =
@@ -9888,7 +9889,16 @@ void KernelEngine::handle_client_local_action_results(
                 predicted_projectiles_.end());
             if (predicted_local_entity_.action_instance_id ==
                 result.action_instance_id) {
-                if (!baseline_covers_result) {
+                // A commit whose effect was refused still ran its action to
+                // the end, so the recovery predicted for it is the
+                // authority's too: it plays out. Only the shot is taken back.
+                const bool recovery_stands =
+                    result.reason ==
+                        KernelLocalActionResultReason_EffectFailed &&
+                    result.confirmed_commit_count > 0u &&
+                    predicted_local_entity_.action_phase ==
+                        KernelActionPhase_Recovery;
+                if (!baseline_covers_result && !recovery_stands) {
                     predicted_local_entity_.action_template_id = 0u;
                     predicted_local_entity_.action_instance_id = 0u;
                     predicted_local_entity_.action_start_tick = 0u;
@@ -12444,6 +12454,29 @@ void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
             action_template->commit_offset_ticks +
             authoritative->action_commit_count *
                 action_template->commit_interval_ticks;
+        // A recovery the authority is in but this client never predicted, or
+        // dropped with a correction, has no end here. Without one the next
+        // predicted tick ends it at once and the next snapshot brings it
+        // back, so the drawn phase flips every tick until it is over. The
+        // result that ended the action says when it began; failing that, this
+        // snapshot is the first word of it.
+        if (authoritative->action_phase == KernelActionPhase_Recovery &&
+            (predicted_action_recovery_end_tick_ == 0u ||
+             predicted_action_recovery_instance_id_ !=
+                 authoritative->action_instance_id)) {
+            const auto applied = applied_local_action_results_.find(
+                authoritative->action_instance_id);
+            const std::uint32_t began =
+                applied != applied_local_action_results_.end() &&
+                        applied->second.authoritative_tick != 0u
+                    ? applied->second.authoritative_tick
+                    : snapshot.header.server_tick;
+            predicted_action_recovery_end_tick_ = std::max(
+                began + action_template->recovery_ticks,
+                snapshot.header.server_tick + 1u);
+            predicted_action_recovery_instance_id_ =
+                authoritative->action_instance_id;
+        }
     }
     for (const PendingPredictionInput& pending : pending_prediction_inputs_) {
         if (!step_local_character_prediction(
@@ -12769,6 +12802,8 @@ bool KernelEngine::predict_local_action(const KernelPlayerInput& input) {
         predicted_local_entity_.action_phase = KernelActionPhase_Recovery;
         predicted_action_recovery_end_tick_ =
             current_tick + action_template->recovery_ticks;
+        predicted_action_recovery_instance_id_ =
+            predicted_local_entity_.action_instance_id;
     } else if (
         predicted_local_entity_.action_phase != KernelActionPhase_None &&
         predicted_local_entity_.action_phase != KernelActionPhase_Recovery &&
@@ -12793,6 +12828,8 @@ bool KernelEngine::predict_local_action(const KernelPlayerInput& input) {
             predicted_local_entity_.action_phase = KernelActionPhase_Recovery;
             predicted_action_recovery_end_tick_ =
                 current_tick + action_template->recovery_ticks;
+            predicted_action_recovery_instance_id_ =
+                predicted_local_entity_.action_instance_id;
         }
     }
     if (predicted_action_binding_id_ == KernelActionBinding_PrimaryFire &&

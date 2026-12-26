@@ -1,0 +1,30 @@
+# One hit that both shoves `target` (as action_apply_impulse) and may put
+# `status` on it (as action_apply_status_if_target): an owner binds one graph,
+# so the two effects of a blast are one graph's two actions.
+#
+# `strength` is the shove's, `status_strength` the status's; each is weighed
+# against the target's force_resistance on its own, strictly, and a target may
+# resist one and not the other. A status_strength of 0 weighs against nobody.
+# `possibility` is the status's alone (1-100, rolled for every target); the
+# shove always lands. Every number is the owner's.
+id: action_apply_impulse_and_status
+parameters:
+  target: null
+  direction: null
+  strength: null
+  lockout: 0
+  status: null
+  status_strength: 0.0
+  possibility: 100
+actions:
+  - type: apply_impulse
+    target: params.target
+    strength: params.strength
+    direction: params.direction
+    lockout_ticks: params.lockout
+  - type: apply_status
+    target: params.target
+    status: params.status
+    direction: params.direction
+    strength: params.status_strength
+    possibility: params.possibility

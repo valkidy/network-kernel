@@ -20,7 +20,9 @@
  *     advanced spells at once (gingerbread king, BOSS playtest 2026-12-14
  *     W5b). The weapon arrays of KernelServerEntityState and
  *     KernelCombatStateDefinition double; every managed mirror must follow.
- *     A player's weapon container stays KERNEL_WEAPON_CATEGORY_COUNT (4).
+ *     A player's weapon container stayed at 4 slots until 2026-12-26, when
+ *     it became KERNEL_MAX_WEAPON_SLOTS too (no layout, export or wire
+ *     change, so no new ABI version).
  *     Snapshot schema 36: the wire is unchanged, but a decoder now accepts
  *     an active weapon slot up to 7.
  * 114: the aimed pickup is seen by everyone. KernelGameplayRequest's
@@ -1393,6 +1395,9 @@ typedef enum KernelActionConditionType {
  * from 16 within ABI 110. Not KERNEL_MAX_LOCK_STRIKE_REPEAT, which caps
  * lock_strike on its own. */
 #define KERNEL_MAX_ACTION_REPEAT 32u
+/* KernelActionDefinition::repeat_layout. */
+#define KERNEL_ACTION_REPEAT_LAYOUT_DISC 0u
+#define KERNEL_ACTION_REPEAT_LAYOUT_LINE 1u
 
 /* Ceiling on apply_impulse's impulse_lockout_ticks. Ten seconds at the 30 Hz
  * server tick -- far past any knockback, but low enough that a typo cannot
@@ -1512,11 +1517,21 @@ typedef struct KernelActionDefinition {
      * expiries arrive in order over that window. The picks are seeded from
      * the instigator, the action instance and the iteration, so the same
      * event always produces the same spread.
+     *
+     * repeat_layout is a KERNEL_ACTION_REPEAT_LAYOUT_* (additive within ABI
+     * 116: it was reserved, and zero is the disc above). LINE sets the spawns
+     * out along the level part of the action's direction instead:
+     * repeat_scatter_radius, then > 0, is both how far the first is from the
+     * event position and how far each is from the one before; and the extra
+     * lifetimes are exact equal steps, not seeded. Each is put on the ground,
+     * looked for from 5 m above to 8 m below the ground of the one before it
+     * (the first: the ground under the event); one that finds none is not
+     * spawned, and the rest carry on from the last ground found.
      */
     uint32_t spawn_lifetime_ticks;
     uint8_t repeat_count_min;
     uint8_t repeat_count_max;
-    uint16_t reserved3;
+    uint16_t repeat_layout;
     float repeat_scatter_radius;
     uint32_t repeat_stagger_lifetime_ticks;
     /*
@@ -1673,9 +1688,11 @@ typedef struct KernelStatusEffectDefinition {
 
 #define KERNEL_MAX_PORTABLE_STATE_FIELDS 8
 
-/* Weapon items (ABI 101). A weapon container has one slot per category, and
- * the slot index is the category: a number, so the same rule serves wands and
- * guns alike. */
+/* Weapon items (ABI 101). How many weapon groups there are: a weapon item's
+ * weapon_category is below this. A group is a number, so the same rule serves
+ * wands and guns alike, and only sorts weapons for display: it is neither a
+ * slot nor a carry limit. A weapon container has KERNEL_MAX_WEAPON_SLOTS slots
+ * (it had one per category until 2026-12-26). */
 #define KERNEL_WEAPON_CATEGORY_COUNT 4u
 /* An item instance's drop tag (ABI 101): why it exists, which decides what
  * survives a loadout being reapplied and, later, what a death drops. Set when
@@ -2442,9 +2459,9 @@ typedef struct KernelInventoryContainerView {
 } KernelInventoryContainerView;
 
 /* What a container holds. A weapon container (ABI 101) has
- * KERNEL_WEAPON_CATEGORY_COUNT slots, holds only weapon items, each at the
- * slot its category names, and is its owner's loadout: what is in it is what
- * the owner can fire. A stock container (ABI 101) is a camp's: it holds
+ * KERNEL_MAX_WEAPON_SLOTS slots, holds only weapon items, in any slot and one
+ * of each weapon id, and is its owner's loadout: what is in it is what the
+ * owner can fire. A stock container (ABI 101) is a camp's: it holds
  * weapons and items alike, in any slot, and goes to whoever is inside the
  * building that owns it; they take from it with KernelDomainAction_Transfer. */
 typedef enum KernelInventoryContainerKind {
