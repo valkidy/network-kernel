@@ -1,0 +1,33 @@
+# The player's ice cone breaking through the ground: one hit of 150 on everyone
+# within 2.5 m (interval = lifetime), the same at the edge as at the centre.
+# Friend and foe, the caster included, as fire_ball_explosion (user
+# 2026-12-26): how close to cast it is the player's to judge.
+#
+# It throws up what it grows under, and slows 30% of it (freeze: speed x0.25
+# for 6 s), each target rolled on its own. The gingerbread king resists both:
+# his force_resistance of 1000 is past the lift's 4 and the status's 100. The
+# next heaviest unit's is 10 (hive_airship): slowed, not lifted.
+id: 79
+name: ice_spike_cone_blast
+type: area_effect
+collider_template: ice_spike_cone_blast_sphere
+damage: 150
+lifetime_ticks: 2
+damage_behavior:
+  type: area_interval
+  damage_interval_ticks: 2
+collision_mask: player_side | hostile_side
+hit_instigator: true
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse_and_status
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [1.0, 4.0]
+      lockout: 20
+      status: freeze
+      status_strength: 100.0
+      possibility: 30
+# Never sent: clients derive it from the marker at the root of its chain.
+replication: derived

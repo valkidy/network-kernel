@@ -679,7 +679,8 @@ actions:
   所以一次爆炸會對每個被打到的 actor 各擲一次；同樣的輸入在任何平台都得到同樣的結果。
 - 只在 authoritative simulation 執行（和其他 action 一樣），client 不擲骰。
 - 範例：`common/action_apply_status_if_target` 的 `possibility` 參數預設 100；
-  Ice Spike 的爆炸（`ice_spike_strike_blast`）綁 `possibility: 30` 附加 freeze。
+  Ice Spike 的爆炸（`ice_spike_cone_blast`）用 `common/action_apply_impulse_and_status`
+  同時頂起目標並綁 `possibility: 30` 附加 freeze；機率只作用在 status，頂起一定執行。
 
 ### 4.9 `apply_block_movement`（status on_apply，ABI 110）
 

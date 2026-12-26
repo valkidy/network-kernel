@@ -240,6 +240,20 @@ struct Arena {
         }
     }
 
+    void reload() {
+        KernelPlayerInput input{};
+        input.input_seq = next_seq++;
+        input.aim_dir = KernelVec3{1.0f, 0.0f, 0.0f};
+        input.selected_weapon = static_cast<std::uint8_t>(
+            entity_state(kernel, player).weapon_ids[0]);
+        input.action_intent = KernelActionIntent{
+            9000u + next_action++, KernelActionBinding_Reload, 0u, 0u};
+        require(Kernel_ServerSubmitEntityInput(kernel, player, &input));
+        for (int waited = 0; waited < 200 && ammo() == 0u; ++waited) tick();
+        require(ammo() > 0u);
+        tick(5);
+    }
+
     std::uint16_t ammo() { return entity_state(kernel, player).ammo[0]; }
 };
 
@@ -322,8 +336,9 @@ void open_arena(
         arena->kernel, arena->player, &mechanics));
     KernelCombatStateDefinition combat{};
     combat.struct_size = sizeof(combat);
-    combat.hp = 100;
-    combat.max_hp = 100;
+    // Past the 150 of its own ice cone.
+    combat.hp = 500;
+    combat.max_hp = 500;
     combat.active_weapon_slot = 0;
     combat.weapon_slot_count = 1;
     combat.collider_template_id = collider_id_of(catalog, "player_hit_aabb");
@@ -333,7 +348,7 @@ void open_arena(
     combat.hitbox_half_extents = KernelVec3{0.35f, 0.9f, 0.35f};
     combat.weapon_ids[0] = weapon;
     combat.ammo[0] = mechanics.magazine_size;
-    combat.reserve_magazines[0] = 2;
+    combat.reserve_magazines[0] = 20;
     require(Kernel_ServerSetEntityCombatState(arena->kernel, arena->player, &combat));
 
     // Let everyone settle, then take the ground from the player: a scene that
@@ -348,54 +363,174 @@ void open_arena(
                       arena->ground) < 0.5f);
 }
 
+std::uint32_t status_id_of(const Catalog& catalog, const char* name) {
+    for (const auto& status : catalog.config.status_effect_templates) {
+        if (status.name == name) return status.status_effect_id;
+    }
+    require(false);
+    return 0;
+}
+
+bool has_status(KernelHandle* kernel, std::uint32_t net_id, std::uint32_t status_id) {
+    std::vector<KernelStatusEffectView> views(16);
+    for (KernelStatusEffectView& view : views) view.struct_size = sizeof(view);
+    const std::uint32_t count = Kernel_QueryStatusEffects(
+        kernel, net_id, views.data(), static_cast<std::uint32_t>(views.size()));
+    require(count <= views.size());
+    return std::any_of(views.begin(), views.begin() + count, [&](const auto& view) {
+        return view.status_effect_id == status_id;
+    });
+}
+
+std::uint32_t entity_template_of(const Catalog& catalog, const char* name) {
+    for (const auto& candidate : catalog.config.entity_templates) {
+        if (candidate.name == name) return candidate.actor_template_id;
+    }
+    require(false);
+    return 0;
+}
+
+std::uint32_t entity_count(KernelHandle* kernel, std::uint32_t type) {
+    return Kernel_ServerQueryEntities(kernel, type, nullptr, 0u);
+}
+
 // Ice Spike at the grunt, charged and released: the mark lands at its feet on
-// the next tick, the spike spawns 40 m up when the mark expires, and the grunt
-// is hurt when it lands. The bystander is not.
+// the next tick and the cone breaks through when it expires, with nothing
+// falling in between: the grunt takes the whole 150 and goes up. So do the
+// caster, standing in the blast, and a teammate beside the grunt. The bystander
+// is not reached, and no pillar is left.
 void ice_spike_lands_on_the_target(const Catalog& catalog) {
     Arena arena;
     open_arena(catalog, kIceSpike, 7891, &arena);
+    const KernelVec3 beside{9.0f, arena.ground, 0.0f};
+    const std::uint32_t teammate = spawn_actor(
+        arena.kernel, catalog.config.player.actor_template_id,
+        network_example::game_server::kActorTypePlayer, beside);
+    const KernelVec3 close{6.5f, arena.ground, 0.0f};
+    const KernelQuat upright{0.0f, 0.0f, 0.0f, 1.0f};
+    require(Kernel_ServerSetEntityTransform(arena.kernel, arena.player, &close, &upright));
+    arena.tick(15);
     const KernelServerEntityState target = entity_state(arena.kernel, arena.target);
-    const std::uint16_t bystander_hp =
-        entity_state(arena.kernel, arena.bystander).hp;
+    const KernelServerEntityState caster = entity_state(arena.kernel, arena.player);
+    const KernelServerEntityState friend_before = entity_state(arena.kernel, teammate);
+    const std::uint16_t bystander_hp = entity_state(arena.kernel, arena.bystander).hp;
+    const std::uint32_t props = entity_count(arena.kernel, KernelEntityType_Prop);
     const std::uint16_t full = catalog.config.weapons.definitions[kIceSpike].magazine_size;
     require(arena.ammo() == full);
-    const int mark_life = lifetime_of(catalog, "ice_spike_marker");
-    const int fall = static_cast<int>(
-        projectile_named(catalog, "ice_spike_strike_body").mechanics.launch.fall_ticks);
+    const int mark_life = lifetime_of(catalog, "ice_spike_cone_marker");
+    require(mark_life == 45);
+    const KernelProjectileMechanicsDefinition& blast =
+        projectile_named(catalog, "ice_spike_cone_blast").mechanics;
+    require(blast.area_effect.damage_per_interval == 150u);
+    require(blast.damage_falloff == KernelProjectileDamageFalloff_None);
 
     arena.charge_and_release(kIceSpike, KernelVec3{
         target.position.x, target.position.y + 0.8f, target.position.z},
         charge_ticks_of(catalog, kIceSpike));
     int mark_tick = -1;
-    int fall_tick = -1;
     int hit_tick = -1;
+    float fastest_up = 0.0f, caster_up = 0.0f, friend_up = 0.0f;
     KernelVec3 mark{};
-    for (int tick = 1; tick <= mark_life + fall + 30 && hit_tick < 0; ++tick) {
+    for (int tick = 1; tick <= mark_life + 60; ++tick) {
         arena.tick();
         for (const KernelServerEntityState& projectile : projectiles(arena.kernel)) {
-            if (mark_tick < 0 && speed(projectile) < 1e-3f) {
+            require(speed(projectile) < 1e-3f);
+            if (mark_tick < 0) {
                 mark_tick = tick;
                 mark = projectile.position;
             }
-            if (fall_tick < 0 && projectile.velocity.y < -10.0f) {
-                fall_tick = tick;
-                require(projectile.position.y > arena.ground + 30.0f);
-            }
         }
-        if (entity_state(arena.kernel, arena.target).hp < target.hp) {
-            hit_tick = tick;
-        }
+        const KernelServerEntityState now = entity_state(arena.kernel, arena.target);
+        if (hit_tick < 0 && now.hp < target.hp) hit_tick = tick;
+        fastest_up = std::max(fastest_up, now.velocity.y);
+        caster_up = std::max(caster_up, entity_state(arena.kernel, arena.player).velocity.y);
+        friend_up = std::max(friend_up, entity_state(arena.kernel, teammate).velocity.y);
+        require(entity_count(arena.kernel, KernelEntityType_Prop) == props);
     }
+    const float caster_off = horizontal_distance(mark, caster.position);
+    const float friend_off = horizontal_distance(mark, friend_before.position);
     std::printf(
-        "ice_spike: mark +%d ticks, fall +%d, damage +%d (from release)\n",
-        mark_tick, fall_tick, hit_tick);
+        "ice_spike: mark +%d ticks, damage +%d (from release), grunt %u -> %u hp, "
+        "thrown up at %.1f m/s; caster %.2f m and teammate %.2f m from the mark\n",
+        mark_tick, hit_tick, static_cast<unsigned>(target.hp),
+        static_cast<unsigned>(entity_state(arena.kernel, arena.target).hp), fastest_up,
+        caster_off, friend_off);
     require(mark_tick >= 1 && mark_tick <= 2);
     require(horizontal_distance(mark, target.position) < 0.6f);
     require(std::fabs(mark.y - arena.ground) < 0.3f);
-    require(fall_tick - mark_tick >= mark_life - 1 && fall_tick - mark_tick <= mark_life + 1);
-    require(hit_tick - fall_tick >= fall - 1 && hit_tick - fall_tick <= fall + 2);
+    require(hit_tick - mark_tick >= mark_life - 1 && hit_tick - mark_tick <= mark_life + 2);
+    // Once, all of it.
+    require(entity_state(arena.kernel, arena.target).hp + 150u == target.hp);
+    require(fastest_up > 2.0f);
+    require(caster_off < 2.3f && friend_off < 2.3f);
+    require(entity_state(arena.kernel, arena.player).hp + 150u == caster.hp);
+    require(entity_state(arena.kernel, teammate).hp + 150u == friend_before.hp);
+    require(caster_up > 2.0f && friend_up > 2.0f);
+    require(projectiles(arena.kernel).empty());
     require(arena.ammo() + 1u == full);
     require(entity_state(arena.kernel, arena.bystander).hp == bystander_hp);
+}
+
+// Forty casts with a grunt and the gingerbread king side by side in the blast:
+// both take every one, the grunt is thrown up by every one and slowed by some
+// (30% each), and the king by none (his force_resistance is past the lift and
+// the slow both).
+void ice_spike_slows_some_and_never_the_king(const Catalog& catalog) {
+    Arena arena;
+    open_arena(catalog, kIceSpike, 7896, &arena);
+    const std::uint32_t freeze = status_id_of(catalog, "freeze");
+    const KernelVec3 grunt_at{8.0f, arena.ground, 0.0f};
+    const KernelVec3 king_at{9.5f, arena.ground, 0.0f};
+    const KernelQuat upright{0.0f, 0.0f, 0.0f, 1.0f};
+    const std::uint32_t king = spawn_actor(
+        arena.kernel, entity_template_of(catalog, "gingerbread_king"),
+        network_example::game_server::kActorTypeAgent, king_at);
+    arena.tick(15);
+    const int charge = charge_ticks_of(catalog, kIceSpike);
+    const int mark_life = lifetime_of(catalog, "ice_spike_cone_marker");
+    constexpr int kCasts = 40;
+    int grunt_hits = 0, grunt_lifts = 0, grunt_slows = 0;
+    int king_hits = 0, king_lifts = 0, king_slows = 0;
+    for (int cast = 0; cast < kCasts; ++cast) {
+        (void)Kernel_ServerRemoveStatusEffect(arena.kernel, arena.target, freeze);
+        require(Kernel_ServerSetEntityTransform(arena.kernel, arena.target, &grunt_at, &upright));
+        require(Kernel_ServerSetEntityTransform(arena.kernel, king, &king_at, &upright));
+        for (const std::uint32_t id : {arena.target, king}) {
+            require(Kernel_ServerSetEntityHealth(arena.kernel, id, entity_state(arena.kernel, id).max_hp));
+        }
+        if (arena.ammo() == 0u) arena.reload();
+        arena.tick(2);
+        require(!has_status(arena.kernel, arena.target, freeze));
+        const std::uint16_t grunt_hp = entity_state(arena.kernel, arena.target).hp;
+        const std::uint16_t king_hp = entity_state(arena.kernel, king).hp;
+        const std::uint16_t ammo = arena.ammo();
+        // At the ground by the grunt, on the king's side: both within 2.5 m.
+        arena.charge_and_release(
+            kIceSpike, KernelVec3{8.4f, arena.ground, 0.0f}, charge);
+        float grunt_up = 0.0f, king_up = 0.0f;
+        bool king_slowed = false;
+        for (int tick = 0; tick < mark_life + 10; ++tick) {
+            arena.tick();
+            grunt_up = std::max(grunt_up, entity_state(arena.kernel, arena.target).velocity.y);
+            king_up = std::max(king_up, entity_state(arena.kernel, king).velocity.y);
+            king_slowed = king_slowed || has_status(arena.kernel, king, freeze);
+        }
+        require(arena.ammo() + 1u == ammo);
+        grunt_hits += entity_state(arena.kernel, arena.target).hp + 150u == grunt_hp;
+        king_hits += entity_state(arena.kernel, king).hp + 150u == king_hp;
+        grunt_lifts += grunt_up > 2.0f;
+        king_lifts += king_up > 0.5f;
+        grunt_slows += has_status(arena.kernel, arena.target, freeze);
+        king_slows += king_slowed;
+    }
+    std::printf(
+        "ice_spike x%d: grunt hit %d, lifted %d, slowed %d; king hit %d, lifted %d, slowed %d\n",
+        kCasts, grunt_hits, grunt_lifts, grunt_slows, king_hits, king_lifts, king_slows);
+    require(grunt_hits == kCasts && king_hits == kCasts);
+    require(grunt_lifts == kCasts);
+    require(king_lifts == 0 && king_slows == 0);
+    // 12 expected of 40; the rolls are seeded, so this never flickers.
+    require(grunt_slows >= 5 && grunt_slows <= 21);
 }
 
 // Aimed at the sky: no mark, no charge spent.
@@ -580,6 +715,7 @@ void sky_laser_burns_the_target(const Catalog& catalog) {
 int main() {
     const Catalog catalog = load_catalog();
     ice_spike_lands_on_the_target(catalog);
+    ice_spike_slows_some_and_never_the_king(catalog);
     ice_spike_refuses_the_sky(catalog);
     meteor_storm_scatters_around_the_aim(catalog);
     sky_laser_burns_the_target(catalog);
