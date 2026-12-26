@@ -46,7 +46,7 @@ constexpr std::uint8_t kCallLightning = 26;  // category 2
 constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint8_t kMeteorStorm = 14;
 constexpr std::uint8_t kBeamRifle = 5;
-constexpr std::uint8_t kSkyLaser = 15;
+constexpr std::uint8_t kMagicMissile = 19;
 constexpr std::uint8_t kTornado = 29;
 constexpr std::uint8_t kJump = 30;
 constexpr std::uint8_t kTeleport = 31;
@@ -187,7 +187,7 @@ int main() {
     const std::uint32_t fire_ball_item = item_id(config, "stateful_weapon_fire_ball");
     const std::uint32_t meteor_item = item_id(config, "stateful_weapon_meteor_storm");
     const std::uint32_t beam_rifle_item = item_id(config, "stateful_weapon_beam_rifle");
-    const std::uint32_t sky_laser_item = item_id(config, "stateful_weapon_sky_laser");
+    const std::uint32_t magic_missile_item = item_id(config, "stateful_weapon_magic_missile");
     const std::uint32_t tornado_item = item_id(config, "stateful_weapon_tornado");
     const std::uint32_t jump_item = item_id(config, "stateful_weapon_jump");
     const std::uint32_t teleport_item = item_id(config, "stateful_weapon_teleport");
@@ -488,7 +488,7 @@ int main() {
         }
         KernelItemInstanceId ninth = 0;
         require(!Kernel_ServerCreateInventoryItem(
-            arena.kernel, sky_laser_item, 1, weapons, &ninth));
+            arena.kernel, magic_missile_item, 1, weapons, &ninth));
         arena.tick(60);
         for (std::uint8_t slot = 4; slot < 8u; ++slot) {
             // Held past every wind-up: the tornado charges 30 ticks, the beam
@@ -511,29 +511,29 @@ int main() {
         // The ninth takes the place of the eighth, which is in hand.
         me = arena.state(arena.player);
         require(me.active_weapon_slot == 7u);
-        auto [sky, sky_prop] = arena.drop_in_world(sky_laser_item);
-        require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, sky, sky_prop)
+        auto [missile, missile_prop] = arena.drop_in_world(magic_missile_item);
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Pickup, missile, missile_prop)
                     .status == KernelGameplayRequestStatus_Committed);
         me = arena.state(arena.player);
         require(me.weapon_slot_count == 8u);
-        require(me.weapon_ids[7] == kSkyLaser);
+        require(me.weapon_ids[7] == kMagicMissile);
         require(arena.item(held[7]).residency == KernelItemResidency_World);
         for (int slot = 0; slot < 7; ++slot) {
             require(me.weapon_ids[slot] == loadout_ids[slot]);
         }
         // The player's next input draws it, as after any swap.
-        arena.fire(kSkyLaser, KernelActionBinding_PrimaryFire, 5);
+        arena.fire(kMagicMissile, KernelActionBinding_PrimaryFire, 5);
         me = arena.state(arena.player);
         require(me.active_weapon_slot == 7u);
 
         // Dropped from the last slot and from the fifth, state kept.
         arena.tick(3);
         const KernelVec3 last_at{me.position.x - 2.5f, me.position.y + 0.1f, me.position.z + 2.5f};
-        require(arena.request(arena.player, kPeer, KernelDomainAction_Place, sky, 0u, last_at)
+        require(arena.request(arena.player, kPeer, KernelDomainAction_Place, missile, 0u, last_at)
                     .status == KernelGameplayRequestStatus_Committed);
         me = arena.state(arena.player);
         require(me.weapon_slot_count == 7u);
-        require(arena.item(sky).residency == KernelItemResidency_World);
+        require(arena.item(missile).residency == KernelItemResidency_World);
         const std::uint16_t tornado_left = me.ammo[4];
         const KernelVec3 fifth_at{me.position.x - 2.5f, me.position.y + 0.1f, me.position.z - 2.5f};
         require(arena.request(arena.player, kPeer, KernelDomainAction_Place, held[4], 0u, fifth_at)
