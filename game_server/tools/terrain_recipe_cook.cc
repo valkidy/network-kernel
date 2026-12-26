@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/altar_layout.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
 #include "game_server/src/terrain_catalog.h"
@@ -50,7 +51,7 @@ int cook_all(const std::vector<std::uint8_t>& bundle, const char* entry, const c
     std::set<std::string> paths;
     int cooked = 0;
     for (const gs::SceneTemplateRef& ref : root.scene_templates) {
-        const gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_bundle_memory(
+        gs::GameServerGameplayConfig config = gs::load_scene_template_config_from_bundle_memory(
             bundle.data(), static_cast<std::uint32_t>(bundle.size()), entry, ref.name);
         if (!config.terrain.enabled) continue;
         if (config.terrain.seed == gs::kTerrainSeedRandom) {
@@ -68,7 +69,9 @@ int cook_all(const std::vector<std::uint8_t>& bundle, const char* entry, const c
         }
         gs::PreparedTerrain prepared;
         std::string error;
-        const bool ok = gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error,
+        // The altars a level draws from its seed come first, as on the server:
+        // the map is made to hold them.
+        const bool ok = gs::roll_altars(&config, &error) && gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error,
             [&config](const auto& r, const auto&) { return gs::check_stamp_contents(config, r); });
         for (const std::string& line : prepared.report) std::printf("%s: %s\n", ref.name.c_str(), line.c_str());
         if (!ok) {
@@ -119,7 +122,7 @@ int main(int argc, char** argv) {
     try {
         const std::string choice = argc == 5 ? argv[4] : "";
         const std::string kTemplatePrefix = "scene_template:";
-        const gs::GameServerGameplayConfig config = choice.rfind(kTemplatePrefix, 0) == 0
+        gs::GameServerGameplayConfig config = choice.rfind(kTemplatePrefix, 0) == 0
             ? gs::load_scene_template_config_from_bundle_memory(
                   bundle.data(), static_cast<std::uint32_t>(bundle.size()), argv[2],
                   choice.substr(kTemplatePrefix.size()))
@@ -135,7 +138,9 @@ int main(int argc, char** argv) {
         }
         gs::PreparedTerrain prepared;
         std::string error;
-        const bool ok = gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error,
+        // The altars a level draws from its seed come first, as on the server:
+        // the map is made to hold them.
+        const bool ok = gs::roll_altars(&config, &error) && gs::generate_catalog_terrain(config.terrain, &prepared, nullptr, &error,
             [&config](const auto& r, const auto&) { return gs::check_stamp_contents(config, r); });
         for (const std::string& line : prepared.report) std::printf("%s\n", line.c_str());
         if (!ok) {

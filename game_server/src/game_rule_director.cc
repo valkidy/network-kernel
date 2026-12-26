@@ -57,6 +57,10 @@ std::vector<KernelServerEntityState> players_in(
 
 // Someone knocked off a canopy altar's deck is not holding it (issue 12).
 constexpr float kCanopyHoldHeightMeters = 4.0f;
+// A canopy altar or king may stand right over a ground one (the deck is 24 m
+// up), and whoever is up there does not hold it. High enough for a jump, a
+// knockback or the ground rising round the altar.
+constexpr float kGroundHoldHeightMeters = 8.0f;
 // An assault member further than this from every player has lost them.
 constexpr float kAssaultNearMeters = 45.0f;
 constexpr std::uint32_t kAssaultRetryTicks = 10;
@@ -818,8 +822,9 @@ void GameRuleDirector::tick(
                         std::vector<KernelServerEntityState> holders = players;
                         std::erase_if(holders, [&](const KernelServerEntityState& player) {
                             return horizontal_distance(player.position, centre) > node.hold_radius ||
-                                (node.hold_on_canopy &&
-                                 std::abs(player.position.y - centre.y) > kCanopyHoldHeightMeters);
+                                (node.hold_on_canopy
+                                     ? std::abs(player.position.y - centre.y) > kCanopyHoldHeightMeters
+                                     : player.position.y - centre.y > kGroundHoldHeightMeters);
                         });
                         runtime.hold_paused[offset] = holders.empty() ? 1u : 0u;
                         if (runtime.countdown_ticks[offset] == 0u) {

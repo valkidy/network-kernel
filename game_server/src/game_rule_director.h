@@ -231,8 +231,8 @@ struct GameRuleNodeConfig {
     KernelVec3 hold_offset{0.0f, 0.0f, 0.0f};
     // Placed on a canopy platform (spawn_group.at, by the map): the hold also
     // wants the player within kCanopyHoldHeightMeters of the centre's height,
-    // so one knocked off the deck is out of it. On the ground only the
-    // horizontal distance counts.
+    // so one knocked off the deck is out of it. On the ground a player far
+    // above it (kGroundHoldHeightMeters) is on a deck over it, and not in it.
     bool hold_on_canopy = false;
     // `unlock: {type: guards}`, in place of a hold; empty otherwise.
     GameRuleGuardsConfig guards;
@@ -266,6 +266,59 @@ struct GameRuleNodeConfig {
 // is not; the big round ones (17-22 m) are.
 inline constexpr float kGuardPlatformMinRadiusMeters = 17.0f;
 
+struct GameRuleAltarRange {
+    std::uint32_t min = 0;
+    std::uint32_t max = 0;
+};
+
+// `altars:` (ALTAR_ADJUSTMENT_PLAN AL2): the optional altars of a generated
+// map, drawn from its seed instead of written out one by one. How many and of
+// which function is drawn before the map (altar_layout.h roll_altars), since
+// the map has to hold that many; which stands where, and how each is unlocked,
+// once its places are known (place_altars), as ordinary nodes at the end of
+// the rule. The same seed gives the same altars.
+struct GameRuleAltarsConfig {
+    // The node they open after; 0: with the rule.
+    std::uint32_t after_node_id = 0;
+    // The altars' entry of terrain.stamps.require (its catalog id), and the tag
+    // its places carry.
+    std::uint32_t stamp_template_id = 0;
+    std::string site;
+    // How many, the king's not counted; the second when his altar is on the
+    // canopy (max 0: the same), where they have more room.
+    GameRuleAltarRange total;
+    GameRuleAltarRange total_king_on_canopy;
+    // At least the rest go up on the canopy.
+    std::uint32_t most_on_ground = 0;
+    struct Reward {
+        GameRuleRewardConfig reward;
+        // Dealt before the others.
+        bool guaranteed = false;
+    };
+    struct Function {
+        std::string id;
+        std::string entity_template_ref;
+        std::uint32_t entity_template_id = 0;
+        GameRuleAltarRange count;
+        // One each, none twice until all have been.
+        std::vector<Reward> rewards;
+        // Takes the place nearest the way in; the others are dealt at random.
+        bool nearest_entrance = false;
+    };
+    std::vector<Function> functions;
+    struct Unlock {
+        std::uint32_t weight = 1;
+        // hold_*, guards, assault and patrol_combat, as an altar's own node
+        // would have them.
+        GameRuleNodeConfig node;
+    };
+    std::vector<Unlock> unlocks;
+    // How many of each function this map has; empty until roll_altars.
+    std::vector<std::uint32_t> rolled;
+
+    bool authored() const { return !functions.empty(); }
+};
+
 // One authored mission flow: an acyclic graph of nodes, each waiting on a
 // condition and each optionally spawning a group when it opens.
 struct GameRuleConfig {
@@ -273,6 +326,7 @@ struct GameRuleConfig {
     std::string name;
     std::uint32_t tick_interval = 1;
     std::vector<GameRuleNodeConfig> nodes;
+    GameRuleAltarsConfig altars;
     // graph.hold_drops: this many of this item, one each, put down round
     // every node whose hold completes, for the players to pick up (issue 25).
     std::uint32_t hold_drop_item_id = 0;
