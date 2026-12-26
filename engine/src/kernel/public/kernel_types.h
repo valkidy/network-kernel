@@ -3617,7 +3617,9 @@ typedef struct KernelDamageRecord {
     /* Where it landed, on the victim. */
     KernelVec3 hit_position;
     uint16_t damage;
-    uint16_t reserved0;
+    /* The weapon it was dealt with (was reserved0). 0 is a weapon too, and also
+     * what damage dealt by an action graph (a burn's tick) says: it has none. */
+    uint16_t weapon_id;
 } KernelDamageRecord;
 
 /* What an agent command asks a player-side agent to become

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/boss_damage_log.h"
 #include "game_server/src/agent_runtime_manager.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/respawn_scheduler.h"
@@ -199,10 +200,13 @@ private:
     // A generated level's nests go up when the party first arrives.
     void place_level_nests();
     void flush_scene_state();
-    // Everyone inside the level back at the camp spawn, the dead revived.
-    // The level's hold rewards (game_rule hold_reward) stay in the level: a
-    // player home with one gets their loadout's weapons back instead.
+    // The level's rewards (game_rule reward) lose their tag, so they go with
+    // the next loadout reset rather than home with the party.
     void take_back_hold_rewards();
+    // Every player's loadout afresh, as after a revive: the level is over, and
+    // what it used up, broke or lent stays in it.
+    void reissue_loadouts() const;
+    // Everyone inside the level back at the camp spawn, the dead revived.
     void return_level_players_to_camp(const std::vector<KernelServerEntityState>& players);
     // One player to the camp spawn, `arrival` places along; revived if dead.
     void return_player_to_camp(const KernelServerEntityState& player, std::uint32_t arrival);
@@ -225,6 +229,7 @@ private:
     GameServerGameplayConfig config_;
     AgentRuntimeManager agent_runtime_manager_;
     RespawnScheduler respawn_;
+    BossDamageLog boss_damage_;
     ShelterDirector shelter_;
     LoadoutDirector loadout_;
     std::set<std::uint32_t> players_;

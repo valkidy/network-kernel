@@ -164,6 +164,16 @@ void GameServer::tick(float delta_seconds) {
         agent_runtime_manager_.tick(agent_delta);
     }
     tick_scene_slots(agent_delta);
+    if (agent_delta > 0.0f) {
+        std::vector<GameRuleDirector::BossFight> fights =
+            agent_runtime_manager_.game_rule_director().boss_fights();
+        for (const SceneSlot& slot : scene_slots_) {
+            if (slot.manager == nullptr) continue;
+            const auto level = slot.manager->game_rule_director().boss_fights();
+            fights.insert(fights.end(), level.begin(), level.end());
+        }
+        boss_damage_.tick(kernel_, fights, config_.weapons);
+    }
     tick_scene_flow(delta_seconds);
 }
 

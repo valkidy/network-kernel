@@ -1292,6 +1292,30 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     std::printf("demo: return gate %.1f m from the king's altar\n", gate_from_king);
     require(gate_from_king <= 20.0f);
     world.before_frame = nullptr;
+    // A camp staff that is gone when the level ends comes back with the party,
+    // though its player walks home alive and brings no altar's staff.
+    if (from_demo_camp && !run.altars) {
+        KernelInventoryContainerView owned[4]{};
+        for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
+        const std::uint32_t containers = Kernel_CopyOwnedInventoryContainers(server.kernel, player, owned, 4u);
+        KernelItemInstanceId lesser = 0;
+        for (std::uint32_t c = 0; c < containers && c < 4u; ++c) {
+            if (owned[c].container_kind != KernelInventoryContainerKind_Weapons) continue;
+            KernelItemInstanceView held[KERNEL_MAX_WEAPON_SLOTS]{};
+            for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
+            const std::uint32_t count = Kernel_CopyInventorySlots(
+                server.kernel, owned[c].inventory_container_id, held, KERNEL_MAX_WEAPON_SLOTS);
+            for (std::uint32_t slot = 0; slot < count; ++slot) {
+                if (held[slot].item_template_id == 3048u) lesser = held[slot].item_instance_id;
+            }
+        }
+        require(lesser != 0u);
+        const KernelVec3 feet = world.state_of(player).position;
+        std::uint32_t prop = 0;
+        require(Kernel_ServerDropInventoryItem(server.kernel, lesser, &feet, &prop));
+        world.settle(0.1);
+        require(!demo_loadout(world.state_of(player)));
+    }
     // Home: Defeat the King is done with him dead, and failed with him alive.
     require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 10.0));

@@ -541,6 +541,42 @@ void run(bool listen, std::uint16_t port, const std::vector<std::uint8_t>& bundl
         }
     };
 
+    // Home from a finished level: the same weapons in the same slots. A map
+    // weapon is the one carried; the loadout's own are handed out afresh.
+    const auto item_of = [&](KernelHandle* kernel, KernelItemInstanceId id) {
+        KernelItemInstanceView view{};
+        view.struct_size = sizeof(view);
+        require(Kernel_GetItemInstance(kernel, id, &view));
+        return view;
+    };
+    std::vector<std::vector<KernelItemInstanceView>> went_home(party.size());
+    const auto note_carried = [&] {
+        for (std::size_t k = 0; k < party.size(); ++k) {
+            went_home[k].clear();
+            for (const KernelItemInstanceId id : carried[k]) went_home[k].push_back(item_of(server.kernel, id));
+        }
+    };
+    const auto require_home_with = [&] {
+        for (std::size_t k = 0; k < party.size(); ++k) {
+            const std::vector<KernelItemInstanceId> held = weapon_items(server.kernel, party[k]->player);
+            require(held.size() == went_home[k].size());
+            std::size_t map_weapons = 0;
+            for (std::size_t slot = 0; slot < held.size(); ++slot) {
+                const KernelItemInstanceView& before = went_home[k][slot];
+                const KernelItemInstanceView now = item_of(server.kernel, held[slot]);
+                require(now.item_template_id == before.item_template_id && now.drop_tag == before.drop_tag);
+                const bool map_weapon = before.drop_tag == KERNEL_DROP_TAG_MAP_WEAPON;
+                require((held[slot] == before.item_instance_id) == map_weapon);
+                map_weapons += map_weapon ? 1u : 0u;
+            }
+            require(map_weapons != 0u && map_weapons < held.size());
+            require(world.state_of(party[k]->player).weapon_slot_count == 8u);
+            require(world.until([&] {
+                return weapon_items(party[k]->kernel, party[k]->player) == held;
+            }, wait(5.0)));
+        }
+    };
+
     const auto open_level = [&]() -> SlotEntry {
         // Over to the terminal, ask for the list, choose: the guest is not asked.
         walk(&world, owner, terminal_at, [&] {
@@ -610,12 +646,13 @@ void run(bool listen, std::uint16_t port, const std::vector<std::uint8_t>& bundl
         return true;
     }, wait(30.0)));
     carry();  // a death in the fight put its map weapons on the ground
+    note_carried();
     for (Follower* one : party) {
         walk(&world, one, back, [&] { return camp.contains(world.state_of(one->player).position.x); });
     }
     require(world.until([&] { return guest->state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, wait(10.0)));
     require(guest->state.outcome == GAME_SERVER_SCENE_OUTCOME_COMPLETED);
-    require_carried();
+    require_home_with();
     require_level_gone(&world, guest, actors_in_camp, props_in_camp);
     std::printf("level 1 done: party back in the camp, nothing left behind\n");
 
