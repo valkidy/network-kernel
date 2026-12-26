@@ -552,34 +552,22 @@ void GameServer::update_portal_blocks(bool everyone_free) {
 void GameServer::take_back_hold_rewards() {
     const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
     if (level_ai == nullptr) return;
-    std::set<KernelItemInstanceId> rewards;
     for (const GameRuleDirector::RuleRuntime& rule : level_ai->game_rule_director().runtimes()) {
         for (const KernelItemInstanceId item : rule.reward_items) {
-            // Untagged, it goes with the next loadout reset; one still on the
-            // level's ground goes with the level.
-            if (item != 0u && Kernel_ServerSetItemDropTag(kernel_, item, KERNEL_DROP_TAG_NONE)) {
-                rewards.insert(item);
-            }
+            // One still on the level's ground goes with the level.
+            if (item != 0u) (void)Kernel_ServerSetItemDropTag(kernel_, item, KERNEL_DROP_TAG_NONE);
         }
     }
-    if (rewards.empty()) return;
+}
+
+void GameServer::reissue_loadouts() const {
+    const ActorTemplateConfig* actor_template =
+        find_actor_template(config_, config_.player.actor_template_id);
+    if (actor_template == nullptr) return;
     for (const auto& [peer, player] : peer_players_) {
         (void)peer;
-        KernelInventoryContainerView owned[4]{};
-        for (KernelInventoryContainerView& view : owned) view.struct_size = sizeof(view);
-        const std::uint32_t count = Kernel_CopyOwnedInventoryContainers(kernel_, player, owned, 4u);
-        bool holds = false;
-        for (std::uint32_t index = 0; index < count; ++index) {
-            if (owned[index].container_kind != KernelInventoryContainerKind_Weapons) continue;
-            KernelItemInstanceView held[KERNEL_MAX_WEAPON_SLOTS]{};
-            for (KernelItemInstanceView& view : held) view.struct_size = sizeof(view);
-            const std::uint32_t held_count = Kernel_CopyInventorySlots(
-                kernel_, owned[index].inventory_container_id, held, KERNEL_MAX_WEAPON_SLOTS);
-            for (std::uint32_t slot = 0; slot < held_count; ++slot) {
-                holds = holds || rewards.count(held[slot].item_instance_id) != 0u;
-            }
-        }
-        if (holds) (void)configure_player_weapons(player, true);
+        (void)configure_player_inventory(player, *actor_template, true);
+        (void)configure_player_weapons(player, true);
     }
 }
 
@@ -588,8 +576,10 @@ void GameServer::finish_level(std::uint8_t outcome) {
     respawn_.reset(config_.player.respawn);
     if (scene_state(kPartyLevelSlot) == SceneSlotState::kReady) {
         take_back_hold_rewards();
+        boss_damage_.finish(config_.weapons);
         unload_scene(kPartyLevelSlot);
     }
+    if (had_entered) reissue_loadouts();
     level_ready_.clear();
     level_entered_ = false;
     abort_level_requested_ = false;

@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/src/boss_damage_log.h"
 #include "game_server/src/gameplay_config.h"
 #include "kernel/public/kernel_api.h"
 #include "kernel/public/kernel_types.h"
@@ -74,6 +75,8 @@ struct Arena {
     std::uint32_t player = 0;
     std::uint32_t next_seq = 1;
     std::uint32_t next_action = 7000;
+    // Counts what the king takes, when set.
+    gs::BossDamageLog* log = nullptr;
 
     ~Arena() {
         if (kernel != nullptr) Kernel_Destroy(kernel);
@@ -94,6 +97,12 @@ struct Arena {
         }
         require(Kernel_ServerSubmitEntityInput(kernel, player, &input));
         Kernel_Update(kernel, kTickSeconds);
+        if (log == nullptr) return;
+        std::vector<KernelDamageRecord> records(Kernel_ServerQueryDamageRecords(kernel, nullptr, 0u));
+        for (KernelDamageRecord& record : records) record.struct_size = sizeof(record);
+        (void)Kernel_ServerQueryDamageRecords(
+            kernel, records.data(), static_cast<std::uint32_t>(records.size()));
+        for (const KernelDamageRecord& record : records) log->note(record);
     }
 
     KernelServerEntityState state(std::uint32_t net_id) const {
@@ -209,6 +218,9 @@ double on_the_king(const gs::GameServerGameplayConfig& config, const Staff& staf
     for (int index = 0; index < 30; ++index) {
         arena.send(staff.weapon, KernelVec3{1.0f, 0.0f, 0.0f}, 0u, false, false);
     }
+    gs::BossDamageLog log;
+    log.begin(king);
+    arena.log = &log;
     std::vector<int> damage;
     for (int index = 0; index < kCasts; ++index) {
         require(Kernel_ServerSetEntityHealth(arena.kernel, king, kKingHp));
@@ -221,6 +233,11 @@ double on_the_king(const gs::GameServerGameplayConfig& config, const Staff& staf
     double total = 0.0;
     for (const int one : damage) total += one;
     const double mean = total / kCasts;
+    // The boss damage log names this staff alone, for all of it.
+    const gs::BossDamageLog::ByWeapon& dealt = log.fights().at(king);
+    require(dealt.size() == 1u && dealt.begin()->first == staff.weapon);
+    require(static_cast<double>(dealt.begin()->second.damage) == total);
+    std::printf("  %s\n", gs::BossDamageLog::summary(dealt, config.weapons).c_str());
     const int shots = 1 + config.weapons.definitions[staff.weapon].reserve_magazines;
     std::printf(
         "%-22s king: mean %.0f a cast (10%% %d, median %d, 90%% %d; %d of %d casts nothing), "
@@ -246,6 +263,37 @@ void hurts_its_caster(const gs::GameServerGameplayConfig& config, const Staff& s
     require(hurt);
 }
 
+// A fight's log line, and who is counted in it.
+void boss_damage_log(const gs::GameServerGameplayConfig& config) {
+    gs::BossDamageLog log;
+    log.begin(7u);
+    const auto hit = [&](std::uint32_t victim, std::uint16_t weapon, std::uint16_t damage) {
+        KernelDamageRecord record{};
+        record.victim_net_id = victim;
+        record.weapon_id = weapon;
+        record.damage = damage;
+        log.note(record);
+    };
+    hit(7u, 25u, 100u);
+    hit(7u, 32u, 200u);
+    hit(7u, 32u, 100u);
+    hit(8u, 32u, 900u);  // not the boss
+    require(gs::BossDamageLog::summary(log.fights().at(7u), config.weapons) ==
+        "total=400; Lesser Meteor Storm (32) 300 75% hits=2; Fire Ball (25) 100 25% hits=1");
+    require(gs::BossDamageLog::summary({}, config.weapons) == "total=0");
+    // Over: logged once and forgotten.
+    gs::GameRuleDirector::BossFight fight;
+    fight.net_id = 7u;
+    fight.state = gs::GameRuleDirector::BossState::kDefeated;
+    KernelConfig kernel_config{};
+    KernelHandle* kernel = Kernel_Create(&kernel_config);
+    log.tick(kernel, {fight}, config.weapons);
+    require(log.fights().empty());
+    log.tick(kernel, {fight}, config.weapons);
+    require(log.fights().empty());
+    Kernel_Destroy(kernel);
+}
+
 void same_but_for_damage(const gs::GameServerGameplayConfig& config, const std::string& staff) {
     const auto& full = mechanics_of(config, staff + "_strike_blast");
     const auto& lesser = mechanics_of(config, "lesser_" + staff + "_strike_blast");
@@ -260,6 +308,7 @@ void same_but_for_damage(const gs::GameServerGameplayConfig& config, const std::
 
 int main() {
     const gs::GameServerGameplayConfig config = gs::default_game_server_gameplay_config();
+    boss_damage_log(config);
     same_but_for_damage(config, "meteor_storm");
     same_but_for_damage(config, "call_lightning");
 
