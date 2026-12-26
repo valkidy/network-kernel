@@ -827,16 +827,16 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
     require(GameServer_GetSceneTemplateCount(server.kernel) == 1u);
     world.settle(0.2);
     const KernelServerEntityState armed = world.state_of(player);
-    bool lance = false, flask = false;
+    bool lance = false, fire_ball = false;
     for (std::uint32_t slot = 0; slot < armed.weapon_slot_count; ++slot) {
         if (armed.ammo[slot] == 0u) continue;  // an empty category slot
         lance = lance || armed.weapon_ids[slot] == 0u;
-        flask = flask || armed.weapon_ids[slot] == 28u;
+        fire_ball = fire_ball || armed.weapon_ids[slot] == 25u;
         std::printf("demo: slot %u weapon %u ammo %u reserve %u\n", slot, armed.weapon_ids[slot],
             armed.ammo[slot], armed.reserve_magazines[slot]);
         require(armed.reserve_magazines[slot] == 65535u);
     }
-    require(lance && flask);
+    require(lance && fire_ball);
 
     select_level(server.kernel, 14u);
     require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 60.0));
@@ -1078,7 +1078,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle) {
         if (home.ammo[slot] == 0u) continue;
         std::printf("demo: home with weapon %u\n", home.weapon_ids[slot]);
         lance_again = lance_again || home.weapon_ids[slot] == 0u;
-        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 28u ||
+        require(home.weapon_ids[slot] == 0u || home.weapon_ids[slot] == 25u ||
                 home.weapon_ids[slot] == 30u);
     }
     require(lance_again);

@@ -243,7 +243,8 @@ int main() {
     KernelInventoryContainerId items = 0;
     require(Kernel_ServerCreateInventoryContainer(arena.kernel, arena.player, 8, &items));
     arena.tick(30);
-    require(arena.state(arena.player).weapon_slot_count == 4u);
+    require(arena.state(arena.player).weapon_slot_count == combat.weapon_slot_count);
+    require(combat.weapon_slot_count > 0u);
 
     // The weapon container takes over the loadout: empty is unarmed.
     KernelInventoryContainerId weapons = 0;

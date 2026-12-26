@@ -541,15 +541,15 @@ void catalog_rules() {
         const auto demo_why = [&](const char* weapons) {
             try {
                 (void)gs::load_scene_template_config_from_catalog_file(
-                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 28, 30]", weapons))),
+                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 30]", weapons))),
                     "demo_camp");
             } catch (const std::exception& e) {
                 return std::string(e.what());
             }
             return std::string();
         };
-        require(demo_why("weapons: [0, 28, 30, 1]").empty());
-        require(demo_why("weapons: [0, 28, 30, 1, 3]").find("demo.weapons needs 1 to 4") != std::string::npos);
+        require(demo_why("weapons: [0, 25, 30, 1]").empty());
+        require(demo_why("weapons: [0, 25, 30, 1, 5]").find("demo.weapons needs 1 to 4") != std::string::npos);
     }
     // An altar's own staff (K7-4) and the potions every hold leaves (issue 25).
     for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{

@@ -114,8 +114,23 @@ struct Harness {
 }  // namespace
 
 int main() {
-    const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
+    gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
         (catalog_root() / "gameplay_catalog.yaml").string());
+    // The player starts with a Jump staff and holds one of each weapon, so the
+    // one on the ground could not be taken: this player starts without it.
+    bool without_jump = false;
+    const auto drop_jump = [&](gs::ActorTemplateConfig& actor) {
+        if (actor.name != "player") return;
+        for (std::uint8_t slot = 0; slot < actor.weapon_slot_count; ++slot) {
+            if (actor.weapon_ids[slot] != 30u) continue;
+            require(slot + 1 == actor.weapon_slot_count);
+            --actor.weapon_slot_count;
+            without_jump = true;
+        }
+    };
+    for (auto& actor : config.actor_templates) drop_jump(actor);
+    for (auto& entity : config.entity_templates) drop_jump(entity);
+    require(without_jump);
     const std::vector<std::uint8_t> ground =
         read_file(catalog_root() / config.static_collision_scene.entry_path);
 

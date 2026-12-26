@@ -40,8 +40,8 @@ void require_impl(bool condition, int line, const char* text) {
 #define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
-constexpr std::uint8_t kSlipFlask = 28;
-constexpr std::uint8_t kRocket = 3;
+constexpr std::uint8_t kLauncher = 129;  // throws the puddle, see below
+constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint32_t kSlipId = 1009;
 
 
@@ -52,6 +52,35 @@ fs::path runfiles_catalog() {
     require(test_srcdir != nullptr);
     require(test_workspace != nullptr);
     return fs::path(test_srcdir) / test_workspace / "game_server" / "gameplay_catalog";
+}
+
+// No shipped weapon spills the puddle since the Slip Flask was removed
+// (2026-12-26), so the Grenade Launcher's shell -- a parabolic throw that bursts
+// on whatever it hits -- is pointed at slip_puddle instead of its explosion.
+gs::GameServerGameplayConfig catalog_with_puddle_shell() {
+    gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
+        (runfiles_catalog() / "gameplay_catalog.yaml").string());
+    std::uint32_t puddle = 0;
+    for (const auto& projectile : config.projectile_templates) {
+        if (projectile.name == "slip_puddle") {
+            puddle = projectile.definition.projectile_template_id;
+        }
+    }
+    require(puddle != 0u);
+    bool pointed = false;
+    for (auto& projectile : config.projectile_templates) {
+        if (projectile.name != "grenade_shell") continue;
+        KernelActionTriggerDefinition& impact =
+            projectile.definition.mechanics.projectile_impact_trigger;
+        require(impact.action_count == 1u);
+        require(impact.actions[0].action_type ==
+                KernelEntityTriggerActionType_SpawnProjectile);
+        impact.actions[0].spawn_projectile_template_id = puddle;
+        impact.spawn_projectile_template_id = puddle;
+        pointed = true;
+    }
+    require(pointed);
+    return config;
 }
 
 std::vector<std::uint8_t> read_bytes(const fs::path& path) {
@@ -102,12 +131,12 @@ std::uint32_t spawn_player(
     std::uint32_t net_id = 0;
     require(Kernel_ServerCreateEntity(kernel, &create, &net_id));
     require(Kernel_ServerSetEntityActorTemplate(kernel, net_id, config.player.actor_template_id));
-    // Two weapons, slot 0 the slip flask and slot 1 the rocket, full.
+    // Two weapons, slot 0 the launcher and slot 1 the fire ball, full.
     KernelCombatStateDefinition combat = gs::make_player_combat_state(config);
     combat.weapon_slot_count = 2;
     combat.active_weapon_slot = 0;
-    combat.weapon_ids[0] = kSlipFlask;
-    combat.weapon_ids[1] = kRocket;
+    combat.weapon_ids[0] = kLauncher;
+    combat.weapon_ids[1] = kFireBall;
     for (std::uint8_t slot = 0; slot < 2; ++slot) {
         const KernelWeaponMechanicsDefinition& weapon =
             config.weapons.definitions[combat.weapon_ids[slot]];
@@ -131,12 +160,12 @@ struct Probe {
     }
 
     // One tick. Index 0 is the thrower, aiming at its own feet throughout:
-    // the flask leaves a few ticks after the press, along the aim it has then.
+    // the shell leaves a few ticks after the press, along the aim it has then.
     void tick(const std::vector<KernelVec2>& moves, std::uint32_t action = 0, bool press = false) {
         for (std::size_t i = 0; i < ids.size(); ++i) {
             KernelPlayerInput input{};
             input.aim_dir = i == 0 ? KernelVec3{0.3f, -1.0f, 0.0f} : KernelVec3{1.0f, 0.0f, 0.0f};
-            input.selected_weapon = kSlipFlask;
+            input.selected_weapon = kLauncher;
             input.move = moves[i];
             input.input_seq = seq[i]++;
             if (i == 0 && action != 0) {
@@ -318,8 +347,7 @@ std::vector<float> slides(
 }  // namespace
 
 int main() {
-    const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_catalog_file(
-        (runfiles_catalog() / "gameplay_catalog.yaml").string());
+    const gs::GameServerGameplayConfig config = catalog_with_puddle_shell();
     const std::vector<std::uint8_t> scene =
         read_bytes(runfiles_catalog() / "mesh_assets" / "jolt" / "plane_200x200.joltmesh");
 

@@ -28,6 +28,9 @@ namespace {
 constexpr std::uint16_t kMaxReserveMagazines =
     std::numeric_limits<std::uint16_t>::max();
 
+// The fixture's own rocket (write_valid_templates), not a shipped weapon.
+constexpr std::uint8_t kFixtureRocket = 3;
+
 std::filesystem::path runfiles_root() {
     const char* test_srcdir = std::getenv("TEST_SRCDIR");
     const char* test_workspace = std::getenv("TEST_WORKSPACE");
@@ -144,7 +147,7 @@ void write_valid_templates(const std::filesystem::path& dir) {
         dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
         "sync_mode: server_snapshot_only\n"
-        "collider_template: rocket_aabb\n"
+        "collider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: damageable\nmax_hit_count: 1\n"
@@ -246,12 +249,12 @@ void write_valid_templates(const std::filesystem::path& dir) {
     write_file(
         dir / "rocket.yaml",
         "id: 3\nname: Rocket\nweapon_type: projectile\nmagazine_size: 6\n"
-        "fire_action_template: rocket_fire\n"
+        "fire_action_template: grenade_launcher_fire\n"
         "projectile_template: rocket_projectile\n");
     write_file(
         dir / "fire_floor.yaml",
         "id: 4\nname: Fire Floor\nweapon_type: area_effect\nmagazine_size: 3\n"
-        "fire_action_template: rocket_fire\n"
+        "fire_action_template: grenade_launcher_fire\n"
         "projectile_template: fire_floor_area\n");
     write_file(
         dir / "beam_rifle.yaml",
@@ -261,7 +264,7 @@ void write_valid_templates(const std::filesystem::path& dir) {
     write_file(
         dir / "homing_missile.yaml",
         "id: 6\nname: Homing Missile\nweapon_type: projectile\nmagazine_size: 4\n"
-        "fire_action_template: rocket_fire\n"
+        "fire_action_template: grenade_launcher_fire\n"
         "projectile_template: homing_missile_projectile\n");
     write_file(
         dir / "grenade_launcher.yaml",
@@ -309,8 +312,6 @@ void valid_repo_templates_load_all_slots() {
                .segment_collider_template_id == 5);
     require(config.weapons.definitions[network_example::game_server::kWeaponShotgunning]
                .segment_collider_template_id == 6);
-    require(config.weapons.definitions[network_example::game_server::kWeaponRocket]
-               .projectile_template_id == 3);
     bool found_rocket_explosion_template = false;
     const network_example::game_server::KernelGameplayCatalogStorage storage =
         network_example::game_server::build_kernel_gameplay_catalog(config);
@@ -333,16 +334,6 @@ void valid_repo_templates_load_all_slots() {
         // The grenade shell has been a box (projectile_aabb) since ca61488.
         if (fired_by(projectile_template, network_example::game_server::kWeaponGrenade)) {
             require(projectile_template.mechanics.collider_template_id == 16);
-        }
-        if (fired_by(projectile_template, network_example::game_server::kWeaponRocket)) {
-            require(projectile_template.mechanics.collider_template_id == 3);
-            require(projectile_template.mechanics
-                       .projectile_impact_trigger.action_type ==
-                   KernelEntityTriggerActionType_SpawnProjectile);
-            require(projectile_template.mechanics.projectile_impact_trigger
-                       .spawn_projectile_template_id == 8);
-            require(projectile_template.mechanics.collision_query_mode ==
-                   KernelProjectileCollisionQueryMode_Auto);
         }
         if (projectile_template.projectile_template_id == 8) {
             found_rocket_explosion_template = true;
@@ -374,9 +365,6 @@ void valid_repo_templates_load_all_slots() {
            KernelProjectileSyncMode_LocalPredictedDeterministic);
     require(config.weapons.names[network_example::game_server::kWeaponGrenade] ==
            "Grenade Launcher");
-    require(config.weapons.projectile_sync_modes
-               [network_example::game_server::kWeaponRocket] ==
-           KernelProjectileSyncMode_HybridDeterministicThenSnapshot);
     require(config.weapons.names[network_example::game_server::kWeaponBeamRifle] ==
            "Beam Rifle");
     // Every action template on disk, plus the catalog's shared reload. Counted
@@ -394,8 +382,6 @@ void valid_repo_templates_load_all_slots() {
     require(config.action_templates.size() == action_template_files + 1);
     require(config.weapons.definitions[network_example::game_server::kWeaponIceLance]
                .fire_action_template_id == 4096);
-    require(config.weapons.definitions[network_example::game_server::kWeaponRocket]
-               .fire_action_template_id == 4099);
     require(config.weapons.definitions[network_example::game_server::kWeaponBeamRifle]
                .fire_action_template_id == 4101);
     require(storage.definition.action_template_count ==
@@ -411,8 +397,8 @@ void valid_repo_templates_load_all_slots() {
         }
         std::abort();
     };
-    require(action_by_id(4099).commit_offset_ticks == 3);
-    require(action_by_id(4099).commit_interval_ticks == 30);
+    require(action_by_id(4137).trigger_mode == KernelActionTriggerMode_Charge);
+    require(action_by_id(4137).commit_offset_ticks == 24);
     require(action_by_id(4101).trigger_mode == KernelActionTriggerMode_Hold);
     require(action_by_id(4101).hold_input_timeout_ticks == 6);
     network_example::game_server::GameServerGameplayConfig changed_action = config;
@@ -460,7 +446,7 @@ void projectile_collision_query_modes_are_loaded() {
         dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
         "sync_mode: server_snapshot_only\n"
-        "collider_template: rocket_aabb\n"
+        "collider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_query_mode: overlap\n"
@@ -713,7 +699,7 @@ void invalid_templates_are_rejected() {
     write_file(
         homing_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 1\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: homing\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 1.0\nlifetime_ticks: 30\n"
         "collision_mask: damageable\nmax_hit_count: 1\n");
@@ -747,7 +733,7 @@ void invalid_templates_are_rejected() {
     write_file(
         homing_on_linear_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 1\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 1.0\nlifetime_ticks: 30\n"
         "collision_mask: damageable\nmax_hit_count: 1\n"
@@ -759,7 +745,7 @@ void invalid_templates_are_rejected() {
     write_file(
         bounce_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 1\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: bounce\n"
         "damage_shape: direct_hit\nspeed: 1.0\nlifetime_ticks: 30\n"
         "collision_mask: damageable\nmax_hit_count: 1\n");
@@ -770,7 +756,7 @@ void invalid_templates_are_rejected() {
     write_file(
         invalid_sync_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 1\n"
-        "sync_mode: remote_magic\ncollider_template: rocket_aabb\n"
+        "sync_mode: remote_magic\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 1.0\nlifetime_ticks: 30\n"
         "collision_mask: damageable\nmax_hit_count: 1\n");
@@ -782,7 +768,7 @@ void invalid_templates_are_rejected() {
     write_file(
         removed_radius_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         std::string("id: 3\nname: rocket_projectile\ndamage: 45\n")
-            + "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+            + "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
               "movement_model: linear\nhit_response: destroy\n"
               "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
             + removed_radius_key
@@ -797,7 +783,7 @@ void invalid_templates_are_rejected() {
         area_effect_sphere_shape_dir.parent_path() /
             "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: explosion\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: damageable\nmax_hit_count: 1\n"
@@ -833,7 +819,7 @@ void collision_mask_expressions_are_loaded() {
     write_file(
         none_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: none\nmax_hit_count: 1\n"
@@ -955,7 +941,7 @@ void area_effect_motion_collision_mask_is_authored() {
     write_file(
         standard_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: damageable\nmax_hit_count: 1\n"
@@ -1078,7 +1064,7 @@ void area_effect_ground_follow_and_cylinder_are_authored() {
     require(load_fails(load_with("area_shape_on_projectile", "area_shape: cylinder\n")));
     require(load_fails(load_with("half_height_on_projectile", "half_height: 1.0\n")));
     // Only a sphere or a cylinder is an overlap an area effect can run.
-    require(load_fails(load_on("box_area", "rocket_aabb", "")));
+    require(load_fails(load_on("box_area", "projectile_aabb", "")));
 
     // And none of it on anything but an area effect.
     const std::filesystem::path standard_dir = tmp_dir("tornado_standard");
@@ -1086,7 +1072,7 @@ void area_effect_ground_follow_and_cylinder_are_authored() {
     write_file(
         standard_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: damageable\nmax_hit_count: 1\n"
@@ -1464,7 +1450,7 @@ void descent_launch_is_authored() {
     write_file(
         weapon_dir / "rocket.yaml",
         "id: 3\nname: Rocket\nweapon_type: projectile\nmagazine_size: 6\n"
-        "fire_action_template: rocket_fire\n"
+        "fire_action_template: grenade_launcher_fire\n"
         "projectile_template: meteor_body\n");
     const bool muzzle_failed = load_fails(weapon_dir);
     require(muzzle_failed);
@@ -1502,7 +1488,7 @@ void targeted_strike_weapon_is_authored() {
         write_file(
             dir / "rocket.yaml",
             "id: 3\nname: Meteor Staff\nweapon_type: targeted_strike\n"
-            "magazine_size: 2\nfire_action_template: rocket_fire\n" +
+            "magazine_size: 2\nfire_action_template: grenade_launcher_fire\n" +
                 weapon_body);
         return dir;
     };
@@ -1695,7 +1681,7 @@ void derived_replication_is_authored() {
             dir / "rocket.yaml",
             "id: 3\nname: Meteor Staff\nweapon_type: targeted_strike\n"
             "magazine_size: 2\nmax_range: 35.0\n"
-            "fire_action_template: rocket_fire\n"
+            "fire_action_template: grenade_launcher_fire\n"
             "projectile_template: " + weapon_template + "\n");
         return dir;
     };
@@ -1820,7 +1806,7 @@ void area_effect_hit_instigator_is_authored() {
     write_file(
         standard_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: damageable\nmax_hit_count: 1\n"
@@ -1896,7 +1882,7 @@ void malformed_collision_masks_are_rejected() {
     write_file(
         unknown_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: ghost\nmax_hit_count: 1\n"
@@ -1908,7 +1894,7 @@ void malformed_collision_masks_are_rejected() {
     write_file(
         empty_token_dir.parent_path() / "projectile_templates" / "rocket.yaml",
         "id: 3\nname: rocket_projectile\ndamage: 45\n"
-        "sync_mode: server_snapshot_only\ncollider_template: rocket_aabb\n"
+        "sync_mode: server_snapshot_only\ncollider_template: projectile_aabb\n"
         "movement_model: linear\nhit_response: destroy\n"
         "damage_shape: direct_hit\nspeed: 35.0\nlifetime_ticks: 75\n"
         "collision_mask: hostile_side |\n"
@@ -2039,7 +2025,6 @@ void weapons_name_their_own_reload_action() {
     // the weapon templates used to state in a `reload_ticks` nothing read.
     require(reload_offset_of(reload_of(network_example::game_server::kWeaponIceLance)) == 60);
     require(reload_offset_of(reload_of(network_example::game_server::kWeaponShotgunning)) == 60);
-    require(reload_offset_of(reload_of(network_example::game_server::kWeaponRocket)) == 60);
     require(reload_offset_of(reload_of(network_example::game_server::kWeaponGrenade)) == 90);
     require(reload_offset_of(reload_of(network_example::game_server::kWeaponBeamRifle)) == 120);
 
@@ -2091,15 +2076,15 @@ void two_weapons_share_a_projectile_template() {
     write_file(
         dir / "rocket_twin.yaml",
         "id: 7\nname: Rocket Twin\nweapon_type: projectile\nmagazine_size: 2\n"
-        "fire_action_template: rocket_fire\n"
+        "fire_action_template: grenade_launcher_fire\n"
         "projectile_template: rocket_projectile\n");
     const network_example::game_server::GameServerGameplayConfig config =
         network_example::game_server::
             load_gameplay_config_from_weapon_template_directory(dir.string());
-    require(config.weapons.configured[network_example::game_server::kWeaponRocket]);
+    require(config.weapons.configured[kFixtureRocket]);
     require(config.weapons.configured[7]);
     require(
-        config.weapons.definitions[network_example::game_server::kWeaponRocket]
+        config.weapons.definitions[kFixtureRocket]
             .projectile_template_id == 3u);
     require(config.weapons.definitions[7].projectile_template_id == 3u);
     bool saw_rocket_projectile = false;

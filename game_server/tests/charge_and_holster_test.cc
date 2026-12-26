@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -192,9 +193,20 @@ int main() {
     require(Kernel_ServerCreateEntity(arena.kernel, &create, &arena.player));
     require(Kernel_ServerSetEntityActorTemplate(
         arena.kernel, arena.player, config.player.actor_template_id));
+    // The four this test uses, whatever the shipped default loadout is.
+    const std::array<std::uint8_t, 4> carried{kMeteorStaff, 14, 15, kRifle};
     KernelCombatStateDefinition combat = gs::make_player_combat_state(config);
+    combat.weapon_slot_count = static_cast<std::uint8_t>(carried.size());
+    combat.active_weapon_slot = 0;
+    for (std::size_t slot = 0; slot < carried.size(); ++slot) {
+        const KernelWeaponMechanicsDefinition& weapon =
+            config.weapons.definitions[carried[slot]];
+        combat.weapon_ids[slot] = carried[slot];
+        combat.ammo[slot] = weapon.magazine_size;
+        combat.reserve_magazines[slot] = weapon.reserve_magazines;
+    }
     require(Kernel_ServerSetEntityCombatState(arena.kernel, arena.player, &combat));
-    for (const std::uint8_t weapon : {kMeteorStaff, std::uint8_t{14}, std::uint8_t{15}, kRifle}) {
+    for (const std::uint8_t weapon : carried) {
         KernelWeaponMechanicsDefinition mechanics = config.weapons.definitions[weapon];
         require(Kernel_ServerSetEntityWeaponMechanics(arena.kernel, arena.player, &mechanics));
     }

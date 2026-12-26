@@ -68,23 +68,19 @@ loadout:
     # Sully counts against the same one-summon limit as the giant.
     - item_template: fungible_summon_sully_bottle
       quantity: 1
-  # Every player weapon (docs/PLAYER_WEAPON_REVAMP_PLAN.md D13).
+  # The player weapons on offer. Shotgunning and Water Bubble are shipped but
+  # not offered.
   weapons:
     - stateful_weapon_ice_lance
     - stateful_weapon_chain_lightning
     - stateful_weapon_magic_missile
     - stateful_weapon_beam_rifle
-    - stateful_weapon_shotgunning
     - stateful_weapon_ice_spike
     - stateful_weapon_fire_ball
     - stateful_weapon_sky_laser
-    - stateful_weapon_rocket
     - stateful_weapon_lock_on_magic_missile
     - stateful_weapon_meteor_storm
     - stateful_weapon_call_lightning
-    - stateful_weapon_water_bubble
-    - stateful_weapon_water_jet
-    - stateful_weapon_slip_flask
     - stateful_weapon_tornado
     - stateful_weapon_jump
     - stateful_weapon_teleport

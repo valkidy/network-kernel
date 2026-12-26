@@ -122,6 +122,12 @@ int main() {
     vision.camp = KernelAgentCamp_PlayerSide;
     require(Kernel_ServerSetEntityVisionConfig(kernel, player, &vision));
     KernelCombatStateDefinition combat = gs::make_player_combat_state(config);
+    // Armed with the probe alone, whatever the shipped default loadout is.
+    combat.weapon_slot_count = 1;
+    combat.active_weapon_slot = 0;
+    combat.weapon_ids[0] = kProbeWeapon;
+    combat.ammo[0] = config.weapons.definitions[kProbeWeapon].magazine_size;
+    combat.reserve_magazines[0] = config.weapons.definitions[kProbeWeapon].reserve_magazines;
     require(Kernel_ServerSetEntityCombatState(kernel, player, &combat));
     {
         KernelWeaponMechanicsDefinition mechanics = config.weapons.definitions[kProbeWeapon];

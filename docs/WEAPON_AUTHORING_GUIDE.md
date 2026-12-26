@@ -203,7 +203,7 @@ template may also be landed directly.
 #### strike_target: surface
 
 `strike_target` picks what the strike lands on. `ground` (the default) is the
-two rays above. `surface` (ABI 110, the Water Jet) is a different rule:
+two rays above. `surface` (ABI 110; no shipped weapon uses it since the Water Jet was removed) is a different rule:
 
 1. One ray along the aim, up to `max_range`, against terrain and static
    obstacles only. Actors do not stop it.

@@ -503,7 +503,7 @@ std::string game_rule_director_yaml() {
 std::vector<std::uint8_t> make_entity_template_bundle_zip(
     const std::string& sentry_template_yaml,
     const std::string& director_template_yaml = {},
-    const std::string& player_weapon_slots_yaml = "  - 3\n  - 1\n") {
+    const std::string& player_weapon_slots_yaml = "  - 25\n  - 1\n") {
     std::vector<std::pair<std::string, std::string>> files;
     files.push_back({
         "gameplay_catalog.yaml",
@@ -1171,8 +1171,8 @@ int main() {
         }
         return std::string();
     };
-    require(player_slots_error("  - 3\n  - 1\n  - 0\n  - 13\n").empty());
-    require(player_slots_error("  - 3\n  - 1\n  - 0\n  - 13\n  - 14\n")
+    require(player_slots_error("  - 25\n  - 1\n  - 0\n  - 13\n").empty());
+    require(player_slots_error("  - 25\n  - 1\n  - 0\n  - 13\n  - 14\n")
                 .find("weapon_slots count must be 0 to 4: player") != std::string::npos);
     require(rejects_game_rule(replace_once(
         valid_game_rule_yaml, "kind: game_rule", "kind: unknown_rule")));
@@ -1290,16 +1290,16 @@ int main() {
     // A sentry fires its one weapon skill (AI plan P4), whichever slot holds
     // it: the skill names a weapon id, and active_weapon_slot is left alone.
     const std::string two_slot_sentry_yaml = replace_once(
-        data_driven_sentry_yaml, "  - 128\n", "  - 128\n  - 3\n");
+        data_driven_sentry_yaml, "  - 128\n", "  - 128\n  - 25\n");
     require(load_sentry_yaml(two_slot_sentry_yaml)
                 .entity_templates[1].sentry.weapon_id == 128);
     const network_example::game_server::GameServerGameplayConfig
         slot_sentry_config = load_sentry_yaml(replace_once(
             two_slot_sentry_yaml,
             "    - use: {type: weapon, value: 128}\n",
-            "    - use: {type: weapon, value: 3}\n"));
+            "    - use: {type: weapon, value: 25}\n"));
     require(slot_sentry_config.entity_templates[1].active_weapon_slot == 0);
-    require(slot_sentry_config.entity_templates[1].sentry.weapon_id == 3);
+    require(slot_sentry_config.entity_templates[1].sentry.weapon_id == 25);
     for (const std::pair<std::string, std::string>& rejected_skill : {
              // Not one of its weapons.
              std::pair<std::string, std::string>{
@@ -1308,7 +1308,7 @@ int main() {
              // Two, with nothing to choose between them by.
              std::pair<std::string, std::string>{
                  "    - use: {type: weapon, value: 128}\n"
-                 "    - use: {type: weapon, value: 3}\n",
+                 "    - use: {type: weapon, value: 25}\n",
                  "more than one weapon"},
              // A band, which a sentry that fires at whatever it sees ignores.
              std::pair<std::string, std::string>{
@@ -1629,7 +1629,7 @@ int main() {
         network_example::game_server::compute_gameplay_catalog_hash(config));
     network_example::game_server::GameServerGameplayConfig changed_config = config;
     changed_config.weapons
-        .definitions[network_example::game_server::kWeaponRocket]
+        .definitions[network_example::game_server::kWeaponFireBall]
         .damage += 1;
     require(
         config.weapons.catalog_hash !=
@@ -2512,11 +2512,11 @@ int main() {
     require(rifle.max_range == 25.0f);
     require(rifle.segment_collider_template_id == 5);
 
-    const KernelWeaponMechanicsDefinition& rocket =
-        config.weapons.definitions[network_example::game_server::kWeaponRocket];
-    require(rocket.weapon_id == network_example::game_server::kWeaponRocket);
-    require(rocket.fire_mode == KernelWeaponFireMode_Projectile);
-    require(rocket.projectile_template_id == 3);
+    const KernelWeaponMechanicsDefinition& fire_ball =
+        config.weapons.definitions[network_example::game_server::kWeaponFireBall];
+    require(fire_ball.weapon_id == network_example::game_server::kWeaponFireBall);
+    require(fire_ball.fire_mode == KernelWeaponFireMode_Projectile);
+    require(fire_ball.projectile_template_id == 44);
     require(
         config.weapons
             .projectile_sync_modes[network_example::game_server::kWeaponGrenade] ==
@@ -2560,19 +2560,6 @@ int main() {
     require(config_enemy_template->sentry.patrol_rotation_interval_ticks == 30);
     require(config_enemy_template->sentry.patrol_rotation_min_degrees == 15.0f);
     require(config_enemy_template->sentry.patrol_rotation_max_degrees == 30.0f);
-    // Hybrid, not server-only. The rocket's path is linear at a constant speed
-    // with no gravity, so a client can reproduce it from the spawn record
-    // alone; held at server-only it was never made a PredictedProjectile at
-    // all, and the only thing drawing it was the budgeted snapshot rotation,
-    // where a projectile carries weight 1 against an actor's 8. A crowd of
-    // agents therefore starved it down to the kMaxSnapshotsWithoutSend floor
-    // and the interpolator drew the gaps as hold-then-jump. Beams are what
-    // genuinely need server-only here: their reach depends on what blocks them,
-    // which is not derivable client-side.
-    require(
-        config.weapons
-            .projectile_sync_modes[network_example::game_server::kWeaponRocket] ==
-        KernelProjectileSyncMode_HybridDeterministicThenSnapshot);
     // Counts the collider_templates/ directory, which the bundle now enumerates
     // rather than lists, so this tracks the filesystem.
     require(count_catalog_templates("collider_templates") > 0u);
@@ -2758,7 +2745,7 @@ int main() {
     require(
         config.projectile_templates.size() ==
         count_catalog_templates("projectile_templates"));
-    bool found_rocket_projectile = false;
+    bool found_fire_ball = false;
     bool found_rocket_explosion = false;
     bool found_grenade_shell = false;
     bool found_spammer_projectile = false;
@@ -2782,9 +2769,9 @@ int main() {
             require(projectile.definition.mechanics.collider_template_id == 7);
             require(projectile.definition.mechanics.damage == 1);
         }
-        if (projectile.name == "rocket") {
-            found_rocket_projectile = true;
-            require(projectile.definition.mechanics.collider_template_id == 3);
+        if (projectile.name == "fire_ball") {
+            found_fire_ball = true;
+            require(projectile.definition.mechanics.collider_template_id == 16);
             require(projectile.definition.mechanics.damage_shape ==
                    KernelProjectileDamageShape_DirectHit);
             require(projectile.definition.mechanics.damage == 45);
@@ -2792,7 +2779,7 @@ int main() {
                        .projectile_impact_trigger.action_type ==
                    KernelEntityTriggerActionType_SpawnProjectile);
             require(projectile.definition.mechanics.projectile_impact_trigger
-                       .spawn_projectile_template_id == 8);
+                       .spawn_projectile_template_id == 45);
         }
         if (projectile.name == "rocket_explosion") {
             found_rocket_explosion = true;
@@ -2834,7 +2821,7 @@ int main() {
     }
     require(found_grenade_shell);
     require(found_spammer_projectile);
-    require(found_rocket_projectile);
+    require(found_fire_ball);
     require(found_rocket_explosion);
     require(found_beam_rifle_beam);
 
@@ -2865,7 +2852,7 @@ int main() {
         "  hp: 3\n"
         "  max_hp: 3\n"
         "physics:\n"
-        "  collider_template: rocket_aabb\n"
+        "  collider_template: projectile_aabb\n"
         "triggers:\n"
         "  on_collision:\n"
         "    action_graph: action_apply_impulse_test\n"
@@ -2934,7 +2921,7 @@ int main() {
         "  hp: 3\n"
         "  max_hp: 3\n"
         "physics:\n"
-        "  collider_template: rocket_aabb\n"
+        "  collider_template: projectile_aabb\n"
         "triggers:\n"
         "  on_collision:\n"
         "    action_graph: action_split_impulse_test\n"
@@ -3073,7 +3060,7 @@ int main() {
             "  hp: 3\n"
             "  max_hp: 3\n"
             "physics:\n"
-            "  collider_template: rocket_aabb\n"
+            "  collider_template: projectile_aabb\n"
             "triggers:\n"
             "  on_collision:\n"
             "    action_graph: action_pull_test\n"
@@ -3192,7 +3179,7 @@ int main() {
         "  hp: 3\n"
         "  max_hp: 3\n"
         "physics:\n"
-        "  collider_template: rocket_aabb\n"
+        "  collider_template: projectile_aabb\n"
         "triggers:\n"
         "  on_collision:\n"
         "    collision_mask: actor | terrain | static_obstacle\n"
@@ -3287,7 +3274,7 @@ int main() {
         "  hp: 1\n"
         "  max_hp: 1\n"
         "physics:\n"
-        "  collider_template: rocket_aabb\n"
+        "  collider_template: projectile_aabb\n"
         "triggers:\n"
         "  on_collision:\n"
         "    collision_mask: terrain\n"
@@ -3348,7 +3335,7 @@ int main() {
             "  hp: 3\n"
             "  max_hp: 3\n"
             "physics:\n"
-            "  collider_template: rocket_aabb\n"
+            "  collider_template: projectile_aabb\n"
             "triggers:\n"
             "  on_collision:\n"
             "    collision_mask: actor\n"
@@ -3402,7 +3389,7 @@ int main() {
             "  hp: 3\n"
             "  max_hp: 3\n"
             "physics:\n"
-            "  collider_template: rocket_aabb\n"
+            "  collider_template: projectile_aabb\n"
             "triggers:\n" + invalid_trigger;
         const std::vector<std::uint8_t> invalid_bundle =
             make_gameplay_bundle_zip(
@@ -3810,7 +3797,7 @@ int main() {
     const std::vector<std::string> duplicate_collider_weapon_files = {
         "5_weapon_beam_rifle.yaml",
         "0_weapon_ice_lance.yaml",
-        "3_weapon_rocket.yaml",
+        "25_weapon_fire_ball.yaml",
         "1_weapon_shotgunning.yaml",
         "129_weapon_grenade_launcher.yaml",
         "128_weapon_spammer.yaml",
@@ -4009,7 +3996,7 @@ int main() {
 
     invalid = config;
     invalid.actor_templates[sentry_index].sentry.weapon_id =
-        network_example::game_server::kWeaponRocket;
+        network_example::game_server::kWeaponFireBall;
     require(!network_example::game_server::validate_gameplay_config(invalid).empty());
     invalid = config;
     invalid.actor_templates[sentry_index].sentry.alert_ticks = 0;

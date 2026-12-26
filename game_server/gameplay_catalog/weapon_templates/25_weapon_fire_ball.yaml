@@ -1,5 +1,5 @@
-# Lobs a fire ball on an arc: 60 on a direct hit, then a 4 m blast of 240 that
-# hits friend and foe, the caster included. Numbers modelled on Rocket.
+# Lobs a fire ball on an arc: 45 on a direct hit, then a 4 m blast of 180 that
+# hits friend and foe, the caster included.
 id: 25
 name: Fire Ball
 # Weapon group / container slot 0-3.
