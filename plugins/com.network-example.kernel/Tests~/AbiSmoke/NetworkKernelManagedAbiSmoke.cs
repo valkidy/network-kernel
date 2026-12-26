@@ -238,6 +238,12 @@ public static class NetworkKernelManagedAbiSmoke
             GameServerConstants.MissionObjectiveHolding == 2 &&
             GameServerConstants.MissionObjectiveHoldPaused == 3 &&
             GameServerConstants.MissionObjectiveTimedOut == 4 &&
+            GameServerConstants.MissionObjectiveGuards == 5 &&
+            GameServerConstants.MissionStateVersion == 16 &&
+            GameServerConstants.MissionObjectiveFlagMarked == 1 &&
+            GameServerConstants.MissionObjectiveFlagBoss == 2 &&
+            GameServerConstants.AltarFunctionReveal == 3 &&
+            GameServerConstants.AltarUnlockGuards == 2 &&
             GameServerConstants.UiMissionAltar == 6,
             "GameServer mission protocol constants mismatch.");
         Require(
@@ -488,12 +494,13 @@ public static class NetworkKernelManagedAbiSmoke
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerPortalCreateInfo>("forward") == 52 &&
             (info.capability_flags & KernelConstants.CapabilityServerPortals) != 0UL &&
             (info.capability_flags & KernelConstants.CapabilityServerPortalExitRotation) != 0UL &&
-            GameServerConstants.AbiVersion == 7 &&
+            GameServerConstants.AbiVersion == 8 &&
             GameServerConstants.SceneGateNone == 0 &&
             GameServerConstants.SceneGatePending == 1 &&
             GameServerConstants.SceneGateOpen == 2,
             "Kernel server portal or scene gate ABI mismatch.");
         RequireSceneStateGates();
+        RequireMissionState();
         RequireLANDiscovery();
         byte[] catalogBundleBytes = LoadGameplayCatalogBundleBytes();
 
@@ -799,6 +806,58 @@ public static class NetworkKernelManagedAbiSmoke
             state.valid != 0 &&
             state.hp == 77,
             "Control-plane RPC did not update entity health.");
+    }
+
+    private static void RequireMissionState()
+    {
+        // One altar and one of its guards: 16 + 29 + 5 bytes.
+        byte[] body = new byte[KernelConstants.MaxGameMessageBytes];
+        body[0] = GameServerConstants.MissionStateVersion;
+        body[1] = GameServerConstants.MissionPhaseAltars;
+        BitConverter.GetBytes(1234U).CopyTo(body, 2);
+        BitConverter.GetBytes(-1).CopyTo(body, 10);
+        body[14] = 1;
+        body[15] = 1;
+        body[16] = GameServerConstants.MissionObjectiveAltar;
+        body[17] = GameServerConstants.MissionObjectiveGuards;
+        body[18] = GameServerConstants.AltarFunctionStaff;
+        body[19] = GameServerConstants.AltarUnlockGuards;
+        body[20] = GameServerConstants.MissionObjectiveFlagMarked;
+        BitConverter.GetBytes(77U).CopyTo(body, 21);
+        BitConverter.GetBytes(2.5f).CopyTo(body, 33);
+        BitConverter.GetBytes((ushort)500).CopyTo(body, 37);
+        BitConverter.GetBytes((ushort)1000).CopyTo(body, 39);
+        BitConverter.GetBytes((ushort)2).CopyTo(body, 41);
+        BitConverter.GetBytes((ushort)3).CopyTo(body, 43);
+        BitConverter.GetBytes(99U).CopyTo(body, 46);
+        KernelGameMessage message = new KernelGameMessage
+        {
+            message_type = GameServerConstants.MessageMissionState,
+            payload = body,
+            payload_size = 50
+        };
+        Require(
+            GameServerMissionState.TryRead(in message, out GameServerMissionState mission, out string error) &&
+            error == null && mission.ElapsedMs == 1234 && mission.RemainingRevives == -1 &&
+            mission.Objectives.Length == 1 && mission.Objectives[0].NetId == 77 &&
+            mission.Objectives[0].Position.z == 2.5f && mission.Objectives[0].Progress01 == 0.5f &&
+            mission.Objectives[0].Left == 2 && mission.Objectives[0].Total == 3 &&
+            mission.Objectives[0].IsMarked && !mission.Objectives[0].IsBoss &&
+            mission.Guards.Length == 1 && mission.Guards[0].NetId == 99 && mission.Guards[0].ObjectiveIndex == 0,
+            "MISSION_STATE was read wrong.");
+        message.payload_size = 49;
+        Require(
+            !GameServerMissionState.TryRead(in message, out mission, out error) && error != null,
+            "A malformed MISSION_STATE was not refused with an error.");
+        message.payload_size = 50;
+        body[0] = GameServerConstants.MissionPhaseBoss;
+        Require(
+            !GameServerMissionState.TryRead(in message, out mission, out error) && error != null,
+            "A MISSION_STATE of another version was not refused with an error.");
+        message.message_type = GameServerConstants.MessageSceneState;
+        Require(
+            !GameServerMissionState.TryRead(in message, out mission, out error) && error == null,
+            "Another message was taken for a MISSION_STATE.");
     }
 
     // SCENE_STATE as GameServer ABI 6 sends it: the fixed part, the level gate,

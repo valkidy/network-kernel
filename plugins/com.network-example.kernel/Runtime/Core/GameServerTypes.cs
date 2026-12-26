@@ -4,7 +4,7 @@ namespace NetworkExample.Kernel
 {
     public static class GameServerConstants
     {
-        public const uint AbiVersion = 7;
+        public const uint AbiVersion = 8;
 
         public const ulong CapabilityEnemyManager = 0x0000000000000001UL;
         public const ulong CapabilityEventHandling = 0x0000000000000002UL;
@@ -86,7 +86,7 @@ namespace NetworkExample.Kernel
         public const uint MessageSceneRecipeRequest = 9;  // client -> server
         public const uint MessageSceneLoadFailed = 10;    // client -> server
         public const uint MessageOpenUi = 11;         // server -> client
-        // Packed whole mission state; see MISSION_STATE in game_server_types.h.
+        // Packed whole mission state; read it with GameServerMissionState.
         public const uint MessageMissionState = 12;   // server -> client
 
         public const byte MissionPhaseNone = 0;
@@ -98,14 +98,37 @@ namespace NetworkExample.Kernel
         public const byte MissionObjectiveAltar = 1;
         public const byte MissionObjectiveKill = 2;
 
-        // MISSION_STATE objective.state. For a held altar, hp/max_hp carry
-        // remaining/total tenths of a second instead of health.
+        // MISSION_STATE's first byte. Counts from 16: before it had a version
+        // its first byte was the phase, 0..4.
+        public const byte MissionStateVersion = 16;
+
+        // MISSION_STATE objective.state.
         public const byte MissionObjectiveOpen = 0;
         public const byte MissionObjectiveDone = 1;
+        // An activated hold, running, and with nobody alive in its circle.
         public const byte MissionObjectiveHolding = 2;
         public const byte MissionObjectiveHoldPaused = 3;
         // The boss left when its fight time limit expired; the mission continues.
         public const byte MissionObjectiveTimedOut = 4;
+        // An activated altar whose guards are not all dead; they may still be
+        // behind their door.
+        public const byte MissionObjectiveGuards = 5;
+
+        // MISSION_STATE objective.flags. Marked: a reveal altar was unlocked and
+        // this one is to do. Boss: the king's altar, and the king.
+        public const byte MissionObjectiveFlagMarked = 0x1;
+        public const byte MissionObjectiveFlagBoss = 0x2;
+
+        // MISSION_STATE objective.function: what an altar gives.
+        public const byte AltarFunctionNone = 0;
+        public const byte AltarFunctionStaff = 1;
+        public const byte AltarFunctionSupplies = 2;  // healing potions
+        public const byte AltarFunctionReveal = 3;
+
+        // MISSION_STATE objective.unlock: what an altar asks once activated.
+        public const byte AltarUnlockInstant = 0;
+        public const byte AltarUnlockHold = 1;
+        public const byte AltarUnlockGuards = 2;
 
         // The interface a prop's open_ui names when it means the level list.
         public const uint UiLevelSelect = 4;
@@ -187,6 +210,138 @@ namespace NetworkExample.Kernel
         public uint valid;
 
         public static uint StructSize => (uint)Marshal.SizeOf<GameServerWeaponTemplateInfo>();
+    }
+
+    // One altar or kill target of a GameServerMissionState.
+    public readonly struct GameServerMissionObjective
+    {
+        public const int WireBytes = 29;
+
+        public readonly byte Kind;       // GameServerConstants.MissionObjectiveAltar / Kill
+        public readonly byte State;      // MissionObjectiveOpen ...
+        public readonly byte Function;   // AltarFunction*
+        public readonly byte Unlock;     // AltarUnlock*
+        public readonly byte Flags;      // MissionObjectiveFlag*
+        public readonly uint NetId;      // 0 once it is gone
+        // Where it stands now; where it was put once gone.
+        public readonly KernelVec3 Position;
+        // A kill's health; an altar's progress of MaxHp (1000), whichever way
+        // it is unlocked.
+        public readonly ushort Hp;
+        public readonly ushort MaxHp;
+        // An altar's, also before it is activated: a hold's tenths of a second,
+        // or how many guards still to kill and in all. 0 otherwise.
+        public readonly ushort Left;
+        public readonly ushort Total;
+
+        internal GameServerMissionObjective(byte[] p, int at)
+        {
+            Kind = p[at];
+            State = p[at + 1];
+            Function = p[at + 2];
+            Unlock = p[at + 3];
+            Flags = p[at + 4];
+            NetId = System.BitConverter.ToUInt32(p, at + 5);
+            Position = new KernelVec3(
+                System.BitConverter.ToSingle(p, at + 9),
+                System.BitConverter.ToSingle(p, at + 13),
+                System.BitConverter.ToSingle(p, at + 17));
+            Hp = System.BitConverter.ToUInt16(p, at + 21);
+            MaxHp = System.BitConverter.ToUInt16(p, at + 23);
+            Left = System.BitConverter.ToUInt16(p, at + 25);
+            Total = System.BitConverter.ToUInt16(p, at + 27);
+        }
+
+        public bool IsMarked => (Flags & GameServerConstants.MissionObjectiveFlagMarked) != 0;
+        public bool IsBoss => (Flags & GameServerConstants.MissionObjectiveFlagBoss) != 0;
+
+        // 0 to 1; 1 only once an altar is done.
+        public float Progress01 => MaxHp == 0 ? 0f : (float)Hp / MaxHp;
+    }
+
+    // A guard out and alive; ObjectiveIndex is its altar, in Objectives.
+    public readonly struct GameServerMissionGuard
+    {
+        public const int WireBytes = 5;
+
+        public readonly byte ObjectiveIndex;
+        public readonly uint NetId;
+
+        internal GameServerMissionGuard(byte objectiveIndex, uint netId)
+        {
+            ObjectiveIndex = objectiveIndex;
+            NetId = netId;
+        }
+    }
+
+    // MISSION_STATE (game_server_types.h): the party level's whole mission, sent
+    // twice a second while someone is in it and once more, with phase None, when
+    // it ends.
+    public sealed class GameServerMissionState
+    {
+        private const int HeaderBytes = 16;
+
+        public byte Phase { get; private set; }
+        public uint ElapsedMs { get; private set; }
+        public uint CountdownMs { get; private set; }
+        public int RemainingRevives { get; private set; }  // -1 for unlimited
+        public GameServerMissionObjective[] Objectives { get; private set; }
+        public GameServerMissionGuard[] Guards { get; private set; }
+
+        // False with a null error for any other message. False with an error for
+        // a MISSION_STATE this build cannot read, which means client and server
+        // are not the same version: log it, or the mission HUD is just missing.
+        public static bool TryRead(in KernelGameMessage message, out GameServerMissionState state, out string error)
+        {
+            state = null;
+            error = null;
+            if (message.message_type != GameServerConstants.MessageMissionState)
+            {
+                return false;
+            }
+            byte[] p = message.payload;
+            uint size = message.payload_size;
+            if (p == null || size == 0 || size > p.Length)
+            {
+                error = "MISSION_STATE has no body.";
+                return false;
+            }
+            if (p[0] != GameServerConstants.MissionStateVersion)
+            {
+                error = $"MISSION_STATE version {p[0]}, expected {GameServerConstants.MissionStateVersion}: " +
+                    "client and server are different builds.";
+                return false;
+            }
+            if (size < HeaderBytes ||
+                size != HeaderBytes + p[14] * GameServerMissionObjective.WireBytes +
+                    p[15] * GameServerMissionGuard.WireBytes)
+            {
+                error = $"MISSION_STATE is malformed ({size} bytes).";
+                return false;
+            }
+
+            var objectives = new GameServerMissionObjective[p[14]];
+            int at = HeaderBytes;
+            for (int index = 0; index < objectives.Length; ++index, at += GameServerMissionObjective.WireBytes)
+            {
+                objectives[index] = new GameServerMissionObjective(p, at);
+            }
+            var guards = new GameServerMissionGuard[p[15]];
+            for (int index = 0; index < guards.Length; ++index, at += GameServerMissionGuard.WireBytes)
+            {
+                guards[index] = new GameServerMissionGuard(p[at], System.BitConverter.ToUInt32(p, at + 1));
+            }
+            state = new GameServerMissionState
+            {
+                Phase = p[1],
+                ElapsedMs = System.BitConverter.ToUInt32(p, 2),
+                CountdownMs = System.BitConverter.ToUInt32(p, 6),
+                RemainingRevives = System.BitConverter.ToInt32(p, 10),
+                Objectives = objectives,
+                Guards = guards,
+            };
+            return true;
+        }
     }
 
     // One level a catalog offers. The text fields are UTF-8; read them through
