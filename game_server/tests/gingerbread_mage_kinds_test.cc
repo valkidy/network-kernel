@@ -1,11 +1,13 @@
-// The three gingerbread mages (BOSS_DEMO_PLAYTEST_20261218 issues 22, 23):
-// fire (31), ice (45), lightning (46).
+// The four gingerbread mages (BOSS_DEMO_PLAYTEST_20261218 issues 22, 23):
+// fire (31), ice (45), lightning (46), and arcane (47).
 //   - each casts on the magic-attack clip: the spell leaves 44 ticks into the
 //     action and the action lasts the clip's 81; the lightning mage's three
 //     bolts leave at 44, 53 and 62;
 //   - their spells hurt the player and never a gingerbread standing beside
 //     them, nor the mage, and hit for the mage numbers (fire <= 80, ice 100,
 //     lightning <= 60);
+//   - the arcane mage's (47) volley leaves at 75 (2.5 s of charge) and every
+//     missile of it that lands does so 30 a hit;
 //   - the ice mage leaves no ice pillar (king_ice_cone);
 //   - formations: no patrol card, patrol tier or altar wave of scenes 14 and
 //     16 brings more than one mage of a kind, a card or a wave never more than
@@ -45,8 +47,9 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr KernelQuat kIdentityRotation{0.0f, 0.0f, 0.0f, 1.0f};
-const std::array<const char*, 3> kMages{
-    "gingerbread_mage", "gingerbread_mage_ice", "gingerbread_mage_lightning"};
+const std::array<const char*, 4> kMages{
+    "gingerbread_mage", "gingerbread_mage_ice", "gingerbread_mage_lightning",
+    "gingerbread_mage_arcane"};
 
 fs::path catalog_root() {
     return fs::path(std::getenv("TEST_SRCDIR")) / std::getenv("TEST_WORKSPACE") / "game_server" /
@@ -106,7 +109,7 @@ void check_formations(std::set<std::string>* kinds_seen) {
             weight += card["weight"].as<int>();
             if (total(mages) > 0) mage_weight += card["weight"].as<int>();
         }
-        // The split kept the mage cards' share: 3 of 10, as before.
+        // The splits kept the mage cards' share: 3 of 10, as before.
         std::printf("[mage] patrol 8: mage cards weigh %d of %d\n", mage_weight, weight);
         require(mage_weight * 10 == weight * 3);
     }
@@ -328,20 +331,28 @@ int main() {
     const Outcome fire = fight("gingerbread_mage", 4158u, 8161);
     const Outcome ice = fight("gingerbread_mage_ice", 4158u, 8162);
     const Outcome lightning = fight("gingerbread_mage_lightning", 4159u, 8163);
-    for (const Outcome* outcome : {&fire, &ice, &lightning}) {
+    const Outcome arcane = fight("gingerbread_mage_arcane", 4175u, 8164);
+    for (const Outcome* outcome : {&fire, &ice, &lightning, &arcane}) {
         require(outcome->casts >= 3);
-        require(outcome->action_ticks == 81);
         require(outcome->player_hits > 0);
         require(outcome->bystander_hits == 0);
         require(outcome->self_hits == 0);
         require(outcome->pillars == 0);
     }
+    for (const Outcome* outcome : {&fire, &ice, &lightning}) require(outcome->action_ticks == 81);
+    // 2.5 s of charge, then what is left of the clip.
+    require(arcane.action_ticks == 75 + 37);
     require(fire.commit_ticks == std::vector<int>({44}));
     require(ice.commit_ticks == std::vector<int>({44}));
     require(lightning.commit_ticks == std::vector<int>({44, 53, 62}));
     require(fire.most_damage <= 80);
     require(ice.least_damage == 100 && ice.most_damage == 100);
     require(lightning.most_damage <= 60);
+    require(arcane.commit_ticks == std::vector<int>({75}));
+    require(arcane.least_damage == 30 && arcane.most_damage == 30);
+    // Six to eight missiles round the player, who stands still here: more than
+    // one of a volley reaches them, never all of it every time.
+    require(arcane.player_hits > arcane.casts && arcane.player_hits < arcane.casts * 8);
 
     std::printf("gingerbread_mage_kinds_test passed\n");
     return 0;

@@ -62,6 +62,7 @@ void append_repeated_spawns(
     const ActionExecutionProvenance& provenance,
     std::vector<ActionGraphCommand>* commands) {
     constexpr std::uint32_t kCountSlot = 0xFFFFFFFFu;
+    constexpr std::uint32_t kHeightSlot = 0xFFFFFFFEu;
     const std::uint32_t span =
         spawn.repeat_count_max - spawn.repeat_count_min + 1u;
     const std::uint64_t count_seed = projectile_launch_seed(
@@ -110,10 +111,22 @@ void append_repeated_spawns(
             static_cast<float>((seed >> 16) & 0xFFFFFFu) * (1.0f / 16777216.0f);
         const float radius = spawn.repeat_scatter_radius * std::sqrt(radial);
         const float angle = turn * 6.28318530717958647692f;
+        float height = 0.0f;
+        if (spawn.repeat_cylinder) {
+            // Its own draw: the seed's other bits are the lifetime's.
+            const std::uint64_t height_seed = projectile_launch_seed(
+                provenance.instigator,
+                provenance.action_instance_id,
+                projectile_template_id,
+                repeat_salt(iteration_provenance.launch_salt, spawn.action_index,
+                            kHeightSlot));
+            height = spawn.repeat_scatter_radius *
+                static_cast<float>(height_seed >> 40) * (1.0f / 16777216.0f);
+        }
         ActionSpawnProjectileCommand command{
             projectile_template_id,
             position + glm::vec3{
-                radius * std::cos(angle), 0.0f, radius * std::sin(angle)},
+                radius * std::cos(angle), height, radius * std::sin(angle)},
             direction,
             iteration_provenance};
         command.lifetime_ticks = spawn.lifetime_ticks;
@@ -497,6 +510,8 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
                 action.repeat_stagger_lifetime_ticks;
             spawn.repeat_line =
                 action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_LINE;
+            spawn.repeat_cylinder =
+                action.repeat_layout == KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER;
             spawn.action_index = static_cast<std::uint32_t>(index);
             spawn.drop_on_zero_direction =
                 action.direction_source == KernelEventVec3Source_SurfaceNormal;

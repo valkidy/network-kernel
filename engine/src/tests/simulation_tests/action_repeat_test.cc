@@ -62,6 +62,9 @@ network_example::RuntimeProjectileTemplate marker_template(
 }
 
 // on_expired -> spawn_projectile(fuse) repeated [10, 15] times.
+// What the storm's fuses are scattered over.
+std::uint16_t storm_layout = KERNEL_ACTION_REPEAT_LAYOUT_DISC;
+
 network_example::CompiledActionGraphBinding storm_binding() {
     KernelActionTriggerDefinition trigger{};
     trigger.struct_size = sizeof(KernelActionTriggerDefinition);
@@ -75,6 +78,7 @@ network_example::CompiledActionGraphBinding storm_binding() {
     action.repeat_count_min = 10;
     action.repeat_count_max = 15;
     action.repeat_scatter_radius = kScatterRadius;
+    action.repeat_layout = storm_layout;
     action.repeat_stagger_lifetime_ticks = kStaggerWindow;
     require(network_example::spawn_repeat_is_authorable(action));
     const std::optional<network_example::CompiledActionGraphBinding> binding =
@@ -197,6 +201,31 @@ void repeat_spawns_a_scattered_staggered_set() {
     }
 }
 
+// The disc with a height: the same points across it, each up to the radius over
+// the event, low and high both used, and the lifetimes untouched.
+void cylinder_lifts_the_disc() {
+    const Storm disc = run_storm(5001);
+    storm_layout = KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER;
+    const Storm cylinder = run_storm(5001);
+    const Storm again = run_storm(5001);
+    storm_layout = KERNEL_ACTION_REPEAT_LAYOUT_DISC;
+    require(cylinder.fuses.size() == disc.fuses.size());
+    float lowest = kScatterRadius;
+    float highest = 0.0f;
+    for (std::size_t index = 0; index < disc.fuses.size(); ++index) {
+        const glm::vec3& at = cylinder.fuses[index].position;
+        require(at.x == disc.fuses[index].position.x);
+        require(at.z == disc.fuses[index].position.z);
+        require(at == again.fuses[index].position);
+        require(cylinder.fuses[index].lifetime == disc.fuses[index].lifetime);
+        const float height = at.y - kCenter.y;
+        require(height >= -1e-4f && height <= kScatterRadius + 1e-4f);
+        lowest = std::min(lowest, height);
+        highest = std::max(highest, height);
+    }
+    require(lowest < kScatterRadius * 0.35f && highest > kScatterRadius * 0.65f);
+}
+
 // Every fuse becomes a meteor, and the salt each fuse carries makes their
 // elevations differ -- without it they would share one seed and all fall at
 // the same angle.
@@ -249,7 +278,7 @@ void repeat_limits_are_enforced() {
     lone.action_type = KernelEntityTriggerActionType_SpawnProjectile;
     lone.repeat_scatter_radius = 2.0f;
     require(!network_example::spawn_repeat_is_authorable(lone));
-    // A line needs a spacing and a repeat; no layout past it exists.
+    // A line needs a spacing and a repeat.
     KernelActionDefinition line{};
     line.action_type = KernelEntityTriggerActionType_SpawnProjectile;
     line.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_LINE;
@@ -259,7 +288,13 @@ void repeat_limits_are_enforced() {
     require(!network_example::spawn_repeat_is_authorable(line));
     line.repeat_scatter_radius = 3.5f;
     require(network_example::spawn_repeat_is_authorable(line));
-    line.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_LINE + 1u;
+    // A cylinder needs a size; no layout past it exists.
+    line.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER;
+    require(network_example::spawn_repeat_is_authorable(line));
+    line.repeat_scatter_radius = 0.0f;
+    require(!network_example::spawn_repeat_is_authorable(line));
+    line.repeat_scatter_radius = 3.5f;
+    line.repeat_layout = KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER + 1u;
     require(!network_example::spawn_repeat_is_authorable(line));
     // And none of it belongs on another action.
     KernelActionDefinition damage{};
@@ -515,6 +550,7 @@ int main() {
     line_skips_what_has_no_ground();
     line_passes_a_wall();
     repeat_spawns_a_scattered_staggered_set();
+    cylinder_lifts_the_disc();
     each_fuse_drops_its_own_meteor();
     repeat_is_deterministic_per_event();
     repeat_limits_are_enforced();

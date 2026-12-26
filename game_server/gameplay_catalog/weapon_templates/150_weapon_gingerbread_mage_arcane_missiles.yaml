@@ -1,0 +1,11 @@
+# The arcane gingerbread mage's (47_gingerbread_mage_arcane.yaml) volley of
+# magic missiles, aimed at the ground the player stands on.
+id: 150
+name: Gingerbread Mage Arcane Missiles
+weapon_type: targeted_strike
+magazine_size: 1
+reserve_magazines: 65535
+max_range: 30.0
+fire_action_template: gingerbread_mage_arcane_cast
+reload_action_template: shared_reload
+projectile_template: gingerbread_mage_arcane_volley

@@ -2385,7 +2385,7 @@ void read_spawn_repeat(
     }
     reject_unknown_keys(
         repeat,
-        {"count", "scatter_radius", "line_spacing", "lifetime_spread_ticks",
+        {"count", "scatter_radius", "scatter_shape", "line_spacing", "lifetime_spread_ticks",
          "stagger_lifetime_ticks"},
         path,
         source_kind,
@@ -2411,6 +2411,17 @@ void read_spawn_repeat(
             "both: " + path);
     }
     compiled_action->repeat_line = static_cast<bool>(repeat["line_spacing"]);
+    // scatter_shape: disc, the default, or cylinder, which reaches as high above
+    // the position as it does out from it.
+    if (repeat["scatter_shape"]) {
+        const std::string shape = repeat["scatter_shape"].as<std::string>();
+        if (!repeat["scatter_radius"] || (shape != "disc" && shape != "cylinder")) {
+            throw std::runtime_error(
+                "spawn_projectile repeat scatter_shape must be disc or cylinder, "
+                "with a scatter_radius: " + path);
+        }
+        compiled_action->repeat_cylinder = shape == "cylinder";
+    }
     // One number is an exact count; a pair is a range picked per event.
     const YAML::Node count = repeat["count"];
     if (!count) {
@@ -2449,10 +2460,12 @@ void read_spawn_repeat(
         compiled_action->repeat_scatter_radius =
             repeat["scatter_radius"].as<float>();
         if (!std::isfinite(compiled_action->repeat_scatter_radius) ||
-            compiled_action->repeat_scatter_radius < 0.0f) {
+            compiled_action->repeat_scatter_radius < 0.0f ||
+            (compiled_action->repeat_cylinder &&
+             compiled_action->repeat_scatter_radius == 0.0f)) {
             throw std::runtime_error(
                 "spawn_projectile repeat scatter_radius must be finite and "
-                "non-negative: " + path);
+                "non-negative, and positive for a cylinder: " + path);
         }
     }
     if (compiled_action->repeat_line &&
@@ -10466,10 +10479,10 @@ void compile_spawn_repeat(
         scatter = bound_float(binding, graph, action.repeat_scatter_radius_parameter);
         if (action.repeat_line) {
             require_repeat_line_spacing(scatter, graph.id);
-        } else if (scatter < 0.0f) {
+        } else if (scatter < 0.0f || (action.repeat_cylinder && scatter == 0.0f)) {
             throw std::runtime_error(
                 "spawn_projectile repeat scatter_radius must be finite and "
-                "non-negative: " + graph.id);
+                "non-negative, and positive for a cylinder: " + graph.id);
         }
     }
     const std::uint32_t stagger =
@@ -10482,7 +10495,8 @@ void compile_spawn_repeat(
     compiled_action->repeat_scatter_radius = scatter;
     compiled_action->repeat_layout = action.repeat_line
         ? KERNEL_ACTION_REPEAT_LAYOUT_LINE
-        : KERNEL_ACTION_REPEAT_LAYOUT_DISC;
+        : action.repeat_cylinder ? KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER
+                                 : KERNEL_ACTION_REPEAT_LAYOUT_DISC;
     compiled_action->repeat_stagger_lifetime_ticks = stagger;
 }
 
@@ -15810,6 +15824,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_scalar(&hash, action.repeat_count_max);
             hash_float(&hash, action.repeat_scatter_radius);
             hash_scalar(&hash, action.repeat_line);
+            hash_scalar(&hash, action.repeat_cylinder);
             hash_scalar(&hash, action.repeat_stagger_lifetime_ticks);
             hash_string(&hash, action.anchor_parameter);
             hash_scalar(&hash, action.pull_mode);

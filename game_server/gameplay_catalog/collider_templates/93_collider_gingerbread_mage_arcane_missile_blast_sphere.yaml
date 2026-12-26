@@ -1,0 +1,8 @@
+# The arcane mage's missile blast (gingerbread_mage_arcane_missile_blast).
+id: 93
+name: gingerbread_mage_arcane_missile_blast_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 1.0
+purpose: damage
+layer: area_effect

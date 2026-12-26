@@ -1398,6 +1398,7 @@ typedef enum KernelActionConditionType {
 /* KernelActionDefinition::repeat_layout. */
 #define KERNEL_ACTION_REPEAT_LAYOUT_DISC 0u
 #define KERNEL_ACTION_REPEAT_LAYOUT_LINE 1u
+#define KERNEL_ACTION_REPEAT_LAYOUT_CYLINDER 2u
 
 /* Ceiling on apply_impulse's impulse_lockout_ticks. Ten seconds at the 30 Hz
  * server tick -- far past any knockback, but low enough that a typo cannot
@@ -1527,6 +1528,10 @@ typedef struct KernelActionDefinition {
      * looked for from 5 m above to 8 m below the ground of the one before it
      * (the first: the ground under the event); one that finds none is not
      * spawned, and the rest carry on from the last ground found.
+     *
+     * CYLINDER (additive within ABI 116 too) is the disc with a height: each
+     * is also put up to repeat_scatter_radius, then > 0, above the event
+     * position, uniformly.
      */
     uint32_t spawn_lifetime_ticks;
     uint8_t repeat_count_min;
