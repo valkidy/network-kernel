@@ -254,9 +254,9 @@ void bundle_templates() {
         require(demo.weapons.definitions[0].reserve_magazines == 65535u);
         require(root.weapons.definitions[0].reserve_magazines == 65535u);
     }
-    // And a staff on the ground near the spawn, for the aimed pickup.
-    require(root.scene_items.size() == 1u);
-    require(root.scene_items[0].item_template_id == 3045u);
+    // Nothing lies on the camp's ground (the Jump staff went 2026-12-26: the
+    // player starts with one).
+    require(root.scene_items.empty());
 
     const gs::GameServerGameplayConfig level =
         gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, kLevel);

@@ -1,9 +1,9 @@
 // Drop tags (K12, design D19/D22/D23, 2026-10-07), end to end on a listen host
 // with the shipped catalog.
 //
-// The scene puts a fire ball (a map weapon) and a quest relic near the spawn:
+// The scene puts a Meteor Storm (a map weapon) and a quest relic near the spawn:
 // the shipped catalog with them added to the initial camp's `scene_items:`, in
-// a temporary copy -- the shipped camp lays out only a Jump staff, since every
+// a temporary copy -- the shipped camp lays out nothing, since every
 // entity placed moves the net ids that order-sensitive tests key on.
 // Their tags are set where they are made -- the relic's by its template, the
 // rifle's because the map placed it -- and travel with them. Reapplying a
@@ -56,10 +56,9 @@ std::filesystem::path catalog_root() {
         "gameplay_catalog";
 }
 
-// The shipped catalog with a fire ball and a quest relic laid near the spawn.
+// The shipped catalog with a Meteor Storm and a quest relic laid near the spawn.
 // They go into the initial camp's own `scene_items:` -- the scene the root
-// starts on, whose list replaces any the root has -- after the Jump staff it
-// already lays out (2026-12-10).
+// starts on, whose list replaces any the root has.
 gs::GameServerGameplayConfig catalog_with_scene_items() {
     const char* tmp = std::getenv("TEST_TMPDIR");
     require(tmp != nullptr);
@@ -72,10 +71,11 @@ gs::GameServerGameplayConfig catalog_with_scene_items() {
     require(in.good());
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    const std::string key = "\nscene_items:\n";
+    const std::string key = "\nplayer_barriers:\n";
     const std::size_t items = text.find(key);
     require(items != std::string::npos);
-    text.insert(items + key.size(),
+    text.insert(items + 1u,
+                "scene_items:\n"
                 "  - item_template: stateful_weapon_meteor_storm\n"
                 "    position: {x: -6.0, y: 0.1, z: 0.0}\n"
                 "  - item_template: stateful_quest_relic\n"
@@ -247,8 +247,7 @@ std::pair<KernelItemInstanceId, std::uint32_t> world_item(
 
 int main() {
     const gs::GameServerGameplayConfig config = catalog_with_scene_items();
-    // Its two, after the camp's own Jump staff.
-    require(config.scene_items.size() == 3u);
+    require(config.scene_items.size() == 2u);
     const std::uint32_t relic_item = item_id(config, "stateful_quest_relic");
     const std::uint32_t beam_item = item_id(config, "stateful_weapon_meteor_storm");
     const std::uint32_t sky_item = item_id(config, "stateful_weapon_sky_laser");
