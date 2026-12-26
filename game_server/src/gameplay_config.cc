@@ -12942,8 +12942,17 @@ std::vector<LoadedSceneTemplate> read_scene_templates(
         if (const YAML::Node level = node["level"]) {
             ref.is_level = true;
             reject_unknown_keys(
-                level, {"display_name", "description"}, file, source_kind,
+                level, {"display_name", "description", "debug_graybox"}, file, source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
+            // For whoever draws the level: show its bare geometry. The client
+            // reads it from the bundle; here it only has to be a bool.
+            if (const YAML::Node graybox = level["debug_graybox"]) {
+                bool value = false;
+                if (!YAML::convert<bool>::decode(graybox, value)) {
+                    throw std::runtime_error(
+                        "scene template " + name + " level.debug_graybox must be true or false: " + file);
+                }
+            }
             if (level["display_name"]) ref.display_name = level["display_name"].as<std::string>();
             if (level["description"]) ref.description = level["description"].as<std::string>();
             if (ref.display_name.size() > 63u || ref.description.size() > 255u) {
