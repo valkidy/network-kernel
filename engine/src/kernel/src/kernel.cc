@@ -6799,6 +6799,14 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
     const WeaponState before = weapon;
     WeaponState rebuilt{};
     rebuilt.active_effect_net_id = before.active_effect_net_id;
+    // A listen host's own prediction gates are per slot too, and move with
+    // their weapon.
+    const std::array<std::uint32_t, kWeaponSlotCount> gates_before =
+        predicted_next_primary_commit_tick_;
+    const bool is_local_player = container.owner_entity_id == local_player_net_id_;
+    if (is_local_player) {
+        predicted_next_primary_commit_tick_.fill(0u);
+    }
     // Packed in container order: the loadout is the occupied slots, and the
     // fire path finds a weapon by id among the first weapon_slot_count. The
     // container has exactly as many slots as the loadout (create_container).
@@ -6828,6 +6836,9 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
                 rebuilt.holstered[slot] = before.holstered[old];
                 rebuilt.holstered_tick[slot] = before.holstered_tick[old];
                 rebuilt.holstered_elapsed[slot] = before.holstered_elapsed[old];
+                if (is_local_player) {
+                    predicted_next_primary_commit_tick_[slot] = gates_before[old];
+                }
             }
         }
         if (had_active && definition->weapon_id == active_id) {
