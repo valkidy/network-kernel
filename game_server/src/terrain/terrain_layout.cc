@@ -234,6 +234,14 @@ bool usable_stamp_area_m2(const TerrainRecipe& recipe, const TerrainLibrary& lib
     return true;
 }
 
+double required_apart_m(const RequiredStamp& a, const RequiredStamp& b) {
+    double named = -1.0;
+    for (const auto& [from, to] : {std::pair{&a, &b}, std::pair{&b, &a}})
+        for (const RequiredStamp::Avoid& v : from->avoid)
+            if (v.stamp == to->stamp) named = std::max(named, v.distance_m);
+    return named >= 0.0 ? named : std::max(a.apart_m, b.apart_m);
+}
+
 bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutParams& p, LayoutReport* report, std::string* error,
     const BiomeFields* fields) {
     *report = LayoutReport{};
@@ -281,14 +289,14 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         return true;
     }
     LayoutRng rng(static_cast<std::uint64_t>(static_cast<std::uint32_t>(r->seed)) * 0x100000001b3ull + 0x5eedull);
-    struct Pick { std::uint32_t stamp; double apart_m; bool required; const RequiredStamp* near = nullptr; };
+    struct Pick { std::uint32_t stamp; const RequiredStamp* rule; bool required; const RequiredStamp* near = nullptr; };
     std::vector<Pick> picks;
     for (const RequiredStamp& q : p.required)
         for (std::int32_t k = 0; k < q.count; ++k)
-            picks.push_back({q.stamp, q.apart_m, true, q.near_stamp >= 0 ? &q : nullptr});
+            picks.push_back({q.stamp, &q, true, q.near_stamp >= 0 ? &q : nullptr});
     report->required = static_cast<std::int32_t>(picks.size());
     for (std::int32_t k = 0; k < p.stamp_count; ++k)
-        picks.push_back({pool[rng.next_below(static_cast<std::uint32_t>(pool.size()))], 0.0, false});
+        picks.push_back({pool[rng.next_below(static_cast<std::uint32_t>(pool.size()))], nullptr, false});
     std::stable_sort(picks.begin(), picks.end(), [&](const Pick& a, const Pick& b) {
         if (a.required != b.required) return a.required;
         // One measured from another goes after every one it could be.
@@ -297,7 +305,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         return lib.stamps[a.stamp].name < lib.stamps[b.stamp].name;
     });
     report->picked = static_cast<std::int32_t>(picks.size());
-    struct Standing { double x, z, apart_m; std::uint32_t stamp; };
+    struct Standing { double x, z; const RequiredStamp* rule; std::uint32_t stamp; };
     std::vector<Standing> standing;          // the required ones placed so far, by centre
 
     ClaimGrid reserved;
@@ -329,7 +337,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
                 };
                 if (pick.required && std::any_of(standing.begin(), standing.end(), [&](const Standing& o) {
                         return !measured(o) &&
-                            std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z) < std::max(o.apart_m, pick.apart_m);
+                            std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z) < required_apart_m(*o.rule, *pick.rule);
                     })) {
                     ++report->rejected_apart;
                     continue;
@@ -427,7 +435,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         r->placements.push_back(tp);
         reserved.add(Rect{bx - bring, bz - bring, bx + e + bring, bz + e + bring});
         if (pick.required) {
-            standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.apart_m, m});
+            standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.rule, m});
             ++report->required_placed;
         }
     }

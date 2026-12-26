@@ -5,7 +5,7 @@
 //   - does not walk, whatever it asks (a control walks the same input after);
 //   - starts no action: its fire costs nothing and spawns nothing;
 //   - is still pushed: a rocket's knockback carries it;
-//   - builds no stagger: two rockets inside the decay window stagger it after
+//   - builds no stagger: two grenades inside the decay window stagger it after
 //     (the control), and do not while it is down;
 //   - carries KERNEL_VISUAL_FLAG_DOWNED, which goes when the status does.
 //
@@ -49,7 +49,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kWaterBubble = 17;
-constexpr std::uint8_t kRocket = 3;
+constexpr std::uint8_t kLauncher = 129;
 constexpr std::uint32_t kShooterPeer = 1;
 constexpr std::uint32_t kTargetPeer = 2;
 
@@ -92,7 +92,30 @@ gs::GameServerGameplayConfig paralysing_catalog() {
     // The copy's files are symlinks into the runfiles: drop the link first.
     fs::remove(bullet);
     std::ofstream(bullet, std::ios::binary) << text;
-    return gs::load_gameplay_config_from_catalog_file((root / "gameplay_catalog.yaml").string());
+    gs::GameServerGameplayConfig config =
+        gs::load_gameplay_config_from_catalog_file((root / "gameplay_catalog.yaml").string());
+    // The Grenade Launcher's shell does no damage of its own; its blast is
+    // raised to 90 so that two of them pass the player's stagger threshold (120).
+    bool raised = false;
+    for (auto& projectile : config.projectile_templates) {
+        if (projectile.name != "rocket_explosion") continue;
+        projectile.definition.mechanics.damage = 90;
+        projectile.definition.mechanics.area_effect.damage_per_interval = 90;
+        raised = true;
+    }
+    require(raised);
+    // And its throw paced so that two land inside the stagger's decay delay.
+    bool paced = false;
+    for (auto& action : config.action_templates) {
+        if (action.definition.action_template_id !=
+            config.weapons.definitions[kLauncher].fire_action_template_id) continue;
+        action.definition.commit_offset_ticks = 3;
+        action.definition.commit_interval_ticks = 30;
+        action.definition.recovery_ticks = 8;
+        paced = true;
+    }
+    require(paced);
+    return config;
 }
 
 KernelServerEntityState state_of(KernelHandle* kernel, std::uint32_t net_id) {
@@ -199,27 +222,27 @@ struct Arena {
         return state_of(kernel, target.net_id).ammo[0];
     }
 
-    // Two rockets at the target, 31 ticks apart: inside the player's 30-tick
+    // Two grenades at the target, 31 ticks apart: inside the player's 30-tick
     // stagger decay delay, so their meter adds up past the threshold. Returns
     // whether the target was staggered at any tick of it; peak_rise is how
     // high the knockback lifted it. A direct hit bursts on the target itself,
     // so the blast's radial push is all lift (5 m/s, ~1.3 m) and no carry.
     float peak_rise = 0.0f;
-    bool two_rockets() {
+    bool two_grenades() {
         bool seen = false;
         peak_rise = 0.0f;
         const float ground = state_of(kernel, target.net_id).position.y;
-        for (int rocket = 0; rocket < 2; ++rocket) {
-            shooter_fires(kRocket, 0);
+        for (int grenade = 0; grenade < 2; ++grenade) {
+            shooter_fires(kLauncher, 0);
             for (int index = 0; index < 30; ++index) {
-                idle(1, kRocket);
+                idle(1, kLauncher);
                 seen = seen || staggered(kernel, target.net_id);
                 peak_rise = std::max(
                     peak_rise, state_of(kernel, target.net_id).position.y - ground);
             }
         }
         for (int index = 0; index < 10; ++index) {
-            idle(1, kRocket);
+            idle(1, kLauncher);
             seen = seen || staggered(kernel, target.net_id);
             peak_rise = std::max(
                 peak_rise, state_of(kernel, target.net_id).position.y - ground);
@@ -259,7 +282,7 @@ std::uint32_t spawn_player(
     combat.weapon_slot_count = 2;
     combat.active_weapon_slot = 0;
     combat.weapon_ids[0] = kWaterBubble;
-    combat.weapon_ids[1] = kRocket;
+    combat.weapon_ids[1] = kLauncher;
     for (std::uint8_t slot = 0; slot < 2; ++slot) {
         const KernelWeaponMechanicsDefinition& weapon =
             config.weapons.definitions[combat.weapon_ids[slot]];
@@ -313,7 +336,7 @@ int main() {
     require(!downed(arena.kernel, arena.target.net_id));
 
     // Controls, before anything is applied: the walk goes somewhere, a fire
-    // spends, and two rockets stagger.
+    // spends, and two grenades stagger.
     const float free_walk = arena.target_walks(20);
     std::fprintf(stderr, "paralysis: free walk %.2f m in 20 ticks\n", free_walk);
     require(free_walk > 1.0f);
@@ -325,9 +348,9 @@ int main() {
         require(arena.target_ammo() < before);
     }
     arena.idle(130);
-    const bool control_staggered = arena.two_rockets();
+    const bool control_staggered = arena.two_grenades();
     const float free_rise = arena.peak_rise;
-    std::fprintf(stderr, "paralysis: two rockets, free: lifted %.2f m, staggered %s\n",
+    std::fprintf(stderr, "paralysis: two grenades, free: lifted %.2f m, staggered %s\n",
                  free_rise, control_staggered ? "yes" : "no");
     require(control_staggered);
     require(free_rise > 0.5f);
@@ -362,17 +385,17 @@ int main() {
         require(arena.target_ammo() == before);
     }
 
-    // Pushed, and not staggered, by the same two rockets.
-    const std::uint16_t hp_before_rockets = state_of(arena.kernel, arena.target.net_id).hp;
-    const bool held_staggered = arena.two_rockets();
+    // Pushed, and not staggered, by the same two grenades.
+    const std::uint16_t hp_before_grenades = state_of(arena.kernel, arena.target.net_id).hp;
+    const bool held_staggered = arena.two_grenades();
     downed_ticks += 2 * 31 + 10;
-    const std::uint16_t hp_after_rockets = state_of(arena.kernel, arena.target.net_id).hp;
+    const std::uint16_t hp_after_grenades = state_of(arena.kernel, arena.target.net_id).hp;
     std::fprintf(stderr,
-                 "paralysis: two rockets, downed: hp %u -> %u, lifted %.2f m, staggered %s\n",
-                 hp_before_rockets, hp_after_rockets, arena.peak_rise,
+                 "paralysis: two grenades, downed: hp %u -> %u, lifted %.2f m, staggered %s\n",
+                 hp_before_grenades, hp_after_grenades, arena.peak_rise,
                  held_staggered ? "yes" : "no");
     // They hit (the damage), they pushed (the lift, as free), and no stagger.
-    require(hp_after_rockets < hp_before_rockets);
+    require(hp_after_grenades < hp_before_grenades);
     require(arena.peak_rise > 0.8f * free_rise);
     require(!held_staggered);
     require(downed(arena.kernel, arena.target.net_id));

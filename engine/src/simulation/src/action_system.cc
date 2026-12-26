@@ -165,8 +165,8 @@ void settle_recovery(ActionRuntimeState& action, std::uint32_t current_tick) {
 // The weapon in hand follows the input's selection (K8), when nothing is
 // being done with the one in hand. The one put away starts its holstered
 // reload; the one taken out, if it has been away for its reload time and has
-// room and a reserve, comes out reloaded -- the same as a reload action would
-// have left it, and computed from ticks alone, so a client can work it out.
+// room and a reserve, comes out reloaded (take_out_weapon) -- computed from
+// ticks alone, so a client can work it out.
 void hold_selected_weapon(
     World& world,
     entt::entity entity,
@@ -189,31 +189,7 @@ void hold_selected_weapon(
         weapon.holstered_tick[previous] =
             current_tick - weapon.holstered_elapsed[previous];
     }
-    weapon.active_weapon_slot = static_cast<std::uint8_t>(slot);
-    if (!weapon.holstered[slot]) {
-        return;
-    }
-    weapon.holstered[slot] = false;
-    weapon.holstered_elapsed[slot] = 0u;
-    const WeaponMechanicsDefinition* definition =
-        weapon_definition(world, entity, selected_weapon);
-    const RuntimeActionTemplate* reload = definition == nullptr
-        ? nullptr
-        : world.find_action_template(definition->reload_action_template_id);
-    if (reload == nullptr ||
-        weapon.ammo[slot] >= definition->magazine_size ||
-        weapon.reserve_magazines[slot] == 0u) {
-        return;
-    }
-    const std::uint32_t waited = current_tick - weapon.holstered_tick[slot];
-    if (waited < reload->commit_offset_ticks) {
-        // Too soon: the wait goes on from here once it is put back, unless it
-        // is fired or reloaded in hand first.
-        weapon.holstered_elapsed[slot] = waited;
-        return;
-    }
-    weapon.ammo[slot] = definition->magazine_size;
-    --weapon.reserve_magazines[slot];
+    take_out_weapon(world, entity, slot, current_tick);
 }
 
 bool admit_action(
@@ -741,6 +717,40 @@ void interrupt_actions_for_items(
 }
 
 }  // namespace
+
+void take_out_weapon(
+    World& world,
+    entt::entity entity,
+    std::size_t slot,
+    std::uint32_t current_tick) {
+    WeaponState& weapon = world.registry().get<WeaponState>(entity);
+    weapon.active_weapon_slot = static_cast<std::uint8_t>(slot);
+    if (!weapon.holstered[slot]) {
+        return;
+    }
+    weapon.holstered[slot] = false;
+    weapon.holstered_elapsed[slot] = 0u;
+    const WeaponMechanicsDefinition* definition =
+        weapon_definition(
+            world, entity, static_cast<std::uint8_t>(weapon.weapon_ids[slot]));
+    const RuntimeActionTemplate* reload = definition == nullptr
+        ? nullptr
+        : world.find_action_template(definition->reload_action_template_id);
+    if (reload == nullptr ||
+        weapon.ammo[slot] >= definition->magazine_size ||
+        weapon.reserve_magazines[slot] == 0u) {
+        return;
+    }
+    const std::uint32_t waited = current_tick - weapon.holstered_tick[slot];
+    if (waited < reload->commit_offset_ticks) {
+        // Too soon: the wait goes on from here once it is put back, unless it
+        // is fired or reloaded in hand first.
+        weapon.holstered_elapsed[slot] = waited;
+        return;
+    }
+    weapon.ammo[slot] = definition->magazine_size;
+    --weapon.reserve_magazines[slot];
+}
 
 std::vector<ActionCommit> simulate_actions(
     World& world,

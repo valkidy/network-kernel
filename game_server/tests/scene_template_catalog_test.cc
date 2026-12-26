@@ -191,9 +191,9 @@ void bundle_templates() {
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
     // 0 the camp, 15 the boss demo's camp, levels 1-3, 8-14 and 16 (desert and highland at 648 and 1440
     // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo, 16 it on a random map; 4-7, the
-    // painted random levels, are retired and their ids left unused), 100-104 the test maps. The camp's
+    // painted random levels, are retired and their ids left unused), 100-105 the test maps. The camp's
     // demo.levels lists 14 and 16 alone (issue 13), so only they are levels from it.
-    require(root.scene_templates.size() == 18u);
+    require(root.scene_templates.size() == 19u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
         require(t.is_level == (t.id == 14u || t.id == 16u));
@@ -249,14 +249,26 @@ void bundle_templates() {
         require(player->inventory_slots.size() == 1u);
         require(player->inventory_slots[0].item_template_id == 3043u);
         require(player->inventory_slots[0].quantity == 4u);
+        // Its own weapons too: the Lesser Meteor Storm is the demo's alone.
+        const auto weapons_of = [](const gs::EntityTemplateConfig& t) {
+            return std::vector<std::uint32_t>(
+                t.weapon_ids.begin(), t.weapon_ids.begin() + t.weapon_slot_count);
+        };
+        require(weapons_of(*player) == (std::vector<std::uint32_t>{0u, 25u, 32u, 30u}));
+        require(player->active_weapon_slot == 0u);
+        const auto root_player = std::find_if(root.entity_templates.begin(), root.entity_templates.end(),
+            [](const gs::EntityTemplateConfig& t) { return t.name == "player"; });
+        require(root_player != root.entity_templates.end());
+        require(weapons_of(*root_player) == (std::vector<std::uint32_t>{0u, 25u, 30u}));
+        require(demo.weapons.definitions[32].reserve_magazines == 1u);
         // The initial camp is where weapons are tried out (2026-12-10), so it
         // has the demo's bottomless reserve too.
         require(demo.weapons.definitions[0].reserve_magazines == 65535u);
         require(root.weapons.definitions[0].reserve_magazines == 65535u);
     }
-    // And a staff on the ground near the spawn, for the aimed pickup.
-    require(root.scene_items.size() == 1u);
-    require(root.scene_items[0].item_template_id == 3045u);
+    // Nothing lies on the camp's ground (the Jump staff went 2026-12-26: the
+    // player starts with one).
+    require(root.scene_items.empty());
 
     const gs::GameServerGameplayConfig level =
         gs::load_scene_template_config_from_bundle_memory(bundle.data(), size, kEntry, kLevel);
@@ -318,7 +330,8 @@ void bundle_templates() {
     // with the king's altar's charge (R3, ROR2's rules), beside which the king
     // is fought. Every hold is a patrol combat zone; the boss's the widest.
     // Defeat the King (issue 19): every altar but the king's is optional, and
-    // all open with the arrival.
+    // all open with the arrival. Those are drawn from the seed when the map is
+    // made (altar_layout_test), so here they are only what they are drawn from.
     std::size_t boss_nodes = 0;
     std::size_t combat_nodes_shipped = 0;
     for (const gs::GameRuleNodeConfig& node : boss_rule->nodes) {
@@ -328,7 +341,7 @@ void bundle_templates() {
         combat_nodes_shipped += node.patrol_combat ? 1u : 0u;
         require(node.next_node_ids.empty() == (node.hold_ticks > 0u));
         if (node.boss.entity_template_id == 0u) {
-            require(node.optional == (node.hold_ticks > 0u));
+            require(!node.optional && node.hold_ticks == 0u);
             continue;
         }
         ++boss_nodes;
@@ -342,9 +355,15 @@ void bundle_templates() {
         require(node.boss.after_charge_assault.authored &&
                 node.boss.after_charge_assault.portal_template_id != 0u);
     }
-    require(boss_nodes == 1u && combat_nodes_shipped == 4u);
+    require(boss_nodes == 1u && combat_nodes_shipped == 1u);
     // The king's altar opens with the arrival, beside the altars.
-    require(boss_rule->nodes.front().next_node_ids.size() == 4u);
+    require(boss_rule->nodes.front().next_node_ids.size() == 1u);
+    require(boss_rule->altars.authored() && boss_rule->altars.after_node_id == boss_rule->nodes.front().node_id);
+    require(boss_rule->altars.total.min == 5u && boss_rule->altars.total.max == 7u);
+    for (const auto& unlock : boss_rule->altars.unlocks) {
+        require(!unlock.node.patrols_last_stage);
+        require(unlock.node.patrol_combat == (unlock.node.hold_ticks > 0u || unlock.node.guards.authored()));
+    }
     // No exit stamp: the way home stands by the king's altar (issue 24).
     for (const gs::terrain::RequiredStamp& q : boss.terrain.layout.required) {
         require(boss.terrain.stamp_template_ids.at(q.stamp) != 8u && q.near_stamp < 0);
@@ -463,8 +482,34 @@ void catalog_rules() {
     const std::string boss = "14_scene_level_forest_boss.yaml";
     // It requires stamps 5-7; this library has 1-4 (four_stamps).
     const std::string altars = "{id: 4, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}";
-    const std::string boss_yaml = replaced(replaced(replaced(levels.at(boss), "{id: 7,", "{id: 1,"),
-        "{id: 6, apart", "{id: 3, apart"), "{id: 5, count: 3, apart: 70.0, canopy: {min: 0, max: 2, tag: altar_ground, min_radius: 4.5, apart: 50.0}}", altars);
+    // The shipped level draws its altars from the seed (altar_layout_test plays
+    // those rules). Below they are three written out by hand instead, the older
+    // way of writing one (hold_ticks, hold_reward, hold_drops), which still loads.
+    const std::string& shipped_boss = levels.at(boss);
+    const std::string boss_yaml = [&] {
+        const auto swap = [](std::string* text, const std::string& from, const std::string& to, const std::string& by) {
+            const std::size_t at = text->find(from);
+            const std::size_t end = text->find(to, at);
+            require(at != std::string::npos && end != std::string::npos);
+            text->replace(at, end - at, by);
+        };
+        const auto by_hand = [](const char* id, const char* staff, const char* assault) {
+            const std::string name(id);
+            return "    - id: " + name + "\n      optional: true\n      on_activate:\n"
+                "        - {type: spawn_group, group: " + name + ", count: 1, entity_template: mission_altar, at: [{site: altar_ground, index: 0}]}\n"
+                "      condition: {type: group_activated, group: " + name + ", hold_ticks: 1350, hold_radius: 14.0, hold_reward: " + staff + "}\n"
+                "      patrol_combat: true\n      assault: " + assault + "\n";
+        };
+        std::string text = replaced(replaced(shipped_boss, "{id: 7,", "{id: 1,"), "{id: 6, apart", "{id: 3, apart");
+        swap(&text, "{id: 5, count: 7,", "\n", altars);
+        swap(&text, "  # Who comes out for `unlock", "  nodes:\n", "");
+        text = replaced(text, "game_rule:\n", "game_rule:\n  hold_drops: {item: fungible_demo_potion, count: 2}\n");
+        text = replaced(text, "      next: [king]\n", "      next: [king, altar_1, altar_2, altar_3]\n" +
+            by_hand("altar_1", "stateful_weapon_fire_ball", "{use: altar_squad, seed: 101}") +
+            by_hand("altar_2", "stateful_weapon_call_lightning", "altar_squad") +
+            by_hand("altar_3", "stateful_weapon_tornado", "{use: altar_squad, seed: 103}"));
+        return text;
+    }();
     // A level's mission is read when the level is asked for.
     std::string stage_why;
     try {
@@ -534,22 +579,22 @@ void catalog_rules() {
         if (boss_why.find(expected) == std::string::npos) std::fprintf(stderr, "boss refusal: %s\n", boss_why.c_str());
         require(boss_why.find(expected) != std::string::npos);
     }
-    // demo.weapons arms the player: one weapon per category, so at most 4,
-    // though the kernel holds 8 weapon slots since ABI 115.
+    // demo.weapons arms the player: at most the 8 its weapon container holds
+    // (WA4, 2026-12-26; 4 before).
     {
         const std::string demo = "15_scene_demo_camp.yaml";
         const auto demo_why = [&](const char* weapons) {
             try {
                 (void)gs::load_scene_template_config_from_catalog_file(
-                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 28, 30]", weapons))),
+                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 32, 30]", weapons))),
                     "demo_camp");
             } catch (const std::exception& e) {
                 return std::string(e.what());
             }
             return std::string();
         };
-        require(demo_why("weapons: [0, 28, 30, 1]").empty());
-        require(demo_why("weapons: [0, 28, 30, 1, 3]").find("demo.weapons needs 1 to 4") != std::string::npos);
+        require(demo_why("weapons: [0, 25, 30, 13, 14, 26, 29, 31]").empty());
+        require(demo_why("weapons: [0, 25, 30, 13, 14, 26, 29, 31, 15]").find("demo.weapons needs 1 to 8") != std::string::npos);
     }
     // An altar's own staff (K7-4) and the potions every hold leaves (issue 25).
     for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
@@ -567,6 +612,116 @@ void catalog_rules() {
         }
         if (rule_why.find(expected) == std::string::npos) std::fprintf(stderr, "game rule refusal: %s\n", rule_why.c_str());
         require(rule_why.find(expected) != std::string::npos);
+    }
+    // An altar's components (ALTAR_ADJUSTMENT_PLAN AL1): unlock and reward, in
+    // any mix, beside altars still written the old way.
+    {
+        const std::string squads =
+            "  guard_squads:\n"
+            "    altar_warriors: {portal: reinforcement_portal, members: [{entity_template: gingerbread_warrior, count: 3}], "
+            "distance: {min_meters: 9.0, max_meters: 12.0}, leash: {meters: 25.0, ticks: 240}}\n"
+            "  nodes:\n    - id: arrive\n";
+        const std::string old_altar =
+            "      condition: {type: group_activated, group: altar_2, hold_ticks: 1350, hold_radius: 14.0, hold_reward: stateful_weapon_call_lightning}\n"
+            "      patrol_combat: true\n"
+            "      assault: altar_squad\n";
+        const std::string with_squads = replaced(boss_yaml, "  nodes:\n    - id: arrive\n", squads);
+        const auto altar_2 = [&](const std::string& components) {
+            return write_catalog(yaml, with(boss, replaced(with_squads, old_altar,
+                "      condition: {type: group_activated, group: altar_2}\n" + components)));
+        };
+        const auto rule_of = [](const gs::GameServerGameplayConfig& config) {
+            const auto rule = std::find_if(config.game_rules.begin(), config.game_rules.end(), [&](const gs::GameRuleConfig& r) {
+                return r.director_template_id == config.preload_director_template_ids.back();
+            });
+            require(rule != config.game_rules.end());
+            return *rule;
+        };
+        const auto node_of = [&](const gs::GameServerGameplayConfig& config, std::uint32_t id) {
+            for (const gs::GameRuleNodeConfig& node : rule_of(config).nodes)
+                if (node.node_id == id) return node;
+            return gs::GameRuleNodeConfig{};
+        };
+        const gs::GameServerGameplayConfig guarded = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: guards, squad: altar_warriors}\n"
+                    "      reward: {type: items, item: stateful_weapon_call_lightning, count_by_players: [1, 2, 2, 3]}\n"
+                    "      patrol_combat: true\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig guards = node_of(guarded, 3u);
+        require(guards.unlock() == gs::GameRuleUnlockType::kGuards && guards.patrol_combat);
+        require(guards.guards.members.size() == 1u && guards.guards.members[0].count == 3u &&
+                guards.guards.members[0].entity_template_id == 29u && guards.guards.members[0].max_hp == 700u);
+        require(guards.guards.portal_template_id == 239u && guards.guards.ring_min_meters == 9.0f &&
+                guards.guards.ring_max_meters == 12.0f && guards.guards.leash_meters == 25.0f &&
+                guards.guards.return_ticks == 240u);
+        require(guards.reward.type == gs::GameRuleRewardType::kItems && guards.reward.is_weapon &&
+                guards.reward.item_template_id != 0u && guards.reward.count_by_players[3] == 3u);
+        // The old way reads as the same thing: a hold that gives one staff.
+        const gs::GameRuleNodeConfig old = node_of(guarded, 2u);
+        require(old.unlock() == gs::GameRuleUnlockType::kHold && old.hold_ticks == 1350u);
+        require(old.reward.is_weapon && old.reward.item_template_id != 0u && old.reward.count_by_players[3] == 1u);
+        require(rule_of(guarded).hold_drop_count == 2u);
+
+        const gs::GameServerGameplayConfig held = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: hold, ticks: 900, radius: 12.0}\n"
+                    "      reward: {type: reveal}\n"
+                    "      assault: altar_squad\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig reveal = node_of(held, 3u);
+        require(reveal.unlock() == gs::GameRuleUnlockType::kHold && reveal.hold_ticks == 900u &&
+                reveal.hold_radius == 12.0f && reveal.assault.authored);
+        require(reveal.reward.type == gs::GameRuleRewardType::kReveal);
+        require(held.weapons.catalog_hash != guarded.weapons.catalog_hash);
+        const gs::GameServerGameplayConfig instant = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: instant}\n"
+                    "      reward: {type: items, item: fungible_demo_potion, count_by_players: [4, 4, 8, 8]}\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig healing = node_of(instant, 3u);
+        require(healing.unlock() == gs::GameRuleUnlockType::kInstant && !healing.reward.is_weapon &&
+                healing.reward.item_template_id != 0u && healing.reward.count_by_players[2] == 8u);
+
+        for (const auto& [components, expected] : std::initializer_list<std::pair<const char*, const char*>>{
+                 {"      unlock: {type: guards, squad: nobody}\n", "names no guard squad"},
+                 {"      unlock: {type: guards}\n", "guards needs a squad"},
+                 {"      unlock: {type: hold, ticks: 900}\n", "hold needs ticks and radius"},
+                 {"      unlock: {type: riddle}\n", "must be hold, guards or instant"},
+                 {"      unlock: {type: instant}\n      patrol_combat: true\n", "needs a hold or guards"},
+                 {"      unlock: {type: instant}\n      assault: altar_squad\n", "assault needs a countdown or a hold"},
+                 {"      reward: {type: refill}\n", "must be items or reveal"},
+                 {"      reward: {type: items}\n", "needs an item"},
+                 {"      reward: {type: items, item: no_such_item}\n", "reward names no item"},
+                 {"      reward: {type: items, item: fungible_demo_potion, count_by_players: [1, 2]}\n", "needs 4 counts"},
+                 {"      reward: {type: items, item: fungible_demo_potion, count_by_players: [0, 1, 1, 1]}\n", "must be 1..8"}}) {
+            std::string why;
+            try {
+                (void)gs::load_scene_template_config_from_catalog_file(altar_2(components), "level_forest_boss");
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            if (why.find(expected) == std::string::npos) std::fprintf(stderr, "altar refusal: %s\n", why.c_str());
+            require(why.find(expected) != std::string::npos);
+        }
+        // Both ways at once, and a squad no fight could come of.
+        for (const auto& [from, to, expected] : std::initializer_list<std::array<const char*, 3>>{
+                 {"      condition: {type: group_activated, group: altar_2, hold", "      unlock: {type: instant}\n      condition: {type: group_activated, group: altar_2, hold", "not both"},
+                 {"      condition: {type: group_activated, group: altar_2, hold", "      reward: {type: reveal}\n      condition: {type: group_activated, group: altar_2, hold", "not both"},
+                 {"entity_template: gingerbread_warrior, count: 3}", "entity_template: mission_altar, count: 3}", "guards must be agents with health"},
+                 {"max_meters: 12.0}, leash", "max_meters: 30.0}, leash", "distance min <= max < leash"}}) {
+            // A squad is resolved where a node names it, so name it.
+            const std::string named = replaced(with_squads, "hold_reward: stateful_weapon_tornado}\n      patrol_combat: true\n      assault: {use: altar_squad, seed: 103}\n",
+                "XX");
+            const std::string text = replaced(named,
+                "group: altar_3, hold_ticks: 1350, hold_radius: 14.0, XX", "group: altar_3}\n      unlock: {type: guards, squad: altar_warriors}\n");
+            std::string why;
+            try {
+                (void)gs::load_scene_template_config_from_catalog_file(
+                    write_catalog(yaml, with(boss, replaced(text, from, to))), "level_forest_boss");
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+            if (why.find(expected) == std::string::npos) std::fprintf(stderr, "altar refusal: %s\n", why.c_str());
+            require(why.find(expected) != std::string::npos);
+        }
     }
     // stamps.require: catalog stamps, each once, sane counts.
     for (const auto& [with_what, expected] : std::initializer_list<std::pair<const char*, const char*>>{
@@ -669,6 +824,22 @@ void start_scene_rules() {
     no_directors["2_scene_level_composed_mission.yaml"] =
         replaced(levels.at("2_scene_level_composed_mission.yaml"), "preload_directors:\n  - game_rule\n", "");
     refused(yaml, no_directors, "needs preload_directors");
+
+    // level.debug_graybox is the client's: any bool loads, nothing else.
+    const std::string level_file = "2_scene_level_composed_mission.yaml";
+    const auto with_graybox = [&](const std::string& value) {
+        LevelFiles files = levels;
+        files[level_file] = replaced(
+            levels.at(level_file), "\nlevel:\n", "\nlevel:\n  debug_graybox: " + value + "\n");
+        return files;
+    };
+    const gs::GameServerGameplayConfig art = load_or_die(yaml, levels);
+    const gs::GameServerGameplayConfig graybox = load_or_die(yaml, with_graybox("true"));
+    require(graybox.scene_templates.size() == art.scene_templates.size());
+    require(graybox.scene_templates[2].is_level == art.scene_templates[2].is_level);
+    require(graybox.scene_templates[2].display_name == art.scene_templates[2].display_name);
+    load_or_die(yaml, with_graybox("false"));
+    refused(yaml, with_graybox("maybe"), "debug_graybox must be true or false");
 }
 
 // Catalog version 21 (docs/LEVEL_AUTHORING_TOOLS_PLAN.md G1/G2): a scene prop's

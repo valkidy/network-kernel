@@ -52,6 +52,11 @@ struct PreparedTerrain {
 std::vector<std::uint8_t> read_cooked_terrain_recipe(
     const std::uint8_t* bundle_bytes, std::uint32_t bundle_size, const TerrainCatalogConfig& terrain);
 
+// How many of a required stamp's count stand on the canopy (`canopy: {min,
+// max}`) on the map of this seed.
+std::int32_t canopy_share(
+    const TerrainCatalogConfig& terrain, const TerrainCatalogConfig::RequiredOnCanopy& up, std::int32_t seed);
+
 // Server-side generation from the catalog: what the cook tool runs, and what a
 // server without a cooked recipe falls back to. *navmesh (optional) receives
 // the accepted map's navmesh, owned by the caller. content_check (optional)

@@ -1,7 +1,7 @@
 // P4b of docs/AI_CONTROLLER_PLAN.md: a chaser with several weapon skills
 // draws between them by weight (D14) -- only when it is free to switch, and
 // never a skill out of reach, on cooldown or empty. The shipped mage carries
-// one weapon, so this gives a copy of it the rocket as well: grenade launcher
+// one weapon, so this gives a copy of it the Grenade Launcher ("rocket" below) as well: its own
 // at weight 3, rocket at weight 1 with a 150-tick cooldown. Facing a player
 // 12 m off, inside both reaches, it has to fire both, the grenade more often,
 // and the rocket no more often than its cooldown allows.
@@ -36,6 +36,8 @@ void require_impl(bool condition, int line, const char* text) {
 }
 #define require(expr) require_impl(static_cast<bool>(expr), __LINE__, #expr)
 
+// Grenade Launcher (the player Rocket this used was removed 2026-12-26).
+constexpr std::uint32_t kLauncher = 129u;
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr KernelQuat kIdentityRotation{0.0f, 0.0f, 0.0f, 1.0f};
 
@@ -99,7 +101,7 @@ int main() {
     fs::copy(catalog_root(), root, fs::copy_options::recursive);
     const fs::path mage_file = root / "entity_templates" / "31_gingerbread_mage.yaml";
     YAML::Node mage = YAML::LoadFile(mage_file.string());
-    mage["weapon_slots"].push_back(3);
+    mage["weapon_slots"].push_back(static_cast<int>(kLauncher));
     YAML::Node grenade = mage["ai"]["skills"][0];
     grenade["weight"] = 3;
     // What is measured is the weighted choice between two ready weapons, not
@@ -107,7 +109,7 @@ int main() {
     grenade.remove("cooldown_ticks");
     YAML::Node rocket;
     rocket["use"]["type"] = "weapon";
-    rocket["use"]["value"] = 3;
+    rocket["use"]["value"] = static_cast<int>(kLauncher);
     rocket["when"]["range_meters"]["min"] = 4.0;
     rocket["when"]["range_meters"]["max"] = 25.0;
     rocket["cooldown_ticks"] = 150;
@@ -176,7 +178,7 @@ int main() {
     step();
     KernelServerEntityState before = state_of(mage_id);
     const std::size_t grenade_slot = slot_of(before, 134u);
-    const std::size_t rocket_slot = slot_of(before, 3u);
+    const std::size_t rocket_slot = slot_of(before, kLauncher);
     require(grenade_slot < KERNEL_MAX_WEAPON_SLOTS && rocket_slot < KERNEL_MAX_WEAPON_SLOTS);
     std::uint32_t grenades = 0;
     std::uint32_t rockets = 0;

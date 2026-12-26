@@ -1,0 +1,24 @@
+# Rolling Thunder's root, at the caster: a tick later it sets out the six
+# marks. Nothing to show: clients draw the marks.
+id: 81
+name: rolling_thunder_line
+type: standard
+collider_template: projectile_sphere
+damage: 0
+damage_shape: none
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 1
+triggers:
+  on_expired:
+    action_graph: action_spawn_projectile_line
+    parameters:
+      template: rolling_thunder_marker
+      position: event.position
+      direction: event.direction
+      # The first strike 15 ticks (0.5 s) on, then one every 18 / 6 = 3 ticks.
+      lifetime: 15
+      count: 6
+      spacing: 3.5
+      lifetime_spread: 18

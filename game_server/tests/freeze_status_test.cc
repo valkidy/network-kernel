@@ -44,7 +44,7 @@ void require_impl(bool condition, int line, const char* text) {
 
 constexpr float kTickSeconds = 1.0f / 30.0f;
 constexpr std::uint8_t kWaterBubble = 17;
-constexpr std::uint8_t kRocket = 3;
+constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint32_t kFreezeId = 1007;
 constexpr std::uint32_t kShooterPeer = 1;
 constexpr std::uint32_t kTargetPeer = 2;
@@ -210,7 +210,7 @@ std::uint32_t spawn_player(
     combat.weapon_slot_count = 2;
     combat.active_weapon_slot = 0;
     combat.weapon_ids[0] = kWaterBubble;
-    combat.weapon_ids[1] = kRocket;
+    combat.weapon_ids[1] = kFireBall;
     for (std::uint8_t slot = 0; slot < 2; ++slot) {
         const KernelWeaponMechanicsDefinition& weapon =
             config.weapons.definitions[combat.weapon_ids[slot]];

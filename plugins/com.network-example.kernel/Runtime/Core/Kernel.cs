@@ -978,7 +978,7 @@ namespace NetworkExample.Kernel
 
         /// <summary>
         /// Creates <paramref name="ownerEntityId"/>'s weapon container
-        /// (ABI 101): 4 slots, one per weapon category; from then on its
+        /// (ABI 101): MaxWeaponSlots slots, one of each weapon; from then on its
         /// loadout is what the container holds.
         /// </summary>
         public bool ServerCreateWeaponContainer(uint ownerEntityId, out ulong containerId)

@@ -211,7 +211,29 @@ std::pair<KernelItemInstanceId, std::uint32_t> world_item(
 }  // namespace
 
 int main() {
-    const std::filesystem::path catalog = catalog_root() / "gameplay_catalog.yaml";
+    // The shipped stock holds no weapon (Shotgunning was taken out 2026-12-26),
+    // so a copy of the catalog adds one: a weapon has to be takeable from a camp.
+    const char* tmp = std::getenv("TEST_TMPDIR");
+    require(tmp != nullptr);
+    const std::filesystem::path root = std::filesystem::path(tmp) / "camp_with_weapon";
+    std::filesystem::remove_all(root);
+    std::filesystem::copy(catalog_root(), root, std::filesystem::copy_options::recursive);
+    const std::filesystem::path camp_file =
+        root / "entity_templates" / "223_prop_field_camp.yaml";
+    std::string camp_yaml;
+    {
+        std::ifstream in(camp_file);
+        require(in.good());
+        camp_yaml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const std::string stock_key = "  stock:\n";
+    const std::size_t stock_at = camp_yaml.find(stock_key);
+    require(stock_at != std::string::npos);
+    camp_yaml.insert(stock_at + stock_key.size(),
+                     "    - item_template: stateful_weapon_shotgunning\n      quantity: 1\n");
+    std::filesystem::remove(camp_file);
+    std::ofstream(camp_file) << camp_yaml;
+    const std::filesystem::path catalog = root / "gameplay_catalog.yaml";
     const gs::GameServerGameplayConfig config =
         gs::load_gameplay_config_from_catalog_file(catalog.string());
     const gs::EntityTemplateConfig* camp_template = nullptr;
@@ -350,19 +372,28 @@ int main() {
         require(back.rejection_reason == KernelGameplayRequestRejection_NotAuthorized);
     }
 
-    // A weapon: into its category's slot; the one held there goes down where
-    // the player went in, untagged like everything from a camp (D22).
+    // A weapon, taken with all eight slots full: into the slot of the one in
+    // hand (the first), which goes down where the player went in, untagged like
+    // everything from a camp (D22).
     {
-        KernelItemInstanceView shotgun_view = harness.item(stock_shotgun);
-        std::uint32_t category = 0;
         for (const gs::ItemTemplateConfig& candidate : config.item_templates) {
-            if (candidate.definition.item_template_id == shotgun_item) {
-                category = candidate.definition.weapon_category;
+            if (harness.slots(weapons).size() == KERNEL_MAX_WEAPON_SLOTS) break;
+            if (candidate.definition.is_weapon == 0u ||
+                candidate.definition.item_template_id == shotgun_item) {
+                continue;
             }
+            // One already held is refused.
+            KernelItemInstanceId filler = 0;
+            (void)Kernel_ServerCreateInventoryItem(
+                kernel, candidate.definition.item_template_id, 1u, weapons, &filler);
         }
+        require(harness.slots(weapons).size() == KERNEL_MAX_WEAPON_SLOTS);
+        harness.step(1);
+        KernelItemInstanceView shotgun_view = harness.item(stock_shotgun);
+        const std::uint32_t in_hand = harness.state_of(harness.player).active_weapon_slot;
         KernelItemInstanceId held_before = 0;
         for (const KernelItemInstanceView& view : harness.slots(weapons)) {
-            if (view.slot == category) held_before = view.item_instance_id;
+            if (view.slot == in_hand) held_before = view.item_instance_id;
         }
         require(held_before != 0u);
         const KernelGameplayRequestOutcome taken =

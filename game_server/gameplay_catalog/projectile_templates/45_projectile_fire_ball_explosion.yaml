@@ -1,11 +1,11 @@
-# The fire ball's blast: 240, falling off linearly to the edge of 4 m, once
+# The fire ball's blast: 180, falling off linearly to the edge of 4 m, once
 # (lifetime equals the interval). Friend and foe, the caster included, and
 # props. The graph only shoves, as rocket_explosion does.
 id: 45
 name: fire_ball_explosion
 type: area_effect
 collider_template: fire_ball_explosion_sphere
-damage: 240
+damage: 180
 lifetime_ticks: 45
 damage_behavior:
   type: area_interval

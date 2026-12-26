@@ -1,0 +1,25 @@
+# Spawns `count` of `template` in a straight line from the event along the
+# level part of `direction`: the first `spacing` metres away, each `spacing`
+# from the one before, each on the ground there (from 5 m above to 8 m below
+# the ground of the one before; one with no ground in reach is skipped). Each
+# lives `lifetime` ticks plus its equal step of a `lifetime_spread` window, so
+# they expire in order, lifetime_spread / count apart. Nothing is random.
+id: action_spawn_projectile_line
+parameters:
+  template: null
+  position: null
+  direction: null
+  lifetime: null
+  count: null
+  spacing: null
+  lifetime_spread: 0
+actions:
+  - type: spawn_projectile
+    projectile_template: params.template
+    position: params.position
+    direction: params.direction
+    lifetime_ticks: params.lifetime
+    repeat:
+      count: params.count
+      line_spacing: params.spacing
+      lifetime_spread_ticks: params.lifetime_spread

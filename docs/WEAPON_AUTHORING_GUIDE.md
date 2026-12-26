@@ -21,7 +21,7 @@ at most 4 weapons.
 Ids must be unique within each directory. Weapon ids are 0-255.
 
 Name the files `$id_projectile_$name.yaml` and `$id_weapon_$key.yaml`, as in
-`3_projectile_rocket.yaml` and `3_weapon_rocket.yaml`. A weapon's YAML `name`
+`44_projectile_fire_ball.yaml` and `25_weapon_fire_ball.yaml`. A weapon's YAML `name`
 is its display string and does not have to match the file. Action template
 files keep their plain names. The full rule is in
 [Template File Naming](DATA_DRIVEN_TEMPLATE_DESIGN.md#template-file-naming).
@@ -87,6 +87,7 @@ projectile_template: smg_shot
 | Field | Default |
 |---|---|
 | `reserve_magazines` | `6` |
+| `destroy_when_empty` | `false`; `true` destroys the weapon item once its last round is cast. No mp potion refills it, and a demo's `unlimited_reserve` passes it over. Every group 2 staff sets it |
 | `reload_action_template` | the catalog's `shared_reload`, 30 ticks |
 | `burst_count` | `1` (projectile weapons: shots per trigger pull) |
 | `burst_spread_degrees` | `0` |
@@ -186,11 +187,11 @@ same point: the actor's position plus 1 m up.
 id: 13
 name: Ice Spike
 weapon_type: targeted_strike
-magazine_size: 12
+magazine_size: 6
 max_range: 35.0
 fire_action_template: ice_spike_cast
 reload_action_template: ice_spike_reload
-projectile_template: ice_spike_marker
+projectile_template: ice_spike_cone_marker
 ```
 
 The projectile template must be `server_snapshot_only` and must not be a beam.
@@ -203,7 +204,7 @@ template may also be landed directly.
 #### strike_target: surface
 
 `strike_target` picks what the strike lands on. `ground` (the default) is the
-two rays above. `surface` (ABI 110, the Water Jet) is a different rule:
+two rays above. `surface` (ABI 110; no shipped weapon uses it since the Water Jet was removed) is a different rule:
 
 1. One ray along the aim, up to `max_range`, against terrain and static
    obstacles only. Actors do not stop it.
@@ -215,13 +216,13 @@ two rays above. `surface` (ABI 110, the Water Jet) is a different rule:
 The projectile is spawned on the target with the **face's normal as its
 direction** (up for a dropped point). A speed-0 marker keeps that direction
 to its expiry, so `direction: event.direction` in its `on_expired` binding
-hands the normal on: the water jet's column pushes off the face that way.
+hands the normal on: an area effect it spawns can push off the face that way.
 
 ```yaml
 weapon_type: targeted_strike
 strike_target: surface
 max_range: 45.0
-projectile_template: water_jet_marker
+projectile_template: my_surface_marker
 ```
 
 `strike_target` on any other weapon type is a load error. A client preview
@@ -366,20 +367,20 @@ spawned with. It is accepted only when it can do nothing else:
 forgot its speed still fails to load.
 
 ```yaml
-id: 18
-name: ice_spike_marker
+id: 78
+name: ice_spike_cone_marker
 type: standard
 damage: 0
 damage_shape: none
 speed: 0.0
 collision_mask: none
 sync_mode: server_snapshot_only
-lifetime_ticks: 90          # the delay
+lifetime_ticks: 45          # the delay
 triggers:
   on_expired:
     action_graph: action_spawn_projectile
     parameters:
-      template: ice_spike_strike_body
+      template: ice_spike_cone_blast
       position: event.position
       direction: event.direction
 ```
@@ -395,8 +396,8 @@ both picked by a seed, and lands on it in a straight line after `fall_ticks`.
 The target is first dropped onto the terrain or static obstacle under it.
 
 ```yaml
-id: 42
-name: ice_spike_strike_body
+id: 48
+name: call_lightning_strike_body
 type: standard
 collider_template: projectile_sphere
 damage: 0
@@ -411,7 +412,7 @@ launch:
 triggers:
   on_projectile_impact:
     action_graph: action_spawn_projectile
-    parameters: { template: ice_spike_strike_blast, position: event.position, direction: event.direction }
+    parameters: { template: call_lightning_strike_blast, position: event.position, direction: event.direction }
 ```
 
 The speed is derived, so do not author `speed`. The motion is always linear
@@ -754,7 +755,7 @@ refill amount itself is not yet data-driven, so that shape needs an engineer.
 7. Rebuild the catalog bundle and ship the same bundle to client and server
 
 For a targeted strike, steps 1 and 3 become a marker or descent template and
-a cast action. See `ice_spike`, `meteor_storm`, `call_lightning` and `sky_laser`.
+a cast action. See `ice_spike`, `meteor_storm` and `call_lightning`.
 
 ## Common load errors
 

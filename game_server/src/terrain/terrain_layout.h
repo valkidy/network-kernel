@@ -39,6 +39,9 @@ namespace network_example::game_server::terrain {
 // near_min_m to any), which takes the place of apart between the two. Such a
 // stamp is placed after every required stamp without a near, so the one it
 // measures from stands already (issue 5: the exit 40-70 m from the king).
+// avoid (`avoid: [{id, distance}]`) sets the distance to another required
+// stamp's in place of both aparts: an altar keeps 70 m from the next one but
+// only 30 m from the king.
 struct RequiredStamp {
     std::uint32_t stamp = 0;                 // index into the library
     std::int32_t count = 1;
@@ -46,7 +49,15 @@ struct RequiredStamp {
     std::int64_t near_stamp = -1;            // index into the library; -1: none
     double near_min_m = 0.0;
     double near_max_m = 0.0;
+    struct Avoid {
+        std::uint32_t stamp = 0;             // index into the library
+        double distance_m = 0.0;
+    };
+    std::vector<Avoid> avoid;
 };
+
+// Metres between one of `a` and one of `b`, from both rules.
+double required_apart_m(const RequiredStamp& a, const RequiredStamp& b);
 
 struct LayoutParams {
     std::int32_t stamp_count = 12;           // drawn at random, besides the required ones

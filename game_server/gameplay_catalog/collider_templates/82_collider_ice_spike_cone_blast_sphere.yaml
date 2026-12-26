@@ -1,0 +1,9 @@
+# The blast of the player's Ice Spike (ice_spike_cone_blast): the king's 2.5 m,
+# its own so that tuning one leaves the other.
+id: 82
+name: ice_spike_cone_blast_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 2.5
+purpose: damage
+layer: area_effect

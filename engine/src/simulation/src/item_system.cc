@@ -291,7 +291,7 @@ std::optional<KernelInventoryContainerId> ItemStore::create_container(
         slot_capacity > std::numeric_limits<std::uint16_t>::max() ||
         kind > KernelInventoryContainerKind_Stock ||
         (kind == KernelInventoryContainerKind_Weapons &&
-         (slot_capacity != KERNEL_WEAPON_CATEGORY_COUNT ||
+         (slot_capacity != KERNEL_MAX_WEAPON_SLOTS ||
           find_weapon_container_for_owner(owner_entity_id) != nullptr))) {
         return std::nullopt;
     }
@@ -313,7 +313,7 @@ std::optional<std::uint16_t> ItemStore::find_empty_slot(
     const InventoryContainerRecord& container,
     const KernelItemTemplateDefinition& definition,
     std::optional<std::uint16_t> preferred_slot) const {
-    // Weapons and items never mix. A weapon container holds four weapons of
+    // Weapons and items never mix. A weapon container holds weapons of
     // any kind, one of each id (the input draws a weapon by id); a camp's
     // stock holds both, anywhere.
     const bool weapon_container =
