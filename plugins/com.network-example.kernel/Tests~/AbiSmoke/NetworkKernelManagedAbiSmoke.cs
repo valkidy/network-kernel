@@ -36,6 +36,13 @@ public static class NetworkKernelManagedAbiSmoke
         RequireSkeletonBindingContract();
         Require(KernelConstants.AbiVersion == 116, "Managed kernel ABI version was not v116.");
         Require(
+            KernelConstants.ActionRepeatLayoutDisc == 0 &&
+            KernelConstants.ActionRepeatLayoutLine == 1 &&
+            KernelActionDefinition.StructSize == 192 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_layout") == 90 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_scatter_radius") == 92,
+            "Kernel action repeat layout mismatch.");
+        Require(
             KernelWeaponMechanicsDefinition.StructSize == 48 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("strike_lead_ticks") == 17 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("pellet_spread") == 20,

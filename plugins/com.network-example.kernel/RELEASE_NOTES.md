@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- aligns GameServer ABI 8 mission state and weapon carry rules
+- exposes disc and line action repeat layouts in C#
+
+
+0.7.0 release notes:
+
 - accelerates slips from their onset speed without slowing down first
 - aligns managed slip field documentation with total fall-and-slide travel
 

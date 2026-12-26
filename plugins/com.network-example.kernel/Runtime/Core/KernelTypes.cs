@@ -34,6 +34,8 @@ namespace NetworkExample.Kernel
         public const int MaxSkeletonColliders = 16;
         public const int MaxActionGraphActions = 8;
         public const uint MaxActionRepeat = 32U;
+        public const ushort ActionRepeatLayoutDisc = 0;
+        public const ushort ActionRepeatLayoutLine = 1;
         public const int MaxPortableStateFields = 8;
         public const uint MaxImpulseLockoutTicks = 300U;
         public const uint MaxStaggerTicks = 300U;
@@ -1340,7 +1342,10 @@ namespace NetworkExample.Kernel
         // lock_repeat_count 0 or 1) picks its count, seeded, in [min, max].
         public byte repeat_count_min;
         public byte repeat_count_max;
-        public ushort reserved3;
+        // ActionRepeatLayout*: disc scatter or a ground-following line along
+        // the action direction. Line uses scatter radius as the first offset
+        // and spacing, with equal lifetime steps (additive within ABI 116).
+        public ushort repeat_layout;
         public float repeat_scatter_radius;
         public uint repeat_stagger_lifetime_ticks;
 
