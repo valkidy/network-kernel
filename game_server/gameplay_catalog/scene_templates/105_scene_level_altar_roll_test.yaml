@@ -1,11 +1,10 @@
-# A test level, in no camp's list: scene 16's king and map with the altars
-# drawn from the seed (ALTAR_ADJUSTMENT_PLAN AL1 and AL2), which scenes 14 and
-# 16 are to take over (AL8). altar_layout_test plays its rules;
+# A test map, not a level (no `level:` block, so no list of levels shows it):
+# scene 16's king and map with the altars drawn from the seed
+# (ALTAR_ADJUSTMENT_PLAN AL1 and AL2), which scenes 14 and 16 are to take over
+# (AL8). altar_layout_test plays its rules;
 # ROUTE_SCENE=level_altar_roll_test level_route_report measures its maps.
 id: 105
 name: level_altar_roll_test
-level:
-  display_name: Altars drawn from the seed (test)
 terrain:
   map_size: {x: 216.0, z: 216.0}
   seed: -1

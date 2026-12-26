@@ -203,7 +203,7 @@ void bundle_templates() {
         const gs::GameServerGameplayConfig all = gs::load_gameplay_config_from_bundle_memory(
             bundle.data(), size, "gameplay_catalog.scene_104.yaml");
         for (const gs::SceneTemplateRef& t : all.scene_templates) {
-            require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u) || t.id == 16u || t.id == 105u));
+            require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u) || t.id == 16u));
         }
     }
     // In id order, which is what goes on the wire -- not the directory's
