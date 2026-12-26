@@ -1,5 +1,5 @@
 # Lesser Call Lightning's centre mark: call_lightning_barrage_marker (46) with
-# 8 fuses instead of 24-32.
+# 8 fuses instead of 24-32, over 1.5 m instead of 5 m.
 id: 89
 name: lesser_call_lightning_barrage_marker
 type: standard
@@ -19,5 +19,5 @@ triggers:
       # Over the same 5 m and 15 ticks as the full volley.
       lifetime: 10
       count: 8
-      scatter_radius: 5.0
+      scatter_radius: 1.5
       lifetime_spread: 15
