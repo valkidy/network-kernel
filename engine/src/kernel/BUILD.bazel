@@ -196,9 +196,6 @@ cc_shared_library(
     }),
     user_link_flags = select({
         "//engine:macos": [
-            "-L/opt/homebrew/opt/openssl@3/lib",
-            "-lssl",
-            "-lcrypto",
             "-Wl,-exported_symbol,_Kernel_Create",
             "-Wl,-exported_symbol,_Kernel_Destroy",
             "-Wl,-exported_symbol,_Kernel_InvokeRpcCommand",
