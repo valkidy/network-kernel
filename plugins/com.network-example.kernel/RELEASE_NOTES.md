@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- exposes projectile clear-path descent in C# and updates meteor routing
+- updates projectile cast identification and Teleport/Ice Spike catalog tuning
+
+
+0.7.0 release notes:
+
 - adds the arcane mage to patrols and altar guards with charged sequential missiles
 - exposes cylinder action repeat layout in C#
 

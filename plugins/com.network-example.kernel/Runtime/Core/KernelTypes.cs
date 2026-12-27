@@ -2667,7 +2667,9 @@ namespace NetworkExample.Kernel
         // A zero struct_size preserves the authored spawn position and speed.
         public uint struct_size;
         public byte launch_type;
-        public byte reserved0;
+        // Nonzero: try deterministic alternate descent paths when terrain
+        // blocks the chosen fall, and use the first clear one (ABI 116 additive).
+        public byte clear_path;
         public ushort reserved1;
         public float elevation_min_degrees;
         public float elevation_max_degrees;
