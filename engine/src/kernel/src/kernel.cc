@@ -10302,6 +10302,7 @@ void KernelEngine::handle_client_projectile_spawn_batch(
                 entity.type = EntityType::kProjectile;
                 entity.owner_peer = record.owner_peer;
                 entity.owner_net_id = record.owner_net_id;
+                entity.action_instance_id = record.action_instance_id;
                 entity.projectile_template_id =
                     projectile_template->projectile_template_id;
                 entity.collider_template_id =
@@ -10317,6 +10318,7 @@ void KernelEngine::handle_client_projectile_spawn_batch(
                 replicated->actor_type = ActorType::kUnknown;
                 replicated->owner_peer = record.owner_peer;
                 replicated->owner_net_id = record.owner_net_id;
+                replicated->action_instance_id = record.action_instance_id;
                 replicated->projectile_template_id =
                     projectile_template->projectile_template_id;
                 replicated->collider_template_id =
@@ -18635,6 +18637,10 @@ void KernelEngine::rebuild_render_states_from_snapshot(
         } else if (
             state.entity_type == static_cast<std::uint16_t>(EntityType::kProjectile)) {
             state.collider_template_id = replicated->collider_template_id;
+            // Whose it is and which cast it came from: a compact or beam
+            // record carries neither, the spawn record both.
+            state.owner_peer = replicated->owner_peer;
+            state.action_instance_id = replicated->action_instance_id;
         } else {
             state.collider_template_id = replicated->collider_template_id;
         }
@@ -18732,7 +18738,7 @@ void KernelEngine::rebuild_render_states_from_snapshot(
             0,
             entity.hp_known ? 0u : kVisualFlagHpUnknown,
             0,
-            0,
+            entity.action_instance_id,
             exact_marker ? RenderEntityStatus_Active
             : thrown     ? RenderEntityStatus_Predicted
                          : RenderEntityStatus_Stale,
