@@ -5,35 +5,47 @@ id: 15
 name: demo_camp
 scene_props:
   - entity_template: level_terminal
-    position: {x: -12.99, y: 0.0, z: 11.29}
+    position: {x: -12.74, y: 0.0, z: 9.93}
     rotation: {x: 0.0, y: 0.5, z: 0.0, w: 0.866025}
     grounded: true
 player_barriers:
-  # 24 walls along the terrain's outline (outlineBarrier)
-  - {center: {x: -15.0, y: 3.5, z: -17.5}, half_extents: {x: 4.0, y: 4.5, z: 0.5}}
-  - {center: {x: -9.0, y: 2.4, z: -17.5}, half_extents: {x: 4.0, y: 3.4, z: 0.5}}
-  - {center: {x: -3.0, y: 3.5, z: -17.5}, half_extents: {x: 4.0, y: 4.5, z: 0.5}}
-  - {center: {x: 3.0, y: 5.496, z: -17.5}, half_extents: {x: 4.0, y: 2.504, z: 0.5}}
-  - {center: {x: 9.0, y: 5.5, z: -17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}}
-  - {center: {x: 15.0, y: 5.5, z: -17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}}
-  - {center: {x: 17.5, y: 5.0, z: -15.0}, half_extents: {x: 4.0, y: 3.0, z: 0.5}, yaw_degrees: -90.0}
-  - {center: {x: 17.5, y: 4.056, z: -9.0}, half_extents: {x: 4.0, y: 3.056, z: 0.5}, yaw_degrees: -90.0}
-  - {center: {x: 17.5, y: 2.506, z: -3.0}, half_extents: {x: 4.0, y: 3.494, z: 0.5}, yaw_degrees: -90.0}
-  - {center: {x: 17.5, y: 1.909, z: 3.0}, half_extents: {x: 4.0, y: 2.909, z: 0.5}, yaw_degrees: -90.0}
-  - {center: {x: 17.5, y: 1.5, z: 9.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -90.0}
-  - {center: {x: 17.5, y: 1.5, z: 15.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -90.0}
-  - {center: {x: 15.0, y: 1.5, z: 17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
-  - {center: {x: 9.0, y: 1.5, z: 17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
-  - {center: {x: 3.0, y: 1.5, z: 17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
-  - {center: {x: -3.0, y: 1.5, z: 17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
-  - {center: {x: -9.0, y: 1.5, z: 17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
-  - {center: {x: -15.0, y: 1.5, z: 17.5}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
-  - {center: {x: -17.5, y: 1.5, z: 15.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
-  - {center: {x: -17.5, y: 1.5, z: 9.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
-  - {center: {x: -17.5, y: 1.5, z: 3.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
-  - {center: {x: -17.5, y: 1.5, z: -3.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
-  - {center: {x: -17.5, y: 1.5, z: -9.0}, half_extents: {x: 4.0, y: 2.5, z: 0.5}, yaw_degrees: 90.0}
-  - {center: {x: -17.5, y: 3.158, z: -15.0}, half_extents: {x: 4.0, y: 4.158, z: 0.5}, yaw_degrees: 90.0}
+  # 36 walls along the terrain's outline (outlineBarrier)
+  - {center: {x: -17.089, y: 1.5, z: -3.551}, half_extents: {x: 3.013, y: 2.5, z: 0.5}, yaw_degrees: 77.905}
+  - {center: {x: -15.859, y: 2.174, z: -7.244}, half_extents: {x: 3.013, y: 3.174, z: 0.5}, yaw_degrees: 65.225}
+  - {center: {x: -13.97, y: 3.04, z: -10.215}, half_extents: {x: 2.693, y: 4.04, z: 0.5}, yaw_degrees: 48.366}
+  - {center: {x: -11.72, y: 1.717, z: -12.746}, half_extents: {x: 2.693, y: 2.717, z: 0.5}, yaw_degrees: 48.366}
+  - {center: {x: -9.4, y: 1.5, z: -14.604}, half_extents: {x: 2.51, y: 2.5, z: 0.5}, yaw_degrees: 27.759}
+  - {center: {x: -6.728, y: 1.5, z: -16.011}, half_extents: {x: 2.51, y: 2.5, z: 0.5}, yaw_degrees: 27.759}
+  - {center: {x: -3.418, y: 2.001, z: -17.088}, half_extents: {x: 3.151, y: 3.001, z: 0.5}, yaw_degrees: 11.31}
+  - {center: {x: 0.141, y: 3.5, z: -17.5}, half_extents: {x: 2.547, y: 4.5, z: 0.5}}
+  - {center: {x: 3.964, y: 5.5, z: -16.951}, half_extents: {x: 3.456, y: 2.5, z: 0.5}, yaw_degrees: -13.241}
+  - {center: {x: 7.933, y: 5.5, z: -15.584}, half_extents: {x: 2.887, y: 2.5, z: 0.5}, yaw_degrees: -26.565}
+  - {center: {x: 9.709, y: 5.5, z: -14.488}, half_extents: {x: 1.507, y: 2.5, z: 0.5}, yaw_degrees: -56.31}
+  - {center: {x: 10.688, y: 5.478, z: -13.844}, half_extents: {x: 1.281, y: 2.522, z: 0.5}}
+  - {center: {x: 10.991, y: 5.5, z: -13.481}, half_extents: {x: 1.703, y: 2.5, z: 0.5}, yaw_degrees: -53.13}
+  - {center: {x: 12.094, y: 5.04, z: -12.719}, half_extents: {x: 1.281, y: 2.96, z: 0.5}}
+  - {center: {x: 12.443, y: 5.0, z: -12.443}, half_extents: {x: 1.597, y: 3.0, z: 0.5}, yaw_degrees: -45.0}
+  - {center: {x: 12.719, y: 5.497, z: -12.094}, half_extents: {x: 1.281, y: 2.502, z: 0.5}, yaw_degrees: -90.0}
+  - {center: {x: 13.85, y: 4.827, z: -10.475}, half_extents: {x: 2.392, y: 3.168, z: 0.5}, yaw_degrees: -45.0}
+  - {center: {x: 15.584, y: 4.0, z: -7.933}, half_extents: {x: 2.887, y: 3.0, z: 0.5}, yaw_degrees: -63.435}
+  - {center: {x: 16.951, y: 3.0, z: -3.964}, half_extents: {x: 3.456, y: 3.0, z: 0.5}, yaw_degrees: -76.759}
+  - {center: {x: 17.5, y: 2.0, z: -0.141}, half_extents: {x: 2.547, y: 3.0, z: 0.5}, yaw_degrees: -90.0}
+  - {center: {x: 17.088, y: 1.517, z: 3.418}, half_extents: {x: 3.151, y: 2.517, z: 0.5}, yaw_degrees: -101.31}
+  - {center: {x: 15.859, y: 1.5, z: 7.244}, half_extents: {x: 3.013, y: 2.5, z: 0.5}, yaw_degrees: -114.775}
+  - {center: {x: 13.97, y: 1.5, z: 10.215}, half_extents: {x: 2.693, y: 2.5, z: 0.5}, yaw_degrees: -131.634}
+  - {center: {x: 11.72, y: 1.5, z: 12.746}, half_extents: {x: 2.693, y: 2.5, z: 0.5}, yaw_degrees: -131.634}
+  - {center: {x: 8.752, y: 1.5, z: 15.035}, half_extents: {x: 3.268, y: 2.5, z: 0.5}, yaw_degrees: -150.255}
+  - {center: {x: 5.056, y: 1.5, z: 16.678}, half_extents: {x: 2.913, y: 2.5, z: 0.5}, yaw_degrees: -162.897}
+  - {center: {x: 1.688, y: 1.5, z: 17.219}, half_extents: {x: 2.688, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
+  - {center: {x: -1.688, y: 1.5, z: 17.219}, half_extents: {x: 2.688, y: 2.5, z: 0.5}, yaw_degrees: -180.0}
+  - {center: {x: -4.674, y: 1.5, z: 16.689}, half_extents: {x: 2.58, y: 2.5, z: 0.5}, yaw_degrees: 159.146}
+  - {center: {x: -7.627, y: 1.5, z: 15.564}, half_extents: {x: 2.58, y: 2.5, z: 0.5}, yaw_degrees: 159.146}
+  - {center: {x: -10.215, y: 1.5, z: 13.97}, half_extents: {x: 2.693, y: 2.5, z: 0.5}, yaw_degrees: 138.367}
+  - {center: {x: -12.746, y: 1.5, z: 11.72}, half_extents: {x: 2.693, y: 2.5, z: 0.5}, yaw_degrees: 138.367}
+  - {center: {x: -15.035, y: 1.5, z: 8.752}, half_extents: {x: 3.268, y: 2.5, z: 0.5}, yaw_degrees: 119.745}
+  - {center: {x: -16.541, y: 1.5, z: 5.608}, half_extents: {x: 2.334, y: 2.5, z: 0.5}, yaw_degrees: 108.435}
+  - {center: {x: -17.08, y: 1.5, z: 2.908}, half_extents: {x: 2.553, y: 2.5, z: 0.5}, yaw_degrees: 95.194}
+  - {center: {x: -17.361, y: 1.5, z: -0.186}, half_extents: {x: 2.553, y: 2.5, z: 0.5}, yaw_degrees: 95.194}
 navigation_mesh:
   entry_path: mesh_assets/recast/initial_camp_collision.navmesh
 static_collision_scene:
@@ -45,8 +57,8 @@ player:
 # forward: the way one walks, out of the arrival and into the entrance, whose
 # back is solid.
 level_gate:
-  arrival: {position: {x: 15.0, y: 0.0, z: 12.55}, forward: {x: -1.0, y: 0.0, z: 0.0}}
-  entrance: {position: {x: 2.35, y: 0.0, z: 16.15}, forward: {x: 0.0, y: 0.0, z: 1.0}}
+  arrival: {position: {x: 14.49, y: 0.0, z: 7.21}, forward: {x: -1.0, y: 0.0, z: 0.0}}
+  entrance: {position: {x: 2.35, y: 0.0, z: 15.01}, forward: {x: 0.0, y: 0.0, z: 1.0}}
 demo:
   # Ice Lance, Fire Ball, Lesser Meteor Storm, Jump, Teleport: three slots left
   # for what the level gives. The Lesser Meteor Storm keeps its two casts

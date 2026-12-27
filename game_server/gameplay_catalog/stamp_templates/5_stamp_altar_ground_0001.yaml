@@ -8,12 +8,12 @@ mesh: 5_stamp_altar_ground_0001.nksm
 # datum 10 m subtracted: the border sits on 0; height 0..0 cm; border off by at most 0 m
 # narrowest flat band inside each edge (null: flat across): S null, E null, N null, W null m
 # hole mask: 301 of 441 samples are holes (Paint Holes)
-# mesh: 1304 vertices, 524 triangles from stand_bottom, stand_middle, stand_top; Unity draws Assets/Resources/StampMeshes/5_stamp_altar_ground_0001.prefab
+# mesh: 386 vertices, 256 triangles from stand; Unity draws Assets/Resources/StampMeshes/5_stamp_altar_ground_0001.prefab
 # share of a 3 m band inside each edge at border height: S 1, E 1, N 1, W 1
 # Sites: each draws one option per placed stamp (stamp frame, metres; y from the border).
 sites:
   - name: "altar"
     options:
-      - {weight: 1, tag: altar_ground, position: {x: 3, y: 0.5, z: 3}, hold_radius: 13}
+      - {weight: 1, tag: altar_ground, position: {x: 3, y: 0.2, z: 3}, hold_radius: 13, grounded: false}
 # Where it may stand: biome, and which of its features.
 biomes: {forest_demo: [plain]}
