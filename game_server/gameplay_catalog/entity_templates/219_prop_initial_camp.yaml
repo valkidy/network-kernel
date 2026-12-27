@@ -69,8 +69,8 @@ loadout:
     - item_template: fungible_summon_sully_bottle
       quantity: 1
   # The player weapons on offer. Shotgunning and Water Bubble are shipped but
-  # not offered. Meteor Storm, Call Lightning, Tornado and Teleport are found in
-  # the level; the camp has the lesser version of the first two.
+  # not offered. Meteor Storm, Call Lightning and Tornado are found in the level;
+  # the camp has the lesser version of the first two.
   weapons:
     - stateful_weapon_ice_lance
     - stateful_weapon_chain_lightning
@@ -83,3 +83,4 @@ loadout:
     - stateful_weapon_lesser_meteor_storm
     - stateful_weapon_lesser_call_lightning
     - stateful_weapon_jump
+    - stateful_weapon_teleport

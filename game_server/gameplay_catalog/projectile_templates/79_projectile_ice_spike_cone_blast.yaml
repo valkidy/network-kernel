@@ -1,5 +1,5 @@
-# The player's ice cone breaking through the ground: one hit of 150 on everyone
-# within 2.5 m (interval = lifetime), the same at the edge as at the centre.
+# The player's ice cone breaking through the ground: one hit of 130 on everyone
+# within 5 m (interval = lifetime), the same at the edge as at the centre.
 # Friend and foe, the caster included, as fire_ball_explosion (user
 # 2026-12-26): how close to cast it is the player's to judge.
 #
@@ -11,7 +11,7 @@ id: 79
 name: ice_spike_cone_blast
 type: area_effect
 collider_template: ice_spike_cone_blast_sphere
-damage: 150
+damage: 130
 lifetime_ticks: 2
 damage_behavior:
   type: area_interval
