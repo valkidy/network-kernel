@@ -10,13 +10,12 @@ machine but do not install packages or modify the Unity installation.
 - Apple Command Line Tools with a C++20-capable `clang++`.
 - Bazel 7.4.1, matching `.bazelversion`.
 - Git, Node.js, npm, curl, and `shasum`.
-- Homebrew `openssl@3` libraries under `/opt/homebrew/opt/openssl@3/lib`.
 
 Typical manual installation commands are:
 
 ```bash
 xcode-select --install
-brew install bazelisk node openssl@3
+brew install bazelisk node
 ```
 
 Unity 6000.4.3f1 is optional during Phase 0. Unity package source restoration,

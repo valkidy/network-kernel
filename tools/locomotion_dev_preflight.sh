@@ -4,7 +4,6 @@ set -u
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 readonly UNITY_EXECUTABLE="/Applications/Unity/Hub/Editor/6000.4.3f1/Unity.app/Contents/MacOS/Unity"
-readonly OPENSSL_LIB_DIR="/opt/homebrew/opt/openssl@3/lib"
 
 failure_count=0
 
@@ -66,13 +65,6 @@ if command -v clang++ >/dev/null 2>&1; then
   else
     fail "clang++ does not accept -std=c++20"
   fi
-fi
-
-if [[ -f "${OPENSSL_LIB_DIR}/libssl.3.dylib" &&
-      -f "${OPENSSL_LIB_DIR}/libcrypto.3.dylib" ]]; then
-  pass "Homebrew OpenSSL 3 libraries are available"
-else
-  fail "missing Homebrew OpenSSL 3 libraries under ${OPENSSL_LIB_DIR}"
 fi
 
 if grep -q '^common --noenable_bzlmod$' "${REPO_ROOT}/.bazelrc"; then
