@@ -300,7 +300,7 @@ void catalog_rules(const gs::GameServerGameplayConfig& plain,
     }
     require(breaking >= 5);
     // The camp (219) offers the lesser two, two casts each, in place of the full
-    // ones; Tornado and Teleport are the level's to give (WA7).
+    // ones; Tornado is the level's to give (WA7).
     for (const std::uint8_t id : {kLesserMeteor, kLesserLightning}) {
         require(plain.weapons.definitions[id].magazine_size == 1u);
         require(plain.weapons.definitions[id].reserve_magazines == 1u);
@@ -311,13 +311,13 @@ void catalog_rules(const gs::GameServerGameplayConfig& plain,
     require(camp != plain.entity_templates.end());
     std::set<std::uint32_t> offered;
     for (const auto& option : camp->loadout_weapon_options) offered.insert(option.item_template_id);
-    for (const char* name : {"meteor_storm", "call_lightning", "tornado", "teleport"}) {
+    for (const char* name : {"meteor_storm", "call_lightning", "tornado"}) {
         require(offered.count(item_id(plain, std::string("stateful_weapon_") + name)) == 0u);
     }
-    for (const char* name : {"lesser_meteor_storm", "lesser_call_lightning", "jump"}) {
+    for (const char* name : {"lesser_meteor_storm", "lesser_call_lightning", "jump", "teleport"}) {
         require(offered.count(item_id(plain, std::string("stateful_weapon_") + name)) == 1u);
     }
-    require(offered.size() == 11u);
+    require(offered.size() == 12u);
     for (const gs::GameServerGameplayConfig* config : {&plain, &demo}) {
         for (const gs::ItemTemplateConfig& item : config->item_templates) {
             if (item.definition.is_weapon == 0u) continue;

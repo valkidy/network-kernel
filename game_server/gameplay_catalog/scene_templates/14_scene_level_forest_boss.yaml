@@ -84,9 +84,10 @@ game_rule:
   # which stands where and how it is unlocked. The king's is not one of them.
   # With the king on the canopy there is room for one more (his `require` entry
   # given a canopy share under the tag king_arena, stamp 5 a count of 8 and a
-  # canopy max of 3): total_king_on_canopy: {min: 5, max: 8}. Stamp 5's canopy
-  # apart is 40 m then, not 50: at 50, 4% of the maps with 8 altars cannot be
-  # made.
+  # canopy max of 3): total_king_on_canopy: {min: 5, max: 8}, and a function
+  # with one more to give (healing up to 4), as three and three and the reveal
+  # make 7. Stamp 5's canopy apart is 40 m then, not 50: at 50, 4% of the maps
+  # with 8 altars cannot be made.
   altars:
     after: arrive
     stamp: 5
@@ -97,12 +98,11 @@ game_rule:
       # A staff each, none twice; how many of it by the party's size.
       - id: staff
         entity_template: mission_altar_staff
-        count: {min: 2, max: 4}
+        count: {min: 2, max: 3}
         rewards:
           - {type: items, item: stateful_weapon_meteor_storm, count_by_players: [1, 2, 2, 3], guaranteed: true}
           - {type: items, item: stateful_weapon_call_lightning, count_by_players: [1, 2, 2, 3], guaranteed: true}
           - {type: items, item: stateful_weapon_tornado, count_by_players: [1, 1, 2, 2]}
-          - {type: items, item: stateful_weapon_teleport, count_by_players: [1, 1, 2, 2]}
       - id: healing
         entity_template: mission_altar_healing
         count: {min: 1, max: 3}

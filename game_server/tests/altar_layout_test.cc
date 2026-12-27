@@ -78,6 +78,8 @@ void king_may_go_up(gs::GameServerGameplayConfig* config, int min) {
 // 8 altars found no map for 6 seeds in 153.
 void up_to_eight_altars(gs::GameServerGameplayConfig* config) {
     rule_of(*config).altars.total_king_on_canopy = {5u, 8u};
+    // Three staffs, three healing and the reveal make 7: the eighth heals too.
+    rule_of(*config).altars.functions[1].count.max = 4u;
     required_of(*config, kAltarStamp).count = 8;
     up_of(*config, kAltarStamp).max = 3;
     up_of(*config, kAltarStamp).apart_m = 40.0f;
@@ -106,7 +108,7 @@ void the_draw_keeps_to_its_ranges(const gs::GameServerGameplayConfig& config) {
         const std::vector<std::uint32_t> n = rolled(config, seed, &up);
         require(rolled(config, seed, &again) == n && again == up);
         require(n.size() == 3u);
-        require(n[0] >= 2u && n[0] <= 4u && n[1] >= 1u && n[1] <= 3u && n[2] == 1u);
+        require(n[0] >= 2u && n[0] <= 3u && n[1] >= 1u && n[1] <= 3u && n[2] == 1u);
         const std::uint32_t total = n[0] + n[1] + n[2];
         require(total >= 5u && total <= 7u);
         require(up >= 0 && up <= 2 && static_cast<std::int32_t>(total) - up <= 5);
@@ -116,8 +118,8 @@ void the_draw_keeps_to_its_ranges(const gs::GameServerGameplayConfig& config) {
     for (const auto& [total, times] : totals) std::printf("[draw] %u altars: %d of 600 seeds\n", total, times);
     require(totals.size() == 3u);
     for (const auto& [total, times] : totals) require(times > 150 && times < 250);
-    // 5: 2+2+1, 3+1+1. 6: 2+3+1, 3+2+1, 4+1+1. 7: 3+3+1, 4+2+1.
-    require(mixes.size() == 7u);
+    // 5: 2+2+1, 3+1+1. 6: 2+3+1, 3+2+1. 7: 3+3+1 alone.
+    require(mixes.size() == 5u);
 
     // The king's own seed-drawn place decides which range is drawn from.
     gs::GameServerGameplayConfig either = config;
@@ -204,7 +206,7 @@ void a_seed_makes_its_altars(const gs::SceneCatalogSource& shipped) {
         require(of_template[240u] == rule.altars.rolled[0] && of_template[241u] == rule.altars.rolled[1] &&
                 of_template[242u] == rule.altars.rolled[2]);
         require(items.count("stateful_weapon_meteor_storm") == 1u && items.count("stateful_weapon_call_lightning") == 1u);
-        require(items.count("stateful_weapon_tornado") <= 1u && items.count("stateful_weapon_teleport") <= 1u);
+        require(items.count("stateful_weapon_tornado") <= 1u && items.count("stateful_weapon_teleport") == 0u);
 
         const gs::PreparedScene again = gs::prepare_scene(source, kLevel, 1u);
         require(again.ok && described(again.config) == described(config));
@@ -363,7 +365,6 @@ void the_kings_levels_draw_the_same(const gs::GameServerGameplayConfig& test_lev
             {"stateful_weapon_meteor_storm", {1u, 2u, 2u, 3u}},
             {"stateful_weapon_call_lightning", {1u, 2u, 2u, 3u}},
             {"stateful_weapon_tornado", {1u, 1u, 2u, 2u}},
-            {"stateful_weapon_teleport", {1u, 1u, 2u, 2u}},
             {"fungible_demo_potion", {4u, 4u, 8u, 8u}}}));
         require(guaranteed == (std::set<std::string>{"stateful_weapon_meteor_storm", "stateful_weapon_call_lightning"}));
 
