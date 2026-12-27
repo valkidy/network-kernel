@@ -121,7 +121,7 @@ int main() {
     gs::SceneItemConfig map_item{};
     map_item.item_template_ref = "stateful_weapon_teleport";
     map_item.item_template_id = kStaffItem;
-    map_item.position = KernelVec3{-13.76f, 4.0f, -14.11f};
+    map_item.position = KernelVec3{-9.8f, 4.0f, -14.0f};
     config.scene_items.push_back(map_item);
     const std::vector<std::uint8_t> ground =
         read_file(catalog_root() / config.static_collision_scene.entry_path);
