@@ -1269,6 +1269,56 @@ void process_projectile_interactions(
     }
 }
 
+// The way a descent travels, from its two picks.
+glm::vec3 descent_travel(float elevation, float azimuth) {
+    const glm::vec3 across{std::cos(azimuth), 0.0f, std::sin(azimuth)};
+    return across * std::cos(elevation) -
+        glm::vec3{0.0f, std::sin(elevation), 0.0f};
+}
+
+// Whether a fall along `travel` reaches `landing` with nothing of the map in
+// the way. Terrain only, on purpose: every static obstacle is an entity (a
+// prop, an ice pillar, a dropped item), which a client may not have, or may
+// have in another place, on the tick it derives this -- and it must come to
+// the server's answer.
+bool descent_is_clear(
+    const RuntimeProjectileTemplate& projectile_template,
+    const physics::PhysicsWorld& map,
+    const glm::vec3& landing,
+    const glm::vec3& travel,
+    float path_length) {
+    // What it touches this close to the landing is the landing: the slope it
+    // comes down on, a step beside it.
+    const float arrival = 1.0f + projectile_template.collision_geometry.radius;
+    if (path_length <= arrival) {
+        return true;
+    }
+    const physics::CollisionQueryFilter filter = collision_filter_from_mask(
+        projectile_template.collision_mask & KERNEL_COLLISION_LAYER_TERRAIN);
+    // Looked at from the landing first. A cast meets a mesh's front faces
+    // only, so a fall that starts inside a hill or a trunk leaves it unseen;
+    // backwards, its way in is a front face.
+    physics::RayCastRequest back{};
+    back.origin = landing - travel * arrival;
+    back.direction = -travel;
+    back.max_distance = path_length - arrival;
+    back.filter = filter;
+    physics::CollisionHit hit{};
+    if (map.ray_cast_closest(back, &hit)) {
+        return false;
+    }
+    // Then the very query the flight makes, over all of it at once.
+    ProjectileState body;
+    body.collision_query_mode = projectile_template.collision_query_mode;
+    body.collision_geometry = projectile_template.collision_geometry;
+    body.has_collision_geometry = projectile_template.has_collision_geometry;
+    const std::vector<physics::CollisionHit> hits =
+        query_projectile_collision_hits_impl(
+            map, body, landing - travel * path_length, landing, filter);
+    return hits.empty() ||
+        glm::length(hits.front().position - landing) <= arrival;
+}
+
 }  // namespace
 
 std::uint64_t projectile_launch_seed(
@@ -1338,6 +1388,8 @@ ProjectileLaunch descent_launch(
         ? std::min(height, kSlantedProbeMeters)
         : height;
     glm::vec3 landing = target;
+    // The same with props left out: what a clear path is looked for from.
+    glm::vec3 map_landing = target;
     if (ground != nullptr && height > 0.0f) {
         physics::RayCastRequest probe{};
         probe.origin = target + glm::vec3{0.0f, probe_height, 0.0f};
@@ -1346,9 +1398,16 @@ ProjectileLaunch descent_launch(
         probe.filter = collision_filter_from_mask(
             KERNEL_COLLISION_LAYER_TERRAIN |
             KERNEL_COLLISION_LAYER_STATIC_OBSTACLE);
-        physics::CollisionHit hit{};
-        if (ground->ray_cast_closest(probe, &hit)) {
-            landing = hit.position;
+        const std::vector<physics::CollisionHit> hits =
+            ground->ray_cast_all(probe);
+        if (!hits.empty()) {
+            landing = hits.front().position;
+        }
+        for (const physics::CollisionHit& hit : hits) {
+            if (hit.identity.kind == physics::CollisionObjectKind::kTerrain) {
+                map_landing = hit.position;
+                break;
+            }
         }
     }
 
@@ -1359,15 +1418,44 @@ ProjectileLaunch descent_launch(
         static_cast<float>(seed >> 40) * (1.0f / 16777216.0f);
     const float turn =
         static_cast<float>((seed >> 16) & 0xFFFFFFu) * (1.0f / 16777216.0f);
-    const float elevation = glm::radians(
+    float elevation = glm::radians(
         projectile_template.launch_elevation_min_degrees +
         (projectile_template.launch_elevation_max_degrees -
          projectile_template.launch_elevation_min_degrees) *
             fraction);
-    const float azimuth = turn * 6.28318530717958647692f;
-    const glm::vec3 across{std::cos(azimuth), 0.0f, std::sin(azimuth)};
-    const glm::vec3 travel = across * std::cos(elevation) -
-        glm::vec3{0.0f, std::sin(elevation), 0.0f};
+    constexpr float kFullTurn = 6.28318530717958647692f;
+    float azimuth = turn * kFullTurn;
+    if (projectile_template.launch_clear_path && ground != nullptr) {
+        // The pick itself, then the same elevation from ever further to either
+        // side of it, all the way round; then all of that again at the
+        // steepest authored elevation. With none clear, the steepest from the
+        // picked side: it has the least to fall past.
+        constexpr int kAzimuths = 12;
+        const float steepest = glm::radians(
+            projectile_template.launch_elevation_max_degrees);
+        const float picked[] = {elevation, steepest};
+        const float picked_azimuth = azimuth;
+        elevation = steepest;
+        bool found = false;
+        for (int index = 0; index < 2 * kAzimuths && !found; ++index) {
+            const int step = index % kAzimuths;
+            const int side = step % 2 == 0 ? -(step / 2) : (step + 1) / 2;
+            const float try_elevation = picked[index / kAzimuths];
+            const float try_azimuth = picked_azimuth +
+                static_cast<float>(side) * (kFullTurn / kAzimuths);
+            if (descent_is_clear(
+                    projectile_template,
+                    *ground,
+                    map_landing,
+                    descent_travel(try_elevation, try_azimuth),
+                    height / std::sin(try_elevation))) {
+                elevation = try_elevation;
+                azimuth = try_azimuth;
+                found = true;
+            }
+        }
+    }
+    const glm::vec3 travel = descent_travel(elevation, azimuth);
     const float path_length = height / std::sin(elevation);
     const float fall_seconds =
         static_cast<float>(projectile_template.launch_fall_ticks) *

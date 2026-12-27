@@ -12,6 +12,9 @@ launch:
   elevation_degrees: [45, 60]
   height: 40.0
   fall_ticks: 15
+  # One meteor is all this storm has: it comes in past the trunks and canopies
+  # rather than blowing up on one.
+  clear_path: true
 triggers:
   on_projectile_impact:
     action_graph: action_spawn_projectile

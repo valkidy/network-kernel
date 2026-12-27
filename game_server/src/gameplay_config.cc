@@ -434,6 +434,7 @@ void hash_projectile_template(
     hash_float(hash, mechanics.launch.elevation_max_degrees);
     hash_float(hash, mechanics.launch.height);
     hash_scalar(hash, mechanics.launch.fall_ticks);
+    hash_scalar(hash, mechanics.launch.clear_path);
     for (const KernelActionTriggerDefinition* trigger : {
              &mechanics.projectile_impact_trigger,
              &mechanics.expired_trigger,
@@ -9280,7 +9281,7 @@ void read_projectile_launch(
     std::uint32_t projectile_template_id) {
     reject_unknown_keys(
         launch,
-        {"type", "elevation_degrees", "height", "fall_ticks"},
+        {"type", "elevation_degrees", "height", "fall_ticks", "clear_path"},
         path,
         source_kind,
         KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_PROJECTILE,
@@ -9347,6 +9348,9 @@ void read_projectile_launch(
     if (mechanics->lifetime_ticks <= definition.fall_ticks) {
         fail("needs lifetime_ticks greater than fall_ticks");
     }
+    // Falls round the map's trunks and canopies instead of blowing up on them.
+    definition.clear_path =
+        launch["clear_path"] && launch["clear_path"].as<bool>() ? 1u : 0u;
 }
 
 float positive_area_float_from_yaml(
