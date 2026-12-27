@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- updates the initial camp to round ground
+- updates altar stamp steps and altar placement
+
+
+0.7.0 release notes:
+
 - exposes projectile clear-path descent in C# and updates meteor routing
 - updates projectile cast identification and Teleport/Ice Spike catalog tuning
 
