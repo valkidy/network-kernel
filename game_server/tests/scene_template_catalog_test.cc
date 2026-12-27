@@ -254,7 +254,7 @@ void bundle_templates() {
             return std::vector<std::uint32_t>(
                 t.weapon_ids.begin(), t.weapon_ids.begin() + t.weapon_slot_count);
         };
-        require(weapons_of(*player) == (std::vector<std::uint32_t>{0u, 25u, 32u, 30u}));
+        require(weapons_of(*player) == (std::vector<std::uint32_t>{0u, 25u, 32u, 30u, 31u}));
         require(player->active_weapon_slot == 0u);
         const auto root_player = std::find_if(root.entity_templates.begin(), root.entity_templates.end(),
             [](const gs::EntityTemplateConfig& t) { return t.name == "player"; });
@@ -585,7 +585,7 @@ void catalog_rules() {
         const auto demo_why = [&](const char* weapons) {
             try {
                 (void)gs::load_scene_template_config_from_catalog_file(
-                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 32, 30]", weapons))),
+                    write_catalog(yaml, with(demo, replaced(levels.at(demo), "weapons: [0, 25, 32, 30, 31]", weapons))),
                     "demo_camp");
             } catch (const std::exception& e) {
                 return std::string(e.what());
