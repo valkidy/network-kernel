@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- statically links OpenSSL in the macOS native plugin
+- sets the macOS deployment target to 12.0
+
+
+0.7.0 release notes:
+
 - updates the initial camp to round ground
 - updates altar stamp steps and altar placement
 
