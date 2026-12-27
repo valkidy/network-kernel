@@ -623,6 +623,10 @@ private:
         // A beam hangs off it: its origin and aim are not replicated, so the
         // shooter is the only thing that says where it starts and points.
         NetId owner_net_id = 0;
+        // The cast a projectile came from, from its spawn batch. A compact
+        // snapshot record does not name it and a stationary marker is in no
+        // snapshot at all, so this is what the render state reports.
+        std::uint32_t action_instance_id = 0;
         std::uint32_t actor_template_id = 0;
         std::uint32_t entity_template_id = 0;
         std::uint32_t projectile_template_id = 0;
