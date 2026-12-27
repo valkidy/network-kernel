@@ -71,6 +71,7 @@ constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint8_t kLightning = 26;
 constexpr std::uint8_t kTornado = 29;
 constexpr std::uint8_t kJump = 30;
+constexpr std::uint8_t kTeleport = 31;
 constexpr std::uint8_t kLesserMeteor = 32;
 constexpr std::uint8_t kLesserLightning = 33;
 constexpr std::uint16_t kNoPress = 0xffffu;
@@ -398,7 +399,7 @@ void die_and_respawn(const gs::GameServerGameplayConfig& config, Host* host) {
 // Meteor Storm, and is back whole after a death, with Ice Lance in hand.
 void demo_respawn(const gs::GameServerGameplayConfig& demo) {
     Host host = open_host(demo, 8145);
-    const std::vector<std::uint32_t> issued{kIceLance, kFireBall, kLesserMeteor, kJump};
+    const std::vector<std::uint32_t> issued{kIceLance, kFireBall, kLesserMeteor, kJump, kTeleport};
     require(host.loadout() == issued);
     require(host.server_hand() == kIceLance && host.in_hand() == kIceLance);
     require(host.left(kLesserMeteor) == std::make_pair(1, 1));
