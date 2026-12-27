@@ -318,6 +318,12 @@ int main() {
     boss_damage_log(config);
     weaker_by(config, "meteor_storm", 75u, 7.0f);
     weaker_by(config, "call_lightning", 50u, 2.0f);
+    // Its one meteor goes round the trunks (issue 5, 2026-12-27); no other
+    // descent does.
+    for (const auto& projectile : config.projectile_templates) {
+        require((projectile.definition.mechanics.launch.clear_path != 0u) ==
+            (projectile.name == "lesser_meteor_storm_strike_body"));
+    }
 
     const Staff meteor{"Meteor Storm", 14, 16, 20};
     const Staff lesser_meteor{"Lesser Meteor Storm", 32, 1, 1};

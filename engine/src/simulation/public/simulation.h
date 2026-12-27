@@ -327,6 +327,12 @@ std::uint64_t projectile_launch_seed(
 // the fall height; otherwise it is used as is. A range wholly below 70 degrees
 // looks from 10 m above the target at most, so a roof over it is not taken for
 // the ground.
+//
+// With launch_clear_path, a pick the map's terrain stands in the way of gives
+// way to the first clear one of a fixed list taken from it (12 sides, at the
+// picked and at the steepest elevation), or to the steepest when none is. Props
+// play no part in that choice, only in what the fall then hits: a client may
+// not have the ones the server has.
 ProjectileLaunch descent_launch(
     const RuntimeProjectileTemplate& projectile_template,
     const glm::vec3& target,

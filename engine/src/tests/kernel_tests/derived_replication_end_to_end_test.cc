@@ -11,7 +11,9 @@
 //     is held (and so still known to the client) until the chain is over;
 //   - a client that comes into range mid-storm derives the same storm;
 //   - a root whose chain the server could not start is removed early, and the
-//     client then draws nothing under it.
+//     client then draws nothing under it;
+//   - meteors that look for a clear path (launch.clear_path) between walls
+//     take the same one on both sides, and get to the ground.
 
 // Every standard and third-party header goes in before the `private` define
 // below, or it rewrites access specifiers inside libc++ instead of inside the
@@ -110,7 +112,12 @@ ne::RuntimeProjectileTemplate marker(std::uint32_t id, std::uint32_t lifetime) {
 // Storm marker -> 10-15 fuses (lifetime 10 + a 60-tick stagger, 6 m) -> a
 // descending meteor each -> a two-tick blast where it lands. All but the
 // marker derived, as the shipped Meteor Storm Staff has it.
-std::vector<ne::RuntimeProjectileTemplate> storm_templates() {
+//
+// The two slanted falls are Meteor Storm's body and the Lesser Meteor Storm's,
+// half a metre wide; only the second goes round what is in its way.
+enum class Fall { kSteep, kSlanted, kSlantedClearPath };
+
+std::vector<ne::RuntimeProjectileTemplate> storm_templates(Fall fall) {
     KernelActionTriggerDefinition trigger{};
     trigger.struct_size = sizeof(trigger);
     trigger.action_count = 1;
@@ -149,6 +156,14 @@ std::vector<ne::RuntimeProjectileTemplate> storm_templates() {
     meteor.launch_height = 40.0f;
     meteor.launch_fall_ticks = 15;
     meteor.derived = true;
+    if (fall != Fall::kSteep) {
+        meteor.launch_elevation_min_degrees = 45.0f;
+        meteor.launch_elevation_max_degrees = 60.0f;
+        meteor.launch_clear_path = fall == Fall::kSlantedClearPath;
+        meteor.has_collision_geometry = true;
+        meteor.collision_geometry.shape_type = ne::ColliderShapeType::kSphere;
+        meteor.collision_geometry.radius = 0.5f;
+    }
     meteor.projectile_impact_binding = ne::compile_spawn_projectile_binding(
         ne::TriggerEventType::kProjectileImpact, kBlastTemplate);
     meteor.expired_binding = ne::compile_spawn_projectile_binding(
@@ -168,24 +183,37 @@ std::vector<ne::RuntimeProjectileTemplate> storm_templates() {
     return {storm, fuse, meteor, blast};
 }
 
-// Ground with its top at y = 0, as terrain -- the same slab on each side.
-std::unique_ptr<ne::physics::PhysicsWorld> ground() {
+// Ground with its top at y = 0, as terrain -- the same slab on each side. With
+// walls, 40 m ones stand on three sides of the target.
+std::unique_ptr<ne::physics::PhysicsWorld> ground(bool walls) {
     auto physics = std::make_unique<ne::physics::PhysicsWorld>();
-    ne::physics::CollisionObjectDescriptor slab;
-    slab.identity = ne::physics::CollisionObjectIdentity{
-        0, 900, 0,
-        ne::physics::CollisionObjectKind::kTerrain,
-        ne::physics::CollisionLayer::kTerrain};
-    slab.shape.type = ne::physics::CollisionShapeType::kBox;
-    slab.shape.half_extents = glm::vec3{200.0f, 0.5f, 200.0f};
-    slab.position = glm::vec3{0.0f, -0.5f, 0.0f};
-    std::string error;
-    require(physics->upsert_object(slab, &error));
+    const auto add = [&physics](
+                         std::uint32_t collider_id,
+                         const glm::vec3& position,
+                         const glm::vec3& half_extents) {
+        ne::physics::CollisionObjectDescriptor slab;
+        slab.identity = ne::physics::CollisionObjectIdentity{
+            0, collider_id, 0,
+            ne::physics::CollisionObjectKind::kTerrain,
+            ne::physics::CollisionLayer::kTerrain};
+        slab.shape.type = ne::physics::CollisionShapeType::kBox;
+        slab.shape.half_extents = half_extents;
+        slab.position = position;
+        std::string error;
+        require(physics->upsert_object(slab, &error));
+    };
+    add(900, {0.0f, -0.5f, 0.0f}, {200.0f, 0.5f, 200.0f});
+    if (walls) {
+        add(901, kTarget + glm::vec3{12.0f, 20.0f, 0.0f}, {0.5f, 20.0f, 13.0f});
+        add(902, kTarget + glm::vec3{-12.0f, 20.0f, 0.0f}, {0.5f, 20.0f, 13.0f});
+        add(903, kTarget + glm::vec3{0.0f, 20.0f, 12.0f}, {13.0f, 20.0f, 0.5f});
+    }
     return physics;
 }
 
-void install(ne::KernelEngine* engine, ne::physics::PhysicsWorld* physics) {
-    const std::vector<ne::RuntimeProjectileTemplate> templates = storm_templates();
+void install(
+    ne::KernelEngine* engine, ne::physics::PhysicsWorld* physics, Fall fall) {
+    const std::vector<ne::RuntimeProjectileTemplate> templates = storm_templates(fall);
     engine->world_.set_projectile_templates(templates);
     engine->catalog_runtime_.projectile_templates = templates;
     ne::compute_derived_chain_ticks(&engine->catalog_runtime_.projectile_templates);
@@ -203,9 +231,9 @@ struct Sample {
 };
 
 struct Rig {
-    std::unique_ptr<ne::physics::PhysicsWorld> server_ground = ground();
-    std::unique_ptr<ne::physics::PhysicsWorld> client_ground = ground();
-    std::unique_ptr<ne::physics::PhysicsWorld> observer_ground = ground();
+    std::unique_ptr<ne::physics::PhysicsWorld> server_ground;
+    std::unique_ptr<ne::physics::PhysicsWorld> client_ground;
+    std::unique_ptr<ne::physics::PhysicsWorld> observer_ground;
     std::unique_ptr<ne::KernelEngine> server;
     std::unique_ptr<ne::KernelEngine> client;
     std::unique_ptr<ne::KernelEngine> observer;
@@ -218,7 +246,11 @@ struct Rig {
     // What the server holds of each derived template, per simulated tick.
     std::map<std::uint32_t, std::vector<Sample>> history;
 
-    explicit Rig(std::uint16_t port) {
+    // Walls stand round the target for a slanted fall.
+    explicit Rig(std::uint16_t port, Fall fall = Fall::kSteep)
+        : server_ground(ground(fall != Fall::kSteep)),
+          client_ground(ground(fall != Fall::kSteep)),
+          observer_ground(ground(fall != Fall::kSteep)) {
         KernelConfig server_config{};
         server_config.mode = KernelMode_DedicatedServer;
         server_config.tick.server_tick_rate = 30;
@@ -227,16 +259,16 @@ struct Rig {
         server_config.max_render_states = 256;
         server = std::make_unique<ne::KernelEngine>(server_config);
         server_link = attach_loopback(server.get(), KernelMode_DedicatedServer, port);
-        install(server.get(), server_ground.get());
+        install(server.get(), server_ground.get(), fall);
 
         KernelConfig client_config = server_config;
         client_config.mode = KernelMode_Client;
         client = std::make_unique<ne::KernelEngine>(client_config);
         client_link = attach_loopback(client.get(), KernelMode_Client, port + 1);
-        install(client.get(), client_ground.get());
+        install(client.get(), client_ground.get(), fall);
         observer = std::make_unique<ne::KernelEngine>(client_config);
         observer_link = attach_loopback(observer.get(), KernelMode_Client, port + 2);
-        install(observer.get(), observer_ground.get());
+        install(observer.get(), observer_ground.get(), fall);
 
         player = server->world_.spawn_player(kPeer, glm::vec3{0.0f});
         server->peer_sessions_.push_back(
@@ -493,10 +525,44 @@ void called_off_storm_draws_nothing() {
     require(rig.client->derived_chains_.chain_count() == 0u);
 }
 
+// The client is told nothing of which way a meteor went, so it has to find the
+// same clear path. How many of the storm's blasts went off up on a wall.
+int blasts_on_the_walls(std::uint16_t port, Fall fall) {
+    Rig rig(port, fall);
+    rig.land_storm();
+    Drawn drawn;
+    std::set<std::uint32_t> templates_seen;
+    for (int frame = 0; frame < 140; ++frame) {
+        rig.step();
+        draw(*rig.client, 0u, &drawn);
+        const std::set<std::uint32_t> seen =
+            require_matches_server(rig, *rig.client, drawn.derived);
+        templates_seen.insert(seen.begin(), seen.end());
+    }
+    require(templates_seen.count(kMeteorTemplate) == 1u);
+    require(templates_seen.count(kBlastTemplate) == 1u);
+    int high = 0;
+    for (const auto& [tick, samples] : rig.history) {
+        for (const Sample& sample : samples) {
+            high += sample.template_id == kBlastTemplate && sample.position.y > 1.5f;
+        }
+    }
+    return high;
+}
+
+void both_sides_find_the_same_clear_path() {
+    const int without = blasts_on_the_walls(7831, Fall::kSlanted);
+    const int with = blasts_on_the_walls(7841, Fall::kSlantedClearPath);
+    std::printf("blast ticks up on a wall: %d, with clear_path %d\n", without, with);
+    require(without > 0);
+    require(with == 0);
+}
+
 }  // namespace
 
 int main() {
     storm_is_derived_not_sent();
+    both_sides_find_the_same_clear_path();
     called_off_storm_draws_nothing();
     std::printf("derived_replication_end_to_end_test: PASS\n");
     return 0;

@@ -1713,6 +1713,7 @@ RuntimeProjectileTemplate to_runtime_projectile_template(
             mechanics.launch.elevation_max_degrees;
         projectile_template.launch_height = mechanics.launch.height;
         projectile_template.launch_fall_ticks = mechanics.launch.fall_ticks;
+        projectile_template.launch_clear_path = mechanics.launch.clear_path != 0u;
     }
     return projectile_template;
 }
@@ -1873,6 +1874,7 @@ bool validate_launch_mechanics(
         launch.elevation_max_degrees <= 90.0f &&
         finite(launch.height) && launch.height > 0.0f &&
         launch.fall_ticks > 0u &&
+        launch.clear_path <= 1u &&
         mechanics.lifetime_ticks > launch.fall_ticks;
 }
 
