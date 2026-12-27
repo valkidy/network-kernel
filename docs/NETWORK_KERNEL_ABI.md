@@ -718,16 +718,9 @@ bazel-bin/engine/src/kernel/signed/libnetwork_kernel.dylib
 `//engine/src/kernel:network_kernel_shared_unsigned` preserves the unsigned
 debug dylib at `bazel-bin/engine/src/kernel/libnetwork_kernel.dylib`.
 
-The macOS build links against Homebrew OpenSSL:
-
-```text
-/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib
-/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib
-```
-
-External consumers must either run on a machine with those libraries available
-at those install names or package equivalent runtime dependencies with adjusted
-install names in a later packaging step.
+OpenSSL is linked statically on every platform. The macOS build compiles it from
+source (`third_party/openssl_macos.BUILD`), so the dylib depends only on system
+libraries and external consumers need no OpenSSL installation.
 
 ## Unity Package
 

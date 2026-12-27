@@ -80,24 +80,12 @@ alias(
     path = ".",
 )
 
-new_local_repository(
+http_archive(
     name = "openssl_macos",
-    build_file_content = """
-cc_library(
-    name = "openssl",
-    hdrs = glob([
-        "include/openssl/**/*.h",
-    ]),
-    includes = ["include"],
-    linkopts = [
-        "-L/opt/homebrew/opt/openssl@3/lib",
-        "-lssl",
-        "-lcrypto",
-    ],
-    visibility = ["//visibility:public"],
-)
-""",
-    path = "/opt/homebrew/opt/openssl@3",
+    build_file = "@//third_party:openssl_macos.BUILD",
+    sha256 = "325b5c806167c13b40b1ffeadfe0248197c00eccc4cf123ec1e28d2d2fd216d9",
+    strip_prefix = "openssl-4.0.3",
+    urls = ["https://github.com/openssl/openssl/releases/download/openssl-4.0.3/openssl-4.0.3.tar.gz"],
 )
 
 load("//tools:local_archive.bzl", "local_archive")
