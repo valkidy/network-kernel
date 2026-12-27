@@ -1,15 +1,16 @@
-# Ice Spike's cast: hold to charge, release to cast. Held for 30 ticks (1 s),
+# Ice Spike's cast: hold to charge, release to cast. Held for 18 ticks (0.6 s),
 # the release marks the ground where the aim is then; holding past full
 # waits for the release. Letting go before full, a weapon change, death, or
 # held input that stops arriving for 6 ticks (how the client cancels a full
-# charge) all end it at no cost. Casts at least a second apart.
+# charge) all end it at no cost. A cast every 24 ticks
+# (0.8 s), charge and recovery: the interval must not be longer than the two.
 id: 4119
 name: ice_spike_cast
 trigger_mode: charge
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1
-commit_offset_ticks: 30
-commit_interval_ticks: 30
+commit_offset_ticks: 18
+commit_interval_ticks: 24
 max_commit_count: 1
-recovery_ticks: 10
+recovery_ticks: 6
 hold_input_timeout_ticks: 6

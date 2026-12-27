@@ -71,6 +71,7 @@ constexpr std::uint8_t kFireBall = 25;
 constexpr std::uint8_t kLightning = 26;
 constexpr std::uint8_t kTornado = 29;
 constexpr std::uint8_t kJump = 30;
+constexpr std::uint8_t kTeleport = 31;
 constexpr std::uint8_t kLesserMeteor = 32;
 constexpr std::uint8_t kLesserLightning = 33;
 constexpr std::uint16_t kNoPress = 0xffffu;
@@ -300,7 +301,7 @@ void catalog_rules(const gs::GameServerGameplayConfig& plain,
     }
     require(breaking >= 5);
     // The camp (219) offers the lesser two, two casts each, in place of the full
-    // ones; Tornado and Teleport are the level's to give (WA7).
+    // ones; Tornado is the level's to give (WA7).
     for (const std::uint8_t id : {kLesserMeteor, kLesserLightning}) {
         require(plain.weapons.definitions[id].magazine_size == 1u);
         require(plain.weapons.definitions[id].reserve_magazines == 1u);
@@ -311,13 +312,13 @@ void catalog_rules(const gs::GameServerGameplayConfig& plain,
     require(camp != plain.entity_templates.end());
     std::set<std::uint32_t> offered;
     for (const auto& option : camp->loadout_weapon_options) offered.insert(option.item_template_id);
-    for (const char* name : {"meteor_storm", "call_lightning", "tornado", "teleport"}) {
+    for (const char* name : {"meteor_storm", "call_lightning", "tornado"}) {
         require(offered.count(item_id(plain, std::string("stateful_weapon_") + name)) == 0u);
     }
-    for (const char* name : {"lesser_meteor_storm", "lesser_call_lightning", "jump"}) {
+    for (const char* name : {"lesser_meteor_storm", "lesser_call_lightning", "jump", "teleport"}) {
         require(offered.count(item_id(plain, std::string("stateful_weapon_") + name)) == 1u);
     }
-    require(offered.size() == 11u);
+    require(offered.size() == 12u);
     for (const gs::GameServerGameplayConfig* config : {&plain, &demo}) {
         for (const gs::ItemTemplateConfig& item : config->item_templates) {
             if (item.definition.is_weapon == 0u) continue;
@@ -398,7 +399,7 @@ void die_and_respawn(const gs::GameServerGameplayConfig& config, Host* host) {
 // Meteor Storm, and is back whole after a death, with Ice Lance in hand.
 void demo_respawn(const gs::GameServerGameplayConfig& demo) {
     Host host = open_host(demo, 8145);
-    const std::vector<std::uint32_t> issued{kIceLance, kFireBall, kLesserMeteor, kJump};
+    const std::vector<std::uint32_t> issued{kIceLance, kFireBall, kLesserMeteor, kJump, kTeleport};
     require(host.loadout() == issued);
     require(host.server_hand() == kIceLance && host.in_hand() == kIceLance);
     require(host.left(kLesserMeteor) == std::make_pair(1, 1));

@@ -532,6 +532,12 @@ cc_test(
 )
 
 cc_test(
+    name = "strike_caster_render_state_test",
+    srcs = ["strike_caster_render_state_test.cc"],
+    deps = ["//engine/src/kernel:kernel"],
+)
+
+cc_test(
     name = "combat_event_delivery_end_to_end_test",
     srcs = ["combat_event_delivery_end_to_end_test.cc"],
     deps = ["//engine/src/kernel:kernel"],

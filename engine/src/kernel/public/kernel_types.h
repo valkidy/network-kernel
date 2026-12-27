@@ -2746,11 +2746,16 @@ typedef enum KernelProjectileLaunchType {
  * direction -- and reaches the target in a straight line after fall_ticks
  * ticks. Its speed is derived, so `speed` stays zero, and only
  * server_snapshot_only is accepted: the start depends on server-side ground.
+ *
+ * clear_path non-zero (additive within ABI 116: it was reserved, and zero is
+ * the descent above): when the map's own terrain stands in the way of the
+ * picked fall, others are tried in a fixed order taken from the same seed and
+ * the first clear one is flown.
  */
 typedef struct KernelProjectileLaunchDefinition {
     uint32_t struct_size;
     uint8_t launch_type;
-    uint8_t reserved0;
+    uint8_t clear_path;
     uint16_t reserved1;
     float elevation_min_degrees;
     float elevation_max_degrees;

@@ -885,10 +885,10 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
 
     world.settle(0.2);
     // From demo_camp: Ice Lance in hand, and with it Fire Ball, Lesser Meteor
-    // Storm and Jump: on joining, on arriving in the level and on coming home.
+    // Storm, Jump and Teleport: on joining, on arriving in the level and on coming home.
     const auto demo_loadout = [](const KernelServerEntityState& state) {
         const std::vector<std::uint32_t> held(state.weapon_ids, state.weapon_ids + state.weapon_slot_count);
-        return held == std::vector<std::uint32_t>{0u, 25u, 32u, 30u} && state.active_weapon_slot == 0u &&
+        return held == std::vector<std::uint32_t>{0u, 25u, 32u, 30u, 31u} && state.active_weapon_slot == 0u &&
             state.ammo[2] == 1u && state.reserve_magazines[2] == 1u;
     };
     const bool from_demo_camp = !run.seed.has_value();
@@ -1003,7 +1003,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     };
     struct Staff { std::uint32_t item, weapon; std::array<std::uint32_t, 2> for_one_and_four; bool guaranteed; };
     const Staff staffs[] = {{3025u, 14u, {1u, 3u}, true}, {3039u, 26u, {1u, 3u}, true},
-                            {3044u, 29u, {1u, 2u}, false}, {3046u, 31u, {1u, 2u}, false}};
+                            {3044u, 29u, {1u, 2u}, false}};
     std::map<std::uint32_t, std::size_t> staff_count;  // item -> which party took it
     bool revealed = false, alone_got_staff = false, four_got_staff = false;
     std::uint64_t request = 1;
@@ -1356,10 +1356,10 @@ int main() {
     joiner_with_level_out_of_revives(bundle);
     camp_level_terminal(bundle, index);
     level_as_start_scene(bundle);
-    // Scene 14, whose map is fixed (seven altars, all four staffs, two altars on
+    // Scene 14, whose map is fixed (seven altars, all three staffs, two altars on
     // the canopy, one of them a hold), all the way; again with no altar lit and
     // the king left alive; and scene 16 on another seven, with what 14 lacks: the
-    // mages as guards, and a staff's hold on the canopy.
+    // mages as guards, and a staff on the canopy.
     boss_demo(bundle, BossRun{.scene = 14, .port = 8239});
     boss_demo(bundle, BossRun{.scene = 14, .port = 8240, .altars = false, .kill_king = false});
     boss_demo(bundle, BossRun{.scene = 16, .port = 8241, .seed = 1});

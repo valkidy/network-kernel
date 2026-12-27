@@ -1398,6 +1398,9 @@ struct RuntimeProjectileTemplate {
     float launch_elevation_max_degrees = 0.0f;
     float launch_height = 0.0f;
     std::uint32_t launch_fall_ticks = 0;
+    // Look for a fall nothing of the map stands in the way of; see
+    // descent_launch.
+    bool launch_clear_path = false;
 };
 
 /*

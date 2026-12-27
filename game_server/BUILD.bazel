@@ -853,6 +853,22 @@ cc_test(
 )
 
 cc_test(
+    name = "meteor_path_report",
+    srcs = ["tests/meteor_path_report.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+        "//engine/src/physics:physics",
+        "//engine/src/simulation:simulation",
+        "//engine/src/world:world",
+    ],
+)
+
+cc_test(
     name = "patrol_cpu_bench",
     srcs = ["tests/patrol_cpu_bench.cc"],
     data = [

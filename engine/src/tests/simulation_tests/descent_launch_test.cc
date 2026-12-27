@@ -299,6 +299,205 @@ void graph_spawned_descent_impacts_the_target() {
     require(near(blast_position, target, 0.05f));
 }
 
+// A static box of the world, `kind` terrain (part of the map) or an obstacle
+// (a prop).
+void add_box(
+    network_example::physics::PhysicsWorld* physics,
+    std::uint32_t collider_id,
+    const glm::vec3& position,
+    const glm::vec3& half_extents,
+    network_example::physics::CollisionObjectKind kind =
+        network_example::physics::CollisionObjectKind::kTerrain) {
+    network_example::physics::CollisionObjectDescriptor box;
+    box.identity = network_example::physics::CollisionObjectIdentity{
+        0,
+        collider_id,
+        0,
+        kind,
+        kind == network_example::physics::CollisionObjectKind::kTerrain
+            ? network_example::physics::CollisionLayer::kTerrain
+            : network_example::physics::CollisionLayer::kStaticObstacle,
+    };
+    box.shape.type = network_example::physics::CollisionShapeType::kBox;
+    box.shape.half_extents = half_extents;
+    box.position = position;
+    std::string error;
+    require(physics->upsert_object(box, &error));
+}
+
+// The Lesser Meteor Storm's body: a slanted fall with a half-metre sphere.
+network_example::RuntimeProjectileTemplate meteor_template(bool clear_path) {
+    network_example::RuntimeProjectileTemplate meteor =
+        descent_template(45.0f, 60.0f);
+    meteor.has_collision_geometry = true;
+    meteor.collision_geometry.shape_type =
+        network_example::ColliderShapeType::kSphere;
+    meteor.collision_geometry.radius = 0.5f;
+    meteor.collision_mask = KERNEL_COLLISION_LAYER_TERRAIN |
+        KERNEL_COLLISION_LAYER_STATIC_OBSTACLE;
+    meteor.launch_clear_path = clear_path;
+    return meteor;
+}
+
+// Where the meteor's blast goes off, flown the way a server flies it.
+glm::vec3 blast_point(
+    network_example::physics::PhysicsWorld* physics,
+    network_example::RuntimeProjectileTemplate meteor,
+    const glm::vec3& target,
+    std::uint32_t action) {
+    network_example::World world;
+    world.set_collision_world(physics);
+    meteor.projectile_impact_binding =
+        network_example::compile_spawn_projectile_binding(
+            network_example::TriggerEventType::kProjectileImpact, 9);
+    meteor.expired_binding = network_example::compile_spawn_projectile_binding(
+        network_example::TriggerEventType::kExpired, 9);
+    network_example::RuntimeProjectileTemplate blast;
+    blast.projectile_template_id = 9;
+    blast.projectile_type = network_example::ProjectileType::kAreaEffect;
+    blast.damage = 1;
+    blast.damage_interval_ticks = 1;
+    blast.lifetime_ticks = 2;
+    blast.area_radius = 1.0f;
+    blast.collision_mask = network_example::kCollisionMaskDamageable;
+    world.set_projectile_templates({meteor, blast});
+    require(network_example::spawn_action_graph_projectile(
+        world, 41, 1, 77, action, target, glm::vec3{0.0f, 0.0f, 1.0f}, 0,
+        kTickSeconds));
+    std::vector<KernelEvent> events;
+    for (std::uint32_t tick = 1; tick <= 20; ++tick) {
+        network_example::simulate_projectiles(world, kTickSeconds, tick, &events);
+        auto view = world.registry().view<network_example::ProjectileState>();
+        for (const entt::entity entity : view) {
+            const auto& state = view.get<network_example::ProjectileState>(entity);
+            if (state.projectile_template_id == 9) {
+                return state.spawn_position;
+            }
+        }
+    }
+    require(false);
+    return glm::vec3{0.0f};
+}
+
+// The playtest's fault (2026-12-27, issue 5): walls round the target on three
+// sides stop most slanted falls well short of it. Without clear_path they blow
+// up on the wall; with it the open side is found every time, and a fall that
+// was clear already is the very same fall.
+void clear_path_goes_round_what_is_in_the_way() {
+    network_example::physics::PhysicsWorld physics;
+    add_ground(&physics);
+    add_box(&physics, 301, {8.0f, 20.0f, 0.0f}, {0.5f, 20.0f, 9.0f});
+    add_box(&physics, 302, {-8.0f, 20.0f, 0.0f}, {0.5f, 20.0f, 9.0f});
+    add_box(&physics, 303, {0.0f, 20.0f, 8.0f}, {9.0f, 20.0f, 0.5f});
+    const glm::vec3 target{0.0f, 1.0f, 0.0f};
+    int blocked = 0;
+    int unchanged = 0;
+    for (std::uint32_t action = 1; action <= 64; ++action) {
+        const glm::vec3 before =
+            blast_point(&physics, meteor_template(false), target, action);
+        const glm::vec3 after =
+            blast_point(&physics, meteor_template(true), target, action);
+        require(near(after, target, 1.5f));
+        const std::uint64_t seed =
+            network_example::projectile_launch_seed(77, action, 41, 0);
+        const auto old_launch = network_example::descent_launch(
+            meteor_template(false), target, seed, kTickSeconds, &physics);
+        const auto new_launch = network_example::descent_launch(
+            meteor_template(true), target, seed, kTickSeconds, &physics);
+        if (near(before, target, 1.5f)) {
+            require(old_launch.origin == new_launch.origin);
+            require(old_launch.velocity == new_launch.velocity);
+            ++unchanged;
+        } else {
+            ++blocked;
+        }
+        const float elevation = elevation_degrees(new_launch.velocity);
+        require(elevation >= 45.0f - 1e-3f && elevation <= 60.0f + 1e-3f);
+    }
+    std::printf("clear_path: %d of 64 were blocked, %d unchanged\n", blocked, unchanged);
+    require(blocked >= 32);
+    require(unchanged >= 5);
+}
+
+// A fall that would start inside a hill leaves it through the back of its
+// faces, which no cast meets, and so looks clear from where it starts. Every
+// side but the open one is such a hill.
+void clear_path_does_not_start_inside_something() {
+    network_example::physics::PhysicsWorld physics;
+    add_ground(&physics);
+    add_box(&physics, 301, {40.0f, 41.0f, 0.0f}, {20.0f, 5.0f, 60.0f});
+    add_box(&physics, 302, {-40.0f, 41.0f, 0.0f}, {20.0f, 5.0f, 60.0f});
+    add_box(&physics, 303, {0.0f, 41.0f, 40.0f}, {60.0f, 5.0f, 20.0f});
+    int buried = 0;
+    for (std::uint32_t action = 1; action <= 64; ++action) {
+        const std::uint64_t seed =
+            network_example::projectile_launch_seed(77, action, 41, 0);
+        const auto open = [](const glm::vec3& origin) {
+            return std::fabs(origin.x) < 20.0f && origin.z < 20.0f;
+        };
+        buried += !open(network_example::descent_launch(
+                            meteor_template(false), glm::vec3{0.0f, 1.0f, 0.0f},
+                            seed, kTickSeconds, &physics)
+                            .origin);
+        require(open(network_example::descent_launch(
+                         meteor_template(true), glm::vec3{0.0f, 1.0f, 0.0f},
+                         seed, kTickSeconds, &physics)
+                         .origin));
+    }
+    require(buried >= 32);
+}
+
+// Under a roof with no way in, it falls at the steepest authored elevation
+// from the side it picked.
+void clear_path_falls_back_to_the_steepest() {
+    network_example::physics::PhysicsWorld physics;
+    add_ground(&physics);
+    add_box(&physics, 301, {0.0f, 20.0f, 0.0f}, {48.0f, 0.5f, 48.0f});
+    for (std::uint32_t action = 1; action <= 16; ++action) {
+        const std::uint64_t seed =
+            network_example::projectile_launch_seed(77, action, 41, 0);
+        const glm::vec3 target{0.0f, 1.0f, 0.0f};
+        const glm::vec3 picked = network_example::descent_launch(
+            meteor_template(false), target, seed, kTickSeconds, &physics).velocity;
+        const glm::vec3 fallen = network_example::descent_launch(
+            meteor_template(true), target, seed, kTickSeconds, &physics).velocity;
+        require(std::fabs(elevation_degrees(fallen) - 60.0f) < 1e-3f);
+        require(std::fabs(
+                    std::atan2(picked.z, picked.x) -
+                    std::atan2(fallen.z, fallen.x)) < 1e-4f);
+    }
+}
+
+// Props are not looked at: the server may have one the client does not, and
+// both must pick the same fall. One stands on the target too, which moves the
+// landing but not the side it is reached from.
+void props_do_not_steer_the_clear_path() {
+    network_example::physics::PhysicsWorld with_props;
+    network_example::physics::PhysicsWorld without;
+    for (auto* physics : {&with_props, &without}) {
+        add_ground(physics);
+        add_box(physics, 301, {8.0f, 20.0f, 0.0f}, {0.5f, 20.0f, 9.0f});
+        add_box(physics, 302, {0.0f, 20.0f, 8.0f}, {9.0f, 20.0f, 0.5f});
+    }
+    const auto prop =
+        network_example::physics::CollisionObjectKind::kStaticObstacle;
+    add_box(&with_props, 401, {-8.0f, 20.0f, 0.0f}, {0.5f, 20.0f, 9.0f}, prop);
+    add_box(&with_props, 402, {0.0f, 2.5f, 0.0f}, {0.8f, 1.5f, 0.8f}, prop);
+    for (std::uint32_t action = 1; action <= 64; ++action) {
+        const std::uint64_t seed =
+            network_example::projectile_launch_seed(77, action, 41, 0);
+        const glm::vec3 target{0.0f, 1.0f, 0.0f};
+        require(near(
+            network_example::descent_launch(
+                meteor_template(true), target, seed, kTickSeconds, &with_props)
+                .velocity,
+            network_example::descent_launch(
+                meteor_template(true), target, seed, kTickSeconds, &without)
+                .velocity,
+            0.0f));
+    }
+}
+
 // Two spawns of the same launch -- same instigator, cast and template -- that
 // differ only in the direction they were spawned facing start from the same
 // point. A client that never learns the spawn direction must still derive the
@@ -334,6 +533,10 @@ int main() {
     target_is_dropped_onto_the_ground_under_it();
     a_slanted_fall_comes_in_under_a_roof();
     graph_spawned_descent_impacts_the_target();
+    clear_path_goes_round_what_is_in_the_way();
+    clear_path_does_not_start_inside_something();
+    clear_path_falls_back_to_the_steepest();
+    props_do_not_steer_the_clear_path();
     std::printf("descent_launch_test passed\n");
     return 0;
 }
