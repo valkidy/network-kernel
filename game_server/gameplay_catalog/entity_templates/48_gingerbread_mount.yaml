@@ -41,6 +41,8 @@ movement:
 weapon_slots:
   # Not swung: the charge below strikes with it.
   - 152
+  # The headbutt.
+  - 153
 active_weapon_slot: 0
 animations:
   idle: 0
@@ -58,17 +60,27 @@ ai:
     animation_idle: idle
     animation_attack: chasing
   locomotion:
-    stop_distance_meters: 2.4
-    resume_distance_meters: 2.7
+    # Where it stands to headbutt, inside that skill's 2.4 m: a player against
+    # its nose is 1.85 m from its middle.
+    stop_distance_meters: 2.1
+    resume_distance_meters: 2.35
     input_magnitude: 1.0
-    # It never walks up to its target: it runs loops round it, or beside it
-    # where there is no room.
+    # It runs loops round its target, or beside it where there is no room, and
+    # comes in only with a skill ready that needs it to (the headbutt): 120
+    # ticks without getting there and it goes back to the loop.
     orbit:
       distance_meters: 11.0
       radius_meters: {min: 6.0, max: 16.0}
       body_length_meters: 3.0
       body_width_meters: 1.9
   skills:
+    # Only with a rider. It plants its feet and turns with its target until 8
+    # ticks before the hit.
+    - use: {type: weapon, value: 153}
+      when: {status: ridden, range_meters: {max: 2.4}}
+      cooldown_ticks: {min: 240, max: 360}
+      rooted: true
+      turn_lock_ticks: 8
     - use: {type: sp_attack, value: mount_charge}
       when: {range_meters: {min: 10.0, max: 18.0}}
       cooldown_ticks: {min: 150, max: 240}

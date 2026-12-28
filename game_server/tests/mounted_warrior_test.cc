@@ -194,6 +194,11 @@ int main() {
         int charges = 0;
         int hits = 0;
         int fighting = 0;
+        int butts = 0;
+        int butted = 0;
+        int planted = -1;
+        KernelVec3 planted_at{};
+        std::uint32_t butt = 0;
         bool was_charging = false;
         for (int tick = 0; tick < 1800; ++tick) {
             step();
@@ -211,11 +216,30 @@ int main() {
             const bool charging = (under.visual_flags & KERNEL_VISUAL_FLAG_CHARGING) != 0u;
             charges += charging && !was_charging;
             was_charging = charging;
-            hits += state_of(player).hp < full;
+            const int lost = full - state_of(player).hp;
+            require(lost == 0 || lost == 45 || lost == 40);
+            hits += lost == 45;
+            // The headbutt: its feet planted, the hit on the 60th tick of it (the
+            // hp lands a few behind).
+            if (under.action.phase == KernelActionPhase_None || under.is_reloading != 0u) {
+                butt = 0u;
+            } else if (butt != under.action.action_instance_id) {
+                butt = under.action.action_instance_id;
+                ++butts;
+                planted = tick;
+                planted_at = under.position;
+            }
+            if (lost == 40) {
+                ++butted;
+                require(butt != 0u && tick - planted >= 59 && tick - planted <= 64);
+                require(across(under.position, planted_at) < 0.6f);
+            }
         }
-        std::printf("a minute in the saddle: %d charges, %d hits, both on the player %d%% of it\n",
-            charges, hits, fighting / 18);
-        require(charges >= 5 && hits >= 5 && fighting > 1600);
+        std::printf("a minute in the saddle: %d charges, %d hits; %d headbutts, %d hits; "
+                    "both on the player %d%% of it\n",
+            charges, hits, butts, butted, fighting / 18);
+        require(charges >= 3 && hits >= 3 && fighting > 1600);
+        require(butts >= 2 && butted >= butts - 1);
 
         // B. The rifle, at the mount's side, until it staggers.
         std::uint32_t input_seq = 100000u;
@@ -259,6 +283,9 @@ int main() {
             // Never warned again.
             require(agent_of(mount).sentry.state != gs::AgentSentryState::kAlert);
             require(agent_of(mount).sentry.target == player || agent_of(mount).hunt_target == player);
+            // No headbutt without a rider.
+            require(state_of(mount).action.phase == KernelActionPhase_None ||
+                state_of(mount).is_reloading != 0u);
             if (walked_after < 0 && across(on.position, landed) > 0.3f) walked_after = tick;
             if (moved_after < 0 && across(state_of(mount).position, mount_stood) > 0.3f) moved_after = tick;
             if (swung_after < 0 && on.action.phase != KernelActionPhase_None) swung_after = tick;
