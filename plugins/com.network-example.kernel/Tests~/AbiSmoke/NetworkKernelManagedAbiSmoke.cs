@@ -34,7 +34,12 @@ public static class NetworkKernelManagedAbiSmoke
         KernelBuildInfo buildInfo = KernelAbi.GetBuildInfo();
         GameServerAbiInfo gameServerInfo = GameServerAbi.GetInfo();
         RequireSkeletonBindingContract();
-        Require(KernelConstants.AbiVersion == 117, "Managed kernel ABI version was not v117.");
+        Require(KernelConstants.AbiVersion == 118, "Managed kernel ABI version was not v118.");
+        Require(
+            KernelEntityTemplateDefinition.StructSize == 12880 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("has_seat") == 12860 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("seat_offset") == 12864,
+            "Kernel ABI 118 rider seat layout mismatch.");
         Require(
             KernelConstants.MaxBodyBoxes == 4 &&
             KernelConstants.ImmuneEffectImpulse == 1U &&
@@ -490,7 +495,7 @@ public static class NetworkKernelManagedAbiSmoke
                 KernelDespawnReason.AimedPickup == (KernelDespawnReason)6 && KernelConstants.GameplayRequestFlagAimedPickup == 0x01 &&
                 System.Runtime.InteropServices.Marshal.SizeOf<KernelEntityLifecycleEvent>() == 28 &&
             KernelCombatStateDefinition.StructSize == 116 &&
-            KernelEntityTemplateDefinition.StructSize == 12864 &&
+            KernelEntityTemplateDefinition.StructSize == 12880 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_slide_distance_meters") == 176 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_grace_ticks") == 180 &&
@@ -1263,7 +1268,7 @@ public static class NetworkKernelManagedAbiSmoke
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("weapon_ids") == 44 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("ammo") == 76 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("reserve_magazines") == 92 &&
-            KernelEntityTemplateDefinition.StructSize == 12864 &&
+            KernelEntityTemplateDefinition.StructSize == 12880 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("combat") == 32,
             "Kernel ABI 115 weapon slot layout mismatch.");
         KernelAbiInfo info = KernelAbi.GetInfo();

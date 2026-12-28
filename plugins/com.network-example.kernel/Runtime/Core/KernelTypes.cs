@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 117;
+        public const uint AbiVersion = 118;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -3138,6 +3138,9 @@ namespace NetworkExample.Kernel
         public uint body_box_count;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = KernelConstants.MaxBodyBoxes)]
         public KernelBodyBoxDefinition[] body_boxes;
+        // ABI 118: nonzero permits a rider; seat is in the actor's body frame.
+        public uint has_seat;
+        public KernelVec3 seat_offset;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelEntityTemplateDefinition>();
     }

@@ -954,6 +954,19 @@ namespace NetworkExample.Kernel
             return KernelNative.Kernel_ServerRemoveStatusEffect(handle, netId, statusEffectId);
         }
 
+        /// <summary>
+        /// Seats one living agent on another's authored seat (ABI 118).
+        /// The rider can act and take damage but cannot move itself or be moved
+        /// by effects. A stagger, slip, death or removal of the mount throws it
+        /// onto clear ground with the supplied recovery period. Server modes
+        /// only; returns false for invalid actors, seats or movement states.
+        /// </summary>
+        public bool ServerMountEntity(uint riderNetId, uint mountNetId, uint thrownRecoveryTicks = 0U)
+        {
+            ThrowIfDisposed();
+            return KernelNative.Kernel_ServerMountEntity(handle, riderNetId, mountNetId, thrownRecoveryTicks);
+        }
+
         public bool ServerCreateInventoryContainer(
             uint ownerEntityId,
             uint slotCapacity,

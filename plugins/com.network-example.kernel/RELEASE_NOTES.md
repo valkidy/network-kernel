@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- aligns ABI 118 rider seat layouts and exposes ServerMountEntity in C#
+- adds mounted warriors and mages with cavalry squad support in scene 107
+
+
+0.7.0 release notes:
+
 - adds forest scene 107 with the gingerbread mount to the camp level list
 
 
