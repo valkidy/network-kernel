@@ -299,6 +299,7 @@ struct AgentChaseTuning {
     AgentRetreatTuning retreat;
     AgentChasePauseTuning pause;
     AgentApproachTuning approach;
+    AgentOrbitTuning orbit;
 };
 
 // What walking to a squad slot costs and what it tolerates (`behaviors.squad`).

@@ -1379,6 +1379,58 @@ bool step_sidestep(
     return true;
 }
 
+// One tick of an orbit (agent_orbit.h).
+KernelVec2 orbit_move(
+    const AgentOrbitTuning& orbit,
+    const PatrolNavigation* navigation,
+    const KernelServerEntityState& target,
+    float move_speed,
+    float input_magnitude,
+    float delta_seconds,
+    AgentRuntimeState* agent) {
+    OrbitInput input;
+    input.position = agent->position;
+    input.target = target.net_id;
+    input.target_feet = target.position;
+    input.target_velocity = target.velocity;
+    input.target_grounded = (target.visual_flags & KERNEL_VISUAL_FLAG_GROUNDED) != 0u;
+    input.move_speed_meters_per_second = move_speed * input_magnitude;
+    input.delta_seconds = delta_seconds;
+    input.random = next_approach_random(agent);
+    const KernelVec2 move = step_orbit(orbit, navigation, input, &agent->orbit);
+    return KernelVec2{move.x * input_magnitude, move.y * input_magnitude};
+}
+
+// Whether an orbit is broken off to use a skill that is ready and does not
+// reach from there. For so long at a time: one it could not use by then waits
+// out its cooldown again.
+bool orbit_closes_in(
+    const AgentOrbitTuning& orbit,
+    const std::vector<AgentWeaponSkill>& skills,
+    std::uint32_t open,
+    AgentRuntimeState* agent) {
+    std::uint32_t ready = 0;
+    for (std::size_t index = 0; index < skills.size(); ++index) {
+        if (((open >> index) & 1u) != 0u && agent->skill_cooldown_ticks[index] == 0u &&
+            skills[index].range_max_meters > 0.0f &&
+            skills[index].range_max_meters < orbit.distance_meters) {
+            ready |= 1u << index;
+        }
+    }
+    if (ready == 0u) {
+        agent->orbit.closing_in_ticks = 0;
+        return false;
+    }
+    if (++agent->orbit.closing_in_ticks <= orbit.close_in_ticks) return true;
+    agent->orbit.closing_in_ticks = 0;
+    for (std::size_t index = 0; index < skills.size(); ++index) {
+        if (((ready >> index) & 1u) == 0u) continue;
+        agent->skill_cooldown_ticks[index] =
+            draw_ticks(skills[index].cooldown_ticks, skills[index].cooldown_max_ticks, agent);
+    }
+    return false;
+}
+
 // How long a flank may take before it gives up and goes straight in, how
 // often its way is checked, and how far the target may move before it is
 // checked at once. How far off its target a flanker may turn its face: its
@@ -1959,6 +2011,13 @@ void AgentChaserController::tick(
                         AgentChaseReach::kStraight) {
                     (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
+                if (const KernelServerEntityState* seen =
+                        chase.orbit.enabled ? frame.actor_state(agent.sentry.target) : nullptr;
+                    seen != nullptr) {
+                    move = orbit_move(
+                        chase.orbit, config_.hovers ? nullptr : navigation, *seen, gait_speed,
+                        chase.input_magnitude, delta_seconds, &agent);
+                }
                 ++agent.sentry.state_ticks;
                 if (agent.sentry.state_ticks >=
                     (agent.sentry.alerted_by_damage ? sentry_config.alert_on_damage_ticks
@@ -2152,6 +2211,24 @@ void AgentChaserController::tick(
                         navigation, agent.sentry.target, target_state->position,
                         &agent) != AgentChaseReach::kStraight) {
                     (void)chase_route_move(chase.input_magnitude, &agent, &move);
+                }
+                // Circling it instead (ai.locomotion.orbit), body along the
+                // way it goes.
+                if (chase.orbit.enabled && target_state != nullptr &&
+                    !orbit_closes_in(chase.orbit, config_.weapon_skills, open, &agent)) {
+                    move = orbit_move(
+                        chase.orbit, config_.hovers ? nullptr : navigation, *target_state,
+                        gait_speed, chase.input_magnitude, delta_seconds, &agent);
+                    if (!is_zero_move(move)) {
+                        should_update_rotation =
+                            agent_steering::facing_rotation_from_vision_toward(
+                                agent.position,
+                                KernelVec3{agent.position.x + move.x, agent.position.y,
+                                           agent.position.z + move.y},
+                                perception.vision_forward, entity_state.rotation,
+                                &desired_rotation) ||
+                            should_update_rotation;
+                    }
                 }
                 // Its approach style (item 21): round to the side, or a leap
                 // off a player's line of fire. A flank under way takes no

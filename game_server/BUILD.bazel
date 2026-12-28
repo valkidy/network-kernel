@@ -42,6 +42,7 @@ cc_library(
         "src/ai_trace.cc",
         "src/agent_behavior.cc",
         "src/agent_chaser_controller.cc",
+        "src/agent_orbit.cc",
         "src/agent_sentry_controller.cc",
         "src/agent_steering.cc",
         "src/agent_runtime_manager.cc",
@@ -78,6 +79,7 @@ cc_library(
         "src/ai_trace.h",
         "src/agent_behavior.h",
         "src/agent_chaser_controller.h",
+        "src/agent_orbit.h",
         "src/agent_runtime.h",
         "src/agent_runtime_manager.h",
         "src/agent_sentry_controller.h",
@@ -856,6 +858,37 @@ cc_test(
 cc_test(
     name = "level_route_report",
     srcs = ["tests/level_route_report.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    tags = ["manual"],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "agent_orbit_test",
+    srcs = [
+        "tests/agent_orbit_test.cc",
+        "tests/agent_orbit_walker.h",
+        "tests/test_flat_navmesh.h",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+        "@recastnavigation//:detour",
+    ],
+)
+
+# How often, how fast and how well agents orbit on the forest demo's map.
+cc_test(
+    name = "agent_orbit_report",
+    srcs = [
+        "tests/agent_orbit_report.cc",
+        "tests/agent_orbit_walker.h",
+    ],
     data = [
         "//game_server/gameplay_catalog_bundle:bundle",
     ],

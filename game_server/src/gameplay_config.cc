@@ -592,6 +592,24 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.chaser.retreat.run_ticks);
     hash_scalar(hash, actor_template.chaser.retreat.sprint);
     hash_float(hash, actor_template.chaser.sprint_beyond_meters);
+    if (const AgentOrbitTuning& orbit = actor_template.chaser.orbit; orbit.enabled) {
+        hash_float(hash, orbit.distance_meters);
+        hash_float(hash, orbit.radius_min_meters);
+        hash_float(hash, orbit.radius_max_meters);
+        hash_scalar(hash, orbit.settle_ticks);
+        hash_scalar(hash, orbit.retry_ticks);
+        hash_float(hash, orbit.clear_meters);
+        hash_float(hash, orbit.lose_meters);
+        hash_float(hash, orbit.max_height_difference_meters);
+        hash_float(hash, orbit.beside_speed_meters_per_second);
+        hash_float(hash, orbit.turn_degrees_per_second);
+        hash_float(hash, orbit.body_length_meters);
+        hash_float(hash, orbit.body_width_meters);
+        hash_scalar(hash, orbit.turn_back_min_ticks);
+        hash_scalar(hash, orbit.turn_back_max_ticks);
+        hash_float(hash, orbit.turn_back_chance);
+        hash_scalar(hash, orbit.close_in_ticks);
+    }
     {
         const AgentApproachTuning& approach = actor_template.chaser.approach;
         hash_scalar(hash, approach.weight_direct);
@@ -5390,6 +5408,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "sprint_beyond_meters",
             "retreat",
             "pause",
+            "orbit",
             "approach",
         },
         path,
@@ -5437,6 +5456,85 @@ AgentChaseTuning chaser_config_from_yaml(
         };
         range("every_ticks", &chaser.pause.every_min_ticks, &chaser.pause.every_max_ticks);
         range("for_ticks", &chaser.pause.for_min_ticks, &chaser.pause.for_max_ticks);
+    }
+    if (const YAML::Node orbit = chaser_node["orbit"]) {
+        reject_unknown_keys(
+            orbit,
+            {
+                "distance_meters",
+                "radius_meters",
+                "settle_ticks",
+                "retry_ticks",
+                "clear_meters",
+                "lose_meters",
+                "max_height_difference_meters",
+                "beside_speed_meters_per_second",
+                "turn_degrees_per_second",
+                "body_length_meters",
+                "body_width_meters",
+                "turn_back",
+                "close_in_ticks",
+            },
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR);
+        const auto fail = [&](const std::string& why) {
+            throw std::runtime_error("ai.locomotion.orbit " + why + ": " + path);
+        };
+        if (!orbit["body_length_meters"] || !orbit["body_width_meters"]) {
+            fail("needs body_length_meters and body_width_meters");
+        }
+        AgentOrbitTuning& tuning = chaser.orbit;
+        tuning.enabled = true;
+        const auto meters = [&](const char* key, float* value) {
+            if (orbit[key]) *value = orbit[key].as<float>();
+            if (!std::isfinite(*value) || !(*value > 0.0f)) {
+                fail(std::string(key) + " must be positive");
+            }
+        };
+        const auto ticks = [&](const char* key, std::uint32_t* value) {
+            if (orbit[key]) *value = orbit[key].as<std::uint32_t>();
+        };
+        meters("distance_meters", &tuning.distance_meters);
+        meters("clear_meters", &tuning.clear_meters);
+        meters("lose_meters", &tuning.lose_meters);
+        meters("max_height_difference_meters", &tuning.max_height_difference_meters);
+        meters("beside_speed_meters_per_second", &tuning.beside_speed_meters_per_second);
+        meters("turn_degrees_per_second", &tuning.turn_degrees_per_second);
+        meters("body_length_meters", &tuning.body_length_meters);
+        meters("body_width_meters", &tuning.body_width_meters);
+        ticks("settle_ticks", &tuning.settle_ticks);
+        ticks("retry_ticks", &tuning.retry_ticks);
+        ticks("close_in_ticks", &tuning.close_in_ticks);
+        if (const YAML::Node radius = orbit["radius_meters"]) {
+            tuning.radius_min_meters = radius["min"].as<float>();
+            tuning.radius_max_meters = radius["max"].as<float>();
+        }
+        // The search reads half-metre cells out to 20 m.
+        if (!(tuning.clear_meters < tuning.radius_min_meters) ||
+            !(tuning.radius_min_meters <= tuning.distance_meters) ||
+            !(tuning.distance_meters <= tuning.radius_max_meters) ||
+            !(tuning.radius_max_meters <= 18.0f) ||
+            !(tuning.radius_max_meters < tuning.lose_meters)) {
+            fail("must keep clear_meters < radius min <= distance_meters <= radius max <= 18, "
+                 "and radius max < lose_meters");
+        }
+        if (tuning.body_length_meters > 6.0f || tuning.body_width_meters > 4.0f) {
+            fail("walks no body longer than 6 m or wider than 4 m");
+        }
+        if (const YAML::Node turn_back = orbit["turn_back"]) {
+            tuning.turn_back_min_ticks = turn_back["every_ticks"]["min"].as<std::uint32_t>();
+            tuning.turn_back_max_ticks = turn_back["every_ticks"]["max"].as<std::uint32_t>();
+            tuning.turn_back_chance = turn_back["chance"].as<float>();
+            if (tuning.turn_back_min_ticks == 0u ||
+                tuning.turn_back_max_ticks < tuning.turn_back_min_ticks ||
+                !(tuning.turn_back_chance >= 0.0f && tuning.turn_back_chance <= 1.0f)) {
+                fail("turn_back needs every_ticks min..max from 1 and a chance of 0..1");
+            }
+        }
+        if (chaser_node["retreat"] || chaser_node["approach"] || chaser_node["pause"]) {
+            fail("goes with no retreat, approach or pause: each walks its own way");
+        }
     }
     if (const YAML::Node retreat = chaser_node["retreat"]) {
         reject_unknown_keys(
