@@ -1,0 +1,16 @@
+# The gingerbread mount's charge: from the loop it runs, at where its target
+# stood. The numbers are docs/MOUNTED_WARRIOR_PLAN_20261228.md 6.2.
+id: 3
+name: mount_charge
+kind: charge
+windup:
+  ticks: 30
+  animation: 2
+charge:
+  speed_meters_per_second: 11.0
+  overshoot_meters: 3.0
+  # Only at what it could walk straight to, on about its own level. Neither
+  # looks at the overshoot: a player on a brink still draws it over.
+  max_height_difference_meters: 3.0
+  walkable_line: true
+contact_weapon: 152

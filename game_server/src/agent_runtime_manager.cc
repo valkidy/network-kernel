@@ -284,6 +284,13 @@ AgentRuntimeManager::AgentControllerBinding AgentRuntimeManager::make_binding(
                     skill.turn_lock_ticks;
                 chaser.weapon_skills.push_back(weapon);
             }
+            if (chaser.weapon_skills.empty()) {
+                AgentWeaponSkill carried;
+                carried.executor = weapon_executor_config(
+                    config_, actor_template.chaser.charge.weapon_id);
+                carried.held_only = true;
+                chaser.weapon_skills.push_back(carried);
+            }
             chaser.gravity_y = actor_template.movement_gravity.y;
             chaser.hovers = actor_template.movement_controller_type ==
                 KernelMovementControllerType_Hover;

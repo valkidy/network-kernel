@@ -1,0 +1,10 @@
+# The charge's contact, from the middle of the body to the player's surface.
+# The nose is 1.5 m out, so this is 0.2 m past it; 80 degrees is as wide there
+# as the head and a player.
+id: 97
+name: gingerbread_mount_charge_cone
+shape: cone
+range: 1.7
+fov_degrees: 80.0
+purpose: damage
+layer: projectile

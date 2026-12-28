@@ -512,6 +512,13 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.movement_sprint_ticks);
     hash_scalar(hash, actor_template.movement_sprint_recover_ticks);
     hash_float(hash, actor_template.force_resistance);
+    hash_scalar(hash, actor_template.immune_effects);
+    hash_scalar(hash, static_cast<std::uint32_t>(actor_template.body_boxes.size()));
+    for (const KernelBodyBoxDefinition& box : actor_template.body_boxes) {
+        hash_vec3(hash, box.center);
+        hash_vec3(hash, box.half_extents);
+        hash_scalar(hash, box.hit_zone);
+    }
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
     hash_float(hash, actor_template.stagger.decay_per_tick);
@@ -585,6 +592,24 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.chaser.retreat.run_ticks);
     hash_scalar(hash, actor_template.chaser.retreat.sprint);
     hash_float(hash, actor_template.chaser.sprint_beyond_meters);
+    if (const AgentOrbitTuning& orbit = actor_template.chaser.orbit; orbit.enabled) {
+        hash_float(hash, orbit.distance_meters);
+        hash_float(hash, orbit.radius_min_meters);
+        hash_float(hash, orbit.radius_max_meters);
+        hash_scalar(hash, orbit.settle_ticks);
+        hash_scalar(hash, orbit.retry_ticks);
+        hash_float(hash, orbit.clear_meters);
+        hash_float(hash, orbit.lose_meters);
+        hash_float(hash, orbit.max_height_difference_meters);
+        hash_float(hash, orbit.beside_speed_meters_per_second);
+        hash_float(hash, orbit.turn_degrees_per_second);
+        hash_float(hash, orbit.body_length_meters);
+        hash_float(hash, orbit.body_width_meters);
+        hash_scalar(hash, orbit.turn_back_min_ticks);
+        hash_scalar(hash, orbit.turn_back_max_ticks);
+        hash_float(hash, orbit.turn_back_chance);
+        hash_scalar(hash, orbit.close_in_ticks);
+    }
     {
         const AgentApproachTuning& approach = actor_template.chaser.approach;
         hash_scalar(hash, approach.weight_direct);
@@ -626,6 +651,8 @@ void hash_actor_template(
     hash_float(hash, actor_template.chaser.charge.overshoot_meters);
     hash_scalar(hash, actor_template.chaser.charge.cooldown_ticks);
     hash_scalar(hash, actor_template.chaser.charge.weapon_id);
+    hash_float(hash, actor_template.chaser.charge.max_height_difference_meters);
+    hash_scalar(hash, actor_template.chaser.charge.needs_walkable_line);
     hash_scalar(hash, actor_template.chaser.charge.windup_animation);
     hash_scalar(hash, actor_template.chaser.charge.has_windup_animation);
     hash_float(hash, actor_template.squad.slot_radius_meters);
@@ -3658,7 +3685,8 @@ SpAttackTemplateConfig sp_attack_template_from_yaml(
             fail("charge requires windup, charge and contact_weapon");
         }
         reject(windup, {"ticks", "animation"});
-        reject(charge, {"speed_meters_per_second", "overshoot_meters"});
+        reject(charge, {"speed_meters_per_second", "overshoot_meters",
+                        "max_height_difference_meters", "walkable_line"});
         if (windup["ticks"]) {
             sp_attack.charge.windup_ticks = windup["ticks"].as<std::uint32_t>();
         }
@@ -3674,6 +3702,13 @@ SpAttackTemplateConfig sp_attack_template_from_yaml(
         }
         if (charge["overshoot_meters"]) {
             sp_attack.charge.overshoot_meters = charge["overshoot_meters"].as<float>();
+        }
+        if (charge["max_height_difference_meters"]) {
+            sp_attack.charge.max_height_difference_meters =
+                charge["max_height_difference_meters"].as<float>();
+        }
+        if (charge["walkable_line"]) {
+            sp_attack.charge.needs_walkable_line = charge["walkable_line"].as<bool>();
         }
         const std::uint32_t contact = node["contact_weapon"].as<std::uint32_t>();
         if (contact > 255u) {
@@ -5373,6 +5408,7 @@ AgentChaseTuning chaser_config_from_yaml(
             "sprint_beyond_meters",
             "retreat",
             "pause",
+            "orbit",
             "approach",
         },
         path,
@@ -5420,6 +5456,85 @@ AgentChaseTuning chaser_config_from_yaml(
         };
         range("every_ticks", &chaser.pause.every_min_ticks, &chaser.pause.every_max_ticks);
         range("for_ticks", &chaser.pause.for_min_ticks, &chaser.pause.for_max_ticks);
+    }
+    if (const YAML::Node orbit = chaser_node["orbit"]) {
+        reject_unknown_keys(
+            orbit,
+            {
+                "distance_meters",
+                "radius_meters",
+                "settle_ticks",
+                "retry_ticks",
+                "clear_meters",
+                "lose_meters",
+                "max_height_difference_meters",
+                "beside_speed_meters_per_second",
+                "turn_degrees_per_second",
+                "body_length_meters",
+                "body_width_meters",
+                "turn_back",
+                "close_in_ticks",
+            },
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR);
+        const auto fail = [&](const std::string& why) {
+            throw std::runtime_error("ai.locomotion.orbit " + why + ": " + path);
+        };
+        if (!orbit["body_length_meters"] || !orbit["body_width_meters"]) {
+            fail("needs body_length_meters and body_width_meters");
+        }
+        AgentOrbitTuning& tuning = chaser.orbit;
+        tuning.enabled = true;
+        const auto meters = [&](const char* key, float* value) {
+            if (orbit[key]) *value = orbit[key].as<float>();
+            if (!std::isfinite(*value) || !(*value > 0.0f)) {
+                fail(std::string(key) + " must be positive");
+            }
+        };
+        const auto ticks = [&](const char* key, std::uint32_t* value) {
+            if (orbit[key]) *value = orbit[key].as<std::uint32_t>();
+        };
+        meters("distance_meters", &tuning.distance_meters);
+        meters("clear_meters", &tuning.clear_meters);
+        meters("lose_meters", &tuning.lose_meters);
+        meters("max_height_difference_meters", &tuning.max_height_difference_meters);
+        meters("beside_speed_meters_per_second", &tuning.beside_speed_meters_per_second);
+        meters("turn_degrees_per_second", &tuning.turn_degrees_per_second);
+        meters("body_length_meters", &tuning.body_length_meters);
+        meters("body_width_meters", &tuning.body_width_meters);
+        ticks("settle_ticks", &tuning.settle_ticks);
+        ticks("retry_ticks", &tuning.retry_ticks);
+        ticks("close_in_ticks", &tuning.close_in_ticks);
+        if (const YAML::Node radius = orbit["radius_meters"]) {
+            tuning.radius_min_meters = radius["min"].as<float>();
+            tuning.radius_max_meters = radius["max"].as<float>();
+        }
+        // The search reads half-metre cells out to 20 m.
+        if (!(tuning.clear_meters < tuning.radius_min_meters) ||
+            !(tuning.radius_min_meters <= tuning.distance_meters) ||
+            !(tuning.distance_meters <= tuning.radius_max_meters) ||
+            !(tuning.radius_max_meters <= 18.0f) ||
+            !(tuning.radius_max_meters < tuning.lose_meters)) {
+            fail("must keep clear_meters < radius min <= distance_meters <= radius max <= 18, "
+                 "and radius max < lose_meters");
+        }
+        if (tuning.body_length_meters > 6.0f || tuning.body_width_meters > 4.0f) {
+            fail("walks no body longer than 6 m or wider than 4 m");
+        }
+        if (const YAML::Node turn_back = orbit["turn_back"]) {
+            tuning.turn_back_min_ticks = turn_back["every_ticks"]["min"].as<std::uint32_t>();
+            tuning.turn_back_max_ticks = turn_back["every_ticks"]["max"].as<std::uint32_t>();
+            tuning.turn_back_chance = turn_back["chance"].as<float>();
+            if (tuning.turn_back_min_ticks == 0u ||
+                tuning.turn_back_max_ticks < tuning.turn_back_min_ticks ||
+                !(tuning.turn_back_chance >= 0.0f && tuning.turn_back_chance <= 1.0f)) {
+                fail("turn_back needs every_ticks min..max from 1 and a chance of 0..1");
+            }
+        }
+        if (chaser_node["retreat"] || chaser_node["approach"] || chaser_node["pause"]) {
+            fail("goes with no retreat, approach or pause: each walks its own way");
+        }
     }
     if (const YAML::Node retreat = chaser_node["retreat"]) {
         reject_unknown_keys(
@@ -5581,8 +5696,14 @@ std::uint32_t actor_collider_template_id_from_yaml(
 void apply_actor_hit_collider(
     const ColliderCatalogConfig& colliders,
     ActorTemplateConfig* actor_template) {
-    const bool rigged = actor_template->skeleton.has_collision_flags;
-    if (rigged &&
+    const bool boxed = !actor_template->body_boxes.empty();
+    if (boxed && actor_template->skeleton.has_collision_flags) {
+        throw std::runtime_error(
+            "an actor is hit on its skeleton colliders or its body_boxes, not both: " +
+            actor_template->name);
+    }
+    const bool rigged = actor_template->skeleton.has_collision_flags || boxed;
+    if (rigged && !boxed &&
         (actor_template->skeleton.collision_flags.purpose_flags &
          KernelColliderPurpose_Hit) == 0u) {
         throw std::runtime_error(
@@ -5605,7 +5726,7 @@ void apply_actor_hit_collider(
         found->definition.purpose_flags != expected_purpose ||
         found->definition.shape_type != KernelColliderShapeType_Aabb) {
         throw std::runtime_error(
-            rigged ? "an actor hit on its skeleton colliders needs a bounds "
+            rigged ? "an actor hit on its skeleton colliders or body_boxes needs a bounds "
                      "aabb as its collider_template: " + actor_template->name
                    : "actor collider_template must be a hit aabb: " +
                     actor_template->name);
@@ -5613,6 +5734,20 @@ void apply_actor_hit_collider(
     const KernelVec4& box = found->definition.shape_params;
     actor_template->hitbox_center = found->definition.center;
     actor_template->hitbox_half_extents = KernelVec3{box.x, box.y, box.z};
+    // The kernel refuses the whole catalog over this; here it can say which.
+    for (const KernelBodyBoxDefinition& body : actor_template->body_boxes) {
+        const KernelVec3& bounds = found->definition.center;
+        const auto outside = [](float center, float half, float bounds_center, float room) {
+            return !std::isfinite(center) || !(half > 0.0f) ||
+                std::fabs(center - bounds_center) + half > room + 0.001f;
+        };
+        if (outside(body.center.x, body.half_extents.x, bounds.x, box.x) ||
+            outside(body.center.y, body.half_extents.y, bounds.y, box.y) ||
+            outside(body.center.z, body.half_extents.z, bounds.z, box.z)) {
+            throw std::runtime_error(
+                "a body box reaches outside its bounds collider: " + actor_template->name);
+        }
+    }
 }
 
 std::uint64_t uint64_from_yaml(const YAML::Node& node) {
@@ -6055,6 +6190,8 @@ ActorTemplateConfig actor_template_from_yaml(
             "collider_template",
             "health",
             "force_resistance",
+            "immune_to",
+            "body_boxes",
             "stagger",
             "knockdown",
             "death_policy",
@@ -6103,6 +6240,53 @@ ActorTemplateConfig actor_template_from_yaml(
     if (node["force_resistance"]) {
         actor_template.force_resistance =
             node["force_resistance"].as<float>();
+    }
+    if (const YAML::Node immune = node["immune_to"]) {
+        if (!immune.IsSequence()) {
+            throw std::runtime_error(
+                "actor immune_to must be a list: " + actor_template.name);
+        }
+        for (const YAML::Node& effect : immune) {
+            const std::string kind = effect.as<std::string>();
+            if (kind == "impulse") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_IMPULSE;
+            } else if (kind == "pull") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_PULL;
+            } else if (kind == "suspend") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_SUSPEND;
+            } else if (kind == "paralysis") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_PARALYSIS;
+            } else {
+                throw std::runtime_error(
+                    "actor immune_to takes impulse, pull, suspend and paralysis, not " +
+                    kind + ": " + actor_template.name);
+            }
+        }
+    }
+    if (const YAML::Node boxes = node["body_boxes"]) {
+        if (!boxes.IsSequence() || boxes.size() == 0u ||
+            boxes.size() > KERNEL_MAX_BODY_BOXES) {
+            throw std::runtime_error(
+                "actor body_boxes must list 1 to " +
+                std::to_string(KERNEL_MAX_BODY_BOXES) + " boxes: " + actor_template.name);
+        }
+        for (const YAML::Node& box : boxes) {
+            reject_unknown_keys(
+                box,
+                {"center", "half_extents", "hit_zone"},
+                path,
+                source_kind,
+                KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR);
+            if (!box["center"] || !box["half_extents"]) {
+                throw std::runtime_error(
+                    "actor body_boxes need center and half_extents: " + actor_template.name);
+            }
+            KernelBodyBoxDefinition definition{};
+            definition.center = vec3_from_yaml(box["center"]);
+            definition.half_extents = vec3_from_yaml(box["half_extents"]);
+            definition.hit_zone = hit_zone_from_yaml(box["hit_zone"], actor_template.name);
+            actor_template.body_boxes.push_back(definition);
+        }
     }
     if (node["death_policy"]) {
         const std::string policy = node["death_policy"].as<std::string>();
@@ -13978,6 +14162,14 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
             if (!(skill.range_max_meters > 0.0f)) {
                 fail("give sp_attack " + skill.sp_attack_ref + " no range: it needs a band");
             }
+            // Nothing arms or counts an sp_attack, and a leap reads no state or
+            // status: refused here rather than read past.
+            if (skill.when.has_event() || skill.when.once || !skill.when.shared_group.empty() ||
+                (found->kind == SpAttackKind::kLeap && skill.when.has_continuous())) {
+                fail("give sp_attack " + skill.sp_attack_ref + " a condition it does not "
+                     "honour: a charge takes when.state, hp_below, status and "
+                     "missing_status, a leap only its range");
+            }
             if (found->kind == SpAttackKind::kLeap) {
                 if (leap) fail("name more than one leap");
                 leap = true;
@@ -13996,13 +14188,18 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 charge_tuning.max_distance_meters = skill.range_max_meters;
                 charge_tuning.cooldown_ticks = skill.cooldown_ticks;
                 charge_tuning.cooldown_max_ticks = skill.cooldown_max_ticks;
+                charge_tuning.when = skill.when;
                 if (!config->weapons.configured[charge_tuning.weapon_id]) {
                     fail("charge " + skill.sp_attack_ref + " has an unknown contact_weapon");
                 }
             }
         }
+        // A charge is enough: what it strikes with is the weapon it carries.
         if (weapon == nullptr) {
-            fail("need a weapon");
+            if (!charge) fail("need a weapon or a charge");
+            if (!actor_template_has_weapon(agent, charge_tuning.weapon_id)) {
+                fail("have only a charge, whose contact_weapon is not in weapon_slots");
+            }
         }
         // The swing that lands with a leap is one of the agent's own weapons.
         if (leap && std::find(weapon_ids.begin(), weapon_ids.end(), leap_weapon_id) ==
@@ -14092,7 +14289,12 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                     ? 0.0f
                     : std::max(reach, skill.range_max_meters);
             }
-            if (reach < 0.0f) {
+            // One that orbits stays out there, so a charge that starts from
+            // there will do.
+            const bool from_orbit = agent.chaser.orbit.enabled && charge &&
+                charge_tuning.min_distance_meters <= agent.chaser.orbit.distance_meters &&
+                charge_tuning.max_distance_meters >= agent.chaser.orbit.distance_meters;
+            if (reach < 0.0f && !from_orbit) {
                 fail("leave nothing that reaches from the stop distance (" +
                      std::to_string(agent.chaser.stop_distance_meters) + " m)");
             }
@@ -14169,8 +14371,10 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 }
             }
         }
-        agent.sentry.weapon_id = static_cast<std::uint16_t>(weapon->weapon_id);
-        agent.chaser.attack_range_meters = sentry ? 0.0f : reach;
+        agent.sentry.weapon_id = weapon != nullptr
+            ? static_cast<std::uint16_t>(weapon->weapon_id)
+            : charge_tuning.weapon_id;
+        agent.chaser.attack_range_meters = sentry ? 0.0f : std::max(0.0f, reach);
         agent.chaser.leap = leap_tuning;
         agent.chaser.charge = charge_tuning;
     }
@@ -17345,6 +17549,8 @@ std::vector<std::string> validate_gameplay_config(
              charge.max_distance_meters <= charge.min_distance_meters ||
              !(charge.speed_meters_per_second > 0.0f) ||
              charge.overshoot_meters < 0.0f ||
+             !std::isfinite(charge.max_height_difference_meters) ||
+             charge.max_height_difference_meters < 0.0f ||
              charge.windup_ticks > KERNEL_MAX_IMPULSE_LOCKOUT_TICKS ||
              !actor_template_has_weapon(actor_template, charge.weapon_id))) {
             errors.push_back("agent chaser charge must be valid");
@@ -17746,6 +17952,13 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
             authored_template.movement_hover_vertical_speed_meters_per_second;
         entity_template.force_resistance =
             authored_template.force_resistance;
+        entity_template.immune_effects = authored_template.immune_effects;
+        entity_template.body_box_count =
+            static_cast<std::uint32_t>(authored_template.body_boxes.size());
+        std::copy(
+            authored_template.body_boxes.begin(),
+            authored_template.body_boxes.end(),
+            entity_template.body_boxes);
         entity_template.stagger_threshold = authored_template.stagger.threshold;
         entity_template.stagger_per_damage = authored_template.stagger.per_damage;
         entity_template.stagger_decay_per_tick =

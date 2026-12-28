@@ -1166,6 +1166,75 @@ ColliderInstance make_limb_collider(
     return collider;
 }
 
+// A body box is keyed in the collider registry as a bone is, past any index a
+// rig's bones reach, so everything that finds an actor's bones -- the rewound
+// frame, the despawn -- finds these.
+constexpr std::uint32_t kBodyBoxBoneIndexBase = 0x40000000u;
+
+// One of an actor's body boxes where the actor stands: what make_limb_collider
+// is to a bone, and shared by the authority and the client the same way.
+ColliderInstance make_body_box_collider(
+    NetId entity_net_id,
+    EntityType entity_type,
+    ActorType actor_type,
+    std::uint32_t layer_mask,
+    const KernelBodyBoxDefinition& box,
+    const glm::vec3& root_position,
+    const glm::quat& root_rotation) {
+    ColliderInstance collider{};
+    collider.owner_net_id = entity_net_id;
+    collider.entity_net_id = entity_net_id;
+    collider.entity_type = entity_type;
+    collider.actor_type = actor_type;
+    collider.shape_type = ColliderShapeType::kOrientedBox;
+    collider.purpose_flags =
+        KernelColliderPurpose_Limb | KernelColliderPurpose_Hit;
+    collider.layer_mask = layer_mask;
+    collider.hit_zone = box.hit_zone;
+    collider.local_center = from_kernel_vec3(box.center);
+    collider.world_rotation = root_rotation;
+    collider.world_center = root_position + root_rotation * collider.local_center;
+    collider.half_extents = from_kernel_vec3(box.half_extents);
+    collider.world_bounds = collider_world_bounds(collider);
+    return collider;
+}
+
+// Whether a template's body boxes can be what it is hit on: an actor with no
+// bone colliders, whose collider template is bounds holding every box. A
+// rewound shot only tests the boxes once it is inside the bounds. Checked here
+// once; the boxes never move relative to the bounds.
+bool body_boxes_are_authorable(
+    const KernelEntityTemplateDefinition& entity_template,
+    const KernelColliderTemplateDefinition* bounds) {
+    if (entity_template.body_box_count == 0u) {
+        return true;
+    }
+    if (entity_template.body_box_count > KERNEL_MAX_BODY_BOXES ||
+        entity_template.entity_type != KernelEntityType_Actor ||
+        entity_template.skeleton.collider_count != 0u || bounds == nullptr ||
+        bounds->purpose_flags != KernelColliderPurpose_Bounds) {
+        return false;
+    }
+    constexpr float kSlack = 0.001f;
+    for (std::uint32_t index = 0; index < entity_template.body_box_count; ++index) {
+        const glm::vec3 center =
+            from_kernel_vec3(entity_template.body_boxes[index].center);
+        const glm::vec3 half =
+            from_kernel_vec3(entity_template.body_boxes[index].half_extents);
+        const glm::vec3 offset = center - from_kernel_vec3(bounds->center);
+        const glm::vec3 room{
+            bounds->shape_params.x, bounds->shape_params.y, bounds->shape_params.z};
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(center[axis]) || !std::isfinite(half[axis]) ||
+                !(half[axis] > 0.0f) ||
+                std::abs(offset[axis]) + half[axis] > room[axis] + kSlack) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 ColliderWorldBounds collider_world_bounds(const ColliderInstance& collider) {
     if (collider.shape_type == ColliderShapeType::kSegment) {
         const glm::vec3 min_corner =
@@ -2823,6 +2892,8 @@ bool KernelEngine::prepare_prediction_physics() {
     prediction_physics_world_ = std::move(world);
     prediction_proxy_collider_ids_.clear();
     prediction_obstacle_collider_ids_.clear();
+    prediction_body_hit_ids_.clear();
+    prediction_body_movement_ids_.clear();
     prediction_local_hitbox_collider_id_ = 0u;
     prediction_local_hitbox_template_id_ = 0u;
     prediction_limb_collider_ids_.clear();
@@ -3858,7 +3929,10 @@ bool KernelEngine::load_gameplay_catalog(
               entity_template.shelter_hides_occupants != 0u)) ||
             entity_template.death_policy > KernelDeathPolicy_Dormant ||
             !overlap_trigger_is_authorable(entity_template) ||
-            !portal_is_authorable(entity_template)) {
+            !portal_is_authorable(entity_template) ||
+            (entity_template.immune_effects & ~KERNEL_IMMUNE_EFFECT_ALL) != 0u ||
+            (entity_template.entity_type != KernelEntityType_Actor &&
+             entity_template.immune_effects != 0u)) {
             return false;
         }
         const KernelSkeletonBindingDefinition& skeleton =
@@ -4552,6 +4626,13 @@ bool KernelEngine::load_gameplay_catalog(
             find_collider_template(
                 validated_collider_templates,
                 entity_template.collider_template_id) == nullptr) {
+            return false;
+        }
+        if (!body_boxes_are_authorable(
+                entity_template,
+                find_collider_template(
+                    validated_collider_templates,
+                    entity_template.collider_template_id))) {
             return false;
         }
         if (entity_template.portal.exit_entity_template_id != 0u) {
@@ -5526,7 +5607,110 @@ void KernelEngine::materialize_entity_collider(NetId net_id) {
         identity.net_id,
         collider_template->template_id,
         collider);
+    materialize_entity_body_boxes(net_id);
     materialize_entity_movement_collider(net_id);
+}
+
+// Once is enough: refresh_collider_world_transform carries them with the actor
+// from here on, as it does its other colliders.
+void KernelEngine::materialize_entity_body_boxes(NetId net_id) {
+    const std::optional<entt::entity> entity = world_.find_entity(net_id);
+    if (!entity.has_value() ||
+        !world_.registry().all_of<EntityTemplateRef, EntityKind, Transform>(*entity)) {
+        return;
+    }
+    const KernelEntityTemplateDefinition* entity_template = find_entity_template(
+        entity_templates_,
+        world_.registry().get<EntityTemplateRef>(*entity).entity_template_id);
+    if (entity_template == nullptr || entity_template->body_box_count == 0u) {
+        return;
+    }
+    const KernelColliderTemplateDefinition* bounds = find_collider_template(
+        collider_templates_, entity_template->collider_template_id);
+    if (bounds == nullptr) {
+        return;
+    }
+    const EntityKind& kind = world_.registry().get<EntityKind>(*entity);
+    const Transform& transform = world_.registry().get<Transform>(*entity);
+    for (std::uint32_t index = 0; index < entity_template->body_box_count; ++index) {
+        world_.collider_registry().upsert_bone_collider(
+            net_id,
+            /*collider_template_id=*/0u,
+            kBodyBoxBoneIndexBase + index,
+            make_body_box_collider(
+                net_id,
+                kind.type,
+                kind.actor_type,
+                bounds->layer_mask,
+                entity_template->body_boxes[index],
+                transform.position,
+                transform.rotation));
+    }
+}
+
+// The prediction world's copies of one actor's body boxes, made on the first
+// call and moved in place after it.
+void KernelEngine::sync_prediction_body_boxes(
+    NetId net_id,
+    const KernelEntityTemplateDefinition& entity_template,
+    std::uint32_t layer_mask,
+    physics::CollisionObjectKind kind,
+    physics::CollisionLayer layer,
+    const glm::vec3& root_position,
+    const glm::quat& root_rotation,
+    std::unordered_map<NetId, std::vector<std::uint32_t>>* proxies) {
+    const auto [entry, first_sync] = proxies->try_emplace(net_id);
+    for (std::uint32_t index = 0; index < entity_template.body_box_count; ++index) {
+        const ColliderInstance box = make_body_box_collider(
+            net_id,
+            EntityType::kActor,
+            ActorType::kAgent,
+            layer_mask,
+            entity_template.body_boxes[index],
+            root_position,
+            root_rotation);
+        if (!first_sync) {
+            prediction_physics_world_->set_object_transform(
+                entry->second[index], box.world_center, box.world_rotation);
+            continue;
+        }
+        entry->second.push_back(next_prediction_proxy_collider_id_++);
+        physics::CollisionObjectDescriptor object{};
+        object.identity.entity_net_id = net_id;
+        object.identity.collider_id = entry->second.back();
+        object.identity.hit_zone = box.hit_zone;
+        object.identity.kind = kind;
+        object.identity.layer = layer;
+        object.identity.gameplay_category = box.layer_mask;
+        object.shape.type = physics::CollisionShapeType::kBox;
+        object.shape.half_extents = box.half_extents;
+        object.position = box.world_center;
+        object.rotation = box.world_rotation;
+        std::string error;
+        if (!prediction_physics_world_->upsert_object(object, &error)) {
+            spdlog::error(
+                "failed to register prediction body box net_id={}: {}",
+                net_id,
+                error);
+        }
+    }
+}
+
+void KernelEngine::retire_prediction_body_boxes(
+    const std::unordered_set<NetId>& current,
+    std::unordered_map<NetId, std::vector<std::uint32_t>>* proxies) {
+    for (auto entry = proxies->begin(); entry != proxies->end();) {
+        if (current.contains(entry->first)) {
+            ++entry;
+            continue;
+        }
+        if (prediction_physics_world_ != nullptr) {
+            for (const std::uint32_t collider_id : entry->second) {
+                prediction_physics_world_->remove_object(collider_id);
+            }
+        }
+        entry = proxies->erase(entry);
+    }
 }
 
 void KernelEngine::materialize_entity_movement_collider(NetId net_id) {
@@ -6312,6 +6496,7 @@ void KernelEngine::sync_client_render_colliders() {
         world_.collider_registry().clear();
     }
     std::unordered_set<NetId> current_prediction_obstacles;
+    std::unordered_set<NetId> current_hit_boxes;
     for (const RenderEntityState& state : render_states_) {
         const EntityType entity_type =
             static_cast<EntityType>(state.entity_type);
@@ -6391,6 +6576,43 @@ void KernelEngine::sync_client_render_colliders() {
             // Nothing strikes an actor in a bubble, so the shots this client
             // predicts must pass through it as the authority's do.
             (state.visual_flags & kVisualFlagSuspended) == 0u;
+        // Hit on its body boxes instead, when it has any: the same volumes,
+        // built the same way, at the same drawn time.
+        if (client && entity_type == EntityType::kActor && state.net_id != 0u &&
+            collider.purpose_flags == KernelColliderPurpose_Bounds) {
+            const KernelEntityTemplateDefinition* entity_template =
+                find_entity_template(entity_templates_, state.template_id);
+            if (entity_template != nullptr && entity_template->body_box_count != 0u) {
+                for (std::uint32_t index = 0;
+                     index < entity_template->body_box_count;
+                     ++index) {
+                    world_.collider_registry().upsert_bone_collider(
+                        state.net_id,
+                        /*collider_template_id=*/0u,
+                        kBodyBoxBoneIndexBase + index,
+                        make_body_box_collider(
+                            state.net_id,
+                            entity_type,
+                            collider.actor_type,
+                            collider.layer_mask,
+                            entity_template->body_boxes[index],
+                            from_kernel_vec3(state.position),
+                            render_rotation));
+                }
+                if (prediction_actor_hitbox && prediction_physics_world_ != nullptr) {
+                    sync_prediction_body_boxes(
+                        state.net_id,
+                        *entity_template,
+                        collider.layer_mask,
+                        physics::CollisionObjectKind::kActorHitbox,
+                        physics::CollisionLayer::kDamageable,
+                        from_kernel_vec3(state.position),
+                        render_rotation,
+                        &prediction_body_hit_ids_);
+                    current_hit_boxes.insert(state.net_id);
+                }
+            }
+        }
         if (prediction_physics_world_ == nullptr ||
             (entity_type != EntityType::kProp && !prediction_actor_hitbox) ||
             state.item_instance_id != 0u ||
@@ -6455,6 +6677,7 @@ void KernelEngine::sync_client_render_colliders() {
         }
         proxy = prediction_obstacle_collider_ids_.erase(proxy);
     }
+    retire_prediction_body_boxes(current_hit_boxes, &prediction_body_hit_ids_);
 
     // After the render pass, because that pass clears the registry: a rig's
     // per-bone colliders have no collider template and so are not reachable
@@ -7664,7 +7887,8 @@ bool KernelEngine::server_apply_status_effect(
     // Refused rather than reported done: the batch below drops a command
     // aimed at an untargetable actor and still succeeds, so without this a
     // caller would be told a status landed that never did.
-    if (!entity.has_value() || status_untargetable(world_, *entity)) {
+    if (!entity.has_value() || status_untargetable(world_, *entity) ||
+        immune_to_status(world_, *entity, status_effect_id)) {
         return false;
     }
     ActionExecutionProvenance provenance;
@@ -8831,6 +9055,8 @@ void KernelEngine::reset_runtime_state(KernelMode mode) {
     physics_entity_colliders_.clear();
     prediction_proxy_collider_ids_.clear();
     prediction_obstacle_collider_ids_.clear();
+    prediction_body_hit_ids_.clear();
+    prediction_body_movement_ids_.clear();
     prediction_local_hitbox_collider_id_ = 0u;
     prediction_local_hitbox_template_id_ = 0u;
     history_buffer_ = HistoryBuffer(history_frame_count(config_.tick));
@@ -10862,6 +11088,18 @@ void KernelEngine::handle_client_despawn(const EntityDespawnPacket& packet) {
         prediction_obstacle_collider_ids_.erase(obstacle);
     }
     remove_prediction_limb_proxies(packet.net_id);
+    for (auto* boxes : {&prediction_body_hit_ids_, &prediction_body_movement_ids_}) {
+        const auto held = boxes->find(packet.net_id);
+        if (held == boxes->end()) {
+            continue;
+        }
+        if (prediction_physics_world_ != nullptr) {
+            for (const std::uint32_t collider_id : held->second) {
+                prediction_physics_world_->remove_object(collider_id);
+            }
+        }
+        boxes->erase(held);
+    }
     // Its view goes with this despawn (Unity finds it by net id), wherever the
     // prediction had drawn it.
     report_own_throw_end(packet.net_id);
@@ -10958,6 +11196,8 @@ void KernelEngine::clear_client_session() {
         remove_prediction_limb_proxies(
             prediction_limb_collider_ids_.begin()->first);
     }
+    retire_prediction_body_boxes({}, &prediction_body_hit_ids_);
+    retire_prediction_body_boxes({}, &prediction_body_movement_ids_);
     local_client_peer_id_ = 0;
     local_player_net_id_ = 0;
     local_last_processed_input_seq_ = 0;
@@ -11764,6 +12004,7 @@ bool KernelEngine::sync_prediction_actor_proxies(
     }
 
     std::unordered_set<NetId> current_proxies;
+    std::unordered_set<NetId> current_boxes;
     for (const EntitySnapshot& entity : snapshot.entities) {
         if (entity.net_id == local_player_net_id_ ||
             entity.type != EntityType::kActor ||
@@ -11851,7 +12092,24 @@ bool KernelEngine::sync_prediction_actor_proxies(
             return false;
         }
         current_proxies.insert(entity.net_id);
+        // What the authority stops the player on beside the capsule. Moved as
+        // the capsule is, and of its kind rather than a limb's: only a step
+        // asks for that, and a predicted shot has the boxes where this actor is
+        // drawn (sync_client_render_colliders).
+        if (entity_template->body_box_count != 0u) {
+            sync_prediction_body_boxes(
+                entity.net_id,
+                *entity_template,
+                collider->layer_mask,
+                physics::CollisionObjectKind::kActorMovement,
+                physics::CollisionLayer::kActorMovement,
+                position,
+                entity.rotation,
+                &prediction_body_movement_ids_);
+            current_boxes.insert(entity.net_id);
+        }
     }
+    retire_prediction_body_boxes(current_boxes, &prediction_body_movement_ids_);
 
     for (auto proxy = prediction_proxy_collider_ids_.begin();
          proxy != prediction_proxy_collider_ids_.end();) {

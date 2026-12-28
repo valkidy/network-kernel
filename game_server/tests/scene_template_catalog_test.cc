@@ -191,9 +191,9 @@ void bundle_templates() {
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
     // 0 the camp, 15 the boss demo's camp, levels 1-3, 8-14 and 16 (desert and highland at 648 and 1440
     // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo, 16 it on a random map; 4-7, the
-    // painted random levels, are retired and their ids left unused), 100-105 the test maps. The camp's
+    // painted random levels, are retired and their ids left unused), 100-106 the test maps. The camp's
     // demo.levels lists 14 and 16 alone (issue 13), so only they are levels from it.
-    require(root.scene_templates.size() == 19u);
+    require(root.scene_templates.size() == 20u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
         require(t.is_level == (t.id == 14u || t.id == 16u));
@@ -314,8 +314,21 @@ void bundle_templates() {
         require(points.income[i].points_per_second > points.income[i - 1].points_per_second);
         require(points.income[i].live_points > points.income[i - 1].live_points);
     }
-    // Ten since the mages come in four: mage_cover and elite a card per kind.
-    require(points.cards.size() == 10u);
+    // The mages come in four, so mage_cover and elite are a card per kind; the
+    // horde is the elite's price in gingerbread alone, from when it unlocks.
+    require(points.cards.size() == 11u);
+    const auto card_named = [&](const std::string& name) -> const gs::PatrolSquadCard& {
+        const auto found = std::find_if(points.cards.begin(), points.cards.end(),
+            [&](const gs::PatrolSquadCard& card) { return card.name == name; });
+        require(found != points.cards.end());
+        return *found;
+    };
+    const gs::PatrolSquadCard& horde = card_named("horde");
+    const gs::PatrolSquadCard& elite = card_named("elite_fire");
+    require(horde.core.empty() && horde.weight == 24u);
+    require(horde.from_ticks == elite.from_ticks);
+    require(gs::patrol_card_min_cost(horde) == gs::patrol_card_min_cost(elite));
+    require(gs::patrol_card_full_cost(horde) == gs::patrol_card_full_cost(elite));
     require(points.cards.front().from_ticks == 0u);
     for (const gs::PatrolSquadCard& card : points.cards) {
         require(gs::patrol_card_full_cost(card) <= points.bank_points);

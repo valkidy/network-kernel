@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "game_server/src/agent_orbit.h"
 #include "game_server/src/ballistic_aim.h"
 #include "kernel/public/kernel_types.h"
 
@@ -435,6 +436,8 @@ struct AgentRuntimeState {
     // Patrol only: the route it was given, walked whenever it
     // has nothing to fight. Empty for everyone else.
     AgentRoutePatrolState route_patrol{};
+    // Chaser only (ai.locomotion.orbit): the loop it walks round its target.
+    AgentOrbitState orbit;
     // Chaser only: true once the agent has closed inside its stop distance and
     // is holding position, until the target opens the gap back up.
     bool chase_holding = false;

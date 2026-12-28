@@ -61,8 +61,8 @@ point_budget:
 # when live_points or bank_points will not take the full card.
 # Mages come in four: mage_cover and elite are each split into a card per kind
 # -- fire (gingerbread_mage), ice, lightning, arcane -- and the weights are such
-# that each card's share is what it was before the split (4:3:2:1) and a squad
-# never has more than one mage.
+# that each card's share is what it was before the split (4:3:2:1, the horde
+# aside) and a squad never has more than one mage.
 squad_cards:
   - name: grunts
     weight: 16
@@ -128,6 +128,13 @@ squad_cards:
       - {entity_template: gingerbread_mage_arcane, count: 1}
     core_points: 10
     fill: {entity_template: gingerbread, min: 0, max: 2, points_each: 1}  # 10-12
+  # The elite's price in gingerbread alone, so that late points do not all go
+  # to warriors and mages: those outlive the gingerbread many times over and
+  # pile up. At this weight a point puts out about half as many of them.
+  - name: horde
+    weight: 24
+    from_ticks: 10800                                                    # 6:00
+    fill: {entity_template: gingerbread, min: 10, max: 12, points_each: 1}  # 10-12
 formation_spacing_meters: 1.5
 # Below the slowest member's patrol speed. gingerbread walks at 1.26 m/s
 # and the warrior at 1.20; a cursor faster than either would leave that
