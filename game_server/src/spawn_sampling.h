@@ -70,6 +70,12 @@ struct SpawnCompositionEntry {
     std::uint32_t entity_template_id = 0;
     std::uint32_t min_count = 0;
     std::uint32_t max_count = 0;
+    // Squad cards only (`mount:`): each of them arrives on one of these.
+    std::string mount_ref;
+    std::uint32_t mount_template_id = 0;
+
+    // How many agents one of them is: its mount is one too.
+    std::uint32_t agents_each() const { return mount_template_id != 0u ? 2u : 1u; }
 };
 
 // Empty when a group of any size in [count_min, count_max] can be filled from

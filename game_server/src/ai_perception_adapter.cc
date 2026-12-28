@@ -256,6 +256,22 @@ void AiPerceptionAdapter::focus_on_target(
     snapshot->has_target_position = true;
 }
 
+void AiPerceptionAdapter::see_through(
+    KernelHandle* kernel,
+    const PerceptionFrame& frame,
+    std::uint32_t eyes_net_id,
+    SentryPerceptionSnapshot* snapshot) {
+    const KernelVisionStateView* vision = frame.vision_state(eyes_net_id);
+    if (vision == nullptr || vision->valid == 0u || vision->current_target_candidate == 0u) {
+        return;
+    }
+    snapshot->has_visible_target = true;
+    snapshot->target_id = vision->current_target_candidate;
+    snapshot->target_position = vision->last_known_target_position;
+    get_entity_aim_point(kernel, snapshot->target_id, &snapshot->target_position);
+    snapshot->has_target_position = true;
+}
+
 ai::AIContext AiPerceptionAdapter::build_sentry_context(
     const SentryPerceptionSnapshot& snapshot,
     std::uint8_t weapon_id) {

@@ -833,7 +833,7 @@ void AgentRuntimeManager::retire_extra_summons(const std::vector<std::uint32_t>&
 void AgentRuntimeManager::update_guard_homes() {
     for (AgentRuntimeState& agent : agents_) {
         if (agent.controller_role != AgentControllerRole::kGuard || agent.patrol.has_slot ||
-            agent.entry.active) {
+            agent.entry.active || agent.riding) {
             continue;
         }
         const bool idle_with_post =
@@ -947,7 +947,7 @@ void AgentRuntimeManager::update_squad_returns() {
 
     int routes_left = kRoutesPerTick;
     for (AgentRuntimeState& agent : agents_) {
-        if (!agent.patrol.has_slot || agent.entry.active) {
+        if (!agent.patrol.has_slot || agent.entry.active || agent.riding) {
             continue;
         }
         AgentPatrolRuntimeState& patrol = agent.patrol;
@@ -1145,6 +1145,149 @@ void AgentRuntimeManager::attach_pending_controllers() {
         if (spec.role != AgentControllerRole::kNone) {
             apply_behavior(&agents_[index], spec, spawned.source_net_id);
         }
+        if (spawned.mount_net_id == 0u) {
+            continue;
+        }
+        const std::size_t mount = agent_index_.find(spawned.mount_net_id);
+        if (mount == AgentIndex::kNotFound) {
+            spdlog::warn("mount has no agent net_id={}", spawned.mount_net_id);
+            continue;
+        }
+        if (spec.role != AgentControllerRole::kNone) {
+            apply_behavior(&agents_[mount], spec, spawned.source_net_id);
+        }
+        // Refused, the two are there side by side and fight as they would.
+        if (!mount_agent(spawned.net_id, spawned.mount_net_id)) {
+            spdlog::warn("mounting refused rider={} mount={}", spawned.net_id,
+                         spawned.mount_net_id);
+        }
+    }
+}
+
+bool AgentRuntimeManager::mount_agent(
+    std::uint32_t rider_net_id, std::uint32_t mount_net_id) {
+    const std::size_t rider_index = agent_index_.find(rider_net_id);
+    const std::size_t mount_index = agent_index_.find(mount_net_id);
+    if (rider_index == AgentIndex::kNotFound || mount_index == AgentIndex::kNotFound) {
+        return false;
+    }
+    AgentRuntimeState& rider = agents_[rider_index];
+    AgentRuntimeState& mount = agents_[mount_index];
+    const ActorTemplateConfig* rider_template =
+        find_actor_template(config_, rider.actor_template_id);
+    if (rider_template == nullptr || !rider_template->riding.any() ||
+        rider_template->riding.mount_template_id != mount.actor_template_id ||
+        !Kernel_ServerMountEntity(
+            kernel_, rider_net_id, mount_net_id, rider_template->riding.thrown_ticks)) {
+        return false;
+    }
+    const AgentRidingConfig& riding = rider_template->riding;
+    if (!Kernel_ServerApplyStatusEffect(kernel_, rider_net_id, riding.rider_status_id, 0u) ||
+        !Kernel_ServerApplyStatusEffect(kernel_, mount_net_id, riding.mount_status_id, 0u)) {
+        spdlog::warn("riding statuses refused rider={} mount={}", rider_net_id, mount_net_id);
+    }
+    rider.mount_net_id = mount_net_id;
+    rider.riding = true;
+    mount.rider_net_id = rider_net_id;
+    mount.rider_target = rider.sentry.target;
+    return true;
+}
+
+void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
+    const auto carrier_of = [&](std::uint32_t net_id) {
+        for (std::uint32_t index = 0; index < actors.count; ++index) {
+            if (actors.states[index].net_id == net_id) {
+                return actors.states[index].carrier_entity_id;
+            }
+        }
+        return 0u;
+    };
+    for (AgentRuntimeState& mount : agents_) {
+        if (mount.rider_net_id == 0u) {
+            continue;
+        }
+        const std::size_t index = agent_index_.find(mount.rider_net_id);
+        AgentRuntimeState* rider =
+            index == AgentIndex::kNotFound ? nullptr : &agents_[index];
+        if (rider != nullptr && carrier_of(rider->net_id) == mount.net_id) {
+            mount.rider_target = rider->sentry.target;
+            // Going home is the mount's to finish, and to give up on.
+            if (rider->sentry.state == AgentSentryState::kReturn &&
+                mount.sentry.state != AgentSentryState::kReturn) {
+                agent_steering::transition_to(rider, AgentSentryState::kIdle);
+            }
+            // In its rider's sight and not in its own -- further off than it
+            // sees, or behind something: it goes there.
+            if (is_pursuing(rider->sentry.state) && rider->sentry.lost_target_ticks == 0u &&
+                mount.sentry.lost_target_ticks > 0u &&
+                (mount.sentry.state == AgentSentryState::kIdle ||
+                 mount.sentry.state == AgentSentryState::kSeek ||
+                 mount.sentry.state == AgentSentryState::kSearch)) {
+                if (mount.sentry.state != AgentSentryState::kSearch) {
+                    mount.patrol.leash_anchor = mount.position;
+                    agent_steering::transition_to(&mount, AgentSentryState::kSearch);
+                }
+                mount.sentry.lost_target_ticks = 0u;
+                mount.sentry.attention_point = rider->sentry.attention_point;
+                mount.sentry.has_attention_point = true;
+            }
+            // One warning for the two of them: over for the rider, it is over
+            // for the mount.
+            if (is_pursuing(rider->sentry.state) &&
+                mount.sentry.state == AgentSentryState::kAlert &&
+                mount.sentry.target == mount.rider_target) {
+                agent_steering::transition_to(&mount, AgentSentryState::kChasing);
+            }
+            continue;
+        }
+        // Thrown, or dead in the saddle.
+        const std::uint32_t target = mount.rider_target;
+        mount.rider_net_id = 0u;
+        mount.rider_target = 0u;
+        for (const EntityTemplateConfig& candidate : config_.entity_templates) {
+            // Whichever kind of rider it was, this mount's status goes.
+            if (candidate.riding.any() &&
+                candidate.riding.mount_template_id == mount.actor_template_id) {
+                (void)Kernel_ServerRemoveStatusEffect(
+                    kernel_, mount.net_id, candidate.riding.mount_status_id);
+            }
+        }
+        // Out of its squad's formation too, or it would go on answering to it.
+        patrol_groups_.release_member(mount.net_id);
+        mount.patrol = AgentPatrolRuntimeState{};
+        AgentControllerSpec alone;
+        alone.role = AgentControllerRole::kHunter;
+        apply_behavior(&mount, alone, 0u);
+        const KernelServerEntityState* foe = nullptr;
+        for (std::uint32_t at = 0; at < actors.count; ++at) {
+            if (target != 0u && actors.states[at].net_id == target) foe = &actors.states[at];
+        }
+        if (foe != nullptr) {
+            mount.hunt_target = target;
+            // It has been in this fight all along: no second warning.
+            mount.sentry.target = target;
+            mount.sentry.attention_point = foe->position;
+            mount.sentry.has_attention_point = true;
+            mount.sentry.lost_target_ticks = 0u;
+            if (!is_pursuing(mount.sentry.state)) {
+                agent_steering::transition_to(&mount, AgentSentryState::kChasing);
+            }
+        }
+    }
+    for (AgentRuntimeState& rider : agents_) {
+        if (!rider.riding || carrier_of(rider.net_id) == rider.mount_net_id) {
+            continue;
+        }
+        rider.riding = false;
+        // The chase on foot is measured from here, not from where the ride began.
+        rider.patrol.leash_anchor = rider.position;
+        const ActorTemplateConfig* actor_template =
+            find_actor_template(config_, rider.actor_template_id);
+        if (actor_template != nullptr) {
+            (void)Kernel_ServerRemoveStatusEffect(
+                kernel_, rider.net_id, actor_template->riding.rider_status_id);
+        }
+        spdlog::info("rider thrown net_id={} mount={}", rider.net_id, rider.mount_net_id);
     }
 }
 
@@ -1625,6 +1768,8 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     sync_agents_from_kernel(actors);
     // After the resync, because the agent a walk names was created by one of
     // the directors above and is not in the list until now.
+    // Pairs first: `actors` does not know of the ones made below.
+    update_riding(actors);
     attach_pending_entries();
     attach_pending_controllers();
     // Before the controllers, which skip anyone still walking: this is what

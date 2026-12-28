@@ -69,6 +69,11 @@ struct PatrolGroup {
     // turns instead of shearing into world axes.
     std::vector<std::uint32_t> member_net_ids;
     std::vector<KernelVec3> member_offsets;
+    // Members that left the formation for good (release_member): still the
+    // squad's to count, to pay for and to retire, no longer told where to
+    // stand. Whether one of them is fighting, which holds off a retirement.
+    std::vector<std::uint32_t> released;
+    bool released_fighting = false;
     PatrolGroupTuning tuning{};
 };
 
@@ -103,6 +108,8 @@ public:
     const std::vector<PatrolGroup>& groups() const;
     const PatrolGroup* find_group(std::uint32_t group_id) const;
     void remove_group(std::uint32_t group_id);
+    // A mount that has lost its rider: it goes its own way from here.
+    void release_member(std::uint32_t net_id);
 
 private:
     std::vector<PatrolGroup> groups_;

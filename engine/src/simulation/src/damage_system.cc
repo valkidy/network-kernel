@@ -93,6 +93,10 @@ bool apply_stagger(
         world.registry().get<Health>(*target).hp == 0u) {
         return false;
     }
+    // A rider is off its feet: its mount's meter decides whether it stays on.
+    if (world.registry().all_of<Riding>(*target)) {
+        return false;
+    }
     // Downed (plan D11): already held where it lies, so the meter does not
     // build either -- a paralysis does not end in a stagger on top of it.
     if (status_blocks_movement(world, *target)) {

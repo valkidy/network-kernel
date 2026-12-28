@@ -211,6 +211,17 @@ instance of the status on the entity ends now and runs its on_expire, as a
 graph's `remove_status` would. It is true for a known entity and status whether
 or not the status was on, and refused in client modes.
 
+ABI 118 adds riding. `KernelEntityTemplateDefinition` appended `has_seat` and
+`seat_offset` (a mirror of the struct must add both), and
+`Kernel_ServerMountEntity(kernel, rider_net_id, mount_net_id,
+thrown_recovery_ticks)` puts one agent in another's seat until the mount is
+staggered, slips, dies or is gone. `carrier_entity_id`, in
+`KernelServerEntityState` and `RenderEntityState`, is a rider's mount, and zero
+once it is off. A client that has no record of the mount reports zero as well,
+so a rider is never attached to an entity the caller cannot find. The packets
+carry it in the fields a carried prop already used; the snapshot and packet
+schemas are unchanged.
+
 `KernelEntityTriggerActionType_ApplyDamageTaken` (21) is additive within ABI
 114, behind `KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS` (`0x1000000000000000`): a
 status on_apply action that, while its instance stands, multiplies the damage

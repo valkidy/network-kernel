@@ -1,0 +1,9 @@
+# The headbutt, from the middle of the body to the player's surface. The helmet
+# reaches 2.3 m out as it lands, so this is 0.2 m past it.
+id: 99
+name: gingerbread_mount_headbutt_cone
+shape: cone
+range: 2.5
+fov_degrees: 100.0
+purpose: damage
+layer: projectile

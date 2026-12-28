@@ -201,6 +201,22 @@ public:
         float speed_meters_per_second,
         std::uint32_t duration_ticks,
         std::uint8_t weapon_id) const;
+    // Puts one agent on another's back. See Kernel_ServerMountEntity for every
+    // rule. False, and nothing touched, when it is refused.
+    bool mount(
+        KernelEngine& engine,
+        NetId rider_net_id,
+        NetId mount_net_id,
+        std::uint32_t thrown_recovery_ticks) const;
+    // Every rider to its mount's seat, or off it when the mount can no longer
+    // hold one. After the mounts have moved, and again once the tick's damage
+    // has landed, so a rider is off a mount the tick it dies or staggers.
+    void settle_riders(KernelEngine& engine) const;
+
+private:
+    // Where on `mount` a rider sits, or none when its template has no seat.
+    std::optional<glm::vec3> seat_of(
+        const KernelEngine& engine, entt::entity mount) const;
 };
 
 class MovementSystem {

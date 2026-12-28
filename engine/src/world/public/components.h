@@ -124,8 +124,21 @@ struct PropWorldMode {
     PropMode mode = PropMode::kPlaced;
 };
 
+// Who holds a carried prop, or, on an actor (which then has Riding as well),
+// the mount it sits on.
 struct CarriedBy {
     NetId carrier_entity_id = 0;
+};
+
+// Server-only. An actor on a mount's back (Kernel_ServerMountEntity); its
+// CarriedBy names the mount. While it stands the mount alone moves it.
+struct Riding {
+    // How long it is down once thrown.
+    std::uint32_t thrown_recovery_ticks = 0;
+    // Where the mount last was and how wide it is, for when it is already gone.
+    glm::vec3 mount_position{0.0f};
+    glm::quat mount_rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    float mount_radius = 0.0f;
 };
 
 // Which side an entity fights for, as a KERNEL_COLLISION_LAYER_* category bit.

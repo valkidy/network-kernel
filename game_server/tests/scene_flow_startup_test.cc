@@ -1346,9 +1346,9 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     stop(&world, server);
 }
 
-// Scene 107 from the initial camp's own list: the gingerbread mount on the
-// canopy and one on the ground, each about its business where it is put, and the
-// way home once two are dead, with more to come.
+// Scene 107 from the initial camp's own list: a gingerbread warrior on
+// its mount on the canopy and one on the ground, each about its business where it
+// is put, and the way home once both pairs are dead, with more to come.
 void mount_forest(const std::vector<std::uint8_t>& bundle) {
     World world;
     const char* entry = "gameplay_catalog.yaml";

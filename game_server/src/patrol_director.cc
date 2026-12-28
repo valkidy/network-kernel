@@ -461,7 +461,7 @@ void PatrolDirector::retire_finished_patrols(
         // A squad in a fight is never retired, whichever rule would have
         // retired it. Despawning enemies out from under the player who is
         // shooting at them is worse than any population it would have saved.
-        if (group.holding) {
+        if (group.holding || group.released_fighting) {
             continue;
         }
         bool retire = group.route_complete &&
@@ -886,11 +886,13 @@ bool PatrolDirector::place_squad(
     std::uint32_t count,
     const KernelVec3& route_start,
     std::vector<KernelVec3> waypoints,
-    DefinitionRuntime* runtime) {
+    DefinitionRuntime* runtime,
+    float spacing_meters) {
     const KernelVec3 route_end = waypoints.back();
 
     const std::vector<KernelVec3> offsets =
-        formation_offsets(count, definition.formation_spacing_meters);
+        formation_offsets(
+            count, spacing_meters > 0.0f ? spacing_meters : definition.formation_spacing_meters);
 
     std::vector<std::uint32_t> member_net_ids;
     std::vector<KernelVec3> member_offsets;
@@ -916,6 +918,20 @@ bool PatrolDirector::place_squad(
                 route_start.z + offset.z,
             };
             create_info.rotation = kIdentityRotation;
+            // Its mount first, in the same place in the formation; without one
+            // it comes on foot.
+            std::uint32_t mount_net_id = 0;
+            if (composition_entries[entry].mount_template_id != 0u) {
+                KernelServerEntityCreateInfo mount_info = create_info;
+                mount_info.entity_template_id = composition_entries[entry].mount_template_id;
+                if (Kernel_ServerCreateEntity(kernel, &mount_info, &mount_net_id) &&
+                    mount_net_id != 0u) {
+                    member_net_ids.push_back(mount_net_id);
+                    member_offsets.push_back(offsets[member]);
+                    spawned_controllers_.push_back(SpawnedControllerSpec{
+                        mount_net_id, AgentControllerSpec{AgentControllerRole::kSquad, {}}});
+                }
+            }
             std::uint32_t net_id = 0;
             if (!Kernel_ServerCreateEntity(kernel, &create_info, &net_id) ||
                 net_id == 0) {
@@ -933,7 +949,7 @@ bool PatrolDirector::place_squad(
             // A squad's members are in it, whatever their template defaults
             // to; the catalog only lets a squad name templates that can be.
             spawned_controllers_.push_back(SpawnedControllerSpec{
-                net_id, AgentControllerSpec{AgentControllerRole::kSquad, {}}});
+                net_id, AgentControllerSpec{AgentControllerRole::kSquad, {}}, 0u, mount_net_id});
             ++member;
         }
     }
@@ -1248,7 +1264,8 @@ std::uint32_t PatrolDirector::tick_point_budget(
         last_placed_group_id_ = 0;
         if (!place_squad(
                 kernel, groups, definition, composition, drawn, count,
-                route_start, std::move(waypoints), runtime)) {
+                route_start, std::move(waypoints), runtime,
+                card.formation_spacing_meters)) {
             return 0;
         }
         const PatrolGroup* placed = groups->find_group(last_placed_group_id_);
@@ -1277,7 +1294,7 @@ std::uint32_t PatrolDirector::tick_point_budget(
             definition.name, card.name, *fill, cost, members, wallet,
             shares[index].in_combat, starved[index],
             level_ticks_ / static_cast<std::uint64_t>(kPatrolBudgetTicksPerSecond));
-        return count;
+        return patrol_card_agents(card, *fill);
     }
     return 0;
 }

@@ -46,6 +46,8 @@ struct PatrolSquadCard {
     // entity_template_id zero is no filler.
     SpawnCompositionEntry fill;
     float fill_points_each = 0.0f;
+    // Zero takes the patrol's formation_spacing_meters.
+    float formation_spacing_meters = 0.0f;
 };
 
 // `point_budget:`.
@@ -117,6 +119,8 @@ float patrol_group_scale(
     std::uint32_t members);
 
 std::uint32_t patrol_card_core_count(const PatrolSquadCard& card);
+// The agents a card with `fill` filler is, mounts included.
+std::uint32_t patrol_card_agents(const PatrolSquadCard& card, std::uint32_t fill);
 // Core and the least filler; core and the most.
 float patrol_card_min_cost(const PatrolSquadCard& card);
 float patrol_card_full_cost(const PatrolSquadCard& card);

@@ -1,0 +1,9 @@
+# On the mount, for as long as it carries a rider; see 1023.
+id: 1024
+name: ridden
+kind: status_effect
+channel: ridden
+duration_ticks: 108000
+interval_ticks: 0
+replace_policy: replace
+triggers: {}

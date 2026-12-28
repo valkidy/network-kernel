@@ -61,6 +61,10 @@ public:
     BehaviorSwitchResult set_behavior(
         std::uint32_t net_id,
         const AgentControllerSpec& spec);
+    // Puts one agent on another's back, both already here: the seat (the
+    // kernel's), the template's two statuses, and the pairing the chaser
+    // reads. A spawn source's `mount:` is the only caller so far.
+    bool mount_agent(std::uint32_t rider_net_id, std::uint32_t mount_net_id);
     // A player's agent command (docs/AI_BEHAVIOR_PLAN.md §8.3, §12.9), checked
     // in order -- the peer's flood guard and cooldown, a living requester, a
     // player-side agent, a behavior a command may ask for, the agent's own
@@ -130,6 +134,10 @@ private:
     // Binds the routes game_rule spawns handed over to their agents, expanded
     // over the navmesh. Same timing as attach_pending_entries.
     void attach_pending_controllers();
+    // Every pair, before the controllers: hands the mount its rider's target,
+    // and parts the two once the kernel has thrown the rider or either is
+    // gone. A mount left alone hunts whoever its rider was fighting, at once.
+    void update_riding(const ActorStateView& actors);
     void use_item_skills();
     // W5b: every boss's phases (BossPhasesConfig), after the game rules and
     // before the spawner, so a door asked for here is ticked this tick.
