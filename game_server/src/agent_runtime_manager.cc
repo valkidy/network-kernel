@@ -278,6 +278,10 @@ AgentRuntimeManager::AgentControllerBinding AgentRuntimeManager::make_binding(
                 weapon.shots_base = skill.shots_base;
                 weapon.shots_per_player = skill.shots_per_player;
                 weapon.shots_max = skill.shots_max;
+                weapon.rooted = skill.rooted;
+                weapon.turn_ticks = weapon_commit_offset_ticks(
+                    config_, static_cast<std::uint16_t>(skill.weapon_id)) -
+                    skill.turn_lock_ticks;
                 chaser.weapon_skills.push_back(weapon);
             }
             chaser.gravity_y = actor_template.movement_gravity.y;

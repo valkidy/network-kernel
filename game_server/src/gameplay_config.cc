@@ -659,6 +659,8 @@ void hash_actor_template(
         hash_scalar(hash, skill.shots_base);
         hash_scalar(hash, skill.shots_per_player);
         hash_scalar(hash, skill.shots_max);
+        hash_scalar(hash, skill.rooted);
+        hash_scalar(hash, skill.turn_lock_ticks);
     }
     const BossPhasesConfig& boss = actor_template.boss_phases;
     hash_scalar(hash, static_cast<std::uint32_t>(boss.steps.size()));
@@ -4927,7 +4929,7 @@ void ai_role_from_yaml(
         }
         for (const YAML::Node& node : skills) {
             reject(node, {"use", "when", "cooldown_ticks", "weight", "once", "shared",
-                          "spread", "shots"});
+                          "spread", "shots", "rooted", "turn_lock_ticks"});
             const YAML::Node use = node["use"];
             if (!use || !use["type"] || !use["value"]) {
                 fail("skill requires use: {type, value}");
@@ -5003,6 +5005,16 @@ void ai_role_from_yaml(
                 fail("only a weapon skill may spread or count its shots");
             }
             if (node["spread"]) skill.spread = node["spread"].as<bool>();
+            if (node["rooted"]) skill.rooted = node["rooted"].as<bool>();
+            if (node["turn_lock_ticks"]) {
+                skill.turn_lock_ticks = node["turn_lock_ticks"].as<std::uint32_t>();
+            }
+            if (skill.rooted && skill.type != AgentSkillType::kWeapon) {
+                fail("only a weapon skill may be rooted");
+            }
+            if (skill.turn_lock_ticks != 0u && !skill.rooted) {
+                fail("skill turn_lock_ticks needs rooted: true");
+            }
             if (const YAML::Node shots = node["shots"]) {
                 reject(shots, {"base", "per_player", "max"});
                 if (!shots["base"] || !shots["max"]) {
@@ -13945,6 +13957,11 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                     fail("give a sentry's weapon a range or cooldown: a sentry fires at "
                          "whatever it sees");
                 }
+                if (skill.turn_lock_ticks > weapon_commit_offset_ticks(
+                        *config, static_cast<std::uint16_t>(skill.weapon_id))) {
+                    fail("lock weapon " + std::to_string(skill.weapon_id) +
+                         "'s turn for longer than its wind-up");
+                }
                 continue;
             }
             if (sentry) {
@@ -16528,6 +16545,22 @@ std::uint32_t weapon_charge_ticks(
             return action.definition.trigger_mode == KernelActionTriggerMode_Charge
                 ? action.definition.commit_offset_ticks
                 : 0u;
+        }
+    }
+    return 0u;
+}
+
+std::uint32_t weapon_commit_offset_ticks(
+    const GameServerGameplayConfig& config,
+    std::uint16_t weapon_id) {
+    if (weapon_id > UINT8_MAX || !config.weapons.configured[weapon_id]) {
+        return 0u;
+    }
+    const std::uint32_t fire_action =
+        config.weapons.definitions[weapon_id].fire_action_template_id;
+    for (const ActionTemplateConfig& action : config.action_templates) {
+        if (action.definition.action_template_id == fire_action) {
+            return action.definition.commit_offset_ticks;
         }
     }
     return 0u;

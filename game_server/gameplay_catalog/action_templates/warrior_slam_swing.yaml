@@ -1,0 +1,19 @@
+id: 4176
+name: warrior_slam_swing
+# 120 ticks, 4 s, and it stands still for all of it (the skill is `rooted`).
+# Timed to the client's WarriorSlam.anim, which re-times
+# gingerbread-warrior@standing-melee-attack:
+#   0-15    the hand comes up (clip frames 0-15)
+#   15-82   held there, turning with the target: the tell
+#   82-90   it comes down (frames 15-25), its direction locked
+#   90      the hand is through the front of the body: the hit
+#   90-120  the follow-through (frames 25-67): the opening
+trigger_mode: press
+# A stagger in the wind-up ends the swing with nothing dealt.
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 90
+commit_interval_ticks: 91
+max_commit_count: 1
+recovery_ticks: 30
+hold_input_timeout_ticks: 0
