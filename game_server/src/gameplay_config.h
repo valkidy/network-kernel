@@ -438,6 +438,11 @@ struct ActorTemplateConfig {
     std::uint16_t movement_sprint_ticks = 0;
     std::uint16_t movement_sprint_recover_ticks = 0;
     float force_resistance = 0.0f;
+    // actor `immune_to:`, KERNEL_IMMUNE_EFFECT_* bits.
+    std::uint32_t immune_effects = 0;
+    // actor `body_boxes:`: what it is hit on and blocks players with, in place
+    // of its collider_template, which is then its bounds.
+    std::vector<KernelBodyBoxDefinition> body_boxes;
     StaggerConfig stagger{};
     // actor `knockdown:` block. Ticks a knockback that lands keeps the actor
     // down -- rooted, refusing new actions -- before it may move again. Zero

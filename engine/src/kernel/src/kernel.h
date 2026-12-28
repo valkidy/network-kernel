@@ -1346,6 +1346,20 @@ private:
     void materialize_entity_collider(NetId net_id);
     void materialize_entity_movement_collider(NetId net_id);
     void materialize_entity_trigger_collider(NetId net_id);
+    // One collider per body box of an actor hit on those (ABI 117).
+    void materialize_entity_body_boxes(NetId net_id);
+    void sync_prediction_body_boxes(
+        NetId net_id,
+        const KernelEntityTemplateDefinition& entity_template,
+        std::uint32_t layer_mask,
+        physics::CollisionObjectKind kind,
+        physics::CollisionLayer layer,
+        const glm::vec3& root_position,
+        const glm::quat& root_rotation,
+        std::unordered_map<NetId, std::vector<std::uint32_t>>* proxies);
+    void retire_prediction_body_boxes(
+        const std::unordered_set<NetId>& current,
+        std::unordered_map<NetId, std::vector<std::uint32_t>>* proxies);
     // Registers (or refreshes) one collider per bone the rig ares, from the
     // pose the solve just produced. Best-effort by contract: an actor whose
     // skeleton, template or solve is unavailable simply contributes no limbs.
@@ -1815,6 +1829,10 @@ private:
     // Props as static obstacles and other actors' hit volumes, both where the
     // render pass drew them. One map, since a net id is one or the other.
     std::unordered_map<NetId, std::uint32_t> prediction_obstacle_collider_ids_;
+    // An actor's body boxes twice over, one entry per box: where it is drawn,
+    // for predicted shots, and where the step expects it, to walk into.
+    std::unordered_map<NetId, std::vector<std::uint32_t>> prediction_body_hit_ids_;
+    std::unordered_map<NetId, std::vector<std::uint32_t>> prediction_body_movement_ids_;
     // The local player's hit volume in the prediction world, at its predicted
     // position; 0 while absent. See sync_prediction_local_hitbox.
     std::uint32_t prediction_local_hitbox_collider_id_ = 0;

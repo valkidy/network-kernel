@@ -1,0 +1,31 @@
+id: 98
+name: gingerbread_mount_charge_hit
+# The mount's charge, as charge_horns_hit (34) is the warrior's: it strikes by
+# overlap, and stops on whoever it hits first. 120 is the player's stagger
+# threshold.
+type: standard
+movement_model: linear
+sync_mode: server_snapshot_only
+hit_response: destroy
+damage_shape: direct_hit
+damage: 45
+stagger: 120
+collision_mask: player_side
+max_hit_count: 1
+speed: 0.1
+lifetime_ticks: 3
+gravity:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      # The way the charge was running.
+      direction: event.subject_direction
+      # [horizontal, vertical] m/s.
+      strength: [10.0, 4.0]
+      # A ceiling: landing releases it first.
+      lockout: 30

@@ -508,12 +508,31 @@ bool step_ledge_runup(
     return true;
 }
 
+// The ground between a charge and its target (AgentChargeTuning). A template
+// with no navmesh to ask -- a hover, a test's bare floor -- is not held to one.
+bool charge_ground_holds(
+    const AgentChargeTuning& charge,
+    const PatrolNavigation* navigation,
+    const KernelVec3& from,
+    const KernelVec3& target_feet) {
+    if (charge.max_height_difference_meters > 0.0f &&
+        std::fabs(target_feet.y - from.y) > charge.max_height_difference_meters) {
+        return false;
+    }
+    return !charge.needs_walkable_line || navigation == nullptr ||
+        !navigation->valid() ||
+        navigation->walkable_line(from, target_feet, 1.0f).value_or(false);
+}
+
 // Starts winding up a charge if the target is in the band and the agent is
 // free to: on the ground, not knocked back or staggered, not leaping, and off
 // cooldown. The run itself is released by release_charge once the wind-up is
 // spent.
 bool try_start_charge(
+    KernelHandle* kernel,
     const AgentChaserConfig& config,
+    const PatrolNavigation* navigation,
+    std::vector<KernelStatusEffectView>* statuses,
     AgentRuntimeState* agent,
     const KernelServerEntityState& self,
     const KernelVec3& target_feet) {
@@ -532,6 +551,14 @@ bool try_start_charge(
         distance > charge.max_distance_meters) {
         return false;
     }
+    if (!charge.when.holds(
+            agent->sentry.state, self.hp, agent->max_hp,
+            [&](std::uint32_t status_id) {
+                return agent_has_status(kernel, agent->net_id, status_id, statuses);
+            }) ||
+        !charge_ground_holds(charge, navigation, agent->position, target_feet)) {
+        return false;
+    }
     // Plus one: release_charge spends a tick of it before it looks.
     agent->charge_windup_ticks = charge.windup_ticks + 1u;
     return true;
@@ -544,6 +571,7 @@ bool try_start_charge(
 void release_charge(
     KernelHandle* kernel,
     const AgentChaserConfig& config,
+    const PatrolNavigation* navigation,
     AgentRuntimeState* agent,
     const KernelVec3& target_feet) {
     const AgentChargeTuning& charge = config.chase.charge;
@@ -552,7 +580,8 @@ void release_charge(
     const float dx = target_feet.x - agent->position.x;
     const float dz = target_feet.z - agent->position.z;
     const float distance = std::hypot(dx, dz);
-    if (distance <= 0.0001f) {
+    if (distance <= 0.0001f ||
+        !charge_ground_holds(charge, navigation, agent->position, target_feet)) {
         return;
     }
     const float seconds =
@@ -1163,6 +1192,7 @@ std::uint32_t open_weapon_skills(
     for (std::size_t index = 0; index < skills.size(); ++index) {
         const AgentSkillCondition& when = skills[index].when;
         const std::uint32_t bit = 1u << index;
+        if (skills[index].held_only) continue;
         if (when.once && (agent->weapon_skills_used_once & bit) != 0u) continue;
         if (when.has_event()) {
             if (when.fired(spawned, entered, state, damaged)) {
@@ -1348,6 +1378,58 @@ bool step_sidestep(
     agent->leap_destination = destination;
     agent->leap_is_sidestep = true;
     return true;
+}
+
+// One tick of an orbit (agent_orbit.h).
+KernelVec2 orbit_move(
+    const AgentOrbitTuning& orbit,
+    const PatrolNavigation* navigation,
+    const KernelServerEntityState& target,
+    float move_speed,
+    float input_magnitude,
+    float delta_seconds,
+    AgentRuntimeState* agent) {
+    OrbitInput input;
+    input.position = agent->position;
+    input.target = target.net_id;
+    input.target_feet = target.position;
+    input.target_velocity = target.velocity;
+    input.target_grounded = (target.visual_flags & KERNEL_VISUAL_FLAG_GROUNDED) != 0u;
+    input.move_speed_meters_per_second = move_speed * input_magnitude;
+    input.delta_seconds = delta_seconds;
+    input.random = next_approach_random(agent);
+    const KernelVec2 move = step_orbit(orbit, navigation, input, &agent->orbit);
+    return KernelVec2{move.x * input_magnitude, move.y * input_magnitude};
+}
+
+// Whether an orbit is broken off to use a skill that is ready and does not
+// reach from there. For so long at a time: one it could not use by then waits
+// out its cooldown again.
+bool orbit_closes_in(
+    const AgentOrbitTuning& orbit,
+    const std::vector<AgentWeaponSkill>& skills,
+    std::uint32_t open,
+    AgentRuntimeState* agent) {
+    std::uint32_t ready = 0;
+    for (std::size_t index = 0; index < skills.size(); ++index) {
+        if (((open >> index) & 1u) != 0u && agent->skill_cooldown_ticks[index] == 0u &&
+            skills[index].range_max_meters > 0.0f &&
+            skills[index].range_max_meters < orbit.distance_meters) {
+            ready |= 1u << index;
+        }
+    }
+    if (ready == 0u) {
+        agent->orbit.closing_in_ticks = 0;
+        return false;
+    }
+    if (++agent->orbit.closing_in_ticks <= orbit.close_in_ticks) return true;
+    agent->orbit.closing_in_ticks = 0;
+    for (std::size_t index = 0; index < skills.size(); ++index) {
+        if (((ready >> index) & 1u) == 0u) continue;
+        agent->skill_cooldown_ticks[index] =
+            draw_ticks(skills[index].cooldown_ticks, skills[index].cooldown_max_ticks, agent);
+    }
+    return false;
 }
 
 // How long a flank may take before it gives up and goes straight in, how
@@ -1756,6 +1838,18 @@ void AgentChaserController::tick(
         bool& should_update_rotation = step.should_update_rotation;
         KernelVec2& move = step.move;
         bool submitted_input = false;
+        // An orbit runs with its body along the way it goes, not at its target.
+        const auto face_the_way = [&](const KernelVec2& way) {
+            if (is_zero_move(way)) return;
+            should_update_rotation =
+                agent_steering::facing_rotation_from_vision_toward(
+                    agent.position,
+                    KernelVec3{agent.position.x + way.x, agent.position.y,
+                               agent.position.z + way.y},
+                    perception.vision_forward, entity_state.rotation,
+                    &desired_rotation) ||
+                should_update_rotation;
+        };
         // Whether it asks to sprint this tick (docs/SLIP_SPRINT_STAMINA_PLAN.md
         // §5): closing on a far target, or running off in a turn_and_run. The
         // kernel's stamina decides whether it gets one.
@@ -1930,6 +2024,14 @@ void AgentChaserController::tick(
                         AgentChaseReach::kStraight) {
                     (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
+                if (const KernelServerEntityState* seen =
+                        chase.orbit.enabled ? frame.actor_state(agent.sentry.target) : nullptr;
+                    seen != nullptr) {
+                    move = orbit_move(
+                        chase.orbit, config_.hovers ? nullptr : navigation, *seen, gait_speed,
+                        chase.input_magnitude, delta_seconds, &agent);
+                    face_the_way(move);
+                }
                 ++agent.sentry.state_ticks;
                 if (agent.sentry.state_ticks >=
                     (agent.sentry.alerted_by_damage ? sentry_config.alert_on_damage_ticks
@@ -2014,7 +2116,9 @@ void AgentChaserController::tick(
                     &desired_rotation) ||
                 should_update_rotation;
             if (--agent.charge_windup_ticks == 0u && target_state != nullptr) {
-                release_charge(kernel, config_, &agent, target_state->position);
+                release_charge(
+                    kernel, config_, config_.hovers ? nullptr : navigation, &agent,
+                    target_state->position);
             }
         } else if (is_pursuing(agent.sentry.state) && rooted) {
             // Mid-swing with its feet planted: it neither follows a target
@@ -2122,6 +2226,15 @@ void AgentChaserController::tick(
                         &agent) != AgentChaseReach::kStraight) {
                     (void)chase_route_move(chase.input_magnitude, &agent, &move);
                 }
+                // Circling it instead (ai.locomotion.orbit), body along the
+                // way it goes.
+                if (chase.orbit.enabled && target_state != nullptr &&
+                    !orbit_closes_in(chase.orbit, config_.weapon_skills, open, &agent)) {
+                    move = orbit_move(
+                        chase.orbit, config_.hovers ? nullptr : navigation, *target_state,
+                        gait_speed, chase.input_magnitude, delta_seconds, &agent);
+                    face_the_way(move);
+                }
                 // Its approach style (item 21): round to the side, or a leap
                 // off a player's line of fire. A flank under way takes no
                 // attack leap, which would carry it straight in.
@@ -2153,7 +2266,9 @@ void AgentChaserController::tick(
                     step_ledge_runup(target_state->position, &agent, &move)) {
                 } else if (target_state != nullptr &&
                     try_start_charge(
-                        config_, &agent, entity_state, target_state->position)) {
+                        kernel, config_, config_.hovers ? nullptr : navigation,
+                        &statuses, &agent, entity_state,
+                        target_state->position)) {
                     move = KernelVec2{0.0f, 0.0f};
                 } else if (target_state != nullptr && agent.flank_phase != 1u) {
                     (void)try_start_leap(

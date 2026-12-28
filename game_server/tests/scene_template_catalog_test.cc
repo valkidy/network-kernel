@@ -191,9 +191,9 @@ void bundle_templates() {
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
     // 0 the camp, 15 the boss demo's camp, levels 1-3, 8-14 and 16 (desert and highland at 648 and 1440
     // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo, 16 it on a random map; 4-7, the
-    // painted random levels, are retired and their ids left unused), 100-105 the test maps. The camp's
+    // painted random levels, are retired and their ids left unused), 100-106 the test maps. The camp's
     // demo.levels lists 14 and 16 alone (issue 13), so only they are levels from it.
-    require(root.scene_templates.size() == 19u);
+    require(root.scene_templates.size() == 20u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
         require(t.is_level == (t.id == 14u || t.id == 16u));

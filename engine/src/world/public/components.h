@@ -151,6 +151,12 @@ struct ForceResistance {
     float value = 0.0f;
 };
 
+// KERNEL_IMMUNE_EFFECT_* bits, from the entity's template: these kinds of
+// effect never land, whatever their strength.
+struct EffectImmunity {
+    std::uint32_t effects = 0;
+};
+
 // Server-only, and deliberately not a MovementState field: MovementState is
 // replicated, and a snapshot byte per actor is the wrong price for a counter
 // only the authority reads. While current_tick < until_tick the actor's own

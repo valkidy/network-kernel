@@ -1,0 +1,11 @@
+id: 152
+name: Gingerbread Mount Charge
+# The contact of the mount's charge (sp_attack 3). Never swung, so its fire
+# action is only there because a weapon needs one.
+weapon_type: melee
+magazine_size: 1
+reserve_magazines: 65535
+fire_action_template: charge_horns_swing
+reload_action_template: shared_reload
+melee_collider: gingerbread_mount_charge_cone
+projectile_template: gingerbread_mount_charge_hit

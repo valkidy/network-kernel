@@ -1,0 +1,70 @@
+id: 48
+name: gingerbread_mount
+entity_type: actor
+actor_type: agent
+camp: enemy_side
+# Bounds only: body_boxes are what is hit, and what a player stands against.
+collider_template: gingerbread_mount_bounds_aabb
+health:
+  hp: 800
+  max_hp: 800
+stagger:
+  threshold: 200
+  per_damage: 1.0
+  decay_per_tick: 5.0
+  decay_delay_ticks: 20
+  duration_ticks: 45
+  immunity_ticks: 120
+# Too heavy to be thrown, lifted or shocked; it still slips and freezes.
+immune_to: [impulse, pull, suspend, paralysis]
+# The head and the rear, 3.0 m between them. Ahead is -x: that is the way an
+# agent without a rig faces.
+body_boxes:
+  - center: {x: -0.623, y: 1.05, z: 0.0}
+    half_extents: {x: 0.8775, y: 1.05, z: 0.95}
+  - center: {x: 0.878, y: 0.75, z: 0.0}
+    half_extents: {x: 0.6225, y: 0.75, z: 0.79}
+movement:
+  controller: character
+  move_speed_meters_per_second: 7.0
+  collider_template: gingerbread_mount_movement_capsule
+  gravity: {x: 0.0, y: -9.81, z: 0.0}
+  max_slope_degrees: 50.0
+  step_height: 0.4
+  ground_probe_distance: 0.25
+  ground_snap_distance: 0.5
+  collision_mask: terrain | static_obstacle | actor
+weapon_slots:
+  # Not swung: the charge below strikes with it.
+  - 152
+active_weapon_slot: 0
+animations:
+  idle: 0
+  chasing: 1
+vision:
+  collider_template: gingerbread_mount_vision_cone
+ai:
+  default_behavior: guard
+  profile: default
+  perception:
+    alert_ticks: 90
+    forget_ticks: 150
+    idle_rotation_interval_ticks: 30
+    idle_rotation_degrees: {min: 15.0, max: 30.0}
+    animation_idle: idle
+    animation_attack: chasing
+  locomotion:
+    stop_distance_meters: 2.4
+    resume_distance_meters: 2.7
+    input_magnitude: 1.0
+    # It never walks up to its target: it runs loops round it, or beside it
+    # where there is no room.
+    orbit:
+      distance_meters: 11.0
+      radius_meters: {min: 6.0, max: 16.0}
+      body_length_meters: 3.0
+      body_width_meters: 1.9
+  skills:
+    - use: {type: sp_attack, value: mount_charge}
+      when: {range_meters: {min: 10.0, max: 18.0}}
+      cooldown_ticks: {min: 150, max: 240}

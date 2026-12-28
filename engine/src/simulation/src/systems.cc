@@ -319,6 +319,21 @@ bool resisted_status(const World& world, const ActionGraphCommand& command) {
         (!std::isfinite(resistance->value) || status->strength <= resistance->value);
 }
 
+bool immune_to_effect(const World& world, entt::entity entity, std::uint32_t effect) {
+    const EffectImmunity* immunity = world.registry().try_get<EffectImmunity>(entity);
+    return immunity != nullptr && (immunity->effects & effect) != 0u;
+}
+
+bool immune_status(const World& world, const ActionGraphCommand& command) {
+    const auto* status = std::get_if<ActionApplyStatusCommand>(&command);
+    if (status == nullptr) {
+        return false;
+    }
+    const std::optional<entt::entity> entity = world.find_entity(status->target);
+    return entity.has_value() &&
+        immune_to_status(world, *entity, status->status_effect_id);
+}
+
 // The active instance a status-bound command belongs to, or null. On_apply
 // always runs with its instance already active, so null is a broken batch.
 ActiveStatusEffect* find_status_instance(
@@ -609,7 +624,7 @@ bool execute_action_graph_commands(
     // when something is actually dropped.
     const auto dropped = [&](const ActionGraphCommand& command) {
         return strikes_untargetable(world, batch, command) ||
-            resisted_status(world, command);
+            resisted_status(world, command) || immune_status(world, command);
     };
     std::vector<ActionGraphCommand> reachable;
     const bool drops_any =
@@ -1697,7 +1712,8 @@ bool execute_action_graph_commands(
             // carry it out through the walls with the shelter still on it.
             if (world.registry().get<EntityKind>(target).type !=
                     EntityType::kActor ||
-                world.registry().all_of<Sheltered>(target)) {
+                world.registry().all_of<Sheltered>(target) ||
+                immune_to_effect(world, target, KERNEL_IMMUNE_EFFECT_PULL)) {
                 continue;
             }
             const glm::vec3 position =
@@ -1749,7 +1765,8 @@ bool execute_action_graph_commands(
                 std::get_if<ActionApplyImpulseCommand>(&command)) {
             const entt::entity target = *world.find_entity(impulse->target);
             // Not an occupant, for the reason apply_pull gives above.
-            if (world.registry().all_of<Sheltered>(target)) {
+            if (world.registry().all_of<Sheltered>(target) ||
+                immune_to_effect(world, target, KERNEL_IMMUNE_EFFECT_IMPULSE)) {
                 continue;
             }
             // What an impulse can move at all: any actor, and a prop only
@@ -2043,6 +2060,29 @@ KernelEntityLifecycleEventType lifecycle_type_for_despawn_reason(
 
 }  // namespace
 
+bool immune_to_status(
+    const World& world, entt::entity entity, std::uint32_t status_effect_id) {
+    if (!world.registry().all_of<EffectImmunity>(entity)) {
+        return false;
+    }
+    const RuntimeStatusEffectTemplate* status =
+        world.find_status_effect_template(status_effect_id);
+    if (status == nullptr || !status->on_apply_binding.has_value()) {
+        return false;
+    }
+    return std::any_of(
+        status->on_apply_binding->graph.actions.begin(),
+        status->on_apply_binding->graph.actions.end(),
+        [&](const ActionGraphAction& action) {
+            if (std::holds_alternative<ActionApplySuspendMovementDefinition>(action)) {
+                return immune_to_effect(world, entity, KERNEL_IMMUNE_EFFECT_SUSPEND);
+            }
+            const auto* block = std::get_if<ActionApplyBlockActionsDefinition>(&action);
+            return block != nullptr && block->movement &&
+                immune_to_effect(world, entity, KERNEL_IMMUNE_EFFECT_PARALYSIS);
+        });
+}
+
 bool execute_action_graph_command_batch(
     KernelEngine& engine,
     const ActionGraphCommandBatch& batch,
@@ -2310,6 +2350,12 @@ bool EntityLifecycleSystem::create_entity(
         registry.emplace_or_replace<ForceResistance>(
             *entity,
             ForceResistance{entity_template->force_resistance});
+        if (entity_template->immune_effects != 0u) {
+            registry.emplace_or_replace<EffectImmunity>(
+                *entity, EffectImmunity{entity_template->immune_effects});
+        } else {
+            registry.remove<EffectImmunity>(*entity);
+        }
         apply_stagger_profile(engine.world_, *entity, *entity_template);
         apply_knockdown_profile(engine.world_, *entity, *entity_template);
         registry.emplace_or_replace<DeathBehavior>(
