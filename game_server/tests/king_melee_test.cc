@@ -1,6 +1,6 @@
 // How the gingerbread king fights a player who will not leave his side
 // (2026-12-28): he is a caster, so his staff slam is the rare answer, not the
-// only one -- and when it comes it is told three seconds ahead, he stands for
+// only one -- and when it comes it is told two seconds ahead, he stands for
 // all of it, and a step aside as it falls is a miss.
 
 #include <algorithm>
@@ -239,9 +239,9 @@ int main() {
         const KernelVec3 stood = self.position;
         int slam_hit = -1, ran = 0;
         float moved = 0.0f;
-        for (int tick = 1; tick < 175; ++tick) {
+        for (int tick = 1; tick < 145; ++tick) {
             require(Kernel_ServerSetEntityHealth(kernel, player, full_hp));
-            if (slam_hit < 0) stand(steps ? std::min(90.0f, 15.0f * std::max(0, tick - 83)) : 0.0f);
+            if (slam_hit < 0) stand(steps ? std::min(90.0f, 15.0f * std::max(0, tick - 53)) : 0.0f);
             step();
             self = state_of(king);
             if (swinging(self)) {
@@ -256,8 +256,8 @@ int main() {
         }
         std::printf("[melee] slam, player %s: hit at %d, ran %d ticks, moved %.3f m\n",
                     steps ? "steps aside" : "stays", slam_hit, ran, moved);
-        require(std::abs(ran - 165) <= 2 && moved < 0.05f);
-        require(steps ? slam_hit < 0 : slam_hit >= 89 && slam_hit <= 94);
+        require(std::abs(ran - 135) <= 2 && moved < 0.05f);
+        require(steps ? slam_hit < 0 : slam_hit >= 59 && slam_hit <= 64);
     }
     Kernel_Destroy(kernel);
     return 0;
