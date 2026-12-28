@@ -15696,9 +15696,18 @@ PatrolPointBudgetConfig patrol_point_budget_from_yaml(
         throw std::runtime_error(
             "patrol point_budget needs squad_cards, a non-empty sequence: " + path);
     }
+    const auto mounted = [&](const YAML::Node& member, const std::string& card,
+                             SpawnCompositionEntry* entry) {
+        if (!member["mount"]) return;
+        entry->mount_ref = member["mount"].as<std::string>();
+        entry->mount_template_id = spawn_mount_id(
+            entry->mount_ref, entry->entity_template_id, config.entity_templates,
+            "patrol squad card " + card);
+    };
     std::unordered_set<std::string> names;
     for (const YAML::Node& card_node : cards) {
-        reject(card_node, {"name", "weight", "from_ticks", "core", "core_points", "fill"});
+        reject(card_node, {"name", "weight", "from_ticks", "core", "core_points", "fill",
+                           "formation_spacing_meters"});
         if (!card_node["name"]) {
             throw std::runtime_error("patrol squad card requires a name: " + path);
         }
@@ -15720,7 +15729,7 @@ PatrolPointBudgetConfig patrol_point_budget_from_yaml(
                     "patrol squad card core must be a sequence: " + card.name);
             }
             for (const YAML::Node& entry_node : core) {
-                reject(entry_node, {"entity_template", "count"});
+                reject(entry_node, {"entity_template", "count", "mount"});
                 if (!entry_node["entity_template"] || !entry_node["count"]) {
                     throw std::runtime_error(
                         "patrol squad card core entry requires entity_template "
@@ -15732,6 +15741,7 @@ PatrolPointBudgetConfig patrol_point_budget_from_yaml(
                     entry_node["entity_template"], config.entity_templates);
                 entry.min_count = entry_node["count"].as<std::uint32_t>();
                 entry.max_count = entry.min_count;
+                mounted(entry_node, card.name, &entry);
                 card.core.push_back(std::move(entry));
             }
             // A core without its price would be free.
@@ -15741,8 +15751,9 @@ PatrolPointBudgetConfig patrol_point_budget_from_yaml(
             }
         }
         read_float(card_node, "core_points", &card.core_points);
+        read_float(card_node, "formation_spacing_meters", &card.formation_spacing_meters);
         if (const YAML::Node fill = card_node["fill"]) {
-            reject(fill, {"entity_template", "min", "max", "points_each"});
+            reject(fill, {"entity_template", "min", "max", "points_each", "mount"});
             if (!fill["entity_template"] || !fill["min"] || !fill["max"] ||
                 !fill["points_each"]) {
                 throw std::runtime_error(
@@ -15755,6 +15766,7 @@ PatrolPointBudgetConfig patrol_point_budget_from_yaml(
             card.fill.min_count = fill["min"].as<std::uint32_t>();
             card.fill.max_count = fill["max"].as<std::uint32_t>();
             card.fill_points_each = fill["points_each"].as<float>();
+            mounted(fill, card.name, &card.fill);
         }
         budget.cards.push_back(std::move(card));
     }
@@ -15901,9 +15913,10 @@ PatrolDefinitionConfig patrol_definition_from_yaml(
         patrol.count_min = std::numeric_limits<std::uint32_t>::max();
         patrol.count_max = 0;
         for (const PatrolSquadCard& card : patrol.point_budget.cards) {
-            const std::uint32_t core = patrol_card_core_count(card);
-            patrol.count_min = std::min(patrol.count_min, core + card.fill.min_count);
-            patrol.count_max = std::max(patrol.count_max, core + card.fill.max_count);
+            patrol.count_min = std::min(
+                patrol.count_min, patrol_card_agents(card, card.fill.min_count));
+            patrol.count_max = std::max(
+                patrol.count_max, patrol_card_agents(card, card.fill.max_count));
         }
     } else if (node["squad_by_group_size"]) {
         if (node["count"] || node["composition"]) {
@@ -16439,7 +16452,10 @@ std::uint64_t compute_gameplay_catalog_hash(
             for (const SpawnCompositionEntry& entry : card.core) {
                 hash_scalar(&hash, entry.entity_template_id);
                 hash_scalar(&hash, entry.min_count);
+                hash_scalar(&hash, entry.mount_template_id);
             }
+            hash_float(&hash, card.formation_spacing_meters);
+            hash_scalar(&hash, card.fill.mount_template_id);
             hash_scalar(&hash, card.fill.entity_template_id);
             hash_scalar(&hash, card.fill.min_count);
             hash_scalar(&hash, card.fill.max_count);
@@ -17141,6 +17157,15 @@ std::vector<std::string> validate_gameplay_config(
             for (const SpawnCompositionEntry& entry : card.core) {
                 validate_controller_spec(
                     config, patrol_member, entry.entity_template_id,
+                    "patrol " + patrol.name, &errors);
+            }
+            // A mount walks the route for its rider.
+            std::vector<SpawnCompositionEntry> entries = card.core;
+            entries.push_back(card.fill);
+            for (const SpawnCompositionEntry& entry : entries) {
+                if (entry.mount_template_id == 0u) continue;
+                validate_controller_spec(
+                    config, patrol_member, entry.mount_template_id,
                     "patrol " + patrol.name, &errors);
             }
             if (card.fill.entity_template_id != 0u) {

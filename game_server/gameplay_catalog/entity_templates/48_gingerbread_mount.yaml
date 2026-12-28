@@ -73,6 +73,17 @@ ai:
       radius_meters: {min: 6.0, max: 16.0}
       body_length_meters: 3.0
       body_width_meters: 1.9
+  # Only in a squad, where it walks the route for its rider.
+  behaviors:
+    squad:
+      # The formation it comes in is spaced 4 m.
+      slot_radius_meters: 1.5
+      # 1.4 m/s, over the squad's 0.9.
+      input_magnitude: 0.2
+      # The warrior's: 40 m out of sight, 60 m in sight.
+      leash_meters: 40.0
+      leash_in_sight_meters: 60.0
+      leash_resume_meters: 6.0
   skills:
     # Only with a rider. It plants its feet and turns with its target until 8
     # ticks before the hit.

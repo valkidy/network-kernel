@@ -368,7 +368,9 @@ private:
         std::uint32_t count,
         const KernelVec3& route_start,
         std::vector<KernelVec3> waypoints,
-        DefinitionRuntime* runtime);
+        DefinitionRuntime* runtime,
+        // Zero takes the definition's.
+        float spacing_meters = 0.0f);
 
     // place_squad's group id, zero for none: the point budget needs to know
     // which squad it paid for.

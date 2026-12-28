@@ -947,7 +947,7 @@ void AgentRuntimeManager::update_squad_returns() {
 
     int routes_left = kRoutesPerTick;
     for (AgentRuntimeState& agent : agents_) {
-        if (!agent.patrol.has_slot || agent.entry.active) {
+        if (!agent.patrol.has_slot || agent.entry.active || agent.riding) {
             continue;
         }
         AgentPatrolRuntimeState& patrol = agent.patrol;
@@ -1211,6 +1211,11 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
             index == AgentIndex::kNotFound ? nullptr : &agents_[index];
         if (rider != nullptr && carrier_of(rider->net_id) == mount.net_id) {
             mount.rider_target = rider->sentry.target;
+            // Going home is the mount's to finish, and to give up on.
+            if (rider->sentry.state == AgentSentryState::kReturn &&
+                mount.sentry.state != AgentSentryState::kReturn) {
+                agent_steering::transition_to(rider, AgentSentryState::kIdle);
+            }
             // One warning for the two of them: over for the rider, it is over
             // for the mount.
             if (is_pursuing(rider->sentry.state) &&
@@ -1232,6 +1237,9 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
                     kernel_, mount.net_id, candidate.riding.mount_status_id);
             }
         }
+        // Out of its squad's formation too, or it would go on answering to it.
+        patrol_groups_.release_member(mount.net_id);
+        mount.patrol = AgentPatrolRuntimeState{};
         AgentControllerSpec alone;
         alone.role = AgentControllerRole::kHunter;
         apply_behavior(&mount, alone, 0u);
@@ -1256,6 +1264,8 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
             continue;
         }
         rider.riding = false;
+        // The chase on foot is measured from here, not from where the ride began.
+        rider.patrol.leash_anchor = rider.position;
         const ActorTemplateConfig* actor_template =
             find_actor_template(config_, rider.actor_template_id);
         if (actor_template != nullptr) {
