@@ -117,6 +117,9 @@ struct CollisionObjectDescriptor {
 struct CollisionQueryFilter {
     std::uint32_t collision_mask = kCollisionMaskAll;
     std::uint32_t ignored_entity_net_id = 0;
+    // A second entity to leave out: a mount's rider, which its own steps must
+    // not be stopped by.
+    std::uint32_t ignored_companion_net_id = 0;
     std::uint32_t ignored_collider_id = 0;
     std::uint32_t object_kind_mask = 0xffffffffu;
     std::uint32_t gameplay_category_mask = 0xffffffffu;

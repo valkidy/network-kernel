@@ -767,6 +767,33 @@ bool Kernel_ServerRemoveStatusEffect(
     uint32_t status_effect_id);
 
 /*
+ * Puts one agent on another's back, from now until the mount throws it. Every
+ * tick the rider is where the mount's template says its seat is
+ * (KernelEntityTemplateDefinition::seat_offset), turned as the mount is; it
+ * does not move itself, but still acts, is hit and blocks others there. Rider
+ * and mount never push each other. Nothing moves the rider while it is seated:
+ * an impulse, a pull, or a status that would hold, root, slip or slow it is
+ * refused, and no hit fills its stagger meter. Damage lands as always.
+ *
+ * The mount throws it the tick it is staggered, slips, dies or is gone. The
+ * rider is then set down on clear ground beside the mount and stays down for
+ * thrown_recovery_ticks (0 to KERNEL_MAX_KNOCKDOWN_RECOVERY_TICKS), rooted and
+ * refusing actions, as after a knockback that landed. carrier_entity_id in
+ * KernelServerEntityState is the mount's net id while it rides, and zero after.
+ *
+ * Rejected for an unknown entity, a player, the dead, a rider already seated
+ * or being ridden, a mount already ridden or itself riding, a mount whose
+ * template has no seat, and an actor in a leap, a charge, a knockback, a
+ * suspension or a building, or a staggered or slipping one. Server modes only.
+ * Since ABI 118.
+ */
+bool Kernel_ServerMountEntity(
+    KernelHandle* kernel,
+    uint32_t rider_net_id,
+    uint32_t mount_net_id,
+    uint32_t thrown_recovery_ticks);
+
+/*
  * The hits the server applied during the most recent Kernel_Update, in the
  * order it applied them; each update replaces the last one's. Writes up to
  * max_records (each out record's struct_size must be set) and returns how many

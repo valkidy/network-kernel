@@ -443,6 +443,9 @@ struct ActorTemplateConfig {
     // actor `body_boxes:`: what it is hit on and blocks players with, in place
     // of its collider_template, which is then its bounds.
     std::vector<KernelBodyBoxDefinition> body_boxes;
+    // actor `seat:`: where another actor rides it, from its own origin.
+    bool has_seat = false;
+    KernelVec3 seat_offset{0.0f, 0.0f, 0.0f};
     StaggerConfig stagger{};
     // actor `knockdown:` block. Ticks a knockback that lands keeps the actor
     // down -- rooted, refusing new actions -- before it may move again. Zero

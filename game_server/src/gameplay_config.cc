@@ -519,6 +519,8 @@ void hash_actor_template(
         hash_vec3(hash, box.half_extents);
         hash_scalar(hash, box.hit_zone);
     }
+    hash_scalar(hash, static_cast<std::uint32_t>(actor_template.has_seat ? 1u : 0u));
+    hash_vec3(hash, actor_template.seat_offset);
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
     hash_float(hash, actor_template.stagger.decay_per_tick);
@@ -6192,6 +6194,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "force_resistance",
             "immune_to",
             "body_boxes",
+            "seat",
             "stagger",
             "knockdown",
             "death_policy",
@@ -6287,6 +6290,10 @@ ActorTemplateConfig actor_template_from_yaml(
             definition.hit_zone = hit_zone_from_yaml(box["hit_zone"], actor_template.name);
             actor_template.body_boxes.push_back(definition);
         }
+    }
+    if (const YAML::Node seat = node["seat"]) {
+        actor_template.has_seat = true;
+        actor_template.seat_offset = vec3_from_yaml(seat);
     }
     if (node["death_policy"]) {
         const std::string policy = node["death_policy"].as<std::string>();
@@ -17960,6 +17967,8 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
             authored_template.body_boxes.begin(),
             authored_template.body_boxes.end(),
             entity_template.body_boxes);
+        entity_template.has_seat = authored_template.has_seat ? 1u : 0u;
+        entity_template.seat_offset = authored_template.seat_offset;
         entity_template.stagger_threshold = authored_template.stagger.threshold;
         entity_template.stagger_per_damage = authored_template.stagger.per_damage;
         entity_template.stagger_decay_per_tick =

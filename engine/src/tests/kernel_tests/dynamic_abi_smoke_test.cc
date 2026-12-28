@@ -409,6 +409,10 @@ int main() {
         load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t)>(
             library,
             "Kernel_ServerRemoveStatusEffect");
+    auto* kernel_server_mount_entity =
+        load_symbol<bool(KernelHandle*, std::uint32_t, std::uint32_t, std::uint32_t)>(
+            library,
+            "Kernel_ServerMountEntity");
     auto* kernel_server_create_portal =
         load_symbol<bool(
             KernelHandle*,
@@ -649,6 +653,7 @@ int main() {
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_DAMAGE_TAKEN_STATUS) != 0);
     require(!kernel_server_remove_status_effect(nullptr, 1u, 1u));
+    require(!kernel_server_mount_entity(nullptr, 1u, 2u, 0u));
     require(
         (abi_info.capability_flags & KERNEL_CAPABILITY_SERVER_PORTALS) != 0);
     require(!kernel_server_create_portal(nullptr, nullptr, nullptr, nullptr));

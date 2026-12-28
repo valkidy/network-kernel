@@ -534,6 +534,8 @@ bool filter_accepts(
              identity.movement_passes_through) &&
            (filter.ignored_entity_net_id == 0 ||
             filter.ignored_entity_net_id != identity.entity_net_id) &&
+           (filter.ignored_companion_net_id == 0 ||
+            filter.ignored_companion_net_id != identity.entity_net_id) &&
            (filter.ignored_collider_id == 0 ||
             filter.ignored_collider_id != identity.collider_id);
 }

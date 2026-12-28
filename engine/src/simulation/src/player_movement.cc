@@ -429,6 +429,7 @@ ChargeStop classify_charge_block(
     const glm::vec3& charge_velocity,
     float max_slope_degrees,
     std::uint32_t collision_mask,
+    NetId rider_net_id,
     float fixed_delta_seconds) {
     const float speed = glm::length(charge_velocity);
     if (!(speed > 0.0f)) {
@@ -442,6 +443,7 @@ ChargeStop classify_charge_block(
         std::max(0.1f, speed * fixed_delta_seconds);
     request.filter = movement_filter(
         collider.entity_net_id, collider.collider_id, collision_mask);
+    request.filter.ignored_companion_net_id = rider_net_id;
     const float walkable_normal_y = std::cos(glm::radians(max_slope_degrees));
     const physics::CollisionHit* first = nullptr;
     const std::vector<physics::CollisionHit> hits =
@@ -692,6 +694,16 @@ void simulate_actor_movement(
     }
     keep_newest_input_per_key(&latest_input_by_net_id);
     keep_newest_input_per_key(&latest_input_by_owner);
+    // Each ridden mount and its rider, by mount.
+    thread_local std::vector<std::pair<NetId, NetId>> riders_by_mount;
+    riders_by_mount.clear();
+    for (const auto [rider, identity, carried, riding] :
+         world.registry().view<NetworkIdentity, CarriedBy, Riding>().each()) {
+        (void)rider;
+        (void)riding;
+        riders_by_mount.emplace_back(carried.carrier_entity_id, identity.net_id);
+    }
+    std::sort(riders_by_mount.begin(), riders_by_mount.end());
 
     // Actors standing on the bit-identical spot, each given a different way
     // out. Every actor below steps against the bodies as they stood at the
@@ -769,8 +781,10 @@ void simulate_actor_movement(
         MovementState next_movement = view.get<MovementState>(entity);
         next_movement.landed_this_tick = false;
         next_movement.hovering = false;
+        // A rider goes where its mount does (settle_riders).
         if (next_movement.controller_type ==
-            MovementState::ControllerType::kNone) {
+                MovementState::ControllerType::kNone ||
+            world.registry().all_of<Riding>(entity)) {
             continue;
         }
         const ColliderInstance* collider =
@@ -1076,6 +1090,13 @@ void simulate_actor_movement(
                 identity.net_id,
                 collider->collider_id,
                 next_movement.movement_collision_mask);
+            const auto rider = std::lower_bound(
+                riders_by_mount.begin(),
+                riders_by_mount.end(),
+                std::pair<NetId, NetId>{identity.net_id, 0u});
+            if (rider != riders_by_mount.end() && rider->first == identity.net_id) {
+                config.filter.ignored_companion_net_id = rider->second;
+            }
             if (actor_blocking_mode == KernelActorBlockingMode_Disabled) {
                 // Limbs are struck out with the capsule, not separately: both
                 // say "another actor's body blocks this one", so a session that
@@ -1206,6 +1227,7 @@ void simulate_actor_movement(
                             charge->velocity,
                             next_movement.max_slope_degrees,
                             config.filter.collision_mask,
+                            config.filter.ignored_companion_net_id,
                             fixed_delta_seconds);
                     }
                 }

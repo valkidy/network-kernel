@@ -1,0 +1,9 @@
+id: 98
+name: gingerbread_warrior_hit_aabb
+# The warrior is drawn 2.65 m tall, a metre more than the gingerbreads whose box
+# it used to share: a shot at its chest or head went over it.
+shape: aabb
+center: {x: 0.0, y: 1.35, z: 0.0}
+half_extents: {x: 0.5, y: 1.35, z: 0.5}
+purpose: hit
+layer: hostile_side

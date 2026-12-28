@@ -3932,7 +3932,13 @@ bool KernelEngine::load_gameplay_catalog(
             !portal_is_authorable(entity_template) ||
             (entity_template.immune_effects & ~KERNEL_IMMUNE_EFFECT_ALL) != 0u ||
             (entity_template.entity_type != KernelEntityType_Actor &&
-             entity_template.immune_effects != 0u)) {
+             entity_template.immune_effects != 0u) ||
+            entity_template.has_seat > 1u ||
+            (entity_template.has_seat != 0u &&
+             (entity_template.entity_type != KernelEntityType_Actor ||
+              !std::isfinite(entity_template.seat_offset.x) ||
+              !std::isfinite(entity_template.seat_offset.y) ||
+              !std::isfinite(entity_template.seat_offset.z)))) {
             return false;
         }
         const KernelSkeletonBindingDefinition& skeleton =
@@ -7935,6 +7941,14 @@ bool KernelEngine::server_remove_status_effect(
         *this,
         ActionGraphCommandBatch{event, provenance, 0u, {remove}},
         current_server_time_us());
+}
+
+bool KernelEngine::server_mount_entity(
+    NetId rider_net_id,
+    NetId mount_net_id,
+    std::uint32_t thrown_recovery_ticks) {
+    return EntityStateSystem{}.mount(
+        *this, rider_net_id, mount_net_id, thrown_recovery_ticks);
 }
 
 bool KernelEngine::server_set_entity_movement_collision_mask(
@@ -12066,11 +12080,42 @@ bool KernelEngine::sync_prediction_actor_proxies(
                 ? std::min<std::uint32_t>(
                       3u, prediction_tick - snapshot.header.server_tick)
                 : 0u;
-        const glm::vec3 position =
+        glm::vec3 position =
             entity.position +
             entity.velocity *
                 (static_cast<float>(extrapolated_ticks) *
                  tick_loop_.fixed_delta_seconds());
+        glm::quat rotation = entity.rotation;
+        // A rider is where its mount puts it, on the client as on the
+        // authority.
+        if (replicated->carrier_entity_id != 0u) {
+            const auto mount = std::find_if(
+                snapshot.entities.begin(),
+                snapshot.entities.end(),
+                [replicated](const EntitySnapshot& candidate) {
+                    return candidate.net_id == replicated->carrier_entity_id;
+                });
+            const auto mount_entity = std::find_if(
+                client_replicated_entities_.begin(),
+                client_replicated_entities_.end(),
+                [replicated](const ClientReplicatedEntity& candidate) {
+                    return candidate.net_id == replicated->carrier_entity_id;
+                });
+            const KernelEntityTemplateDefinition* mount_template =
+                mount == snapshot.entities.end() ||
+                        mount_entity == client_replicated_entities_.end()
+                    ? nullptr
+                    : find_entity_template(
+                          entity_templates_, mount_entity->entity_template_id);
+            if (mount_template != nullptr && mount_template->has_seat != 0u) {
+                rotation = mount->rotation;
+                position = mount->position +
+                    mount->velocity *
+                        (static_cast<float>(extrapolated_ticks) *
+                         tick_loop_.fixed_delta_seconds()) +
+                    rotation * from_kernel_vec3(mount_template->seat_offset);
+            }
+        }
         physics::CollisionObjectDescriptor object{};
         object.identity.entity_net_id = entity.net_id;
         object.identity.collider_id = proxy->second;
@@ -12081,8 +12126,8 @@ bool KernelEngine::sync_prediction_actor_proxies(
         object.shape.capsule_half_height = collider->shape_params.x;
         object.shape.radius = collider->shape_params.y;
         object.position =
-            position + entity.rotation * from_kernel_vec3(collider->center);
-        object.rotation = entity.rotation;
+            position + rotation * from_kernel_vec3(collider->center);
+        object.rotation = rotation;
         std::string error;
         if (!prediction_physics_world_->upsert_object(object, &error)) {
             spdlog::error(
@@ -12104,7 +12149,7 @@ bool KernelEngine::sync_prediction_actor_proxies(
                 physics::CollisionObjectKind::kActorMovement,
                 physics::CollisionLayer::kActorMovement,
                 position,
-                entity.rotation,
+                rotation,
                 &prediction_body_movement_ids_);
             current_boxes.insert(entity.net_id);
         }
@@ -16022,6 +16067,7 @@ void KernelEngine::simulate_tick() {
         movement_stats.character_move_count;
     benchmark_stats_.character_move_cost_us +=
         movement_stats.character_move_cost_us;
+    EntityStateSystem{}.settle_riders(*this);
     ItemGameplaySystem{}.update_carried_props(*this);
     simulate_velocity_movement(world_, fixed_delta);
     sync_entity_colliders_from_world();
@@ -16046,7 +16092,9 @@ void KernelEngine::simulate_tick() {
         if (const MovementState* movement =
                 world_.registry().try_get<MovementState>(*pending_entity);
             movement == nullptr ||
-            movement->controller_type == MovementState::ControllerType::kNone) {
+            movement->controller_type == MovementState::ControllerType::kNone ||
+            // Nor a rider, which is in its mount's seat by now.
+            world_.registry().all_of<Riding>(*pending_entity)) {
             pending = pending_first_physics_actors_.erase(pending);
             released_first_physics_actor = true;
             continue;
@@ -16179,6 +16227,7 @@ void KernelEngine::simulate_tick() {
         *this, health_depleted, server_time_us);
     lifecycle_system.enter_death_state(*this, health_depleted);
     lifecycle_system.destroy_dead_entities(*this, health_depleted);
+    EntityStateSystem{}.settle_riders(*this);
     update_vision_states(fixed_delta);
     // Directors used to be ticked here and their intents executed. Both kinds
     // are game_server's now, driven from its own tick, so the kernel has no
@@ -17343,6 +17392,18 @@ bool KernelEngine::make_prop_state_change_record(
     NetId net_id,
     PropStateChangeRecord* out_record) const {
     const std::optional<entt::entity> entity = world_.find_entity(net_id);
+    // An actor's is its mount and nothing else: the snapshot has the rest.
+    if (out_record != nullptr && entity.has_value() &&
+        world_.registry().all_of<EntityKind>(*entity) &&
+        world_.registry().get<EntityKind>(*entity).type == EntityType::kActor) {
+        const CarriedBy* carried = world_.registry().try_get<CarriedBy>(*entity);
+        *out_record = PropStateChangeRecord{};
+        out_record->net_id = net_id;
+        out_record->changed_fields = kPropStateChangeMode;
+        out_record->carrier_entity_id =
+            carried != nullptr ? carried->carrier_entity_id : 0u;
+        return true;
+    }
     if (out_record == nullptr || !entity.has_value() ||
         !world_.registry().all_of<EntityKind, Transform, PropWorldMode>(*entity) ||
         world_.registry().get<EntityKind>(*entity).type != EntityType::kProp) {
@@ -19026,6 +19087,37 @@ void KernelEngine::rebuild_render_states_from_snapshot(
         if (entity.actor_type == ActorType::kPlayer) {
             render_states_.back().player_number = entity.player_number;
         }
+    }
+
+    // A rider is drawn in its mount's seat, not where its own samples put it:
+    // the two records can be of different ticks. One whose mount this client
+    // does not have -- it has not arrived yet, or is already gone -- is on its
+    // own.
+    for (RenderEntityState& rider : render_states_) {
+        if (rider.carrier_entity_id == 0u ||
+            rider.entity_type != static_cast<std::uint16_t>(EntityType::kActor)) {
+            continue;
+        }
+        const auto mount = std::find_if(
+            render_states_.begin(),
+            render_states_.end(),
+            [&rider](const RenderEntityState& candidate) {
+                return candidate.net_id == rider.carrier_entity_id;
+            });
+        const KernelEntityTemplateDefinition* mount_template =
+            mount == render_states_.end()
+                ? nullptr
+                : find_entity_template(entity_templates_, mount->template_id);
+        if (mount_template == nullptr || mount_template->has_seat == 0u) {
+            rider.carrier_entity_id = 0u;
+            continue;
+        }
+        rider.position = to_kernel_vec3(
+            from_kernel_vec3(mount->position) +
+            from_kernel_quat(mount->rotation) *
+                from_kernel_vec3(mount_template->seat_offset));
+        rider.rotation = mount->rotation;
+        rider.velocity = mount->velocity;
     }
 
     // The derived chains, stepped to the render instant and drawn there.
