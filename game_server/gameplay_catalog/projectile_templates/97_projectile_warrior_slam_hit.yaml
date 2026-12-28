@@ -1,0 +1,35 @@
+id: 97
+name: warrior_slam_hit
+# grunt_slam_hit (14), number for number, for the warrior's own slam. Nothing
+# spawns from this -- a melee weapon resolves its hits by overlap. Every target the swing finds takes `damage` and `stagger`
+# below, and the impact graph adds the shove.
+type: standard
+movement_model: linear
+sync_mode: server_snapshot_only
+hit_response: destroy
+damage_shape: direct_hit
+damage: 40
+# Authored, not derived: a slam should stagger on its own regardless of its
+# damage number. 120 is the player's threshold.
+stagger: 120
+collision_mask: player_side
+max_hit_count: 3
+speed: 0.1
+lifetime_ticks: 3
+gravity:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      # [horizontal, vertical] m/s. A swing's event.direction runs from the
+      # attacker to the contact point, flattened, so its y is ~0 and the lift
+      # has to be added outright. 3.5 m/s against 9.81 is ~0.7 s of airtime,
+      # which is what lets the shove carry.
+      strength: [8.0, 3.5]
+      # A ceiling: landing releases it around tick 22.
+      lockout: 28

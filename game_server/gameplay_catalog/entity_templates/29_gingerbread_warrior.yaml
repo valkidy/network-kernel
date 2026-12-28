@@ -35,7 +35,7 @@ movement:
 # The slam: its shot template names an impact graph, so the hit arrives as
 # damage plus knockback rather than damage alone.
 weapon_slots:
-  - 133
+  - 151
   # Not swung: the charge below strikes with it.
   - 136
 active_weapon_slot: 0
@@ -87,9 +87,16 @@ ai:
   skills:
     # Matches grunt_slam_cone's range, which currently equals the claw's. If
     # you widen or shorten the slam's cone, this has to move with it.
-    - use: {type: weapon, value: 133}
+    #
+    # It plants its feet for the whole swing and turns with its target until 8
+    # ticks before the hit, as the hand comes down: from there a step to the
+    # side is a miss. The cooldown runs from the swing's start, so 150-210 less
+    # the swing's 120 is 1-3 s before the next one.
+    - use: {type: weapon, value: 151}
       when: {range_meters: {max: 2.2}}
-      cooldown_ticks: {min: 30, max: 90}
+      cooldown_ticks: {min: 150, max: 210}
+      rooted: true
+      turn_lock_ticks: 8
     # The band reaches nearly as far as it sees, so a target it locks onto at
     # range is charged, not walked to.
     - use: {type: sp_attack, value: warrior_charge}

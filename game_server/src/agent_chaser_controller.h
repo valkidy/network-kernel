@@ -39,6 +39,10 @@ struct AgentWeaponSkill {
     std::uint32_t shots_base = 0;
     std::uint32_t shots_per_player = 0;
     std::uint32_t shots_max = 0;
+    // See AgentSkillConfig::rooted. How many ticks into the swing it still
+    // turns: the first commit's offset less turn_lock_ticks.
+    bool rooted = false;
+    std::uint32_t turn_ticks = 0;
 };
 
 // Whether net_id has status_id now; `scratch` holds the query between calls.

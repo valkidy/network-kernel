@@ -546,6 +546,10 @@ struct AgentRuntimeState {
     std::uint8_t cast_skill = 0;
     std::vector<std::uint32_t> cast_targets;
     std::uint32_t cast_shots = 0;
+    // The rooted swing under way (a weapon skill's `rooted`): its action
+    // instance, and how many more ticks it may turn.
+    std::uint32_t rooted_instance_id = 0;
+    std::uint32_t rooted_turn_ticks_left = 0;
     // Set by a boss's phases (W5b, K5); zero keeps the template's.
     float chase_stop_override_meters = 0.0f;
     float chase_resume_override_meters = 0.0f;
