@@ -106,10 +106,16 @@ void check_formations(std::set<std::string>* kinds_seen) {
             require(!is_mage(card["fill"]["entity_template"].as<std::string>()));
             require(total(mages) <= 1);
             for (const auto& [name, count] : mages) kinds_seen->insert(name);
+            // Added after the splits, to thin the warriors and mages out.
+            if (card["name"].as<std::string>() == "horde") {
+                require(mages.empty());
+                continue;
+            }
             weight += card["weight"].as<int>();
             if (total(mages) > 0) mage_weight += card["weight"].as<int>();
         }
-        // The splits kept the mage cards' share: 3 of 10, as before.
+        // The splits kept the mage cards' share: 3 of 10, as before, the
+        // horde aside.
         std::printf("[mage] patrol 8: mage cards weigh %d of %d\n", mage_weight, weight);
         require(mage_weight * 10 == weight * 3);
     }

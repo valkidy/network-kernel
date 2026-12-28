@@ -314,8 +314,21 @@ void bundle_templates() {
         require(points.income[i].points_per_second > points.income[i - 1].points_per_second);
         require(points.income[i].live_points > points.income[i - 1].live_points);
     }
-    // Ten since the mages come in four: mage_cover and elite a card per kind.
-    require(points.cards.size() == 10u);
+    // The mages come in four, so mage_cover and elite are a card per kind; the
+    // horde is the elite's price in gingerbread alone, from when it unlocks.
+    require(points.cards.size() == 11u);
+    const auto card_named = [&](const std::string& name) -> const gs::PatrolSquadCard& {
+        const auto found = std::find_if(points.cards.begin(), points.cards.end(),
+            [&](const gs::PatrolSquadCard& card) { return card.name == name; });
+        require(found != points.cards.end());
+        return *found;
+    };
+    const gs::PatrolSquadCard& horde = card_named("horde");
+    const gs::PatrolSquadCard& elite = card_named("elite_fire");
+    require(horde.core.empty() && horde.weight == 24u);
+    require(horde.from_ticks == elite.from_ticks);
+    require(gs::patrol_card_min_cost(horde) == gs::patrol_card_min_cost(elite));
+    require(gs::patrol_card_full_cost(horde) == gs::patrol_card_full_cost(elite));
     require(points.cards.front().from_ticks == 0u);
     for (const gs::PatrolSquadCard& card : points.cards) {
         require(gs::patrol_card_full_cost(card) <= points.bank_points);
