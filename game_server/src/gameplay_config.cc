@@ -521,6 +521,10 @@ void hash_actor_template(
     }
     hash_scalar(hash, static_cast<std::uint32_t>(actor_template.has_seat ? 1u : 0u));
     hash_vec3(hash, actor_template.seat_offset);
+    hash_string(hash, actor_template.riding.mount_ref);
+    hash_string(hash, actor_template.riding.rider_status_ref);
+    hash_string(hash, actor_template.riding.mount_status_ref);
+    hash_scalar(hash, actor_template.riding.thrown_ticks);
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
     hash_float(hash, actor_template.stagger.decay_per_tick);
@@ -816,6 +820,7 @@ void hash_actor_template(
         hash_float(hash, node.spawn_radius);
         hash_scalar(hash, node.spawn_seed);
         hash_controller_spec(hash, node.spawn_controller);
+        hash_string(hash, node.spawn_mount_ref);
         hash_game_rule_hold(hash, node.hold_ticks, node.hold_radius, node.assault);
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_scalar(hash, node.patrol_combat ? 1u : 0u);
@@ -4406,6 +4411,7 @@ MapConfig map_config_from_yaml(
 void apply_catalog_world_rule_config(GameServerGameplayConfig* config);
 void resolve_agent_skills(GameServerGameplayConfig* config);
 void resolve_boss_phases(GameServerGameplayConfig* config);
+void resolve_riding(GameServerGameplayConfig* config);
 BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string& name);
 void apply_catalog_population_budget_config(
     const YAML::Node& document,
@@ -6195,6 +6201,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "immune_to",
             "body_boxes",
             "seat",
+            "riding",
             "stagger",
             "knockdown",
             "death_policy",
@@ -6294,6 +6301,28 @@ ActorTemplateConfig actor_template_from_yaml(
     if (const YAML::Node seat = node["seat"]) {
         actor_template.has_seat = true;
         actor_template.seat_offset = vec3_from_yaml(seat);
+    }
+    if (const YAML::Node riding = node["riding"]) {
+        reject_unknown_keys(
+            riding,
+            {"mount", "rider_status", "mount_status", "thrown_ticks"},
+            path,
+            source_kind,
+            KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR);
+        if (!riding["mount"] || !riding["rider_status"] || !riding["mount_status"] ||
+            !riding["thrown_ticks"]) {
+            throw std::runtime_error(
+                "actor riding needs mount, rider_status, mount_status and thrown_ticks: " +
+                actor_template.name);
+        }
+        AgentRidingConfig& config = actor_template.riding;
+        config.mount_ref = riding["mount"].as<std::string>();
+        config.rider_status_ref = riding["rider_status"].as<std::string>();
+        config.mount_status_ref = riding["mount_status"].as<std::string>();
+        config.thrown_ticks = riding["thrown_ticks"].as<std::uint32_t>();
+        if (config.mount_ref.empty() || config.thrown_ticks > KERNEL_MAX_KNOCKDOWN_RECOVERY_TICKS) {
+            throw std::runtime_error("actor riding is invalid: " + actor_template.name);
+        }
     }
     if (node["death_policy"]) {
         const std::string policy = node["death_policy"].as<std::string>();
@@ -8429,7 +8458,7 @@ EntityTemplateConfig entity_template_from_yaml(
                 reject_unknown_keys(
                     effect,
                     {"type", "group", "count", "entity_template", "position", "at", "radius", "seed",
-                     "behavior", "patrol_route"},
+                     "behavior", "mount", "patrol_route"},
                     path,
                     source_kind,
                     KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_GAME_RULE,
@@ -8449,6 +8478,9 @@ EntityTemplateConfig entity_template_from_yaml(
                 if (effect["position"] && effect["at"]) {
                     throw std::runtime_error(
                         "game_rule spawn_group takes position or at, not both: " + node_config.id);
+                }
+                if (effect["mount"]) {
+                    node_config.spawn_mount_ref = effect["mount"].as<std::string>();
                 }
                 node_config.spawn_position = effect["position"]
                     ? vec3_from_yaml(effect["position"])
@@ -8744,6 +8776,26 @@ std::uint32_t entity_template_ref_from_yaml(
     throw std::runtime_error("unknown entity_template name: " + value);
 }
 
+// A spawn source's `mount:`, which its `rider` arrives on: the one the rider's
+// own `riding:` block names, or none (0).
+std::uint32_t spawn_mount_id(
+    const std::string& mount_ref,
+    std::uint32_t rider_template_id,
+    const std::vector<EntityTemplateConfig>& entity_templates,
+    const std::string& where) {
+    if (mount_ref.empty()) {
+        return 0u;
+    }
+    for (const EntityTemplateConfig& rider : entity_templates) {
+        if (rider.actor_template_id == rider_template_id && rider.riding.mount_ref != mount_ref) {
+            throw std::runtime_error(
+                where + " mount " + mount_ref + " is not what " + rider.name +
+                "'s riding block names");
+        }
+    }
+    return entity_template_ref_from_yaml(YAML::Node(mount_ref), entity_templates);
+}
+
 void mirror_first_action(KernelActionTriggerDefinition* trigger);
 
 void resolve_projectile_entity_spawns(
@@ -8978,6 +9030,9 @@ std::vector<EntityTemplateConfig> load_entity_templates_from_source(
             const YAML::Node ref(node.spawn_entity_template_ref);
             node.spawn_entity_template_id =
                 entity_template_ref_from_yaml(ref, entity_templates);
+            node.spawn_mount_template_id = spawn_mount_id(
+                node.spawn_mount_ref, node.spawn_entity_template_id, entity_templates,
+                "game_rule spawn_group");
             // Not "must be an agent". A mission can legitimately place
             // something destructible as the objective itself -- a nest, a
             // fabricator, a generator -- and those are props. Two things it
@@ -13890,6 +13945,7 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
     }
     resolve_agent_skills(&config);
     resolve_boss_phases(&config);
+    resolve_riding(&config);
     config.actor_templates =
         actor_templates_from_entity_templates(config.entity_templates);
 
@@ -14054,6 +14110,44 @@ void resolve_boss_phases(GameServerGameplayConfig* config) {
             if (std::find(boss.weapon_ids.begin(), carried, weapon) == carried) {
                 fail("opening names a weapon it does not carry: " + std::to_string(weapon));
             }
+        }
+    }
+}
+
+// actor `riding:`: the mount and the two statuses, to ids.
+void resolve_riding(GameServerGameplayConfig* config) {
+    for (EntityTemplateConfig& rider : config->entity_templates) {
+        AgentRidingConfig& riding = rider.riding;
+        if (!riding.any()) continue;
+        const auto fail = [&](const std::string& what) {
+            throw std::runtime_error("actor riding " + what + ": " + rider.name);
+        };
+        const auto status_named = [&](const std::string& name) {
+            for (const StatusEffectTemplateConfig& status : config->status_effect_templates) {
+                if (status.name == name) return status.status_effect_id;
+            }
+            fail("names an unknown status: " + name);
+            return 0u;
+        };
+        const auto chases = [](const EntityTemplateConfig& agent) {
+            return agent.default_controller_role != AgentControllerRole::kNone &&
+                agent.default_controller_role != AgentControllerRole::kSentry;
+        };
+        riding.rider_status_id = status_named(riding.rider_status_ref);
+        riding.mount_status_id = status_named(riding.mount_status_ref);
+        riding.mount_template_id = entity_template_ref_from_yaml(
+            YAML::Node(riding.mount_ref), config->entity_templates);
+        const auto mount = std::find_if(
+            config->entity_templates.begin(), config->entity_templates.end(),
+            [&](const EntityTemplateConfig& candidate) {
+                return candidate.actor_template_id == riding.mount_template_id;
+            });
+        if (!mount->has_seat) fail("names a mount without a seat: " + riding.mount_ref);
+        if (!chases(rider) || !chases(*mount)) {
+            fail("takes two agents that walk, neither a sentry");
+        }
+        if (rider.vision.camp != mount->vision.camp) {
+            fail("names a mount of another camp: " + riding.mount_ref);
         }
     }
 }
@@ -15425,6 +15519,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.spawn.radius = authored_node.spawn_radius;
                 node.spawn.seed = authored_node.spawn_seed;
                 node.spawn.controller = authored_node.spawn_controller;
+                node.spawn.mount_template_id = authored_node.spawn_mount_template_id;
                 node.spawn.at = authored_node.spawn_at;
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;

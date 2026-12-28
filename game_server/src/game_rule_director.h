@@ -76,6 +76,8 @@ struct GameRuleSpawnEffectConfig {
     // following a route is the agent runtime's business, and turning
     // waypoints into a walkable path needs the navmesh, which the runtime owns.
     AgentControllerSpec controller;
+    // Non-zero: every member arrives on one of these. Both are in the group.
+    std::uint32_t mount_template_id = 0;
 };
 
 // Enemies sent at the players while a node is being held or counted down:

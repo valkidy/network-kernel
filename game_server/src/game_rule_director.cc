@@ -196,7 +196,13 @@ void GameRuleDirector::activate_node(
         };
         create_info.rotation = kIdentityRotation;
         std::uint32_t net_id = 0;
-        if (!Kernel_ServerCreateEntity(kernel, &create_info, &net_id) ||
+        std::uint32_t mount_net_id = 0;
+        KernelServerEntityCreateInfo mount_info = create_info;
+        mount_info.entity_template_id = node.spawn.mount_template_id;
+        if ((node.spawn.mount_template_id != 0u &&
+             (!Kernel_ServerCreateEntity(kernel, &mount_info, &mount_net_id) ||
+              mount_net_id == 0u)) ||
+            !Kernel_ServerCreateEntity(kernel, &create_info, &net_id) ||
             net_id == 0) {
             // A half-spawned wave can never be cleared, so it fails the rule
             // rather than sitting there waiting for a group that will never
@@ -211,9 +217,10 @@ void GameRuleDirector::activate_node(
             return;
         }
         group->member_net_ids.push_back(net_id);
-        if (!node.spawn.controller.empty()) {
+        if (mount_net_id != 0u) group->member_net_ids.push_back(mount_net_id);
+        if (!node.spawn.controller.empty() || mount_net_id != 0u) {
             spawned_controllers_.push_back(
-                SpawnedControllerSpec{net_id, node.spawn.controller});
+                SpawnedControllerSpec{net_id, node.spawn.controller, 0u, mount_net_id});
         }
     }
     spdlog::info(

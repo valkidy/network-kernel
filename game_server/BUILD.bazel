@@ -921,6 +921,18 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "mounted_warrior_test",
+    srcs = ["tests/mounted_warrior_test.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
 # How often, how fast and how well agents orbit on the forest demo's map.
 cc_test(
     name = "agent_orbit_report",
