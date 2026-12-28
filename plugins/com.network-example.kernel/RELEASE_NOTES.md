@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- updates warrior slam tells and animation timing
+- tunes king melee openings, slam windup, area and frequency
+
+
+0.7.0 release notes:
+
 - statically links OpenSSL in the macOS native plugin
 - sets the macOS deployment target to 12.0
 
