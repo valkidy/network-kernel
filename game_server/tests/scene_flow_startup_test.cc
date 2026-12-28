@@ -51,7 +51,7 @@ void require_impl(bool condition, int line, const char* text) {
 }
 #define require(condition) require_impl((condition), __LINE__, #condition)
 
-// The initial camp lists two levels only (demo.levels); 104 is it with all.
+// The initial camp lists three levels only (demo.levels); 104 is it with all.
 constexpr const char* kEntry = "gameplay_catalog.scene_104.yaml";
 constexpr const char* kLevel = "level_composed_mission";
 constexpr float kDt = 1.0f / 30.0f;
@@ -397,13 +397,13 @@ void listen_host(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP);
 
     // A client can list the levels from its own synced catalog.
-    require(GameServer_GetSceneTemplateCount(a->kernel) == 11u);  // levels 1-3, 8-14 and 16
+    require(GameServer_GetSceneTemplateCount(a->kernel) == 12u);  // levels 1-3, 8-14, 16 and 107
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
     require(GameServer_GetSceneTemplate(a->kernel, 1u, &info));
     require(info.template_id == index && std::string(info.name) == kLevel);
     require(std::string(info.display_name) == "Mission test");
-    require(!GameServer_GetSceneTemplate(a->kernel, 11u, &info));
+    require(!GameServer_GetSceneTemplate(a->kernel, 12u, &info));
 
     // The camp (0) and the test maps (100, and 103 the retired random level)
     // are scene templates but not levels: none is listed above, and asking
@@ -1346,6 +1346,102 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     stop(&world, server);
 }
 
+// Scene 107 from the initial camp's own list: the gingerbread mount on the
+// canopy and one on the ground, each about its business where it is put, and the
+// way home once two are dead, with more to come.
+void mount_forest(const std::vector<std::uint8_t>& bundle) {
+    World world;
+    const char* entry = "gameplay_catalog.yaml";
+    const CApiServer server = start_c_api(&world, true, 8252, bundle, entry);
+    Follower host{server.kernel, false, &bundle};
+    host.entry = entry;
+    world.followers.push_back(&host);
+    require(world.until([&] { return host.state.received; }, 5.0));
+    require(GameServer_GetSceneTemplateCount(server.kernel) == 3u);
+    GameServerSceneTemplateInfo info{};
+    info.struct_size = sizeof(info);
+    require(GameServer_GetSceneTemplate(server.kernel, 2u, &info));
+    require(info.template_id == 107u && std::string(info.display_name) == "Mount test (forest)");
+    const std::uint32_t player = player_of(server.kernel);
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    select_level(server.kernel, 107);
+    require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 60.0));
+    require(world.until([&] { return host.loaded.count(1u) == 1u; }, 30.0));
+    require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
+    const auto mounts = [&] {
+        std::vector<KernelServerEntityState> all(512);
+        for (auto& one : all) one.struct_size = sizeof(one);
+        all.resize(Kernel_ServerQueryEntities(server.kernel, KernelEntityType_Actor, all.data(), 512u));
+        std::vector<KernelServerEntityState> out;
+        for (const auto& one : all) {
+            if (one.entity_template_id == 48u && one.hp != 0u) out.push_back(one);
+        }
+        return out;
+    };
+    require(world.until([&] { return mounts().size() == 2u; }, 20.0));
+    const KernelVec3 arrived = world.state_of(player).position;
+    std::printf("mount forest: player at %.1f %.2f %.1f\n", arrived.x - 4096.0f, arrived.y, arrived.z);
+    require(std::fabs(arrived.y - 39.07f) < 0.5f);
+    // Held where it stands, so that no hit throws it off the platform: up
+    // there, then on the ground below.
+    KernelVec3 stand = arrived;
+    int hits = 0;
+    world.before_frame = [&] {
+        if (world.state_of(player).hp < 1000u) ++hits;
+        require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+        require(Kernel_ServerSetEntityTransform(server.kernel, player, &stand, &facing));
+    };
+    for (const bool up : {true, false}) {
+        const auto here = [&] {
+            for (const auto& one : mounts()) if ((one.position.y > 30.0f) == up) return one;
+            require(false && "no mount on this level");
+            return KernelServerEntityState{};
+        };
+        // Off the middle of the platform; and some way from the one below.
+        stand = up ? KernelVec3{4096.0f + 15.6f, arrived.y, 36.0f} : here().position;
+        if (!up) stand.x += 13.0f;
+        for (int frame = 0; frame < 30; ++frame) world.frame();
+        hits = 0;
+        float walked = 0.0f;
+        KernelVec3 last = here().position;
+        const float level = last.y;
+        for (int frame = 0; frame < 60 * 30; ++frame) {  // a minute of the game's
+            world.frame();
+            const KernelVec3 now = here().position;
+            walked += std::hypot(now.x - last.x, now.z - last.z);
+            require(std::fabs(now.y - level) < 4.0f);
+            last = now;
+        }
+        std::printf("mount forest: %s, from y %.2f, ran %.0f m, hit %d times\n",
+            up ? "canopy" : "ground", level, walked, hits);
+        require(walked > 60.0f);
+        require(hits >= 1);
+    }
+    require(host.state.flow != GAME_SERVER_SCENE_FLOW_RETURN_OPEN);
+    stand = arrived;
+    // Until they have gone: a mount's own step in the same tick puts it back.
+    std::vector<std::uint32_t> first;
+    for (const auto& one : mounts()) first.push_back(one.net_id);
+    require(world.until([&] {
+        for (const auto& one : mounts()) {
+            if (std::find(first.begin(), first.end(), one.net_id) == first.end()) continue;
+            const KernelVec3 under{one.position.x, -30.0f, one.position.z};
+            require(Kernel_ServerSetEntityTransform(server.kernel, one.net_id, &under, &facing));
+        }
+        return host.state.flow == GAME_SERVER_SCENE_FLOW_RETURN_OPEN;
+    }, 10.0));
+    require(world.until([&] { return mounts().size() == 2u; }, 10.0));
+    world.before_frame = nullptr;
+    require(Kernel_ServerSetEntityHealth(server.kernel, player, 1000u));
+    std::printf("mount forest: way home at %.1f %.2f %.1f\n",
+        host.state.gate.x - 4096.0f, host.state.gate.y, host.state.gate.z);
+    require(std::fabs(host.state.gate.y - 39.07f) < 1.5f);
+    require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
+    require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_CAMP; }, 30.0));
+    world.followers.clear();
+    stop(&world, server);
+}
+
 int main() {
     const std::vector<std::uint8_t> bundle = read_bundle();
     const std::uint16_t index = level_index(bundle);
@@ -1356,6 +1452,7 @@ int main() {
     joiner_with_level_out_of_revives(bundle);
     camp_level_terminal(bundle, index);
     level_as_start_scene(bundle);
+    mount_forest(bundle);
     // Scene 14, whose map is fixed (seven altars, all three staffs, two altars on
     // the canopy, one of them a hold), all the way; again with no altar lit and
     // the king left alive; and scene 16 on another seven, with what 14 lacks: the
