@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds forest scene 107 with the gingerbread mount to the camp level list
+
+
+0.7.0 release notes:
+
 - aligns managed ABI 117 body boxes and effect immunity with safe template marshaling
 - adds the riderless gingerbread mount with orbit and charge behavior
 
