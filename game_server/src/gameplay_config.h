@@ -323,6 +323,12 @@ struct AgentSkillConfig {
     std::uint32_t shots_base = 0;
     std::uint32_t shots_per_player = 0;
     std::uint32_t shots_max = 0;
+    // Weapon skills only: `rooted: true` plants its feet from the swing's
+    // start to the end of its recovery, turning to keep the target in front
+    // until `turn_lock_ticks` before the first commit. From there neither its
+    // facing nor its aim moves, so whoever steps aside is missed.
+    bool rooted = false;
+    std::uint32_t turn_lock_ticks = 0;
 };
 
 // `boss_phases` (W5b, K1, M1, M5, K5): what a boss does as its health falls.
@@ -1309,6 +1315,11 @@ const ActorTemplateConfig* find_actor_template(
     const GameServerGameplayConfig& config,
     std::uint32_t actor_template_id);
 std::uint8_t active_weapon_id(const ActorTemplateConfig& actor_template);
+
+// The first commit's offset in the weapon's fire action, zero with no weapon.
+std::uint32_t weapon_commit_offset_ticks(
+    const GameServerGameplayConfig& config,
+    std::uint16_t weapon_id);
 
 // How long `weapon_id`'s fire action charges before a release casts it
 // (trigger_mode charge, design D21): its commit_offset_ticks. 0 for any other

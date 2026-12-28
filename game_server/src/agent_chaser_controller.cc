@@ -1676,9 +1676,20 @@ void AgentChaserController::tick(
                 const std::uint32_t bit = 1u << agent.weapon_skill;
                 agent.weapon_skills_armed &= ~bit;
                 start_cast(frame, fired, entity_state, perception, &agent);
+                agent.rooted_instance_id =
+                    fired.rooted ? entity_state.action.action_instance_id : 0u;
+                agent.rooted_turn_ticks_left = fired.turn_ticks;
                 if (fired.when.once) agent.weapon_skills_used_once |= bit;
             }
         }
+
+        // A rooted swing under way: no step until it is over, and no turn
+        // either once its direction is locked.
+        const bool rooted = agent.rooted_instance_id != 0u &&
+            entity_state.action.action_instance_id == agent.rooted_instance_id &&
+            entity_state.action.phase != KernelActionPhase_None;
+        const bool turn_locked = rooted && agent.rooted_turn_ticks_left == 0u;
+        if (rooted && !turn_locked) --agent.rooted_turn_ticks_left;
 
         // M2: a cast under way aims each commit at the next player it shares
         // them with, while that player is in sight, and lets go once it has
@@ -2005,6 +2016,22 @@ void AgentChaserController::tick(
             if (--agent.charge_windup_ticks == 0u && target_state != nullptr) {
                 release_charge(kernel, config_, &agent, target_state->position);
             }
+        } else if (is_pursuing(agent.sentry.state) && rooted) {
+            // Mid-swing with its feet planted: it neither follows a target
+            // that walks off nor breaks into a charge or a leap at it, and one
+            // out of sight is looked for once the swing is over.
+            agent.sentry.state = AgentSentryState::kAttack;
+            if (has_visible_target) {
+                agent.sentry.lost_target_ticks = 0;
+                should_update_rotation =
+                    agent_steering::facing_rotation_from_vision_toward(
+                        agent.position,
+                        perception.target_position,
+                        perception.vision_forward,
+                        entity_state.rotation,
+                        &desired_rotation) ||
+                    should_update_rotation;
+            }
         } else if (is_pursuing(agent.sentry.state) && agent.retreating &&
                    chase.retreat.style == AgentRetreatStyle::kTurnAndRun) {
             // Running from the target with its back to it, then turning back
@@ -2298,6 +2325,13 @@ void AgentChaserController::tick(
                 should_update_rotation;
         }
 
+        // Whatever it was about -- searching, going home -- waits for the swing.
+        if (rooted) {
+            move = KernelVec2{0.0f, 0.0f};
+            sprint = false;
+        }
+        if (turn_locked) should_update_rotation = false;
+
         if (!is_zero_move(move)) {
             agent.animation_state = sentry_config.animation_attack;
             agent.velocity = KernelVec3{
@@ -2340,6 +2374,9 @@ void AgentChaserController::tick(
             // to turn the agent away from the target it is shooting at.
             input.aim_dir = ActorIntentExecutor(in_hand).input_aim_direction(
                 kernel, agent.net_id, aim_perception);
+            // A swing lands where the input aims, so a locked one aims where
+            // the body is left facing, not at the target.
+            if (turn_locked) input.aim_dir = perception.vision_forward;
             // Shots counted out (M2): let go, which ends a cancel_on_release
             // cast into its recovery.
             if (release_cast) {

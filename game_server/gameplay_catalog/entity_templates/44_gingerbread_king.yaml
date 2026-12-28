@@ -63,6 +63,11 @@ ai:
   # king_advanced past 80%, king_phase_low past 20%, king_hold while he
   # holds back (single fire balls only, M1). Cooldowns: lightning < fire
   # ball < ice cone; an advanced spell's is about 1.75x its single one's.
+  #
+  # Ice and lightning go off at any distance (2026-12-28): both mark the ground
+  # first, so they can be walked out of even beside him. The fire ball keeps its
+  # 4.8 m, nearer it lands before anyone can move. With nothing but the staff
+  # under 4.8 m he slammed three times in four at a player who stayed close.
   skills:
     # P1: single spells.
     - use: {type: weapon, value: 141}
@@ -70,11 +75,11 @@ ai:
       cooldown_ticks: 165
       weight: 3
     - use: {type: weapon, value: 142}
-      when: {range_meters: {min: 4.8, max: 24.0}, missing_status: king_advanced}
+      when: {range_meters: {max: 24.0}, missing_status: king_advanced}
       cooldown_ticks: 270
       weight: 3
     - use: {type: weapon, value: 143}
-      when: {range_meters: {min: 10.0, max: 35.0}, missing_status: king_advanced}
+      when: {range_meters: {max: 35.0}, missing_status: king_advanced}
       cooldown_ticks: 105
       weight: 2
     # Holding back, in any phase: the single fire ball alone.
@@ -82,11 +87,15 @@ ai:
       when: {range_meters: {min: 4.8, max: 26.0}, status: king_hold}
       cooldown_ticks: 165
       weight: 3
-    # Inside the slam cone's 5 m.
+    # Inside the slam cone's 4 m. The rare answer to being crowded: rooted for
+    # the whole swing, its direction locked 8 ticks before the hit, as the
+    # warrior's (29). The cooldown runs from the swing's start.
     - use: {type: weapon, value: 144}
-      when: {range_meters: {max: 4.7}, missing_status: king_hold}
-      cooldown_ticks: 60
-      weight: 4
+      when: {range_meters: {max: 3.7}, missing_status: king_hold}
+      cooldown_ticks: 450
+      weight: 1
+      rooted: true
+      turn_lock_ticks: 8
     # P2 / P3: advanced spells.
     # M2: each shot at the next player in sight; ice cone and lightning
     # count their shots by the players in sight: ice cone one volley of three
@@ -97,13 +106,13 @@ ai:
       cooldown_ticks: 285
       weight: 3
     - use: {type: weapon, value: 146}
-      when: {range_meters: {min: 4.8, max: 24.0}, status: king_advanced, missing_status: king_hold}
+      when: {range_meters: {max: 24.0}, status: king_advanced, missing_status: king_hold}
       spread: true
       shots: {base: 0, per_player: 1, max: 5}
       cooldown_ticks: 470
       weight: 3
     - use: {type: weapon, value: 147}
-      when: {range_meters: {min: 10.0, max: 35.0}, status: king_advanced, missing_status: king_hold}
+      when: {range_meters: {max: 35.0}, status: king_advanced, missing_status: king_hold}
       spread: true
       shots: {base: 5, per_player: 1, max: 8}
       cooldown_ticks: 180
