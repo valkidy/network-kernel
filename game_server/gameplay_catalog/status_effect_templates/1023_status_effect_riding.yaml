@@ -1,0 +1,12 @@
+# On an agent that rides another (an actor's `riding:` block), from the seat
+# until it is thrown. Does nothing itself: a skill asks for it (`when: {status:
+# riding}`, or missing_status). Put on and taken off by game_server; an hour
+# outlasts any match.
+id: 1023
+name: riding
+kind: status_effect
+channel: riding
+duration_ticks: 108000
+interval_ticks: 0
+replace_policy: replace
+triggers: {}

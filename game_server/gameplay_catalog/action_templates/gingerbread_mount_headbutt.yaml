@@ -1,0 +1,13 @@
+id: 4177
+name: gingerbread_mount_headbutt
+# 90 ticks, 3 s, standing still (the skill is `rooted`). Timed to the client's
+# headbutt clip: 60 drawn back, head down; the hit; 30 of recovery.
+trigger_mode: press
+# A stagger in the wind-up ends it with nothing dealt.
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 60
+commit_interval_ticks: 61
+max_commit_count: 1
+recovery_ticks: 30
+hold_input_timeout_ticks: 0

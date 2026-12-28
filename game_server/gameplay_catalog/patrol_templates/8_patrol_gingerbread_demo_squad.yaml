@@ -23,7 +23,8 @@ where:
   # max_live_points below. It still has to have the points.
   floor_interval_ticks: 1800
 seed: 7741
-# Points price a squad: gingerbread 1, warrior 3, mage 4 is the reference the
+# Points price a squad: gingerbread 1, warrior 3, mage 4, a warrior and its
+# mount 7 is the reference the
 # cards are priced from, not a rule anything applies.
 point_budget:
   # A lone player's income and how many points may be alive near them, by
@@ -41,9 +42,9 @@ point_budget:
   extra_member_share: 0.5
   # What another group's combat share may raise a group to: twice its own.
   transfer_cap: 2.0
-  # Unspent points one player may hold: the dearest card, full. Hiding for
-  # five minutes does not bank five minutes of squads.
-  bank_points: 12
+  # Unspent points one player may hold: the dearest card's least, three
+  # horsemen. Hiding for five minutes does not bank five minutes of squads.
+  bank_points: 21
   # Across every group, so four players apart do not field 240 points.
   max_live_points: 120
   # A group in an altar hold (a game rule node marked patrol_combat) earns
@@ -135,6 +136,14 @@ squad_cards:
     weight: 24
     from_ticks: 10800                                                    # 6:00
     fill: {entity_template: gingerbread, min: 10, max: 12, points_each: 1}  # 10-12
+  # Nothing but horsemen, three at the least. A lone player's wallet holds just
+  # three, so four take two players. 10:00: live_points is 26 by then; earlier
+  # there would have to be next to nothing else alive.
+  - name: cavalry
+    weight: 4
+    from_ticks: 18000                                                    # 10:00
+    formation_spacing_meters: 4.0
+    fill: {entity_template: gingerbread_warrior, mount: gingerbread_mount, min: 3, max: 4, points_each: 7}  # 21-28
 formation_spacing_meters: 1.5
 # Below the slowest member's patrol speed. gingerbread walks at 1.26 m/s
 # and the warrior at 1.20; a cursor faster than either would leave that

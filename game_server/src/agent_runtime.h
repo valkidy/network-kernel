@@ -268,6 +268,9 @@ struct SpawnedControllerSpec {
     // The agent that spawned it, when one did (a spawner's carrier): whose
     // target an inherited hunter takes.
     std::uint32_t source_net_id = 0;
+    // The agent made with it for it to ride (mount_agent). It is asked the
+    // same thing: seated, it is the one that walks.
+    std::uint32_t mount_net_id = 0;
 };
 
 // The most skills one agent may carry (AI plan D13).
@@ -411,6 +414,15 @@ struct AgentSkillCondition {
 
 struct AgentRuntimeState {
     std::uint32_t net_id = 0;
+    // On another agent's back (AgentRuntimeManager::mount_agent): it chooses
+    // whom the two of them fight, through the mount's eyes, and never walks,
+    // leaps or charges -- the mount does. Kept after it is thrown, with
+    // `riding` false: which one was its.
+    std::uint32_t mount_net_id = 0;
+    bool riding = false;
+    // Carrying one: it sees whom its rider fights, and nobody else.
+    std::uint32_t rider_net_id = 0;
+    std::uint32_t rider_target = 0;
     // Selects which controller and which tuning this agent runs under; agents
     // spawned from different templates share one runtime list.
     std::uint32_t actor_template_id = 0;

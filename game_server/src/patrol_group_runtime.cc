@@ -116,9 +116,19 @@ void PatrolGroupRuntime::tick(
         // and it makes the leash useless, because the slot being chased would
         // run away as fast as the pursuit dragged the member off it.
         group.holding = false;
+        group.released_fighting = false;
+        const auto released = [&group](std::uint32_t net_id) {
+            return std::find(group.released.begin(), group.released.end(), net_id) !=
+                group.released.end();
+        };
         const AgentRuntimeState* alerting = nullptr;
         for (const std::uint32_t net_id : group.member_net_ids) {
             const AgentRuntimeState* member = find_agent(agents, index, net_id);
+            if (released(net_id)) {
+                group.released_fighting = group.released_fighting ||
+                    (member != nullptr && is_engaged(member->sentry.state));
+                continue;
+            }
             if (member != nullptr && is_engaged(member->sentry.state)) {
                 group.holding = true;
                 // Hearsay is not passed on. Two members alerting each other as
@@ -145,7 +155,8 @@ void PatrolGroupRuntime::tick(
             const AgentSentryRuntimeState source = alerting->sentry;
             for (const std::uint32_t net_id : group.member_net_ids) {
                 AgentRuntimeState* member = find_agent(agents, index, net_id);
-                if (member == nullptr || member->sentry.state != AgentSentryState::kIdle) {
+                if (member == nullptr || released(net_id) ||
+                    member->sentry.state != AgentSentryState::kIdle) {
                     continue;
                 }
                 // No slot yet is a squad on its first tick, placing it comes below.
@@ -212,7 +223,7 @@ void PatrolGroupRuntime::tick(
              ++member) {
             AgentRuntimeState* agent =
                 find_agent(agents, index, group.member_net_ids[member]);
-            if (agent == nullptr) {
+            if (agent == nullptr || released(agent->net_id)) {
                 continue;
             }
             const KernelVec3 offset = rotate_into_heading(
@@ -250,6 +261,17 @@ const PatrolGroup* PatrolGroupRuntime::find_group(std::uint32_t group_id) const 
             return group.group_id == group_id;
         });
     return found == groups_.end() ? nullptr : &*found;
+}
+
+void PatrolGroupRuntime::release_member(std::uint32_t net_id) {
+    for (PatrolGroup& group : groups_) {
+        if (std::find(group.member_net_ids.begin(), group.member_net_ids.end(), net_id) !=
+                group.member_net_ids.end() &&
+            std::find(group.released.begin(), group.released.end(), net_id) ==
+                group.released.end()) {
+            group.released.push_back(net_id);
+        }
+    }
 }
 
 void PatrolGroupRuntime::remove_group(std::uint32_t group_id) {

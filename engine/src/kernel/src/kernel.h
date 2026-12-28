@@ -427,6 +427,10 @@ public:
         std::uint32_t status_effect_id,
         std::uint32_t duration_ticks);
     bool server_remove_status_effect(NetId net_id, std::uint32_t status_effect_id);
+    bool server_mount_entity(
+        NetId rider_net_id,
+        NetId mount_net_id,
+        std::uint32_t thrown_recovery_ticks);
     bool server_set_entity_portal_blocked(NetId net_id, bool blocked);
     float fall_death_height() const { return fall_death_height_; }
     bool server_submit_entity_input(NetId net_id, const KernelPlayerInput& input);

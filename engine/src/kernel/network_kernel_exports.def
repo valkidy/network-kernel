@@ -93,6 +93,7 @@ EXPORTS
     Kernel_ServerSetFallDeathHeight
     Kernel_ServerApplyStatusEffect
     Kernel_ServerRemoveStatusEffect
+    Kernel_ServerMountEntity
     Kernel_ServerSetEntityPortalBlocked
     Kernel_AddStaticSceneSlot
     Kernel_RemoveStaticSceneSlot

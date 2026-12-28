@@ -5,6 +5,11 @@
 #include <stdint.h>
 
 /*
+ * 118: riding (docs/MOUNTED_WARRIOR_PLAN_20261228.md M4).
+ *     KernelEntityTemplateDefinition gained has_seat and seat_offset: where on
+ *     an actor another actor sits, once Kernel_ServerMountEntity puts it there.
+ *     carrier_entity_id, which named a carried prop's carrier, now names a
+ *     rider's mount on an actor. Appended; no snapshot or packet layout change.
  * 117: mounts (docs/MOUNTED_WARRIOR_PLAN_20261228.md M1).
  *     KernelEntityTemplateDefinition gained immune_effects (which kinds of
  *     effect never land on the actor, however strong) and body_boxes: boxes
@@ -490,7 +495,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 117u
+#define KERNEL_ABI_VERSION 118u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -3624,6 +3629,12 @@ struct KernelEntityTemplateDefinition {
      * must be bounds that hold them all. They take its layer. */
     uint32_t body_box_count;
     KernelBodyBoxDefinition body_boxes[KERNEL_MAX_BODY_BOXES];
+    /* Actors only (ABI 118). Nonzero when another actor can ride this one
+     * (Kernel_ServerMountEntity): the rider's origin is then seat_offset from
+     * this actor's, turned with it. In the actor's own frame, as body_boxes
+     * are. */
+    uint32_t has_seat;
+    KernelVec3 seat_offset;
 };
 
 /* Who a trigger volume counts, within its overlap_trigger_mask (ABI 103). */

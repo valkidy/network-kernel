@@ -317,7 +317,7 @@ void bundle_templates() {
     }
     // The mages come in four, so mage_cover and elite are a card per kind; the
     // horde is the elite's price in gingerbread alone, from when it unlocks.
-    require(points.cards.size() == 11u);
+    require(points.cards.size() == 12u);
     const auto card_named = [&](const std::string& name) -> const gs::PatrolSquadCard& {
         const auto found = std::find_if(points.cards.begin(), points.cards.end(),
             [&](const gs::PatrolSquadCard& card) { return card.name == name; });
@@ -330,9 +330,16 @@ void bundle_templates() {
     require(horde.from_ticks == elite.from_ticks);
     require(gs::patrol_card_min_cost(horde) == gs::patrol_card_min_cost(elite));
     require(gs::patrol_card_full_cost(horde) == gs::patrol_card_full_cost(elite));
+    const gs::PatrolSquadCard& cavalry = card_named("cavalry");
+    require(cavalry.fill.mount_template_id == 48u && cavalry.fill.entity_template_id == 29u);
+    require(gs::patrol_card_min_cost(cavalry) == points.bank_points);
+    require(gs::patrol_card_agents(cavalry, 3u) == 6u);
+    // Six agents' room for three of them; five is no card at all.
+    require(gs::patrol_card_fill(cavalry, 28.0f, 28.0f, 28.0f, 7u) == 3u);
+    require(!gs::patrol_card_fill(cavalry, 28.0f, 28.0f, 28.0f, 5u).has_value());
     require(points.cards.front().from_ticks == 0u);
     for (const gs::PatrolSquadCard& card : points.cards) {
-        require(gs::patrol_card_full_cost(card) <= points.bank_points);
+        require(gs::patrol_card_min_cost(card) <= points.bank_points);
     }
     require(points.combat_income_share == 0.5f && points.combat_exit_ticks == 300u);
     const auto boss_rule = std::find_if(boss.game_rules.begin(), boss.game_rules.end(), [&](const gs::GameRuleConfig& r) {

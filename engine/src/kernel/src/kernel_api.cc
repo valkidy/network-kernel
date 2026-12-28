@@ -1498,6 +1498,18 @@ bool Kernel_ServerRemoveStatusEffect(
     });
 }
 
+bool Kernel_ServerMountEntity(
+    KernelHandle* kernel,
+    uint32_t rider_net_id,
+    uint32_t mount_net_id,
+    uint32_t thrown_recovery_ticks) {
+    return abi_call("Kernel_ServerMountEntity", false, [&]() {
+        return kernel != nullptr &&
+               kernel->engine->server_mount_entity(
+                   rider_net_id, mount_net_id, thrown_recovery_ticks);
+    });
+}
+
 bool Kernel_ServerSetFallDeathHeight(KernelHandle* kernel, float height_meters) {
     return abi_call("Kernel_ServerSetFallDeathHeight", false, [&]() {
         return kernel != nullptr &&

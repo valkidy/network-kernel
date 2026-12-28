@@ -155,6 +155,9 @@ std::string validate_patrol_point_budget(const PatrolPointBudgetConfig& budget) 
         if (patrol_card_core_count(card) + card.fill.min_count == 0) {
             return named + " must put out at least one member";
         }
+        if (!finite_non_negative(card.formation_spacing_meters)) {
+            return named + " formation_spacing_meters must be at least zero";
+        }
         const float least = patrol_card_min_cost(card);
         if (least <= 0.0f) {
             return named + " must cost more than zero";
@@ -210,6 +213,14 @@ std::uint32_t patrol_card_core_count(const PatrolSquadCard& card) {
     return count;
 }
 
+std::uint32_t patrol_card_agents(const PatrolSquadCard& card, std::uint32_t fill) {
+    std::uint32_t agents = fill * card.fill.agents_each();
+    for (const SpawnCompositionEntry& entry : card.core) {
+        agents += entry.min_count * entry.agents_each();
+    }
+    return agents;
+}
+
 float patrol_card_min_cost(const PatrolSquadCard& card) {
     return card.core_points +
         static_cast<float>(card.fill.min_count) * card.fill_points_each;
@@ -256,14 +267,14 @@ std::optional<std::uint32_t> patrol_card_fill(
     float room_points,
     float bank_points,
     std::uint32_t agent_room) {
-    const std::uint32_t core_count = patrol_card_core_count(card);
-    if (agent_room < core_count) {
+    const std::uint32_t core_agents = patrol_card_agents(card, 0u);
+    if (agent_room < core_agents) {
         return std::nullopt;
     }
     std::int64_t fill = card.fill.entity_template_id == 0 ? 0 : card.fill.max_count;
     fill = std::min(fill, fill_within(card, room_points));
     fill = std::min(fill, fill_within(card, bank_points));
-    fill = std::min<std::int64_t>(fill, agent_room - core_count);
+    fill = std::min<std::int64_t>(fill, (agent_room - core_agents) / card.fill.agents_each());
     if (fill < static_cast<std::int64_t>(card.fill.min_count)) {
         return std::nullopt;
     }

@@ -142,6 +142,14 @@ public:
         std::uint32_t target_net_id,
         SentryPerceptionSnapshot* snapshot);
 
+    // Gives `snapshot` whatever `eyes_net_id`, its mount, has picked out; what
+    // it sees itself stands when the mount sees nobody.
+    static void see_through(
+        KernelHandle* kernel,
+        const PerceptionFrame& frame,
+        std::uint32_t eyes_net_id,
+        SentryPerceptionSnapshot* snapshot);
+
     static ai::AIContext build_sentry_context(
         const SentryPerceptionSnapshot& snapshot,
         std::uint8_t weapon_id);

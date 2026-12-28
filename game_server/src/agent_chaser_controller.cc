@@ -1683,7 +1683,10 @@ void AgentChaserController::tick(
             if (cooldown > 0u) --cooldown;
         }
         // Its approach, drawn once and kept (item 21).
-        const AgentApproachTuning& approach = config_.chase.approach;
+        // Not of a rider's making: the mount does the walking (`riding`).
+        static const AgentApproachTuning kSeatedApproach{};
+        const AgentApproachTuning& approach =
+            agent.riding ? kSeatedApproach : config_.chase.approach;
         if (approach_on(approach) && agent.approach_style == 0u) {
             const AgentApproachStyle style = draw_approach_style(approach, &agent);
             agent.approach_style = static_cast<std::uint8_t>(style);
@@ -1703,7 +1706,7 @@ void AgentChaserController::tick(
         AgentChaseTuning tuned_chase;
         const bool chase_tuned = agent.chase_stop_override_meters > 0.0f ||
             agent.chase_resume_override_meters > 0.0f ||
-            agent.retreat_trigger_override_meters > 0.0f;
+            agent.retreat_trigger_override_meters > 0.0f || agent.riding;
         if (chase_tuned) {
             tuned_chase = config_.chase;
             if (agent.chase_stop_override_meters > 0.0f) {
@@ -1716,6 +1719,8 @@ void AgentChaserController::tick(
                 tuned_chase.retreat.trigger_distance_meters =
                     agent.retreat_trigger_override_meters;
             }
+            // In the saddle it neither backs off nor turns to run.
+            if (agent.riding) tuned_chase.retreat = AgentRetreatTuning{};
         }
         const AgentChaseTuning& chase = chase_tuned ? tuned_chase : config_.chase;
         if (agent.retreat_cooldown_ticks > 0u) {
@@ -1735,7 +1740,13 @@ void AgentChaserController::tick(
             continue;
         }
         const AgentBehavior& behavior = agent_behavior_for(agent);
-        if (const std::uint32_t locked = behavior.locked_target(agent)) {
+        if (agent.riding) {
+            AiPerceptionAdapter::see_through(kernel, frame, agent.mount_net_id, &perception);
+        }
+        if (agent.rider_net_id != 0u) {
+            AiPerceptionAdapter::focus_on_target(
+                kernel, frame, agent.net_id, agent.rider_target, &perception);
+        } else if (const std::uint32_t locked = behavior.locked_target(agent)) {
             AiPerceptionAdapter::focus_on_target(
                 kernel, frame, agent.net_id, locked, &perception);
         }
@@ -1917,7 +1928,9 @@ void AgentChaserController::tick(
         // it is made before the pursuit states get to look at what they can
         // see. Without it the leash could only be enforced on a tick where
         // vision happened to break.
-        if (leash_exceeded(
+        // Not a rider's to decide: it goes where its mount does.
+        if (!agent.riding &&
+            leash_exceeded(
                 has_visible_target ? behavior.leash_in_sight_meters(config_)
                                    : behavior.leash_meters(config_),
                 agent) &&
@@ -2261,7 +2274,7 @@ void AgentChaserController::tick(
                 // agent from this tick, and a leap must not carry it off.
                 // Neither starts while it backs away, nor during a run-up for
                 // a ledge leap; the tick the run-up ends, the leap may go.
-                if (agent.retreating || sidestepped) {
+                if (agent.retreating || sidestepped || agent.riding) {
                 } else if (target_state != nullptr &&
                     step_ledge_runup(target_state->position, &agent, &move)) {
                 } else if (target_state != nullptr &&
@@ -2441,11 +2454,12 @@ void AgentChaserController::tick(
         }
 
         // Whatever it was about -- searching, going home -- waits for the swing.
-        if (rooted) {
+        if (rooted || agent.riding) {
             move = KernelVec2{0.0f, 0.0f};
             sprint = false;
         }
-        if (turn_locked) should_update_rotation = false;
+        // A rider faces the way its mount does; it only aims.
+        if (turn_locked || agent.riding) should_update_rotation = false;
 
         if (!is_zero_move(move)) {
             agent.animation_state = sentry_config.animation_attack;

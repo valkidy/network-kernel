@@ -1712,7 +1712,7 @@ bool execute_action_graph_commands(
             // carry it out through the walls with the shelter still on it.
             if (world.registry().get<EntityKind>(target).type !=
                     EntityType::kActor ||
-                world.registry().all_of<Sheltered>(target) ||
+                world.registry().any_of<Sheltered, Riding>(target) ||
                 immune_to_effect(world, target, KERNEL_IMMUNE_EFFECT_PULL)) {
                 continue;
             }
@@ -1764,8 +1764,9 @@ bool execute_action_graph_commands(
         if (const auto* impulse =
                 std::get_if<ActionApplyImpulseCommand>(&command)) {
             const entt::entity target = *world.find_entity(impulse->target);
-            // Not an occupant, for the reason apply_pull gives above.
-            if (world.registry().all_of<Sheltered>(target) ||
+            // Not an occupant, for the reason apply_pull gives above, nor a
+            // rider, which only its mount moves.
+            if (world.registry().any_of<Sheltered, Riding>(target) ||
                 immune_to_effect(world, target, KERNEL_IMMUNE_EFFECT_IMPULSE)) {
                 continue;
             }
@@ -2062,7 +2063,8 @@ KernelEntityLifecycleEventType lifecycle_type_for_despawn_reason(
 
 bool immune_to_status(
     const World& world, entt::entity entity, std::uint32_t status_effect_id) {
-    if (!world.registry().all_of<EffectImmunity>(entity)) {
+    const bool riding = world.registry().all_of<Riding>(entity);
+    if (!riding && !world.registry().all_of<EffectImmunity>(entity)) {
         return false;
     }
     const RuntimeStatusEffectTemplate* status =
@@ -2074,10 +2076,20 @@ bool immune_to_status(
         status->on_apply_binding->graph.actions.begin(),
         status->on_apply_binding->graph.actions.end(),
         [&](const ActionGraphAction& action) {
+            const auto* block = std::get_if<ActionApplyBlockActionsDefinition>(&action);
+            // Whatever would hold, root, slip or slow a rider: its mount moves
+            // it, and it must not carry one of these off when it is thrown.
+            if (riding &&
+                ((block != nullptr && block->movement) ||
+                 std::holds_alternative<ActionApplySuspendMovementDefinition>(action) ||
+                 std::holds_alternative<ActionApplyHoverMovementDefinition>(action) ||
+                 std::holds_alternative<ActionApplySlipDefinition>(action) ||
+                 std::holds_alternative<ActionApplySpeedModifierDefinition>(action))) {
+                return true;
+            }
             if (std::holds_alternative<ActionApplySuspendMovementDefinition>(action)) {
                 return immune_to_effect(world, entity, KERNEL_IMMUNE_EFFECT_SUSPEND);
             }
-            const auto* block = std::get_if<ActionApplyBlockActionsDefinition>(&action);
             return block != nullptr && block->movement &&
                 immune_to_effect(world, entity, KERNEL_IMMUNE_EFFECT_PARALYSIS);
         });
@@ -4021,7 +4033,7 @@ bool EntityStateSystem::start_leap(
         registry.get<EntityKind>(*entity).type != EntityType::kActor ||
         // An AI move. A player's flight would need its own prediction.
         registry.all_of<PlayerTag>(*entity) ||
-        registry.all_of<Sheltered>(*entity) ||
+        registry.any_of<Sheltered, Riding>(*entity) ||
         registry.any_of<LeapLockout, ChargeLockout>(*entity) ||
         registry.all_of<HeldInSuspension>(*entity) ||
         active_suspension(world, *entity) != nullptr ||
@@ -4100,6 +4112,152 @@ bool EntityStateSystem::start_leap(
     return true;
 }
 
+bool EntityStateSystem::mount(
+    KernelEngine& engine,
+    NetId rider_net_id,
+    NetId mount_net_id,
+    std::uint32_t thrown_recovery_ticks) const {
+    if (!engine.running_ || !is_server_mode(engine.config_.mode) ||
+        rider_net_id == 0u || mount_net_id == 0u || rider_net_id == mount_net_id ||
+        thrown_recovery_ticks > KERNEL_MAX_KNOCKDOWN_RECOVERY_TICKS) {
+        return false;
+    }
+    World& world = engine.world_;
+    entt::registry& registry = world.registry();
+    const std::uint32_t tick = engine.current_tick();
+    // What both have to be: an agent that is its own to move.
+    const auto free_agent = [&](std::optional<entt::entity> entity) {
+        if (!entity.has_value() ||
+            !registry.all_of<EntityKind, Transform, Velocity, MovementState>(*entity) ||
+            registry.get<EntityKind>(*entity).type != EntityType::kActor ||
+            registry.all_of<PlayerTag>(*entity) ||
+            registry.any_of<Sheltered, Riding, LeapLockout, ChargeLockout,
+                            HeldInSuspension>(*entity) ||
+            active_suspension(world, *entity) != nullptr ||
+            is_staggered(world, *entity, tick) || is_slipping(world, *entity)) {
+            return false;
+        }
+        const Health* health = registry.try_get<Health>(*entity);
+        const ImpulseLockout* lockout = registry.try_get<ImpulseLockout>(*entity);
+        return !(health != nullptr && health->max_hp > 0u && health->hp == 0u) &&
+            !(lockout != nullptr && tick < lockout->until_tick);
+    };
+    const std::optional<entt::entity> rider = world.find_entity(rider_net_id);
+    const std::optional<entt::entity> mount = world.find_entity(mount_net_id);
+    if (!free_agent(rider) || !free_agent(mount) || !seat_of(engine, *mount).has_value()) {
+        return false;
+    }
+    for (const auto [other, carried, seated] :
+         registry.view<CarriedBy, Riding>().each()) {
+        (void)other;
+        (void)seated;
+        if (carried.carrier_entity_id == mount_net_id ||
+            carried.carrier_entity_id == rider_net_id) {
+            return false;
+        }
+    }
+    registry.emplace_or_replace<CarriedBy>(*rider, CarriedBy{mount_net_id});
+    Riding& riding =
+        registry.emplace_or_replace<Riding>(*rider, Riding{thrown_recovery_ticks});
+    for (const ColliderInstance& collider : world.collider_registry().instances()) {
+        if (collider.entity_net_id == mount_net_id &&
+            (collider.purpose_flags & KernelColliderPurpose_Movement) != 0u) {
+            riding.mount_radius = std::max(riding.mount_radius, collider.radius);
+        }
+    }
+    clear_stagger(world, *rider);
+    engine.queue_prop_state_change(rider_net_id);
+    settle_riders(engine);
+    return true;
+}
+
+std::optional<glm::vec3> EntityStateSystem::seat_of(
+    const KernelEngine& engine, entt::entity mount) const {
+    const EntityTemplateRef* template_ref =
+        engine.world_.registry().try_get<EntityTemplateRef>(mount);
+    const KernelEntityTemplateDefinition* entity_template = template_ref == nullptr
+        ? nullptr
+        : find_entity_template(
+              engine.entity_templates_, template_ref->entity_template_id);
+    if (entity_template == nullptr || entity_template->has_seat == 0u) {
+        return std::nullopt;
+    }
+    return from_kernel_vec3(entity_template->seat_offset);
+}
+
+void EntityStateSystem::settle_riders(KernelEngine& engine) const {
+    World& world = engine.world_;
+    entt::registry& registry = world.registry();
+    const std::uint32_t tick = engine.current_tick();
+    std::vector<std::pair<NetId, entt::entity>> riders;
+    for (const auto [entity, identity, riding] :
+         registry.view<NetworkIdentity, Riding>().each()) {
+        (void)riding;
+        riders.emplace_back(identity.net_id, entity);
+    }
+    std::sort(riders.begin(), riders.end());
+    for (const auto& [rider_net_id, rider] : riders) {
+        Riding& riding = registry.get<Riding>(rider);
+        Transform& transform = registry.get<Transform>(rider);
+        Velocity& velocity = registry.get<Velocity>(rider);
+        MovementState& movement = registry.get<MovementState>(rider);
+        const NetId mount_net_id = registry.get<CarriedBy>(rider).carrier_entity_id;
+        const std::optional<entt::entity> mount = world.find_entity(mount_net_id);
+        const std::optional<glm::vec3> seat =
+            mount.has_value() ? seat_of(engine, *mount) : std::nullopt;
+        const auto dead = [&registry](entt::entity entity) {
+            const Health* health = registry.try_get<Health>(entity);
+            return health != nullptr && health->max_hp > 0u && health->hp == 0u;
+        };
+        if (seat.has_value()) {
+            const Transform& carrier = registry.get<Transform>(*mount);
+            riding.mount_position = carrier.position;
+            riding.mount_rotation = carrier.rotation;
+            transform.position = carrier.position + carrier.rotation * *seat;
+            transform.rotation = carrier.rotation;
+            velocity.linear = registry.get<Velocity>(*mount).linear;
+            movement.ground_state = MovementState::GroundState::kGrounded;
+            movement.ground_normal = glm::vec3{0.0f, 1.0f, 0.0f};
+            movement.supporting_entity_net_id = mount_net_id;
+            movement.supporting_collider_id = 0u;
+            // Nothing its own steps remembered holds up here.
+            movement.has_controller_height = false;
+            movement.has_last_queried_position = false;
+            movement.has_idle_anchor = false;
+            if (!dead(rider) && !dead(*mount) && !is_staggered(world, *mount, tick) &&
+                !is_slipping(world, *mount)) {
+                engine.sync_entity_colliders_from_world(rider_net_id);
+                continue;
+            }
+        }
+        // Thrown. Beside the mount, not behind it, where a long one's own body
+        // still is; at the mount's feet when nothing round it is clear.
+        const std::uint32_t recovery_ticks = riding.thrown_recovery_ticks;
+        const glm::vec3 center = riding.mount_position;
+        const glm::vec3 side = riding.mount_rotation * glm::vec3{0.0f, 0.0f, 1.0f};
+        const float footprint = riding.mount_radius;
+        registry.remove<Riding, CarriedBy>(rider);
+        if (mount.has_value()) {
+            engine.sync_entity_colliders_from_world(mount_net_id);
+        }
+        if (!dead(rider)) {
+            transform.position =
+                find_clear_standing_spot(world, rider_net_id, center, footprint, side)
+                    .value_or(center);
+            if (recovery_ticks != 0u) {
+                registry.emplace_or_replace<ImpulseLockout>(
+                    rider,
+                    ImpulseLockout{
+                        tick + 1u + recovery_ticks, tick, /*recovering=*/true, false});
+            }
+        }
+        velocity.linear = glm::vec3{0.0f};
+        movement.supporting_entity_net_id = 0u;
+        engine.sync_entity_colliders_from_world(rider_net_id);
+        engine.queue_prop_state_change(rider_net_id);
+    }
+}
+
 bool EntityStateSystem::start_charge(
     KernelEngine& engine,
     NetId net_id,
@@ -4125,7 +4283,7 @@ bool EntityStateSystem::start_charge(
         registry.get<EntityKind>(*entity).type != EntityType::kActor ||
         // An AI move, as a leap is: a player's would need its own prediction.
         registry.all_of<PlayerTag>(*entity) ||
-        registry.all_of<Sheltered>(*entity) ||
+        registry.any_of<Sheltered, Riding>(*entity) ||
         registry.any_of<LeapLockout, ChargeLockout>(*entity) ||
         registry.all_of<HeldInSuspension>(*entity) ||
         active_suspension(world, *entity) != nullptr ||

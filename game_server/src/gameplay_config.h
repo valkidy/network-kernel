@@ -412,6 +412,23 @@ struct BossPhasesConfig {
     bool any() const { return !steps.empty(); }
 };
 
+// actor `riding:`. The kernel seats the pair and throws the rider once the
+// mount staggers, slips, dies or is gone; the statuses are how a skill asks
+// (`when: {status: ...}` / `missing_status`), and are on for as long as it
+// rides.
+struct AgentRidingConfig {
+    std::string mount_ref;
+    std::uint32_t mount_template_id = 0;
+    std::string rider_status_ref;
+    std::uint32_t rider_status_id = 0;
+    std::string mount_status_ref;
+    std::uint32_t mount_status_id = 0;
+    // How long a thrown rider is down.
+    std::uint32_t thrown_ticks = 0;
+
+    bool any() const { return !mount_ref.empty(); }
+};
+
 struct ActorTemplateConfig {
     std::uint32_t actor_template_id = 0;
     std::string name;
@@ -443,6 +460,12 @@ struct ActorTemplateConfig {
     // actor `body_boxes:`: what it is hit on and blocks players with, in place
     // of its collider_template, which is then its bounds.
     std::vector<KernelBodyBoxDefinition> body_boxes;
+    // actor `seat:`: where another actor rides it, from its own origin.
+    bool has_seat = false;
+    KernelVec3 seat_offset{0.0f, 0.0f, 0.0f};
+    // actor `riding:`: what this agent may be put on (a spawn source's
+    // `mount:`), and what being there does.
+    AgentRidingConfig riding;
     StaggerConfig stagger{};
     // actor `knockdown:` block. Ticks a knockback that lands keeps the actor
     // down -- rooted, refusing new actions -- before it may move again. Zero
@@ -542,6 +565,9 @@ struct ActorTemplateConfig {
         // spawn_group.behavior: a role and/or a world-space route, which a
         // patrol walks pathed over the navmesh and ping-ponged.
         AgentControllerSpec spawn_controller;
+        // spawn_group.mount: every member arrives on one of these.
+        std::string spawn_mount_ref;
+        std::uint32_t spawn_mount_template_id = 0;
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
