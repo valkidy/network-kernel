@@ -1,0 +1,9 @@
+# All round: it runs side-on to what it circles, and would lose sight of it.
+id: 96
+name: gingerbread_mount_vision_cone
+shape: cone
+center: {x: 0.0, y: 0.0, z: 0.0}
+range: 24.0
+fov_degrees: 360.0
+purpose: vision
+layer: agent_vision

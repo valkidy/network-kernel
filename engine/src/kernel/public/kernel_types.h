@@ -3545,8 +3545,9 @@ typedef struct KernelPortalDefinition {
     uint32_t arrival_immunity_ticks;
 } KernelPortalDefinition;
 
-/* A box fixed to an actor's body, in its own frame: +Z ahead, the origin at its
- * feet. */
+/* A box fixed to an actor's body, in its own frame, the origin at its feet.
+ * Which way is ahead is up to what turns the body: a game_server agent without
+ * a rig faces -X. */
 typedef struct KernelBodyBoxDefinition {
     KernelVec3 center;
     KernelVec3 half_extents;

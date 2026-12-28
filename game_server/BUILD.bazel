@@ -882,6 +882,18 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "gingerbread_mount_test",
+    srcs = ["tests/gingerbread_mount_test.cc"],
+    data = [
+        "//game_server/gameplay_catalog_bundle:bundle",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
 # How often, how fast and how well agents orbit on the forest demo's map.
 cc_test(
     name = "agent_orbit_report",

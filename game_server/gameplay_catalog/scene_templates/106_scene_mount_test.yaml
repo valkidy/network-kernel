@@ -1,0 +1,35 @@
+# A test map, not a level (no `level:` block, so no list of levels shows it):
+# level_composed_patrol (3)'s ground with nothing on it but the gingerbread
+# mount, riderless, for trying it out: --scene=106. Killed, two more come.
+id: 106
+name: mount_test
+navigation_mesh:
+  entry_path: mesh_assets/recast/composed_216m_ground_0001_seed1_collision.navmesh
+static_collision_scene:
+  entry_path: mesh_assets/jolt/composed_216m_ground_0001_seed1_collision.joltmesh
+preload_directors: []
+game_rule:
+  nodes:
+    - id: wait_for_player
+      condition: {type: player_count_at_least, count: 1}
+      next: [one]
+    - id: one
+      on_activate:
+        - {type: spawn_group, group: one, count: 1, entity_template: gingerbread_mount, position: {x: 130.8, y: 22.0, z: 82.0}}
+      condition: {type: group_eliminated, group: one}
+      next: [two]
+    - id: two
+      on_activate:
+        - {type: spawn_group, group: two, count: 2, entity_template: gingerbread_mount, radius: 4.0, position: {x: 130.8, y: 22.0, z: 82.0}}
+      condition: {type: group_eliminated, group: two}
+patrols: []
+scene_props: []
+agent_routes: []
+player:
+  spawn_position: {x: 106.8, y: 23.0, z: 77.0}
+# Players-only walls along the map's rectangle (LEVEL_AUTHORING_TOOLS_PLAN
+# G2). Without them a knockback carries a player off the edge of the map and
+# fall_death_height kills it (forest_patrol_soak, 2026-12-04). 50 m over the
+# highest ground at the edge, so a player knocked off a canopy deck or
+# hovering cannot pass over the top. enabled: false switches them off.
+map_edge_barrier: {enabled: true, height: 50.0}

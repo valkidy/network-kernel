@@ -1,0 +1,9 @@
+# The mount's bounds: where it is, and a rewound shot's first test. Never what
+# gets hit -- its body_boxes are. Wide enough for them whichever way it faces.
+id: 94
+name: gingerbread_mount_bounds_aabb
+shape: aabb
+center: {x: 0.0, y: 1.05, z: 0.0}
+half_extents: {x: 1.8, y: 1.05, z: 1.8}
+purpose: bounds
+layer: hostile_side

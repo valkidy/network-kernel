@@ -43,6 +43,8 @@ struct AgentWeaponSkill {
     // turns: the first commit's offset less turn_lock_ticks.
     bool rooted = false;
     std::uint32_t turn_ticks = 0;
+    // Carried, never swung: the contact weapon of an agent with only a charge.
+    bool held_only = false;
 };
 
 // Whether net_id has status_id now; `scratch` holds the query between calls.

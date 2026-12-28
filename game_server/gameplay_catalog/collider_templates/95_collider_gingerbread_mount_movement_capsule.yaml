@@ -1,0 +1,11 @@
+# What the mount walks with: terrain, walls and other agents. Players stand
+# against its body_boxes instead. 1.84 m tall; the head and the rear reach out
+# past it, so they may go into a wall it stands beside.
+id: 95
+name: gingerbread_mount_movement_capsule
+shape: capsule
+center: {x: 0.0, y: 0.92, z: 0.0}
+half_height: 0.11
+radius: 0.81
+purpose: movement
+layer: hostile_side

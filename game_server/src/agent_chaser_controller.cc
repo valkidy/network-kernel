@@ -1192,6 +1192,7 @@ std::uint32_t open_weapon_skills(
     for (std::size_t index = 0; index < skills.size(); ++index) {
         const AgentSkillCondition& when = skills[index].when;
         const std::uint32_t bit = 1u << index;
+        if (skills[index].held_only) continue;
         if (when.once && (agent->weapon_skills_used_once & bit) != 0u) continue;
         if (when.has_event()) {
             if (when.fired(spawned, entered, state, damaged)) {
@@ -1837,6 +1838,18 @@ void AgentChaserController::tick(
         bool& should_update_rotation = step.should_update_rotation;
         KernelVec2& move = step.move;
         bool submitted_input = false;
+        // An orbit runs with its body along the way it goes, not at its target.
+        const auto face_the_way = [&](const KernelVec2& way) {
+            if (is_zero_move(way)) return;
+            should_update_rotation =
+                agent_steering::facing_rotation_from_vision_toward(
+                    agent.position,
+                    KernelVec3{agent.position.x + way.x, agent.position.y,
+                               agent.position.z + way.y},
+                    perception.vision_forward, entity_state.rotation,
+                    &desired_rotation) ||
+                should_update_rotation;
+        };
         // Whether it asks to sprint this tick (docs/SLIP_SPRINT_STAMINA_PLAN.md
         // §5): closing on a far target, or running off in a turn_and_run. The
         // kernel's stamina decides whether it gets one.
@@ -2017,6 +2030,7 @@ void AgentChaserController::tick(
                     move = orbit_move(
                         chase.orbit, config_.hovers ? nullptr : navigation, *seen, gait_speed,
                         chase.input_magnitude, delta_seconds, &agent);
+                    face_the_way(move);
                 }
                 ++agent.sentry.state_ticks;
                 if (agent.sentry.state_ticks >=
@@ -2219,16 +2233,7 @@ void AgentChaserController::tick(
                     move = orbit_move(
                         chase.orbit, config_.hovers ? nullptr : navigation, *target_state,
                         gait_speed, chase.input_magnitude, delta_seconds, &agent);
-                    if (!is_zero_move(move)) {
-                        should_update_rotation =
-                            agent_steering::facing_rotation_from_vision_toward(
-                                agent.position,
-                                KernelVec3{agent.position.x + move.x, agent.position.y,
-                                           agent.position.z + move.y},
-                                perception.vision_forward, entity_state.rotation,
-                                &desired_rotation) ||
-                            should_update_rotation;
-                    }
+                    face_the_way(move);
                 }
                 // Its approach style (item 21): round to the side, or a leap
                 // off a player's line of fire. A flank under way takes no

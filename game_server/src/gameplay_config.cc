@@ -14194,8 +14194,12 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 }
             }
         }
+        // A charge is enough: what it strikes with is the weapon it carries.
         if (weapon == nullptr) {
-            fail("need a weapon");
+            if (!charge) fail("need a weapon or a charge");
+            if (!actor_template_has_weapon(agent, charge_tuning.weapon_id)) {
+                fail("have only a charge, whose contact_weapon is not in weapon_slots");
+            }
         }
         // The swing that lands with a leap is one of the agent's own weapons.
         if (leap && std::find(weapon_ids.begin(), weapon_ids.end(), leap_weapon_id) ==
@@ -14285,7 +14289,12 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                     ? 0.0f
                     : std::max(reach, skill.range_max_meters);
             }
-            if (reach < 0.0f) {
+            // One that orbits stays out there, so a charge that starts from
+            // there will do.
+            const bool from_orbit = agent.chaser.orbit.enabled && charge &&
+                charge_tuning.min_distance_meters <= agent.chaser.orbit.distance_meters &&
+                charge_tuning.max_distance_meters >= agent.chaser.orbit.distance_meters;
+            if (reach < 0.0f && !from_orbit) {
                 fail("leave nothing that reaches from the stop distance (" +
                      std::to_string(agent.chaser.stop_distance_meters) + " m)");
             }
@@ -14362,8 +14371,10 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 }
             }
         }
-        agent.sentry.weapon_id = static_cast<std::uint16_t>(weapon->weapon_id);
-        agent.chaser.attack_range_meters = sentry ? 0.0f : reach;
+        agent.sentry.weapon_id = weapon != nullptr
+            ? static_cast<std::uint16_t>(weapon->weapon_id)
+            : charge_tuning.weapon_id;
+        agent.chaser.attack_range_meters = sentry ? 0.0f : std::max(0.0f, reach);
         agent.chaser.leap = leap_tuning;
         agent.chaser.charge = charge_tuning;
     }
