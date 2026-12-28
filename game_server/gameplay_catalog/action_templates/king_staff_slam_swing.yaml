@@ -3,8 +3,11 @@ name: king_staff_slam_swing
 trigger_mode: press
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1
-commit_offset_ticks: 15
-commit_interval_ticks: 45
+# The warrior's tell (warrior_slam_swing): 90 ticks with the arm up, turning
+# with the target, its direction locked for the last 8 (the skill's
+# turn_lock_ticks). Then 75 of recovery, all of it the boss phases' opening.
+commit_offset_ticks: 90
+commit_interval_ticks: 91
 max_commit_count: 1
 recovery_ticks: 75
 hold_input_timeout_ticks: 0
