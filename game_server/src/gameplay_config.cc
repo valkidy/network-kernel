@@ -14518,7 +14518,7 @@ void apply_catalog_scene_props_config(
             const YAML::Node node = gate[key];
             if (!node) return;
             reject_unknown_keys(
-                node, {"position", "forward"}, path, source_kind,
+                node, {"position", "forward", "grounded"}, path, source_kind,
                 KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_CATALOG);
             if (!node["position"] || !node["forward"]) {
                 throw std::runtime_error(
@@ -14537,6 +14537,7 @@ void apply_catalog_scene_props_config(
             }
             forward = KernelVec3{forward.x / length, 0.0f, forward.z / length};
             *out = SceneGatePose{true, position, forward};
+            if (node["grounded"]) out->grounded = node["grounded"].as<bool>();
         };
         pose("entrance", &config->level_gate.entrance);
         pose("arrival", &config->level_gate.arrival);

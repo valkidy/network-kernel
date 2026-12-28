@@ -1019,8 +1019,8 @@ struct SceneGatePose {
     // roll and pitch included; unset: turned to forward.
     bool has_rotation = false;
     KernelQuat rotation{0.0f, 0.0f, 0.0f, 1.0f};
-    // False: kept at its height (a hatch hanging over a drop), not set on the
-    // ground by finish_scene_placement.
+    // False: kept at its height (a hatch hanging over a drop, a gate up on a
+    // canopy's deck), not set on the ground by finish_scene_placement.
     bool grounded = true;
 };
 
