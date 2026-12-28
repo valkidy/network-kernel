@@ -26,7 +26,20 @@ namespace NetworkExample.Kernel.Editor
             KernelAbi.ValidateNativeAbi();
             GameServerAbi.ValidateNativeAbi();
             KernelAbiInfo info = KernelAbi.GetInfo();
-            Require(KernelConstants.AbiVersion == 116, "Managed kernel ABI version was not v116.");
+            Require(KernelConstants.AbiVersion == 117, "Managed kernel ABI version was not v117.");
+            Require(
+                KernelConstants.MaxBodyBoxes == 4 &&
+                KernelConstants.ImmuneEffectImpulse == 1U &&
+                KernelConstants.ImmuneEffectPull == 2U &&
+                KernelConstants.ImmuneEffectSuspend == 4U &&
+                KernelConstants.ImmuneEffectParalysis == 8U &&
+                KernelConstants.ImmuneEffectAll == 15U &&
+                KernelBodyBoxDefinition.StructSize == 28 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelBodyBoxDefinition>("hit_zone") == 24 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("immune_effects") == 12740 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("body_box_count") == 12744 &&
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("body_boxes") == 12748,
+                "Kernel ABI 117 body boxes and effect immunity layout mismatch.");
             Require(
                 KernelConstants.ActionRepeatLayoutDisc == 0 &&
                 KernelConstants.ActionRepeatLayoutLine == 1 &&
@@ -430,7 +443,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelDespawnReason.AimedPickup == (KernelDespawnReason)6 && KernelConstants.GameplayRequestFlagAimedPickup == 0x01 &&
                 System.Runtime.InteropServices.Marshal.SizeOf<KernelEntityLifecycleEvent>() == 28 &&
                 KernelCombatStateDefinition.StructSize == 116 &&
-                KernelEntityTemplateDefinition.StructSize == 12744 &&
+                KernelEntityTemplateDefinition.StructSize == 12864 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_slide_distance_meters") == 176 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_grace_ticks") == 180 &&
@@ -1607,7 +1620,7 @@ namespace NetworkExample.Kernel.Editor
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("weapon_ids") == 44 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("ammo") == 76 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("reserve_magazines") == 92 &&
-                KernelEntityTemplateDefinition.StructSize == 12744 &&
+                KernelEntityTemplateDefinition.StructSize == 12864 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("combat") == 32,
                 "Kernel ABI 115 weapon slot layout mismatch.");
             KernelAbiInfo info = KernelAbi.GetInfo();

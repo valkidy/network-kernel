@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 116;
+        public const uint AbiVersion = 117;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -32,6 +32,12 @@ namespace NetworkExample.Kernel
         public const int MaxSkeletonLegs = 8;
         public const int MaxFootholdCandidates = 8;
         public const int MaxSkeletonColliders = 16;
+        public const int MaxBodyBoxes = 4;
+        public const uint ImmuneEffectImpulse = 0x00000001U;
+        public const uint ImmuneEffectPull = 0x00000002U;
+        public const uint ImmuneEffectSuspend = 0x00000004U;
+        public const uint ImmuneEffectParalysis = 0x00000008U;
+        public const uint ImmuneEffectAll = 0x0000000FU;
         public const int MaxActionGraphActions = 8;
         public const uint MaxActionRepeat = 32U;
         public const ushort ActionRepeatLayoutDisc = 0;
@@ -3065,6 +3071,18 @@ namespace NetworkExample.Kernel
         public static uint StructSize => (uint)Marshal.SizeOf<KernelLockMissileView>();
     }
 
+    // ABI 117: a box fixed to an actor's body, relative to its feet.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KernelBodyBoxDefinition
+    {
+        public KernelVec3 center;
+        public KernelVec3 half_extents;
+        public ushort hit_zone;
+        public ushort reserved0;
+
+        public static uint StructSize => (uint)Marshal.SizeOf<KernelBodyBoxDefinition>();
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct KernelEntityTemplateDefinition
     {
@@ -3114,6 +3132,12 @@ namespace NetworkExample.Kernel
         public uint overlap_trigger_mask;
         public uint overlap_trigger_instigators;
         public KernelPortalDefinition portal;
+        // ABI 117, actors only: ImmuneEffect* flags reject the effect outright.
+        public uint immune_effects;
+        // Body hit volumes for actors whose skeleton has no colliders.
+        public uint body_box_count;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = KernelConstants.MaxBodyBoxes)]
+        public KernelBodyBoxDefinition[] body_boxes;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelEntityTemplateDefinition>();
     }

@@ -1879,6 +1879,11 @@ namespace NetworkExample.Kernel
                 {
                     templates[index].movement.struct_size = KernelMovementDefinition.StructSize;
                 }
+                if (templates[index].body_boxes == null ||
+                    templates[index].body_boxes.Length != KernelConstants.MaxBodyBoxes)
+                {
+                    Array.Resize(ref templates[index].body_boxes, KernelConstants.MaxBodyBoxes);
+                }
                 PrepareSkeletonBinding(ref templates[index].skeleton);
                 PrepareActionTrigger(ref templates[index].activated_trigger);
                 PrepareActionTrigger(ref templates[index].collision_trigger);

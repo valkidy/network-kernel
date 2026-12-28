@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- aligns managed ABI 117 body boxes and effect immunity with safe template marshaling
+- adds the riderless gingerbread mount with orbit and charge behavior
+
+
+0.7.0 release notes:
+
 - updates warrior slam tells and animation timing
 - tunes king melee openings, slam windup, area and frequency
 
