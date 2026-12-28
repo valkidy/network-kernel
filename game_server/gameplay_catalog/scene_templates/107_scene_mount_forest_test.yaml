@@ -1,14 +1,14 @@
 # The boss demo's forest (14, the same map: its settings and seed) with nothing on it but
-# riderless gingerbread mounts, for trying them on the canopy and among the
-# trees. From the initial camp's level list, or --scene=107. The player starts
-# up on a platform, a road behind them and a mount across from them; another
-# waits on the ground below. Each comes back twice, and two killed open the way
-# home, on the platform.
+# gingerbread warriors on mounts, for trying them on the canopy and among the
+# trees; thrown, the two fight on apart. From the initial camp's level list, or
+# --scene=107. The player starts up on a platform, a road behind them and a
+# rider across from them; another waits on the ground below. Each pair comes
+# back twice, and four killed, two pairs, open the way home, on the platform.
 id: 107
 name: mount_forest_test
 level:
   display_name: Mount test (forest)
-  description: Riderless gingerbread mounts, one up on the canopy and one on the ground. Kill two to open the way home.
+  description: Gingerbread warriors on mounts, one up on the canopy and one on the ground. Kill two pairs to open the way home.
 terrain:
   map_size: {x: 216.0, z: 216.0}
   seed: 74
@@ -31,7 +31,7 @@ terrain:
   accept: {min_reach: 0.995, max_unreachable_area: 400.0, max_seam_breaks: 0}
   max_retries: 8
 stamp_template_dir: stamp_templates
-objective: {defeat_enemies: 2}
+objective: {defeat_enemies: 4}
 preload_directors: []
 game_rule:
   nodes:
@@ -40,31 +40,31 @@ game_rule:
       next: [canopy_1, ground_1]
     - id: canopy_1
       on_activate:
-        - {type: spawn_group, group: canopy_1, count: 1, entity_template: gingerbread_mount, at: {canopy: {layer: 1, near: {x: 15.6, z: 45.3}}}}
+        - {type: spawn_group, group: canopy_1, count: 1, entity_template: gingerbread_warrior, mount: gingerbread_mount, at: {canopy: {layer: 1, near: {x: 15.6, z: 45.3}}}}
       condition: {type: group_eliminated, group: canopy_1}
       next: [canopy_2]
     - id: canopy_2
       on_activate:
-        - {type: spawn_group, group: canopy_2, count: 1, entity_template: gingerbread_mount, at: {canopy: {layer: 1, near: {x: 15.6, z: 45.3}}}}
+        - {type: spawn_group, group: canopy_2, count: 1, entity_template: gingerbread_warrior, mount: gingerbread_mount, at: {canopy: {layer: 1, near: {x: 15.6, z: 45.3}}}}
       condition: {type: group_eliminated, group: canopy_2}
       next: [canopy_3]
     - id: canopy_3
       on_activate:
-        - {type: spawn_group, group: canopy_3, count: 1, entity_template: gingerbread_mount, at: {canopy: {layer: 1, near: {x: 15.6, z: 45.3}}}}
+        - {type: spawn_group, group: canopy_3, count: 1, entity_template: gingerbread_warrior, mount: gingerbread_mount, at: {canopy: {layer: 1, near: {x: 15.6, z: 45.3}}}}
       condition: {type: group_eliminated, group: canopy_3}
     - id: ground_1
       on_activate:
-        - {type: spawn_group, group: ground_1, count: 1, entity_template: gingerbread_mount, at: {ground: {x: 39.6, z: 37.3}}}
+        - {type: spawn_group, group: ground_1, count: 1, entity_template: gingerbread_warrior, mount: gingerbread_mount, at: {ground: {x: 39.6, z: 37.3}}}
       condition: {type: group_eliminated, group: ground_1}
       next: [ground_2]
     - id: ground_2
       on_activate:
-        - {type: spawn_group, group: ground_2, count: 1, entity_template: gingerbread_mount, at: {ground: {x: 39.6, z: 37.3}}}
+        - {type: spawn_group, group: ground_2, count: 1, entity_template: gingerbread_warrior, mount: gingerbread_mount, at: {ground: {x: 39.6, z: 37.3}}}
       condition: {type: group_eliminated, group: ground_2}
       next: [ground_3]
     - id: ground_3
       on_activate:
-        - {type: spawn_group, group: ground_3, count: 1, entity_template: gingerbread_mount, at: {ground: {x: 39.6, z: 37.3}}}
+        - {type: spawn_group, group: ground_3, count: 1, entity_template: gingerbread_warrior, mount: gingerbread_mount, at: {ground: {x: 39.6, z: 37.3}}}
       condition: {type: group_eliminated, group: ground_3}
 patrols: []
 scene_props: []

@@ -1216,6 +1216,21 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
                 mount.sentry.state != AgentSentryState::kReturn) {
                 agent_steering::transition_to(rider, AgentSentryState::kIdle);
             }
+            // In its rider's sight and not in its own -- further off than it
+            // sees, or behind something: it goes there.
+            if (is_pursuing(rider->sentry.state) && rider->sentry.lost_target_ticks == 0u &&
+                mount.sentry.lost_target_ticks > 0u &&
+                (mount.sentry.state == AgentSentryState::kIdle ||
+                 mount.sentry.state == AgentSentryState::kSeek ||
+                 mount.sentry.state == AgentSentryState::kSearch)) {
+                if (mount.sentry.state != AgentSentryState::kSearch) {
+                    mount.patrol.leash_anchor = mount.position;
+                    agent_steering::transition_to(&mount, AgentSentryState::kSearch);
+                }
+                mount.sentry.lost_target_ticks = 0u;
+                mount.sentry.attention_point = rider->sentry.attention_point;
+                mount.sentry.has_attention_point = true;
+            }
             // One warning for the two of them: over for the rider, it is over
             // for the mount.
             if (is_pursuing(rider->sentry.state) &&
