@@ -164,6 +164,11 @@ DamageRequest with_projectile_stagger(
 
 glm::vec3 projectile_launch_position(const Transform& transform);
 
+// Whether a status can never land on the entity (EffectImmunity): its on_apply
+// would hold the entity up, or root it, and the entity is immune to that.
+bool immune_to_status(
+    const World& world, entt::entity entity, std::uint32_t status_effect_id);
+
 // Maps a beam's aim onto the local +Z its collider template and presentation
 // prefabs are both built along -- half_extents.z is where an oriented-box
 // template states a beam's reach. Every consumer of a beam's rotation has to

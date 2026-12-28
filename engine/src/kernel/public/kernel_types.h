@@ -5,6 +5,12 @@
 #include <stdint.h>
 
 /*
+ * 117: mounts (docs/MOUNTED_WARRIOR_PLAN_20261228.md M1).
+ *     KernelEntityTemplateDefinition gained immune_effects (which kinds of
+ *     effect never land on the actor, however strong) and body_boxes: boxes
+ *     fixed to the body of an actor without a rig, which are its hit volumes
+ *     and what a movement mask with KERNEL_MOVEMENT_LAYER_LIMB is stopped by,
+ *     as a rig's bones are. Both appended; no snapshot or packet change.
  * 116: a slip falls, then slides, then is down (BOSS playtest 2026-12-18
  *     item 16). KernelActionDefinition appends slip_fall_ticks,
  *     slip_slide_ticks, slip_immune_ticks and reserved_slip0 after
@@ -484,7 +490,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 116u
+#define KERNEL_ABI_VERSION 117u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -522,6 +528,21 @@
  * per actor, refreshed twice per tick by sync_entity_colliders_from_world.
  */
 #define KERNEL_MAX_SKELETON_COLLIDERS 16u
+/* Boxes fixed to one actor's body (KernelEntityTemplateDefinition::body_boxes);
+ * each is a physics body, as a bone's collider is. */
+#define KERNEL_MAX_BODY_BOXES 4u
+
+/* KernelEntityTemplateDefinition::immune_effects. By kind, where
+ * force_resistance is one number every effect is weighed against. */
+/* apply_impulse. */
+#define KERNEL_IMMUNE_EFFECT_IMPULSE UINT32_C(0x00000001)
+/* apply_pull. */
+#define KERNEL_IMMUNE_EFFECT_PULL UINT32_C(0x00000002)
+/* A status whose on_apply runs apply_suspend_movement (the water bubble). */
+#define KERNEL_IMMUNE_EFFECT_SUSPEND UINT32_C(0x00000004)
+/* A status whose on_apply runs apply_block_movement (paralysis). */
+#define KERNEL_IMMUNE_EFFECT_PARALYSIS UINT32_C(0x00000008)
+#define KERNEL_IMMUNE_EFFECT_ALL UINT32_C(0x0000000F)
 
 #define KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_FAILED UINT32_C(0)
 #define KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_SUCCESS UINT32_C(1)
@@ -3524,6 +3545,15 @@ typedef struct KernelPortalDefinition {
     uint32_t arrival_immunity_ticks;
 } KernelPortalDefinition;
 
+/* A box fixed to an actor's body, in its own frame: +Z ahead, the origin at its
+ * feet. */
+typedef struct KernelBodyBoxDefinition {
+    KernelVec3 center;
+    KernelVec3 half_extents;
+    uint16_t hit_zone;
+    uint16_t reserved0;
+} KernelBodyBoxDefinition;
+
 struct KernelEntityTemplateDefinition {
     uint32_t struct_size;
     uint32_t entity_template_id;
@@ -3585,6 +3615,14 @@ struct KernelEntityTemplateDefinition {
     uint32_t overlap_trigger_instigators;
     /* Props only (ABI 103); see KernelPortalDefinition. */
     KernelPortalDefinition portal;
+    /* Actors only (ABI 117). KERNEL_IMMUNE_EFFECT_* bits: such an effect never
+     * lands. A status is refused whole. */
+    uint32_t immune_effects;
+    /* Actors only (ABI 117), and not on one whose skeleton has colliders. With
+     * any, the actor is hit on these and only these, so its collider template
+     * must be bounds that hold them all. They take its layer. */
+    uint32_t body_box_count;
+    KernelBodyBoxDefinition body_boxes[KERNEL_MAX_BODY_BOXES];
 };
 
 /* Who a trigger volume counts, within its overlap_trigger_mask (ABI 103). */

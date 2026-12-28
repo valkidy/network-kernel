@@ -100,6 +100,16 @@ struct AgentChargeTuning {
     // the leap's.
     std::uint32_t cooldown_ticks = 90;
     std::uint32_t cooldown_max_ticks = 0;
+    // The skill's `when`: only while it holds may a wind-up start. Continuous
+    // conditions only; the catalog refuses a charge any other.
+    AgentSkillCondition when;
+    // The target may stand at most this far above or below; zero is any.
+    float max_height_difference_meters = 0.0f;
+    // Only at a target it could walk straight to, by the navmesh: not across a
+    // gap or through a wall. To where the target stands, not past it, so a
+    // target at an edge can still lure the run over it. Both this and the
+    // height are asked again at release, where failing costs the cooldown.
+    bool needs_walkable_line = false;
     // A melee weapon in the loadout. Not the one the chaser swings.
     std::uint8_t weapon_id = 0;
     // Shown while winding up. Defaults to the sentry's idle.

@@ -512,6 +512,13 @@ void hash_actor_template(
     hash_scalar(hash, actor_template.movement_sprint_ticks);
     hash_scalar(hash, actor_template.movement_sprint_recover_ticks);
     hash_float(hash, actor_template.force_resistance);
+    hash_scalar(hash, actor_template.immune_effects);
+    hash_scalar(hash, static_cast<std::uint32_t>(actor_template.body_boxes.size()));
+    for (const KernelBodyBoxDefinition& box : actor_template.body_boxes) {
+        hash_vec3(hash, box.center);
+        hash_vec3(hash, box.half_extents);
+        hash_scalar(hash, box.hit_zone);
+    }
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
     hash_float(hash, actor_template.stagger.decay_per_tick);
@@ -626,6 +633,8 @@ void hash_actor_template(
     hash_float(hash, actor_template.chaser.charge.overshoot_meters);
     hash_scalar(hash, actor_template.chaser.charge.cooldown_ticks);
     hash_scalar(hash, actor_template.chaser.charge.weapon_id);
+    hash_float(hash, actor_template.chaser.charge.max_height_difference_meters);
+    hash_scalar(hash, actor_template.chaser.charge.needs_walkable_line);
     hash_scalar(hash, actor_template.chaser.charge.windup_animation);
     hash_scalar(hash, actor_template.chaser.charge.has_windup_animation);
     hash_float(hash, actor_template.squad.slot_radius_meters);
@@ -3658,7 +3667,8 @@ SpAttackTemplateConfig sp_attack_template_from_yaml(
             fail("charge requires windup, charge and contact_weapon");
         }
         reject(windup, {"ticks", "animation"});
-        reject(charge, {"speed_meters_per_second", "overshoot_meters"});
+        reject(charge, {"speed_meters_per_second", "overshoot_meters",
+                        "max_height_difference_meters", "walkable_line"});
         if (windup["ticks"]) {
             sp_attack.charge.windup_ticks = windup["ticks"].as<std::uint32_t>();
         }
@@ -3674,6 +3684,13 @@ SpAttackTemplateConfig sp_attack_template_from_yaml(
         }
         if (charge["overshoot_meters"]) {
             sp_attack.charge.overshoot_meters = charge["overshoot_meters"].as<float>();
+        }
+        if (charge["max_height_difference_meters"]) {
+            sp_attack.charge.max_height_difference_meters =
+                charge["max_height_difference_meters"].as<float>();
+        }
+        if (charge["walkable_line"]) {
+            sp_attack.charge.needs_walkable_line = charge["walkable_line"].as<bool>();
         }
         const std::uint32_t contact = node["contact_weapon"].as<std::uint32_t>();
         if (contact > 255u) {
@@ -5581,8 +5598,14 @@ std::uint32_t actor_collider_template_id_from_yaml(
 void apply_actor_hit_collider(
     const ColliderCatalogConfig& colliders,
     ActorTemplateConfig* actor_template) {
-    const bool rigged = actor_template->skeleton.has_collision_flags;
-    if (rigged &&
+    const bool boxed = !actor_template->body_boxes.empty();
+    if (boxed && actor_template->skeleton.has_collision_flags) {
+        throw std::runtime_error(
+            "an actor is hit on its skeleton colliders or its body_boxes, not both: " +
+            actor_template->name);
+    }
+    const bool rigged = actor_template->skeleton.has_collision_flags || boxed;
+    if (rigged && !boxed &&
         (actor_template->skeleton.collision_flags.purpose_flags &
          KernelColliderPurpose_Hit) == 0u) {
         throw std::runtime_error(
@@ -5605,7 +5628,7 @@ void apply_actor_hit_collider(
         found->definition.purpose_flags != expected_purpose ||
         found->definition.shape_type != KernelColliderShapeType_Aabb) {
         throw std::runtime_error(
-            rigged ? "an actor hit on its skeleton colliders needs a bounds "
+            rigged ? "an actor hit on its skeleton colliders or body_boxes needs a bounds "
                      "aabb as its collider_template: " + actor_template->name
                    : "actor collider_template must be a hit aabb: " +
                     actor_template->name);
@@ -5613,6 +5636,20 @@ void apply_actor_hit_collider(
     const KernelVec4& box = found->definition.shape_params;
     actor_template->hitbox_center = found->definition.center;
     actor_template->hitbox_half_extents = KernelVec3{box.x, box.y, box.z};
+    // The kernel refuses the whole catalog over this; here it can say which.
+    for (const KernelBodyBoxDefinition& body : actor_template->body_boxes) {
+        const KernelVec3& bounds = found->definition.center;
+        const auto outside = [](float center, float half, float bounds_center, float room) {
+            return !std::isfinite(center) || !(half > 0.0f) ||
+                std::fabs(center - bounds_center) + half > room + 0.001f;
+        };
+        if (outside(body.center.x, body.half_extents.x, bounds.x, box.x) ||
+            outside(body.center.y, body.half_extents.y, bounds.y, box.y) ||
+            outside(body.center.z, body.half_extents.z, bounds.z, box.z)) {
+            throw std::runtime_error(
+                "a body box reaches outside its bounds collider: " + actor_template->name);
+        }
+    }
 }
 
 std::uint64_t uint64_from_yaml(const YAML::Node& node) {
@@ -6055,6 +6092,8 @@ ActorTemplateConfig actor_template_from_yaml(
             "collider_template",
             "health",
             "force_resistance",
+            "immune_to",
+            "body_boxes",
             "stagger",
             "knockdown",
             "death_policy",
@@ -6103,6 +6142,53 @@ ActorTemplateConfig actor_template_from_yaml(
     if (node["force_resistance"]) {
         actor_template.force_resistance =
             node["force_resistance"].as<float>();
+    }
+    if (const YAML::Node immune = node["immune_to"]) {
+        if (!immune.IsSequence()) {
+            throw std::runtime_error(
+                "actor immune_to must be a list: " + actor_template.name);
+        }
+        for (const YAML::Node& effect : immune) {
+            const std::string kind = effect.as<std::string>();
+            if (kind == "impulse") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_IMPULSE;
+            } else if (kind == "pull") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_PULL;
+            } else if (kind == "suspend") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_SUSPEND;
+            } else if (kind == "paralysis") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_PARALYSIS;
+            } else {
+                throw std::runtime_error(
+                    "actor immune_to takes impulse, pull, suspend and paralysis, not " +
+                    kind + ": " + actor_template.name);
+            }
+        }
+    }
+    if (const YAML::Node boxes = node["body_boxes"]) {
+        if (!boxes.IsSequence() || boxes.size() == 0u ||
+            boxes.size() > KERNEL_MAX_BODY_BOXES) {
+            throw std::runtime_error(
+                "actor body_boxes must list 1 to " +
+                std::to_string(KERNEL_MAX_BODY_BOXES) + " boxes: " + actor_template.name);
+        }
+        for (const YAML::Node& box : boxes) {
+            reject_unknown_keys(
+                box,
+                {"center", "half_extents", "hit_zone"},
+                path,
+                source_kind,
+                KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR);
+            if (!box["center"] || !box["half_extents"]) {
+                throw std::runtime_error(
+                    "actor body_boxes need center and half_extents: " + actor_template.name);
+            }
+            KernelBodyBoxDefinition definition{};
+            definition.center = vec3_from_yaml(box["center"]);
+            definition.half_extents = vec3_from_yaml(box["half_extents"]);
+            definition.hit_zone = hit_zone_from_yaml(box["hit_zone"], actor_template.name);
+            actor_template.body_boxes.push_back(definition);
+        }
     }
     if (node["death_policy"]) {
         const std::string policy = node["death_policy"].as<std::string>();
@@ -13978,6 +14064,14 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
             if (!(skill.range_max_meters > 0.0f)) {
                 fail("give sp_attack " + skill.sp_attack_ref + " no range: it needs a band");
             }
+            // Nothing arms or counts an sp_attack, and a leap reads no state or
+            // status: refused here rather than read past.
+            if (skill.when.has_event() || skill.when.once || !skill.when.shared_group.empty() ||
+                (found->kind == SpAttackKind::kLeap && skill.when.has_continuous())) {
+                fail("give sp_attack " + skill.sp_attack_ref + " a condition it does not "
+                     "honour: a charge takes when.state, hp_below, status and "
+                     "missing_status, a leap only its range");
+            }
             if (found->kind == SpAttackKind::kLeap) {
                 if (leap) fail("name more than one leap");
                 leap = true;
@@ -13996,6 +14090,7 @@ void resolve_agent_skills(GameServerGameplayConfig* config) {
                 charge_tuning.max_distance_meters = skill.range_max_meters;
                 charge_tuning.cooldown_ticks = skill.cooldown_ticks;
                 charge_tuning.cooldown_max_ticks = skill.cooldown_max_ticks;
+                charge_tuning.when = skill.when;
                 if (!config->weapons.configured[charge_tuning.weapon_id]) {
                     fail("charge " + skill.sp_attack_ref + " has an unknown contact_weapon");
                 }
@@ -17345,6 +17440,8 @@ std::vector<std::string> validate_gameplay_config(
              charge.max_distance_meters <= charge.min_distance_meters ||
              !(charge.speed_meters_per_second > 0.0f) ||
              charge.overshoot_meters < 0.0f ||
+             !std::isfinite(charge.max_height_difference_meters) ||
+             charge.max_height_difference_meters < 0.0f ||
              charge.windup_ticks > KERNEL_MAX_IMPULSE_LOCKOUT_TICKS ||
              !actor_template_has_weapon(actor_template, charge.weapon_id))) {
             errors.push_back("agent chaser charge must be valid");
@@ -17746,6 +17843,13 @@ KernelGameplayCatalogStorage build_kernel_gameplay_catalog(
             authored_template.movement_hover_vertical_speed_meters_per_second;
         entity_template.force_resistance =
             authored_template.force_resistance;
+        entity_template.immune_effects = authored_template.immune_effects;
+        entity_template.body_box_count =
+            static_cast<std::uint32_t>(authored_template.body_boxes.size());
+        std::copy(
+            authored_template.body_boxes.begin(),
+            authored_template.body_boxes.end(),
+            entity_template.body_boxes);
         entity_template.stagger_threshold = authored_template.stagger.threshold;
         entity_template.stagger_per_damage = authored_template.stagger.per_damage;
         entity_template.stagger_decay_per_tick =

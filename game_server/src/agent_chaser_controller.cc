@@ -508,12 +508,31 @@ bool step_ledge_runup(
     return true;
 }
 
+// The ground between a charge and its target (AgentChargeTuning). A template
+// with no navmesh to ask -- a hover, a test's bare floor -- is not held to one.
+bool charge_ground_holds(
+    const AgentChargeTuning& charge,
+    const PatrolNavigation* navigation,
+    const KernelVec3& from,
+    const KernelVec3& target_feet) {
+    if (charge.max_height_difference_meters > 0.0f &&
+        std::fabs(target_feet.y - from.y) > charge.max_height_difference_meters) {
+        return false;
+    }
+    return !charge.needs_walkable_line || navigation == nullptr ||
+        !navigation->valid() ||
+        navigation->walkable_line(from, target_feet, 1.0f).value_or(false);
+}
+
 // Starts winding up a charge if the target is in the band and the agent is
 // free to: on the ground, not knocked back or staggered, not leaping, and off
 // cooldown. The run itself is released by release_charge once the wind-up is
 // spent.
 bool try_start_charge(
+    KernelHandle* kernel,
     const AgentChaserConfig& config,
+    const PatrolNavigation* navigation,
+    std::vector<KernelStatusEffectView>* statuses,
     AgentRuntimeState* agent,
     const KernelServerEntityState& self,
     const KernelVec3& target_feet) {
@@ -532,6 +551,14 @@ bool try_start_charge(
         distance > charge.max_distance_meters) {
         return false;
     }
+    if (!charge.when.holds(
+            agent->sentry.state, self.hp, agent->max_hp,
+            [&](std::uint32_t status_id) {
+                return agent_has_status(kernel, agent->net_id, status_id, statuses);
+            }) ||
+        !charge_ground_holds(charge, navigation, agent->position, target_feet)) {
+        return false;
+    }
     // Plus one: release_charge spends a tick of it before it looks.
     agent->charge_windup_ticks = charge.windup_ticks + 1u;
     return true;
@@ -544,6 +571,7 @@ bool try_start_charge(
 void release_charge(
     KernelHandle* kernel,
     const AgentChaserConfig& config,
+    const PatrolNavigation* navigation,
     AgentRuntimeState* agent,
     const KernelVec3& target_feet) {
     const AgentChargeTuning& charge = config.chase.charge;
@@ -552,7 +580,8 @@ void release_charge(
     const float dx = target_feet.x - agent->position.x;
     const float dz = target_feet.z - agent->position.z;
     const float distance = std::hypot(dx, dz);
-    if (distance <= 0.0001f) {
+    if (distance <= 0.0001f ||
+        !charge_ground_holds(charge, navigation, agent->position, target_feet)) {
         return;
     }
     const float seconds =
@@ -2014,7 +2043,9 @@ void AgentChaserController::tick(
                     &desired_rotation) ||
                 should_update_rotation;
             if (--agent.charge_windup_ticks == 0u && target_state != nullptr) {
-                release_charge(kernel, config_, &agent, target_state->position);
+                release_charge(
+                    kernel, config_, config_.hovers ? nullptr : navigation, &agent,
+                    target_state->position);
             }
         } else if (is_pursuing(agent.sentry.state) && rooted) {
             // Mid-swing with its feet planted: it neither follows a target
@@ -2153,7 +2184,9 @@ void AgentChaserController::tick(
                     step_ledge_runup(target_state->position, &agent, &move)) {
                 } else if (target_state != nullptr &&
                     try_start_charge(
-                        config_, &agent, entity_state, target_state->position)) {
+                        kernel, config_, config_.hovers ? nullptr : navigation,
+                        &statuses, &agent, entity_state,
+                        target_state->position)) {
                     move = KernelVec2{0.0f, 0.0f};
                 } else if (target_state != nullptr && agent.flank_phase != 1u) {
                     (void)try_start_leap(
