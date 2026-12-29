@@ -4036,6 +4036,20 @@ cc_test(
     ],
 )
 
+# The initial camp's tree can be walked up, and nobody falls off the camp
+# (tools/camp/build_camp.py).
+cc_test(
+    name = "camp_tree_walk_test",
+    size = "medium",
+    srcs = ["tests/camp_tree_walk_test.cc"],
+    data = ["//game_server/gameplay_catalog_bundle:bundle"],
+    deps = [
+        ":game_server",
+        ":game_server_bridge",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
 # Scene templates in the catalog (docs/SCENE_TABLE_PLAN.md S2): the shipping
 # bundle's level resolves and composes; edited copies on disk for the rules.
 cc_test(
