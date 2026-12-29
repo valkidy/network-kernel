@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- adds the camp giant tree, ground and climb route
+- extends the mount headbutt reach to 2.8 meters
+
+
+0.7.0 release notes:
+
 - aligns ABI 118 rider seat layouts and exposes ServerMountEntity in C#
 - adds mounted warriors and mages with cavalry squad support in scene 107
 
