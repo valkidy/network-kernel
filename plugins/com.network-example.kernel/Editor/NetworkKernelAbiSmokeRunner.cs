@@ -685,13 +685,13 @@ namespace NetworkExample.Kernel.Editor
                     $"localPlayer={host.LocalPlayerNetId} renderStates={hostStateCount}.");
                 Require(
                     host.GameServer.QueryWeaponTemplate(
-                        3,
-                        out GameServerWeaponTemplateInfo rocketTemplate) &&
-                    rocketTemplate.valid != 0 &&
-                    rocketTemplate.mechanics.fire_mode ==
+                        129,
+                        out GameServerWeaponTemplateInfo grenadeTemplate) &&
+                    grenadeTemplate.valid != 0 &&
+                    grenadeTemplate.mechanics.fire_mode ==
                         (byte)KernelWeaponFireMode.Projectile &&
-                    rocketTemplate.mechanics.projectile_template_id == 3,
-                    "NetworkHost GameServer rocket template query failed.");
+                    grenadeTemplate.mechanics.projectile_template_id == 7,
+                    "NetworkHost GameServer grenade template query failed.");
             }
 
             RequireExternalGameplayCatalogSyncIfConfigured();
