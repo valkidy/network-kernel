@@ -694,6 +694,10 @@ struct ActionGraphActionConfig {
     // Set when lockout_ticks is authored as params.<name>; the binding then
     // supplies the number and lockout_ticks above is unused.
     std::string lockout_ticks_parameter;
+    // apply_impulse only: a falling target stops falling first. Literal or
+    // params.<name>, as lockout_ticks.
+    bool cancel_fall = false;
+    std::string cancel_fall_parameter;
     // Any action but spawn_projectile and lock_strike (ABI 110): runs it
     // possibility_percent times in 100; 0 is unauthored and always runs it.
     // possibility_parameter is set when it is authored as params.<name>.

@@ -84,7 +84,7 @@ binding 提供數值（graph default 是持有者沒寫時的值）：
 
 | Action | 可由 binding 提供的欄位 |
 |---|---|
-| `apply_impulse` | `strength`（一直都是 parameter）、`lockout_ticks` |
+| `apply_impulse` | `strength`（一直都是 parameter）、`lockout_ticks`、`cancel_fall` |
 | `apply_pull` | `distance`、`airtime_ticks`、`max_speed`、`strength` |
 | `open_ui` | `ui_id` |
 | `spawn_entity` | `placement` |
@@ -391,6 +391,8 @@ template 沒有 `CancelBeforeFirstCommit` 也不會先打出一次；硬直期�
   `direction` parameter 提供 vec3 default。Vec3 default 必須非零且有限，且目前只
   允許用在名為 `direction` 的 parameter 上。
 - 不接受 `collision_mask`（ABI 105 移除）；見 §2.5。
+- `cancel_fall`：`true`／`false`，字面值或 `params.<name>`，預設 `false`。`true` 時，正在下墜的 target
+  往下的速度先歸零，再加上這次的 impulse；上升中和水平速度照舊相加。給跳躍用（Jump 法杖）。
 - `lockout_ticks`：字面值或 `params.<name>`。非負整數，上限 `KERNEL_MAX_IMPULSE_LOCKOUT_TICKS`（300，30 Hz
   下的十秒）。擊退期間有多少 tick 不允許 target 自己的 movement input 重新決定
   水平速度，詳見下方 Authoring 注意。**省略或 0 等同舊行為**，既有 template 不需

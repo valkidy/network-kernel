@@ -4,6 +4,9 @@
 # needs). Every number is the owner's: a rocket's explosion, a shockwave, a
 # slam, a tent folding away all bind this one graph with their own.
 #
+# `cancel_fall: true` stops a falling target's fall before the shove is added,
+# so it goes as high as from the ground. For a jump; a blast leaves it false.
+#
 # It deals no damage: a hit's damage is its projectile's.
 id: action_apply_impulse
 parameters:
@@ -11,9 +14,11 @@ parameters:
   strength: null
   direction: null
   lockout: 0
+  cancel_fall: false
 actions:
   - type: apply_impulse
     target: params.target
     strength: params.strength
     direction: params.direction
     lockout_ticks: params.lockout
+    cancel_fall: params.cancel_fall

@@ -454,6 +454,7 @@ void hash_projectile_template(
             hash_scalar(hash, action.impulse_lockout_ticks);
             hash_scalar(hash, action.impulse_strength_mode);
             hash_scalar(hash, action.impulse_strength_vertical);
+            hash_scalar(hash, action.impulse_flags);
             hash_scalar(hash, action.damage_stagger_authored);
             hash_scalar(hash, action.damage_stagger);
             hash_scalar(hash, action.spawn_lifetime_ticks);
@@ -2600,6 +2601,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "operation",
                 "value",
                 "lockout_ticks",
+                "cancel_fall",
                 "stagger",
                 "item_template",
                 "quantity",
@@ -2663,6 +2665,10 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "anchor, distance, airtime_ticks and max_speed are only "
                 "supported on apply_pull: " + path);
+        }
+        if (action["cancel_fall"] && compiled_action.action_type != "apply_impulse") {
+            throw std::runtime_error(
+                "cancel_fall is only supported on apply_impulse: " + path);
         }
         if (action["placement"] && compiled_action.action_type != "spawn_entity") {
             throw std::runtime_error(
@@ -2983,6 +2989,13 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                         std::to_string(KERNEL_MAX_IMPULSE_LOCKOUT_TICKS) +
                         ": " + path);
                 }
+            }
+            // The same two ways: a jump cancels a fall, a blast does not.
+            compiled_action.cancel_fall_parameter =
+                optional_parameter_reference(action["cancel_fall"]);
+            if (action["cancel_fall"] &&
+                compiled_action.cancel_fall_parameter.empty()) {
+                compiled_action.cancel_fall = action["cancel_fall"].as<bool>();
             }
             action_parameters = {
                 &compiled_action.target_parameter,
@@ -3420,6 +3433,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
         for (const std::string* bound : {
                  &compiled_action.possibility_parameter,
                  &compiled_action.lockout_ticks_parameter,
+                 &compiled_action.cancel_fall_parameter,
                  &compiled_action.pull_distance_parameter,
                  &compiled_action.pull_airtime_ticks_parameter,
                  &compiled_action.pull_max_speed_parameter,
@@ -10350,6 +10364,23 @@ std::uint32_t compile_impulse_lockout(
     return lockout;
 }
 
+std::uint16_t compile_impulse_flags(
+    const TriggerBindingConfig& binding,
+    const ActionGraphTemplateConfig& graph,
+    const ActionGraphActionConfig& action) {
+    bool cancel_fall = action.cancel_fall;
+    if (!action.cancel_fall_parameter.empty()) {
+        const std::string text = trigger_parameter_value(
+            binding, graph_parameter_named(graph, action.cancel_fall_parameter));
+        if (text != "true" && text != "false") {
+            throw std::runtime_error(
+                "apply_impulse cancel_fall must be true or false: " + graph.id);
+        }
+        cancel_fall = text == "true";
+    }
+    return cancel_fall ? KERNEL_IMPULSE_FLAG_CANCEL_FALL : 0u;
+}
+
 // apply_status's strength: the literal, or what the binding supplies. A bound
 // 0 is "weigh against nobody", the same as leaving the literal out.
 float compile_status_strength(
@@ -10590,6 +10621,7 @@ void mirror_first_action(KernelActionTriggerDefinition* trigger) {
     trigger->impulse_lockout_ticks = action.impulse_lockout_ticks;
     trigger->impulse_strength_mode = action.impulse_strength_mode;
     trigger->impulse_strength_vertical = action.impulse_strength_vertical;
+    trigger->impulse_flags = action.impulse_flags;
     trigger->damage_stagger_authored = action.damage_stagger_authored;
     trigger->damage_stagger = action.damage_stagger;
     trigger->status_effect_id = action.status_effect_id;
@@ -10991,6 +11023,7 @@ void compile_projectile_trigger_binding(
                 }
                 compiled_action.impulse_lockout_ticks =
                     compile_impulse_lockout(binding, *graph, action);
+                compiled_action.impulse_flags = compile_impulse_flags(binding, *graph, action);
             } else {
                 const std::string amount = trigger_parameter_value(
                     binding, graph_parameter(action.amount_parameter));
@@ -11490,6 +11523,7 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             }
             compiled_action.impulse_lockout_ticks =
                 compile_impulse_lockout(binding, *graph, action);
+            compiled_action.impulse_flags = compile_impulse_flags(binding, *graph, action);
             continue;
         }
         if (action.action_type == "refill_weapon_reserve") {
@@ -16153,6 +16187,8 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_string(&hash, action.value_parameter);
             hash_scalar(&hash, action.lockout_ticks);
             hash_string(&hash, action.lockout_ticks_parameter);
+            hash_scalar(&hash, action.cancel_fall ? 1u : 0u);
+            hash_string(&hash, action.cancel_fall_parameter);
             hash_scalar(&hash, action.stagger.has_value());
             hash_scalar(&hash, action.stagger.value_or(0.0f));
             hash_string(&hash, action.item_template_ref);

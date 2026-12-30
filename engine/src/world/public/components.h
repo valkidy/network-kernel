@@ -1009,6 +1009,8 @@ struct ActionApplyImpulseDefinition {
     // the historical single-scalar reading.
     std::uint32_t strength_mode = 0;
     float vertical_strength = 0.0f;
+    // KERNEL_IMPULSE_FLAG_*.
+    std::uint32_t flags = 0;
     std::optional<glm::vec3> direction_literal;
     ActionConditionType condition = ActionConditionType::kAlways;
 };

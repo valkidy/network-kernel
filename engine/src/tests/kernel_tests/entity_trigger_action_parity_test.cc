@@ -190,6 +190,18 @@ void malformed_actions_are_still_rejected() {
         KernelEventVec3Source_Literal;
     require(!load_with_collision_trigger(literal_direction));
 
+    // An impulse flag this kernel does not know, in either form.
+    for (KernelActionTriggerDefinition impulse :
+         {multi_action_trigger(KernelEntityTriggerActionType_ApplyImpulse),
+          legacy_mirror_trigger(KernelEntityTriggerActionType_ApplyImpulse)}) {
+        impulse.impulse_flags = KERNEL_IMPULSE_FLAG_CANCEL_FALL;
+        impulse.actions[0].impulse_flags = KERNEL_IMPULSE_FLAG_CANCEL_FALL;
+        require(load_with_collision_trigger(impulse));
+        impulse.impulse_flags = 0x8000u;
+        impulse.actions[0].impulse_flags = 0x8000u;
+        require(!load_with_collision_trigger(impulse));
+    }
+
     KernelActionTriggerDefinition unknown_action = multi_action_trigger(200u);
     require(!load_with_collision_trigger(unknown_action));
 

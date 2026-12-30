@@ -466,6 +466,7 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
             action.impulse_strength_mode = trigger.impulse_strength_mode;
             action.impulse_strength_vertical =
                 trigger.impulse_strength_vertical;
+            action.impulse_flags = trigger.impulse_flags;
             action.damage_stagger_authored = trigger.damage_stagger_authored;
             action.damage_stagger = trigger.damage_stagger;
         } else {
@@ -1024,6 +1025,7 @@ std::optional<CompiledActionGraphBinding> compile_action_trigger_definition(
                 action.impulse_lockout_ticks,
                 action.impulse_strength_mode,
                 action.impulse_strength_vertical,
+                action.impulse_flags,
                 action.direction_source == KernelEventVec3Source_Literal
                     ? std::optional<glm::vec3>{glm::vec3{
                           action.impulse_direction.x,
@@ -2132,6 +2134,7 @@ bool evaluate_action_graph(
                 impulse->lockout_ticks,
                 impulse->strength_mode,
                 impulse->vertical_strength,
+                impulse->flags,
                 provenance,
             });
             continue;

@@ -1801,11 +1801,14 @@ bool execute_action_graph_commands(
             // knockback, not the leap, is what owns the flight now.
             world.registry().remove<LeapLockout, ChargeLockout>(target);
             Velocity& velocity = world.registry().get_or_emplace<Velocity>(target);
-            velocity.linear += impulse_velocity_delta(
-                impulse->strength_mode,
-                direction,
-                impulse->strength,
-                impulse->vertical_strength);
+            velocity.linear = velocity_after_impulse(
+                impulse->flags,
+                velocity.linear,
+                impulse_velocity_delta(
+                    impulse->strength_mode,
+                    direction,
+                    impulse->strength,
+                    impulse->vertical_strength));
             if (impulse->lockout_ticks > 0u) {
                 // Re-arming from zero rather than extending: a second impulse
                 // during a lockout should grant its own full duration, not the

@@ -2051,6 +2051,7 @@ bool validate_projectile_mechanics(
                 action.impulse_strength_mode = trigger.impulse_strength_mode;
                 action.impulse_strength_vertical =
                     trigger.impulse_strength_vertical;
+                action.impulse_flags = trigger.impulse_flags;
                 action.damage_stagger_authored = trigger.damage_stagger_authored;
                 action.damage_stagger = trigger.damage_stagger;
             } else {
@@ -2089,6 +2090,7 @@ bool validate_projectile_mechanics(
                         action.impulse_strength_mode,
                         action.impulse_strength,
                         action.impulse_strength_vertical) ||
+                    !impulse_flags_are_authorable(action.impulse_flags) ||
                     (action.direction_source != KernelEventVec3Source_Direction &&
                      action.direction_source !=
                          KernelEventVec3Source_SubjectDirection &&
@@ -4106,6 +4108,7 @@ bool KernelEngine::load_gameplay_catalog(
                         trigger->impulse_strength_mode;
                     action.impulse_strength_vertical =
                         trigger->impulse_strength_vertical;
+                    action.impulse_flags = trigger->impulse_flags;
                     action.damage_stagger_authored =
                         trigger->damage_stagger_authored;
                     action.damage_stagger = trigger->damage_stagger;
@@ -4150,6 +4153,7 @@ bool KernelEngine::load_gameplay_catalog(
                             action.impulse_strength_mode,
                             action.impulse_strength,
                             action.impulse_strength_vertical) ||
+                        !impulse_flags_are_authorable(action.impulse_flags) ||
                         (action.direction_source !=
                              KernelEventVec3Source_Direction &&
                          action.direction_source !=
@@ -15097,6 +15101,7 @@ void KernelEngine::advance_predicted_projectiles(float fixed_delta_seconds) {
                                         action.impulse_lockout_ticks = trigger.impulse_lockout_ticks;
                                         action.impulse_strength_mode = trigger.impulse_strength_mode;
                                         action.impulse_strength_vertical = trigger.impulse_strength_vertical;
+                                        action.impulse_flags = trigger.impulse_flags;
                                     } else {
                                         action = trigger.actions[action_index];
                                     }
@@ -15146,9 +15151,12 @@ void KernelEngine::advance_predicted_projectiles(float fixed_delta_seconds) {
                                             glm::normalize(direction),
                                             action.impulse_strength,
                                             action.impulse_strength_vertical);
-                                    predicted_local_entity_.velocity += impulse;
-                                    predicted_local_motion_velocity_ += impulse;
-                                    predicted_character_state_.velocity += impulse;
+                                    predicted_local_entity_.velocity = velocity_after_impulse(
+                                        action.impulse_flags, predicted_local_entity_.velocity, impulse);
+                                    predicted_local_motion_velocity_ = velocity_after_impulse(
+                                        action.impulse_flags, predicted_local_motion_velocity_, impulse);
+                                    predicted_character_state_.velocity = velocity_after_impulse(
+                                        action.impulse_flags, predicted_character_state_.velocity, impulse);
                                     predicted_character_state_.ground_state =
                                         physics::CharacterGroundState::kAirborne;
                                     predicted_character_state_.supporting_identity = {};
