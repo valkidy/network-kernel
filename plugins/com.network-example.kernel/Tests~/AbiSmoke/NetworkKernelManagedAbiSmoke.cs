@@ -34,7 +34,16 @@ public static class NetworkKernelManagedAbiSmoke
         KernelBuildInfo buildInfo = KernelAbi.GetBuildInfo();
         GameServerAbiInfo gameServerInfo = GameServerAbi.GetInfo();
         RequireSkeletonBindingContract();
-        Require(KernelConstants.AbiVersion == 116, "Managed kernel ABI version was not v116.");
+        Require(KernelConstants.AbiVersion == 118, "Managed kernel ABI version was not v118.");
+        Require(
+            KernelConstants.MaxBodyBoxes == 4 && KernelConstants.ImmuneEffectAll == 0x0FU &&
+            KernelConstants.ImpulseFlagCancelFall == 1 &&
+            System.Runtime.InteropServices.Marshal.SizeOf<KernelBodyBoxDefinition>() == 28 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("immune_effects") == 12740 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("body_boxes") == 12748 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("has_seat") == 12860 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("seat_offset") == 12864,
+            "Kernel ABI 117 and 118 (immunities, body boxes, seat) mismatch.");
         Require(
             KernelConstants.ActionRepeatLayoutDisc == 0 &&
             KernelConstants.ActionRepeatLayoutLine == 1 &&
@@ -468,7 +477,7 @@ public static class NetworkKernelManagedAbiSmoke
             KernelActionDefinition.StructSize == 192 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("possibility_percent") ==
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("modifier_operation") + 1 &&
-            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("reserved2") ==
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("impulse_flags") ==
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("possibility_percent") + 1,
             "Kernel ABI 110 (possibility, surface and actor strikes, movement block) mismatch.");
         Require(
@@ -481,7 +490,7 @@ public static class NetworkKernelManagedAbiSmoke
                 KernelDespawnReason.AimedPickup == (KernelDespawnReason)6 && KernelConstants.GameplayRequestFlagAimedPickup == 0x01 &&
                 System.Runtime.InteropServices.Marshal.SizeOf<KernelEntityLifecycleEvent>() == 28 &&
             KernelCombatStateDefinition.StructSize == 116 &&
-            KernelEntityTemplateDefinition.StructSize == 12744 &&
+            KernelEntityTemplateDefinition.StructSize == 12880 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_run_distance_meters") == 172 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_slide_distance_meters") == 176 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("slip_grace_ticks") == 180 &&
@@ -1256,7 +1265,7 @@ public static class NetworkKernelManagedAbiSmoke
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("weapon_ids") == 44 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("ammo") == 76 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelCombatStateDefinition>("reserve_magazines") == 92 &&
-            KernelEntityTemplateDefinition.StructSize == 12744 &&
+            KernelEntityTemplateDefinition.StructSize == 12880 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("combat") == 32,
             "Kernel ABI 115 weapon slot layout mismatch.");
         KernelAbiInfo info = KernelAbi.GetInfo();
@@ -1298,8 +1307,9 @@ public static class NetworkKernelManagedAbiSmoke
             kernel.ServerRemoveStatusEffect(localInfo.player_net_id, speedUpStatus) &&
             kernel.ServerRemoveStatusEffect(localInfo.player_net_id, speedUpStatus) &&
             !kernel.ServerRemoveStatusEffect(0U, speedUpStatus) &&
-            !kernel.ServerRemoveStatusEffect(localInfo.player_net_id, 0xFFFFU),
-            "Kernel_ServerApplyStatusEffect / Kernel_ServerRemoveStatusEffect validation failed.");
+            !kernel.ServerRemoveStatusEffect(localInfo.player_net_id, 0xFFFFU) &&
+            !kernel.ServerMountEntity(localInfo.player_net_id, 0U, 0U),
+            "Kernel_ServerApplyStatusEffect / RemoveStatusEffect / MountEntity validation failed.");
     }
 
     private static void ConfigureCombatAndWeapons(Kernel kernel, uint enemyNetId)

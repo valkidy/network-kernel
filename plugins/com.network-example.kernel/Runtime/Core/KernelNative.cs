@@ -391,6 +391,14 @@ namespace NetworkExample.Kernel
 
         [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
+        internal static extern bool Kernel_ServerMountEntity(
+            IntPtr kernel,
+            uint riderNetId,
+            uint mountNetId,
+            uint thrownRecoveryTicks);
+
+        [DllImport(LibraryName, CallingConvention = CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
         internal static extern bool Kernel_ServerCreateInventoryContainer(
             IntPtr kernel,
             uint ownerEntityId,

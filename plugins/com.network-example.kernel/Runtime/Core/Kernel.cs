@@ -954,6 +954,21 @@ namespace NetworkExample.Kernel
             return KernelNative.Kernel_ServerRemoveStatusEffect(handle, netId, statusEffectId);
         }
 
+        /// <summary>
+        /// Seats one agent on another (ABI 118) until the mount is staggered,
+        /// slips, dies or is gone; the rider is then set down beside it and
+        /// stays down for thrownRecoveryTicks (at most
+        /// KernelConstants.MaxKnockdownRecoveryTicks). While it rides, its
+        /// carrier_entity_id is the mount. False when either cannot take part
+        /// (a player, the dead, a mount without a seat, one already riding or
+        /// ridden), or outside server modes.
+        /// </summary>
+        public bool ServerMountEntity(uint riderNetId, uint mountNetId, uint thrownRecoveryTicks)
+        {
+            ThrowIfDisposed();
+            return KernelNative.Kernel_ServerMountEntity(handle, riderNetId, mountNetId, thrownRecoveryTicks);
+        }
+
         public bool ServerCreateInventoryContainer(
             uint ownerEntityId,
             uint slotCapacity,
