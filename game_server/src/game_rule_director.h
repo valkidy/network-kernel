@@ -176,6 +176,11 @@ struct GameRuleGuardEntry {
 // nobody can reach.
 struct GameRuleGuardsConfig {
     std::vector<GameRuleGuardEntry> members;
+    // `kind: mage`: what a client shows them as before any is out, whatever
+    // the variants among them. kind_id is its hash
+    // (GAME_SERVER_GUARD_KIND_*); 0: not authored.
+    std::string kind;
+    std::uint32_t kind_id = 0;
     // As an assault's: an on_request carrier. Zero: they appear on the spot.
     std::string portal_ref;
     std::uint32_t portal_template_id = 0;
@@ -439,6 +444,8 @@ public:
         // them; 0 of an altar without guards.
         std::uint32_t guards_total = 0;
         std::uint32_t guards_left = 0;
+        // Their squad's kind (GameRuleGuardsConfig::kind_id); 0 likewise.
+        std::uint32_t guard_kind = 0;
     };
     // Every altar that has opened (group_activated nodes), in node order.
     std::vector<AltarStatus> altars() const;

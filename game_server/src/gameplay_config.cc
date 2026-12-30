@@ -234,6 +234,7 @@ void hash_game_rule_altar(
         hash_string(hash, entry.entity_template_ref);
         hash_scalar(hash, entry.count);
     }
+    hash_string(hash, guards.kind);
     hash_string(hash, guards.portal_ref);
     hash_float(hash, guards.ring_min_meters);
     hash_float(hash, guards.ring_max_meters);
@@ -7411,7 +7412,7 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
 }
 
 // One of graph.guard_squads, named by `unlock: {type: guards, squad}`:
-//   {members: [{entity_template, count}], portal, distance: {min_meters,
+//   {members: [{entity_template, count}], kind, portal, distance: {min_meters,
 //    max_meters}, leash: {meters, ticks}, seed}
 GameRuleGuardsConfig game_rule_guards_from_yaml(
     const YAML::Node& node, const std::string& name, const std::string& path,
@@ -7423,7 +7424,7 @@ GameRuleGuardsConfig game_rule_guards_from_yaml(
     };
     const std::string what = "game_rule guard_squads " + name;
     if (!node.IsMap()) throw std::runtime_error(what + " must be a mapping");
-    keys(node, {"members", "portal", "distance", "leash", "seed"});
+    keys(node, {"members", "kind", "portal", "distance", "leash", "seed"});
     if (!node["members"] || !node["members"].IsSequence()) throw std::runtime_error(what + " needs members");
     GameRuleGuardsConfig guards;
     std::uint32_t total = 0;
@@ -7441,6 +7442,17 @@ GameRuleGuardsConfig game_rule_guards_from_yaml(
     }
     if (total == 0u || total > kMaxGameRuleGuards) {
         throw std::runtime_error(what + " holds 1.." + std::to_string(kMaxGameRuleGuards) + " guards");
+    }
+    if (node["kind"]) {
+        guards.kind = node["kind"].as<std::string>();
+        if (guards.kind.empty() ||
+            !std::all_of(guards.kind.begin(), guards.kind.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+            })) {
+            throw std::runtime_error(what + " kind must be lowercase snake_case: " + guards.kind);
+        }
+        // The client hashes its icons' names the same way (game_server_types.h).
+        guards.kind_id = stable_channel_id(guards.kind);
     }
     if (node["portal"]) guards.portal_ref = node["portal"].as<std::string>();
     if (const YAML::Node distance = node["distance"]) {

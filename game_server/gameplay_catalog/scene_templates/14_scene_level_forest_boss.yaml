@@ -66,12 +66,14 @@ game_rule:
   # Who comes out for `unlock: {type: guards}`: once, whole, through a door.
   guard_squads:
     altar_warriors:
+      kind: warrior
       portal: reinforcement_portal
       distance: {min_meters: 8.0, max_meters: 14.0}
       leash: {meters: 30.0, ticks: 300}
       members:
         - {entity_template: gingerbread_warrior, count: 3}
     altar_mages:
+      kind: mage
       portal: reinforcement_portal
       distance: {min_meters: 8.0, max_meters: 14.0}
       leash: {meters: 30.0, ticks: 300}

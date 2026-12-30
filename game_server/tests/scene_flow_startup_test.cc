@@ -950,6 +950,8 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT) require(o.total == 30u && o.left == 30u);
         // Three warriors, or four mages, one of each kind.
         if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS) require(o.total == 3u || o.total == 4u);
+        require(o.guard_kind == (o.unlock != GAME_SERVER_ALTAR_UNLOCK_GUARDS ? GAME_SERVER_GUARD_KIND_NONE
+                : o.total == 3u ? GAME_SERVER_GUARD_KIND_WARRIOR : GAME_SERVER_GUARD_KIND_MAGE));
         std::printf("demo: altar %zu function %u unlock %u at %.1f %.2f %.1f\n",
             i, o.function, o.unlock, o.at.x, o.at.y, o.at.z);
     }

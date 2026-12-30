@@ -136,6 +136,7 @@ MissionState describe_mission(KernelHandle* kernel, const GameRuleDirector& dire
                 } else if (altar.unlock == GameRuleUnlockType::kGuards) {
                     objective.total = to_u16(altar.guards_total);
                     objective.left = to_u16(altar.guards_left);
+                    objective.guard_kind = altar.guard_kind;
                 }
                 for (const std::uint32_t guard : altar.guard_net_ids) {
                     mission.guards.push_back({mission.objectives.size(), guard});
@@ -242,6 +243,7 @@ std::vector<std::uint8_t> encode_mission_state(const MissionState& mission, std:
         put_u16(&out, objective.max_hp);
         put_u16(&out, objective.left);
         put_u16(&out, objective.total);
+        put_u32(&out, objective.guard_kind);
     }
     out.insert(out.end(), guards.begin(), guards.end());
     if (out_dropped != nullptr) {

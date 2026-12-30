@@ -25,6 +25,7 @@ struct MissionObjectiveState {
     std::uint16_t max_hp = 0;
     std::uint16_t left = 0;
     std::uint16_t total = 0;
+    std::uint32_t guard_kind = GAME_SERVER_GUARD_KIND_NONE;
 };
 
 struct MissionGuardState {
@@ -43,7 +44,7 @@ struct MissionState {
 };
 
 inline constexpr std::size_t kMissionStateHeaderBytes = 16u;
-inline constexpr std::size_t kMissionObjectiveBytes = 29u;
+inline constexpr std::size_t kMissionObjectiveBytes = 33u;
 inline constexpr std::size_t kMissionGuardBytes = 5u;
 
 // Everything the rules say: phase, countdown, objectives and guards. The

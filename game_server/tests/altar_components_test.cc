@@ -208,6 +208,7 @@ gs::GameRuleGuardsConfig warriors(const World& world, std::uint32_t count) {
     gs::GameRuleGuardsConfig guards;
     guards.members.push_back(
         {"gingerbread_warrior", template_id_of(world.config, "gingerbread_warrior"), count, 700u});
+    guards.kind_id = GAME_SERVER_GUARD_KIND_WARRIOR;
     guards.portal_template_id = template_id_of(world.config, "reinforcement_portal");
     return guards;
 }
@@ -285,6 +286,7 @@ void a_wait_runs_out_whoever_leaves(const gs::GameServerGameplayConfig& shipped)
     world.run(120);
     wire::Objective told = world.mission().objectives[0];
     require(told.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT && told.state == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
+    require(told.guard_kind == GAME_SERVER_GUARD_KIND_NONE);
     require(told.hp == 0u && told.max_hp == 1000u && told.left == 30u && told.total == 30u);
 
     world.director->note_activated(world.altar().net_id);
@@ -375,6 +377,7 @@ void guards_come_once_and_unlock_when_dead(const gs::GameServerGameplayConfig& s
     require(world.doors() == 0u && world.director->patrol_combat_zones().empty());
     const auto told = [&] { return world.mission().objectives[0]; };
     require(told().unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS && told().left == 3u && told().total == 3u);
+    require(told().guard_kind == GAME_SERVER_GUARD_KIND_WARRIOR);
     world.light();
     // Behind the door they are still to kill, but nobody to show.
     require(told().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && told().hp == 0u && told().left == 3u);
@@ -404,6 +407,7 @@ void guards_come_once_and_unlock_when_dead(const gs::GameServerGameplayConfig& s
     require(std::abs(world.altar().progress - 1.0f / 3.0f) < 1e-3f);
     require(world.altar().guard_net_ids.size() == 2u);
     require(told().hp == 333u && told().left == 2u && told().total == 3u);
+    require(told().guard_kind == GAME_SERVER_GUARD_KIND_WARRIOR);
     require(world.mission().guards.size() == 2u && world.mission().guards[0].net_id == guards[1]);
     require(Kernel_ServerSetEntityHealth(world.kernel, guards[1], 350u));
     world.run(3);

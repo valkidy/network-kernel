@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "game_server/public/game_server_types.h"
 #include "game_server/src/altar_layout.h"
 #include "game_server/src/gameplay_config.h"
 #include "game_server/src/scene_table.h"
@@ -374,6 +375,11 @@ void the_kings_levels_draw_the_same(const gs::GameServerGameplayConfig& test_lev
             require(u.node.patrol_combat == (u.node.unlock() != gs::GameRuleUnlockType::kWait));
             if (u.node.unlock() == gs::GameRuleUnlockType::kWait) require(u.node.wait_ticks == 90u);
         }
+        // Every squad says what a client shows it as.
+        std::set<std::uint32_t> kinds;
+        for (const auto& u : rule.altars.unlocks)
+            if (u.node.guards.authored()) kinds.insert(u.node.guards.kind_id);
+        require(kinds == (std::set<std::uint32_t>{GAME_SERVER_GUARD_KIND_WARRIOR, GAME_SERVER_GUARD_KIND_MAGE}));
         require(weight[gs::GameRuleUnlockType::kHold] == 2u && weight[gs::GameRuleUnlockType::kGuards] == 2u &&
                 weight[gs::GameRuleUnlockType::kWait] == 1u && weight.size() == 3u);
 

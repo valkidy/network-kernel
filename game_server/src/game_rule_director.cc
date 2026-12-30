@@ -1062,6 +1062,7 @@ std::vector<GameRuleDirector::AltarStatus> GameRuleDirector::altars() const {
                     altar.net_id = group.member_net_ids.front();
                 }
             }
+            altar.guard_kind = config.guards.kind_id;
             const RuleRuntime::Guards& guards = runtime.guards[node];
             for (const GameRuleGuardEntry& entry : config.guards.members) altar.guards_total += entry.count;
             altar.guards_left = guards.started

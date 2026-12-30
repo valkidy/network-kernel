@@ -6,7 +6,7 @@
 
 #include "kernel/public/kernel_types.h"
 
-#define GAME_SERVER_ABI_VERSION 8u
+#define GAME_SERVER_ABI_VERSION 9u
 
 #define GAME_SERVER_CAPABILITY_ENEMY_MANAGER UINT64_C(0x0000000000000001)
 #define GAME_SERVER_CAPABILITY_EVENT_HANDLING UINT64_C(0x0000000000000002)
@@ -225,7 +225,7 @@
  * MISSION_STATE, server -> client. The party level's mission, for a level that
  * has one (game_rule): twice a second to everyone while someone has entered
  * it, and once with phase NONE when it ends. The whole state every time.
- * The layout below is GAME_SERVER_ABI_VERSION 8's; any change to it takes a new
+ * The layout below is GAME_SERVER_ABI_VERSION 9's; any change to it takes a new
  * GAME_SERVER_MISSION_STATE_VERSION. A client reads version first and, when it
  * is not its own, says so and reads no further: the two builds do not match.
  *   u8  version              GAME_SERVER_MISSION_STATE_VERSION
@@ -251,13 +251,17 @@
  *     u16 left, total        an altar's, also before it is lit: a hold's or a
  *                            wait's tenths of a second; how many guards still to kill, those
  *                            not out yet among them, and in all; else 0
+ *     u32 guard_kind         what an altar's guards are, also before it is lit
+ *                            and none is out: GAME_SERVER_GUARD_KIND_* or
+ *                            another name's id; 0 without guards, or when
+ *                            the catalog does not say. Version 17
  *   }
  *   guard_count x {          guards out and alive
  *     u8  objective_index    the altar, among the objectives above
  *     u32 net_id
  *   }
  *   The body is exactly that long and at most KERNEL_MAX_GAME_MESSAGE_BYTES.
- *   Ten objectives leave room for 41 guards; more are left out, last first
+ *   Ten objectives leave room for 33 guards; more are left out, last first
  *   (left still counts them).
  *
  * SCENE_LOAD_FAILED, client -> server. This client could not build the slot.
@@ -276,7 +280,7 @@
 
 /* MISSION_STATE's first byte. Counts from 16: before it had a version its first
  * byte was the phase, 0..4. */
-#define GAME_SERVER_MISSION_STATE_VERSION 16u
+#define GAME_SERVER_MISSION_STATE_VERSION 17u
 
 #define GAME_SERVER_MISSION_PHASE_NONE 0u
 /* Altars left to activate. */
@@ -325,6 +329,17 @@
 #define GAME_SERVER_ALTAR_UNLOCK_GUARDS 2u
 /* Done a while after it is activated, with nobody needed near it. */
 #define GAME_SERVER_ALTAR_UNLOCK_WAIT 3u
+
+/* MISSION_STATE objective.guard_kind: the 32-bit FNV-1a hash of the name a
+ * guard squad's `kind` gives in the catalog (lowercase snake_case, ASCII). A
+ * new kind needs a name there and an icon of that name in the client, no new
+ * number here: hash the icons' names and look the id up. These two are the
+ * names the shipped levels use. */
+#define GAME_SERVER_GUARD_KIND_NONE 0u
+/* "warrior" */
+#define GAME_SERVER_GUARD_KIND_WARRIOR UINT32_C(0x59596f09)
+/* "mage" */
+#define GAME_SERVER_GUARD_KIND_MAGE UINT32_C(0xe1a8d8c3)
 
 /* The interface a prop's open_ui names (1 rest, 2 loadout and 3 camp are the
  * buildings'): the level list. Answered with OPEN_UI, not by going inside. */
