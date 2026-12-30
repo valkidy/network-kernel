@@ -275,7 +275,7 @@ void an_instant_altar_gives_by_the_party_size(const gs::GameServerGameplayConfig
 // The time runs from the lighting with nobody near, and with nobody alive; the
 // reward comes at the end of it, once.
 void a_wait_runs_out_whoever_leaves(const gs::GameServerGameplayConfig& shipped) {
-    World world(shipped, 7468);
+    World world(shipped, 7480);
     gs::GameRuleNodeConfig node = altar_node(world, 1, KernelVec3{0.0f, 0.0f, 0.0f});
     node.wait_ticks = 90;
     node.reward = item_reward(world, "stateful_weapon_tornado", {1u, 1u, 2u, 2u});
