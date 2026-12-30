@@ -66,12 +66,14 @@ game_rule:
   # Who comes out for `unlock: {type: guards}`: once, whole, through a door.
   guard_squads:
     altar_warriors:
+      kind: warrior
       portal: reinforcement_portal
       distance: {min_meters: 8.0, max_meters: 14.0}
       leash: {meters: 30.0, ticks: 300}
       members:
         - {entity_template: gingerbread_warrior, count: 3}
     altar_mages:
+      kind: mage
       portal: reinforcement_portal
       distance: {min_meters: 8.0, max_meters: 14.0}
       leash: {meters: 30.0, ticks: 300}
@@ -121,7 +123,7 @@ game_rule:
       - {weight: 2, unlock: {type: hold, ticks: 1350, radius: 14.0}, assault: altar_squad, patrol_combat: true}
       - {weight: 1, unlock: {type: guards, squad: altar_warriors}, patrol_combat: true}
       - {weight: 1, unlock: {type: guards, squad: altar_mages}, patrol_combat: true}
-      - {weight: 1, unlock: {type: instant}}
+      - {weight: 1, unlock: {type: wait, ticks: 90}}
   nodes:
     - id: arrive
       condition: {type: player_count_at_least, count: 1}

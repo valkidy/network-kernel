@@ -51,7 +51,8 @@ CompiledActionGraphBinding impulse_binding(
     std::uint32_t strength_mode,
     float horizontal,
     float vertical,
-    const glm::vec3& direction) {
+    const glm::vec3& direction,
+    std::uint32_t flags = 0u) {
     CompiledActionGraphBinding binding;
     binding.event_type = TriggerEventType::kActivated;
     binding.graph.id = "apply_impulse";
@@ -66,6 +67,7 @@ CompiledActionGraphBinding impulse_binding(
     impulse.direction_parameter = "direction";
     impulse.strength_mode = strength_mode;
     impulse.vertical_strength = vertical;
+    impulse.flags = flags;
     binding.graph.actions = {impulse};
     binding.parameters = {
         {"target", EntityRefExpression{EntityRefSource::kEventTarget}},
@@ -82,6 +84,8 @@ struct Fired {
 // which case a prop in that mode.
 struct Target {
     std::optional<PropMode> prop_mode;
+    // Already moving like this when it is hit.
+    glm::vec3 velocity{0.0f};
 };
 
 Fired fire(
@@ -90,7 +94,8 @@ Fired fire(
     float vertical,
     const glm::vec3& direction,
     float resistance = 0.0f,
-    Target target_kind = {}) {
+    Target target_kind = {},
+    std::uint32_t flags = 0u) {
     KernelEngine engine(KernelConfig{});
     World& world = engine.simulation_world();
     const NetId source = world.spawn_player(1, glm::vec3{0.0f});
@@ -105,6 +110,7 @@ Fired fire(
         target = world.spawn_enemy(target_position);
     }
     const entt::entity target_entity = *world.find_entity(target);
+    world.registry().get_or_emplace<Velocity>(target_entity).linear = target_kind.velocity;
     if (resistance > 0.0f) {
         world.registry().emplace<ForceResistance>(
             target_entity, ForceResistance{resistance});
@@ -120,7 +126,7 @@ Fired fire(
     std::vector<ActionGraphCommand> commands;
     Fired result;
     if (!evaluate_action_graph(
-            impulse_binding(strength_mode, horizontal, vertical, direction),
+            impulse_binding(strength_mode, horizontal, vertical, direction, flags),
             source,
             event,
             provenance,
@@ -249,7 +255,35 @@ void a_carried_prop_is_never_moved() {
     require(nearly(carried.velocity.x, 0.0f));
 }
 
+// KERNEL_IMPULSE_FLAG_CANCEL_FALL: only a fall is taken away, and only by an
+// impulse that asks for it.
+void only_a_flagged_impulse_cancels_a_fall() {
+    const glm::vec3 axis{1.0f, 0.0f, 0.0f};
+    const glm::vec3 falling{2.0f, -20.0f, 3.0f};
+    const auto lift = [&](const glm::vec3& moving, std::uint32_t flags, float resistance = 0.0f) {
+        const Fired fired = fire(
+            KERNEL_IMPULSE_STRENGTH_MODE_SPLIT, 5.0f, 9.2f, axis, resistance,
+            Target{std::nullopt, moving}, flags);
+        require(fired.ok);
+        return fired.velocity;
+    };
+    const glm::vec3 plain = lift(falling, 0u);
+    require(nearly(plain.x, 7.0f) && nearly(plain.y, -10.8f) && nearly(plain.z, 3.0f));
+
+    const glm::vec3 jump = lift(falling, KERNEL_IMPULSE_FLAG_CANCEL_FALL);
+    require(nearly(jump.x, 7.0f) && nearly(jump.y, 9.2f) && nearly(jump.z, 3.0f));
+
+    // Going up, both add.
+    const glm::vec3 rising{0.0f, 4.0f, 0.0f};
+    require(nearly(lift(rising, 0u).y, 13.2f));
+    require(nearly(lift(rising, KERNEL_IMPULSE_FLAG_CANCEL_FALL).y, 13.2f));
+
+    // One that does not move its target does not stop its fall either.
+    require(nearly(lift(falling, KERNEL_IMPULSE_FLAG_CANCEL_FALL, 50.0f).y, -20.0f));
+}
+
 int main() {
+    only_a_flagged_impulse_cancels_a_fall();
     scalar_strength_still_scales_the_whole_direction();
     a_carried_prop_is_never_moved();
     split_strength_lifts_out_of_a_level_blast();

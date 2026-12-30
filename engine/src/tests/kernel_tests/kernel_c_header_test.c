@@ -21,7 +21,7 @@ _Static_assert(
 _Static_assert(
     offsetof(KernelActionDefinition, possibility_percent) ==
             offsetof(KernelActionDefinition, modifier_operation) + 1u &&
-        offsetof(KernelActionDefinition, reserved2) ==
+        offsetof(KernelActionDefinition, impulse_flags) ==
             offsetof(KernelActionDefinition, possibility_percent) + 1u,
     "ABI 110: possibility_percent is the old reserved1 byte, layout unchanged");
 _Static_assert(

@@ -9,6 +9,9 @@
 # peaks about v * dt / 2 = 0.15 m lower, so 9.2 m/s (4.31 m in theory, about
 # 4.15 m stepped) leaves ~0.15 m to spare. Airtime 2v / g = 1.88 s = 56 ticks. (A stationary projectile cannot expire into a trigger,
 # hence the crawl.)
+#
+# Fired in a fall, however long and whatever started it, the fall stops first
+# (cancel_fall): the same 4.15 m, from where it was fired.
 id: 66
 name: jump_lift
 type: standard
@@ -32,3 +35,4 @@ triggers:
       direction: event.subject_direction
       strength: [5.0, 9.2]
       lockout: 56
+      cancel_fall: true

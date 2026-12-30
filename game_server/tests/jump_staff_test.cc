@@ -3,6 +3,8 @@
 //
 //   - Jump throws its holder up and along the aim: [5, 9.2] m/s, so about 4.15 m
 //     up (onto a 4 m ledge) and some 9.4 m along before landing on flat ground, one charge spent;
+//   - fired in a long fall, or in the fall after another throw, it goes as high
+//     above where it was fired as from the ground (cancel_fall);
 //   - Tornado lobs a gust that raises a tornado (projectile 29) where it lands.
 //
 // Every check uses require(), never assert(): -c opt compiles assert out along
@@ -214,6 +216,57 @@ int main() {
     require(along > 5.0f && along < 11.0f);
     require(std::fabs(at.y - start.y) < 0.3f);
     require(std::fabs(at.z - start.z) < 0.5f);
+
+    // In a fall: the same height, above where it was fired.
+    const float ground_jump = highest - start.y;
+    const auto refill = [&] {
+        KernelCombatStateDefinition combat = gs::make_player_combat_state(config);
+        combat.weapon_slot_count = 2;
+        combat.active_weapon_slot = 0;
+        combat.weapon_ids[0] = kJump;
+        combat.weapon_ids[1] = kTornado;
+        for (std::uint8_t slot = 0; slot < 2; ++slot) {
+            combat.ammo[slot] = config.weapons.definitions[combat.weapon_ids[slot]].magazine_size;
+        }
+        require(Kernel_ServerSetEntityCombatState(arena.kernel, arena.player, &combat));
+    };
+    // The lowest point of the fall, where the throw takes hold, to the peak.
+    const auto jump_in_fall = [&](const char* what) {
+        refill();
+        require(state_of(arena.kernel, arena.player).velocity.y < -12.0f);
+        const std::uint32_t action = 5000u + arena.next_action++;
+        float last = state_of(arena.kernel, arena.player).position.y;
+        float lowest = last;
+        float peak = last;
+        bool rose = false;
+        for (int tick = 0; tick < 45; ++tick) {
+            arena.tick(kJump, {1.0f, 0.0f, 0.0f}, tick < 2 ? action : 0u, tick == 0);
+            const float now = state_of(arena.kernel, arena.player).position.y;
+            if (!rose && now > last) {
+                rose = true;
+                lowest = last;
+                peak = now;
+            }
+            if (rose) peak = std::max(peak, now);
+            last = now;
+        }
+        std::fprintf(stderr, "jump in a %s: up %.2f m\n", what, peak - lowest);
+        require(rose);
+        require(std::fabs((peak - lowest) - ground_jump) < 0.1f);
+    };
+    const KernelVec3 high{20.0f, 90.0f, 20.0f};
+    const KernelQuat level{0.0f, 0.0f, 0.0f, 1.0f};
+    require(Kernel_ServerSetEntityTransform(arena.kernel, arena.player, &high, &level));
+    arena.idle(kJump, 50);
+    jump_in_fall("long fall");
+    // Still in the air: past that throw's own hold (56 ticks), falling again.
+    arena.idle(kJump, 45);
+    require(state_of(arena.kernel, arena.player).position.y > 20.0f);
+    jump_in_fall("fall after a throw");
+    // Back down before the Tornado.
+    require(Kernel_ServerSetEntityTransform(arena.kernel, arena.player, &start, &level));
+    arena.idle(kJump, 60);
+    refill();
 
     // Tornado: charged (30 ticks) and released at the ground 8 m ahead.
     arena.idle(kTornado, 20);

@@ -1475,6 +1475,13 @@ typedef enum KernelActionConditionType {
 #define KERNEL_IMPULSE_STRENGTH_MODE_RADIAL 0u
 #define KERNEL_IMPULSE_STRENGTH_MODE_SPLIT 1u
 
+/* KernelActionDefinition::impulse_flags.
+ * CANCEL_FALL: a target on its way down stops falling before the impulse is
+ *              added, so a jump in a fall goes as high as one from the ground.
+ *              One going up is added to as ever, and so is its level speed. */
+#define KERNEL_IMPULSE_FLAG_CANCEL_FALL 0x1u
+#define KERNEL_IMPULSE_FLAGS_ALL KERNEL_IMPULSE_FLAG_CANCEL_FALL
+
 /* Where apply_pull lands its target, horizontally.
  * TO_POINT: pull_distance metres from the point position_source names, on the
  *           side the target is on. Zero gathers everything onto the point.
@@ -1519,7 +1526,10 @@ typedef struct KernelActionDefinition {
      * spawn_projectile or lock_strike refuses one: a client reproducing a
      * derived chain does not roll. */
     uint8_t possibility_percent;
-    uint16_t reserved2;
+    /* apply_impulse only; zero on every other action. KERNEL_IMPULSE_FLAG_*
+     * (additive within ABI 118: it was reserved2, and zero is every impulse
+     * before it). */
+    uint16_t impulse_flags;
     float modifier_value;
     uint32_t impulse_lockout_ticks;
     uint32_t impulse_strength_mode;
@@ -1691,7 +1701,7 @@ typedef struct KernelActionTriggerDefinition {
     uint32_t status_effect_id;
     uint8_t modifier_operation;
     uint8_t reserved1;
-    uint16_t reserved2;
+    uint16_t impulse_flags;
     float modifier_value;
     uint32_t impulse_lockout_ticks;
     uint32_t impulse_strength_mode;

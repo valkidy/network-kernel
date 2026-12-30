@@ -234,6 +234,7 @@ void hash_game_rule_altar(
         hash_string(hash, entry.entity_template_ref);
         hash_scalar(hash, entry.count);
     }
+    hash_string(hash, guards.kind);
     hash_string(hash, guards.portal_ref);
     hash_float(hash, guards.ring_min_meters);
     hash_float(hash, guards.ring_max_meters);
@@ -271,6 +272,7 @@ void hash_game_rule_altars(std::uint64_t* hash, const GameRuleAltarsConfig& alta
         hash_scalar(hash, unlock.weight);
         hash_game_rule_hold(hash, unlock.node.hold_ticks, unlock.node.hold_radius, unlock.node.assault);
         hash_vec3(hash, unlock.node.hold_offset);
+        hash_scalar(hash, unlock.node.wait_ticks);
         hash_game_rule_altar(hash, unlock.node.guards, {});
         hash_scalar(hash, unlock.node.patrol_combat ? 1u : 0u);
     }
@@ -454,6 +456,7 @@ void hash_projectile_template(
             hash_scalar(hash, action.impulse_lockout_ticks);
             hash_scalar(hash, action.impulse_strength_mode);
             hash_scalar(hash, action.impulse_strength_vertical);
+            hash_scalar(hash, action.impulse_flags);
             hash_scalar(hash, action.damage_stagger_authored);
             hash_scalar(hash, action.damage_stagger);
             hash_scalar(hash, action.spawn_lifetime_ticks);
@@ -825,6 +828,7 @@ void hash_actor_template(
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
+        hash_scalar(hash, node.wait_ticks);
         hash_game_rule_altar(hash, node.guards, node.reward);
         hash_string(hash, node.boss_entity_template_ref);
         hash_float(hash, node.boss.distance_meters);
@@ -2600,6 +2604,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "operation",
                 "value",
                 "lockout_ticks",
+                "cancel_fall",
                 "stagger",
                 "item_template",
                 "quantity",
@@ -2663,6 +2668,10 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "anchor, distance, airtime_ticks and max_speed are only "
                 "supported on apply_pull: " + path);
+        }
+        if (action["cancel_fall"] && compiled_action.action_type != "apply_impulse") {
+            throw std::runtime_error(
+                "cancel_fall is only supported on apply_impulse: " + path);
         }
         if (action["placement"] && compiled_action.action_type != "spawn_entity") {
             throw std::runtime_error(
@@ -2983,6 +2992,13 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                         std::to_string(KERNEL_MAX_IMPULSE_LOCKOUT_TICKS) +
                         ": " + path);
                 }
+            }
+            // The same two ways: a jump cancels a fall, a blast does not.
+            compiled_action.cancel_fall_parameter =
+                optional_parameter_reference(action["cancel_fall"]);
+            if (action["cancel_fall"] &&
+                compiled_action.cancel_fall_parameter.empty()) {
+                compiled_action.cancel_fall = action["cancel_fall"].as<bool>();
             }
             action_parameters = {
                 &compiled_action.target_parameter,
@@ -3420,6 +3436,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
         for (const std::string* bound : {
                  &compiled_action.possibility_parameter,
                  &compiled_action.lockout_ticks_parameter,
+                 &compiled_action.cancel_fall_parameter,
                  &compiled_action.pull_distance_parameter,
                  &compiled_action.pull_airtime_ticks_parameter,
                  &compiled_action.pull_max_speed_parameter,
@@ -7395,7 +7412,7 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
 }
 
 // One of graph.guard_squads, named by `unlock: {type: guards, squad}`:
-//   {members: [{entity_template, count}], portal, distance: {min_meters,
+//   {members: [{entity_template, count}], kind, portal, distance: {min_meters,
 //    max_meters}, leash: {meters, ticks}, seed}
 GameRuleGuardsConfig game_rule_guards_from_yaml(
     const YAML::Node& node, const std::string& name, const std::string& path,
@@ -7407,7 +7424,7 @@ GameRuleGuardsConfig game_rule_guards_from_yaml(
     };
     const std::string what = "game_rule guard_squads " + name;
     if (!node.IsMap()) throw std::runtime_error(what + " must be a mapping");
-    keys(node, {"members", "portal", "distance", "leash", "seed"});
+    keys(node, {"members", "kind", "portal", "distance", "leash", "seed"});
     if (!node["members"] || !node["members"].IsSequence()) throw std::runtime_error(what + " needs members");
     GameRuleGuardsConfig guards;
     std::uint32_t total = 0;
@@ -7425,6 +7442,17 @@ GameRuleGuardsConfig game_rule_guards_from_yaml(
     }
     if (total == 0u || total > kMaxGameRuleGuards) {
         throw std::runtime_error(what + " holds 1.." + std::to_string(kMaxGameRuleGuards) + " guards");
+    }
+    if (node["kind"]) {
+        guards.kind = node["kind"].as<std::string>();
+        if (guards.kind.empty() ||
+            !std::all_of(guards.kind.begin(), guards.kind.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+            })) {
+            throw std::runtime_error(what + " kind must be lowercase snake_case: " + guards.kind);
+        }
+        // The client hashes its icons' names the same way (game_server_types.h).
+        guards.kind_id = stable_channel_id(guards.kind);
     }
     if (node["portal"]) guards.portal_ref = node["portal"].as<std::string>();
     if (const YAML::Node distance = node["distance"]) {
@@ -8155,8 +8183,8 @@ EntityTemplateConfig entity_template_from_yaml(
                     squad.second, name, path, source_kind, entity_template.actor_template_id);
             }
         }
-        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad}
-        // or {type: instant}, onto the node.
+        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad},
+        // {type: wait, ticks} or {type: instant}, onto the node.
         const auto read_unlock = [&](const YAML::Node& unlock, const std::string& id, auto* node_config) {
             const std::string what = "game_rule node " + id + " unlock";
             const auto keys = [&](std::initializer_list<const char*> allowed) {
@@ -8187,10 +8215,16 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(what + " names no guard squad: " + squad);
                 }
                 node_config->guards = found->second;
+            } else if (type == "wait") {
+                keys({"type", "ticks"});
+                node_config->wait_ticks = unlock["ticks"] ? unlock["ticks"].as<std::uint32_t>() : 0u;
+                if (node_config->wait_ticks == 0u) {
+                    throw std::runtime_error(what + " wait needs positive ticks");
+                }
             } else if (type == "instant") {
                 keys({"type"});
             } else {
-                throw std::runtime_error(what + " type must be hold, guards or instant: " + type);
+                throw std::runtime_error(what + " type must be hold, guards, wait or instant: " + type);
             }
         };
         // A name, or {use: <name>, ...} for the named one with the keys given
@@ -8615,7 +8649,8 @@ EntityTemplateConfig entity_template_from_yaml(
                     unlock.node.assault = read_assault(entry["assault"], "altars");
                 }
                 unlock.node.patrol_combat = entry["patrol_combat"] && entry["patrol_combat"].as<bool>();
-                if (unlock.node.patrol_combat && unlock.node.unlock() == GameRuleUnlockType::kInstant) {
+                if (unlock.node.patrol_combat && unlock.node.hold_ticks == 0u &&
+                    !unlock.node.guards.authored()) {
                     throw std::runtime_error(what + " unlocks patrol_combat needs a hold or guards");
                 }
                 altars.unlocks.push_back(std::move(unlock));
@@ -10350,6 +10385,23 @@ std::uint32_t compile_impulse_lockout(
     return lockout;
 }
 
+std::uint16_t compile_impulse_flags(
+    const TriggerBindingConfig& binding,
+    const ActionGraphTemplateConfig& graph,
+    const ActionGraphActionConfig& action) {
+    bool cancel_fall = action.cancel_fall;
+    if (!action.cancel_fall_parameter.empty()) {
+        const std::string text = trigger_parameter_value(
+            binding, graph_parameter_named(graph, action.cancel_fall_parameter));
+        if (text != "true" && text != "false") {
+            throw std::runtime_error(
+                "apply_impulse cancel_fall must be true or false: " + graph.id);
+        }
+        cancel_fall = text == "true";
+    }
+    return cancel_fall ? KERNEL_IMPULSE_FLAG_CANCEL_FALL : 0u;
+}
+
 // apply_status's strength: the literal, or what the binding supplies. A bound
 // 0 is "weigh against nobody", the same as leaving the literal out.
 float compile_status_strength(
@@ -10590,6 +10642,7 @@ void mirror_first_action(KernelActionTriggerDefinition* trigger) {
     trigger->impulse_lockout_ticks = action.impulse_lockout_ticks;
     trigger->impulse_strength_mode = action.impulse_strength_mode;
     trigger->impulse_strength_vertical = action.impulse_strength_vertical;
+    trigger->impulse_flags = action.impulse_flags;
     trigger->damage_stagger_authored = action.damage_stagger_authored;
     trigger->damage_stagger = action.damage_stagger;
     trigger->status_effect_id = action.status_effect_id;
@@ -10991,6 +11044,7 @@ void compile_projectile_trigger_binding(
                 }
                 compiled_action.impulse_lockout_ticks =
                     compile_impulse_lockout(binding, *graph, action);
+                compiled_action.impulse_flags = compile_impulse_flags(binding, *graph, action);
             } else {
                 const std::string amount = trigger_parameter_value(
                     binding, graph_parameter(action.amount_parameter));
@@ -11490,6 +11544,7 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             }
             compiled_action.impulse_lockout_ticks =
                 compile_impulse_lockout(binding, *graph, action);
+            compiled_action.impulse_flags = compile_impulse_flags(binding, *graph, action);
             continue;
         }
         if (action.action_type == "refill_weapon_reserve") {
@@ -15524,6 +15579,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
+                node.wait_ticks = authored_node.wait_ticks;
                 node.guards = authored_node.guards;
                 node.reward = authored_node.reward;
                 resolve_reward(&node.reward, authored_node.reward_must_be_weapon);
@@ -16153,6 +16209,8 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_string(&hash, action.value_parameter);
             hash_scalar(&hash, action.lockout_ticks);
             hash_string(&hash, action.lockout_ticks_parameter);
+            hash_scalar(&hash, action.cancel_fall ? 1u : 0u);
+            hash_string(&hash, action.cancel_fall_parameter);
             hash_scalar(&hash, action.stagger.has_value());
             hash_scalar(&hash, action.stagger.value_or(0.0f));
             hash_string(&hash, action.item_template_ref);
@@ -16501,6 +16559,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, node.spawn.radius);
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
+            hash_scalar(&hash, node.wait_ticks);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
             hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
             hash_game_rule_altar(&hash, node.guards, node.reward);

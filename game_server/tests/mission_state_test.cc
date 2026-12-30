@@ -79,6 +79,7 @@ void every_field_where_it_belongs() {
     o.max_hp = 0x2324u;
     o.left = 0x2526u;
     o.total = 0x2728u;
+    o.guard_kind = 0x292a2b2cu;
     mission.objectives.push_back(o);
     mission.guards.push_back({0u, 0x31323334u});
     const std::vector<std::uint8_t> body = gs::encode_mission_state(mission);
@@ -92,6 +93,7 @@ void every_field_where_it_belongs() {
     require(r.marked() && !r.boss() && r.net_id == o.net_id);
     require(r.at.x == 1.5f && r.at.y == -2.5f && r.at.z == 3.5f);
     require(r.hp == o.hp && r.max_hp == o.max_hp && r.left == o.left && r.total == o.total);
+    require(r.guard_kind == o.guard_kind);
     require(out.guards[0].objective == 0u && out.guards[0].net_id == 0x31323334u);
 
     // Another version, or a length that is not its own, is refused; and no
@@ -113,25 +115,25 @@ void every_field_where_it_belongs() {
 void the_most_a_level_has_fits() {
     // No level: the state that ends a mission.
     require(gs::encode_mission_state(gs::MissionState{}).size() == wire::kHeaderBytes);
-    // The plan's most, eight altars, every one of them lit with three guards.
-    wire::Mission most = read_back(level(8, 3), 0u);
-    require(most.objectives.size() == 10u && most.guards.size() == 24u);
-    // Ten objectives and 41 guards, as game_server_types.h promises.
-    gs::MissionState full = level(8, 5);
-    full.guards.push_back({7u, 1705u});
-    require(read_back(full, 0u).guards.size() == 41u);
+    // The plan's most, eight altars, every one of them lit with four guards.
+    wire::Mission most = read_back(level(8, 4), 0u);
+    require(most.objectives.size() == 10u && most.guards.size() == 32u);
+    // Ten objectives and 33 guards, as game_server_types.h promises.
+    gs::MissionState full = level(8, 4);
+    full.guards.push_back({7u, 1704u});
+    require(read_back(full, 0u).guards.size() == 33u);
 }
 
 void what_does_not_fit_is_left_out_whole() {
     // Guards go first, the last of them.
-    wire::Mission out = read_back(level(8, 6), 7u);
-    require(out.objectives.size() == 10u && out.guards.size() == 41u);
-    require(out.guards.back().net_id == 1604u);
+    wire::Mission out = read_back(level(8, 5), 7u);
+    require(out.objectives.size() == 10u && out.guards.size() == 33u);
+    require(out.guards.back().net_id == 1602u);
     // Then altars, the last of them; the king's altar and the king stay.
-    out = read_back(level(20, 1), 5u + 20u);
-    require(out.objectives.size() == 17u && out.guards.empty());
-    require(out.objectives[14].net_id == 114u);
-    require(out.objectives[15].net_id == 900u && out.objectives[16].net_id == 901u);
+    out = read_back(level(20, 1), 7u + 20u);
+    require(out.objectives.size() == 15u && out.guards.empty());
+    require(out.objectives[12].net_id == 112u);
+    require(out.objectives[13].net_id == 900u && out.objectives[14].net_id == 901u);
 }
 
 }  // namespace
