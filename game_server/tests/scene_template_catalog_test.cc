@@ -699,12 +699,23 @@ void catalog_rules() {
         const gs::GameRuleNodeConfig healing = node_of(instant, 3u);
         require(healing.unlock() == gs::GameRuleUnlockType::kInstant && !healing.reward.is_weapon &&
                 healing.reward.item_template_id != 0u && healing.reward.count_by_players[2] == 8u);
+        const gs::GameServerGameplayConfig waited = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: wait, ticks: 90}\n"
+                    "      reward: {type: items, item: fungible_demo_potion, count_by_players: [4, 4, 8, 8]}\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig wait = node_of(waited, 3u);
+        require(wait.unlock() == gs::GameRuleUnlockType::kWait && wait.wait_ticks == 90u && wait.hold_ticks == 0u);
+        require(waited.weapons.catalog_hash != instant.weapons.catalog_hash);
 
         for (const auto& [components, expected] : std::initializer_list<std::pair<const char*, const char*>>{
                  {"      unlock: {type: guards, squad: nobody}\n", "names no guard squad"},
                  {"      unlock: {type: guards}\n", "guards needs a squad"},
                  {"      unlock: {type: hold, ticks: 900}\n", "hold needs ticks and radius"},
-                 {"      unlock: {type: riddle}\n", "must be hold, guards or instant"},
+                 {"      unlock: {type: riddle}\n", "must be hold, guards, wait or instant"},
+                 {"      unlock: {type: wait}\n", "wait needs positive ticks"},
+                 {"      unlock: {type: wait, ticks: 0}\n", "wait needs positive ticks"},
+                 {"      unlock: {type: wait, ticks: 90, radius: 14.0}\n", "radius"},
+                 {"      unlock: {type: wait, ticks: 90}\n      patrol_combat: true\n", "needs a hold or guards"},
                  {"      unlock: {type: instant}\n      patrol_combat: true\n", "needs a hold or guards"},
                  {"      unlock: {type: instant}\n      assault: altar_squad\n", "assault needs a countdown or a hold"},
                  {"      reward: {type: refill}\n", "must be items or reveal"},

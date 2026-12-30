@@ -858,7 +858,7 @@ struct BossRun {
 };
 
 // The boss demo start to finish: Defeat the King's optional altars as the seed
-// draws them (all but one unlocked: by a hold, by killing the guards or at once;
+// draws them (all but one unlocked: by a hold, by killing the guards or by a wait;
 // what each gives one player or four, and its staff taken up), the king's altar
 // and the king, and the gate home beside it once charged -- which completes the
 // mission with the king dead, and fails it with him alive -- followed by
@@ -947,6 +947,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
         ++of_function[o.function];
         ++of_unlock[o.unlock];
         if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_HOLD) require(o.total == 450u);
+        if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT) require(o.total == 30u && o.left == 30u);
         // Three warriors, or four mages, one of each kind.
         if (o.unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS) require(o.total == 3u || o.total == 4u);
         std::printf("demo: altar %zu function %u unlock %u at %.1f %.2f %.1f\n",
@@ -959,7 +960,7 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     require(of_function[GAME_SERVER_ALTAR_FUNCTION_REVEAL] == 1);
     // Both seeds played show all three ways to unlock one.
     require(of_unlock[GAME_SERVER_ALTAR_UNLOCK_HOLD] >= 1 && of_unlock[GAME_SERVER_ALTAR_UNLOCK_GUARDS] >= 1 &&
-            of_unlock[GAME_SERVER_ALTAR_UNLOCK_INSTANT] >= 1);
+            of_unlock[GAME_SERVER_ALTAR_UNLOCK_WAIT] >= 1);
     float lowest = 1000.0f;
     for (const std::size_t i : altars) lowest = std::min(lowest, told_at_start[i].at.y);
     const auto up_there = [&](const Told& o) { return o.at.y > lowest + 15.0f; };
@@ -1046,8 +1047,24 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
             lit = now().state != GAME_SERVER_MISSION_OBJECTIVE_OPEN;
         }
         require(lit);
-        if (altar.unlock == GAME_SERVER_ALTAR_UNLOCK_INSTANT) {
-            require(now().state == GAME_SERVER_MISSION_OBJECTIVE_DONE);
+        if (altar.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT) {
+            // Off to the king's altar: the three seconds go on without them.
+            require(now().state == GAME_SERVER_MISSION_OBJECTIVE_WAITING && now().hp < 1000u);
+            const KernelVec3 away = told_at_start[king_index].at;
+            for (const std::uint32_t one : party) {
+                const KernelVec3 at{away.x + 1.2f, away.y + 0.5f, away.z};
+                require(Kernel_ServerSetEntityTransform(server.kernel, one, &at, &facing));
+            }
+            int ticks = 0;
+            while (now().state != GAME_SERVER_MISSION_OBJECTIVE_DONE && ticks < 150) {
+                require(now().state == GAME_SERVER_MISSION_OBJECTIVE_WAITING);
+                world.frame(false);
+                ++ticks;
+            }
+            std::printf("demo: altar %zu waited %d ticks more\n", which, ticks);
+            // Told twice a second, so up to that late at either end.
+            require(ticks > 60 && ticks < 125);
+            stand_by();
         } else if (altar.unlock == GAME_SERVER_ALTAR_UNLOCK_GUARDS) {
             require(now().state == GAME_SERVER_MISSION_OBJECTIVE_GUARDS && now().left == altar.total && now().hp == 0u);
             std::set<std::uint32_t> kinds;

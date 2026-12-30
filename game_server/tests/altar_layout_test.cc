@@ -371,10 +371,11 @@ void the_kings_levels_draw_the_same(const gs::GameServerGameplayConfig& test_lev
         std::map<gs::GameRuleUnlockType, std::uint32_t> weight;
         for (const auto& u : rule.altars.unlocks) {
             weight[u.node.unlock()] += u.weight;
-            require(u.node.patrol_combat == (u.node.unlock() != gs::GameRuleUnlockType::kInstant));
+            require(u.node.patrol_combat == (u.node.unlock() != gs::GameRuleUnlockType::kWait));
+            if (u.node.unlock() == gs::GameRuleUnlockType::kWait) require(u.node.wait_ticks == 90u);
         }
         require(weight[gs::GameRuleUnlockType::kHold] == 2u && weight[gs::GameRuleUnlockType::kGuards] == 2u &&
-                weight[gs::GameRuleUnlockType::kInstant] == 1u);
+                weight[gs::GameRuleUnlockType::kWait] == 1u && weight.size() == 3u);
 
         const gs::GameRuleNodeConfig& king = rule.nodes[1];
         require(king.hold_ticks == 2700u && king.hold_radius == 14.0f && king.patrol_combat);

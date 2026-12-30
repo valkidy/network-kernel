@@ -271,6 +271,7 @@ void hash_game_rule_altars(std::uint64_t* hash, const GameRuleAltarsConfig& alta
         hash_scalar(hash, unlock.weight);
         hash_game_rule_hold(hash, unlock.node.hold_ticks, unlock.node.hold_radius, unlock.node.assault);
         hash_vec3(hash, unlock.node.hold_offset);
+        hash_scalar(hash, unlock.node.wait_ticks);
         hash_game_rule_altar(hash, unlock.node.guards, {});
         hash_scalar(hash, unlock.node.patrol_combat ? 1u : 0u);
     }
@@ -826,6 +827,7 @@ void hash_actor_template(
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
+        hash_scalar(hash, node.wait_ticks);
         hash_game_rule_altar(hash, node.guards, node.reward);
         hash_string(hash, node.boss_entity_template_ref);
         hash_float(hash, node.boss.distance_meters);
@@ -8169,8 +8171,8 @@ EntityTemplateConfig entity_template_from_yaml(
                     squad.second, name, path, source_kind, entity_template.actor_template_id);
             }
         }
-        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad}
-        // or {type: instant}, onto the node.
+        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad},
+        // {type: wait, ticks} or {type: instant}, onto the node.
         const auto read_unlock = [&](const YAML::Node& unlock, const std::string& id, auto* node_config) {
             const std::string what = "game_rule node " + id + " unlock";
             const auto keys = [&](std::initializer_list<const char*> allowed) {
@@ -8201,10 +8203,16 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(what + " names no guard squad: " + squad);
                 }
                 node_config->guards = found->second;
+            } else if (type == "wait") {
+                keys({"type", "ticks"});
+                node_config->wait_ticks = unlock["ticks"] ? unlock["ticks"].as<std::uint32_t>() : 0u;
+                if (node_config->wait_ticks == 0u) {
+                    throw std::runtime_error(what + " wait needs positive ticks");
+                }
             } else if (type == "instant") {
                 keys({"type"});
             } else {
-                throw std::runtime_error(what + " type must be hold, guards or instant: " + type);
+                throw std::runtime_error(what + " type must be hold, guards, wait or instant: " + type);
             }
         };
         // A name, or {use: <name>, ...} for the named one with the keys given
@@ -8629,7 +8637,8 @@ EntityTemplateConfig entity_template_from_yaml(
                     unlock.node.assault = read_assault(entry["assault"], "altars");
                 }
                 unlock.node.patrol_combat = entry["patrol_combat"] && entry["patrol_combat"].as<bool>();
-                if (unlock.node.patrol_combat && unlock.node.unlock() == GameRuleUnlockType::kInstant) {
+                if (unlock.node.patrol_combat && unlock.node.hold_ticks == 0u &&
+                    !unlock.node.guards.authored()) {
                     throw std::runtime_error(what + " unlocks patrol_combat needs a hold or guards");
                 }
                 altars.unlocks.push_back(std::move(unlock));
@@ -15558,6 +15567,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
+                node.wait_ticks = authored_node.wait_ticks;
                 node.guards = authored_node.guards;
                 node.reward = authored_node.reward;
                 resolve_reward(&node.reward, authored_node.reward_must_be_weapon);
@@ -16537,6 +16547,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, node.spawn.radius);
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
+            hash_scalar(&hash, node.wait_ticks);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
             hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
             hash_game_rule_altar(&hash, node.guards, node.reward);

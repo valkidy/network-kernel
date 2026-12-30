@@ -248,8 +248,8 @@
  *     u16 hp, max_hp         a kill's health; an altar's progress, whichever
  *                            way it is unlocked: hp of max_hp (1000), full only
  *                            once it is DONE
- *     u16 left, total        an altar's, also before it is lit: a hold's tenths
- *                            of a second; how many guards still to kill, those
+ *     u16 left, total        an altar's, also before it is lit: a hold's or a
+ *                            wait's tenths of a second; how many guards still to kill, those
  *                            not out yet among them, and in all; else 0
  *   }
  *   guard_count x {          guards out and alive
@@ -303,6 +303,9 @@
 /* An activated altar whose guards are not all dead; they may still be behind
  * their door. */
 #define GAME_SERVER_MISSION_OBJECTIVE_GUARDS 5u
+/* An activated altar whose wait is running; it runs out whoever leaves, so it
+ * is never PAUSED. */
+#define GAME_SERVER_MISSION_OBJECTIVE_WAITING 6u
 
 /* Shown to everyone: a reveal altar was unlocked, and this one is to do. */
 #define GAME_SERVER_MISSION_OBJECTIVE_FLAG_MARKED 0x1u
@@ -320,6 +323,8 @@
 #define GAME_SERVER_ALTAR_UNLOCK_INSTANT 0u
 #define GAME_SERVER_ALTAR_UNLOCK_HOLD 1u
 #define GAME_SERVER_ALTAR_UNLOCK_GUARDS 2u
+/* Done a while after it is activated, with nobody needed near it. */
+#define GAME_SERVER_ALTAR_UNLOCK_WAIT 3u
 
 /* The interface a prop's open_ui names (1 rest, 2 loadout and 3 camp are the
  * buildings'): the level list. Answered with OPEN_UI, not by going inside. */
@@ -328,8 +333,8 @@
  * it, so OPEN_UI always answers OK (docs/HOST_MODE_PLAN.md H4). */
 #define GAME_SERVER_UI_NETWORK_TERMINAL 5u
 /* A mission altar: no interface and no OPEN_UI. Activating it completes its
- * game_rule group_activated condition, or starts its hold; MISSION_STATE shows
- * which. */
+ * game_rule group_activated condition, or starts what unlocks it (a hold, a
+ * wait, guards); MISSION_STATE shows which. */
 #define GAME_SERVER_UI_MISSION_ALTAR 6u
 
 #define GAME_SERVER_OPEN_UI_OK 0u

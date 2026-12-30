@@ -571,6 +571,7 @@ struct ActorTemplateConfig {
         std::uint32_t hold_ticks = 0;
         float hold_radius = 0.0f;
         KernelVec3 hold_offset{};
+        std::uint32_t wait_ticks = 0;
         // `unlock: {type: guards}` and `reward:`, resolved with the rule; a
         // hold is hold_ticks whichever way it is written. The old
         // condition.hold_reward is a reward of a weapon item.

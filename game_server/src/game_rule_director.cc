@@ -803,8 +803,15 @@ void GameRuleDirector::tick(
                             candidate.activated;
                     });
                 if (completed && node.unlock() != GameRuleUnlockType::kHold) {
-                    completed = node.unlock() == GameRuleUnlockType::kInstant ||
-                        tick_guards(
+                    if (node.unlock() == GameRuleUnlockType::kWait &&
+                        runtime.hold_started[offset] == 0u) {
+                        runtime.hold_started[offset] = 1u;
+                        runtime.countdown_ticks[offset] = node.wait_ticks;
+                    }
+                    completed = node.unlock() == GameRuleUnlockType::kInstant ? true
+                        : node.unlock() == GameRuleUnlockType::kWait
+                        ? runtime.countdown_ticks[offset] == 0u
+                        : tick_guards(
                             kernel, navigation, budget, spawner, node, runtime.clock,
                             &runtime.guards[offset]);
                     if (completed) {
@@ -1067,8 +1074,9 @@ std::vector<GameRuleDirector::AltarStatus> GameRuleDirector::altars() const {
                 altar.state = runtime.hold_paused[node] != 0u ? AltarStatus::State::kPaused
                                                               : AltarStatus::State::kUnlocking;
                 altar.ticks_left = runtime.countdown_ticks[node];
-                altar.progress = 1.0f -
-                    static_cast<float>(altar.ticks_left) / static_cast<float>(config.hold_ticks);
+                altar.progress = 1.0f - static_cast<float>(altar.ticks_left) /
+                    static_cast<float>(altar.unlock == GameRuleUnlockType::kWait ? config.wait_ticks
+                                                                                 : config.hold_ticks);
             } else if (guards.started) {
                 altar.state = AltarStatus::State::kUnlocking;
                 if (guards.total_hp > 0u) {

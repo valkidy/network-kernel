@@ -1,5 +1,5 @@
 // The altars' components (ALTAR_ADJUSTMENT_PLAN AL1), against the shipped
-// catalog on a flat ground: three ways to unlock one (hold, guards, instant)
+// catalog on a flat ground: four ways to unlock one (hold, guards, wait, instant)
 // and two things it can give (items by the party's size, and the marks), read
 // back through GameRuleDirector::altars() and through MISSION_STATE, which is
 // made of it.
@@ -271,6 +271,45 @@ void an_instant_altar_gives_by_the_party_size(const gs::GameServerGameplayConfig
     }
 }
 
+// The time runs from the lighting with nobody near, and with nobody alive; the
+// reward comes at the end of it, once.
+void a_wait_runs_out_whoever_leaves(const gs::GameServerGameplayConfig& shipped) {
+    World world(shipped, 7468);
+    gs::GameRuleNodeConfig node = altar_node(world, 1, KernelVec3{0.0f, 0.0f, 0.0f});
+    node.wait_ticks = 90;
+    node.reward = item_reward(world, "stateful_weapon_tornado", {1u, 1u, 2u, 2u});
+    const std::uint32_t player = world.add_player(KernelVec3{3.0f, 0.0f, 0.0f});
+    world.start({node});
+    require(world.altar().unlock == gs::GameRuleUnlockType::kWait && world.altar().state == State::kOpen);
+    // Nothing runs before it is lit.
+    world.run(120);
+    wire::Objective told = world.mission().objectives[0];
+    require(told.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT && told.state == GAME_SERVER_MISSION_OBJECTIVE_OPEN);
+    require(told.hp == 0u && told.max_hp == 1000u && told.left == 30u && told.total == 30u);
+
+    world.director->note_activated(world.altar().net_id);
+    require(world.run_until(4, [&] { return world.altar().state == State::kUnlocking; }));
+    world.move(player, KernelVec3{70.0f, 0.0f, 70.0f});
+    world.run(45);
+    told = world.mission().objectives[0];
+    std::printf("[wait] halfway: hp %u, left %u of %u\n", told.hp, told.left, told.total);
+    require(told.state == GAME_SERVER_MISSION_OBJECTIVE_WAITING && told.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT);
+    require(told.hp > 450u && told.hp < 550u && told.left > 13u && told.left < 17u && told.total == 30u);
+    require(world.runtime().reward_items.empty() && world.director->patrol_combat_zones().empty());
+    require(Kernel_ServerSetEntityHealth(world.kernel, player, 0u));
+    // Pressing it again starts nothing over.
+    world.director->note_activated(world.altar().net_id);
+    world.run(40);
+    require(world.altar().state == State::kUnlocking);
+    require(world.run_until(8, [&] { return world.altar().state == State::kDone; }));
+    told = world.mission().objectives[0];
+    require(told.state == GAME_SERVER_MISSION_OBJECTIVE_DONE && told.unlock == GAME_SERVER_ALTAR_UNLOCK_WAIT);
+    require(told.hp == 1000u && told.left == 0u && told.total == 30u);
+    require(world.runtime().reward_items.size() == 1u);
+    world.run(120);
+    require(world.runtime().reward_items.size() == 1u);
+}
+
 // Out of the circle the time stops where it was; the reveal then marks every
 // altar still to do, the king's among them, and an altar done loses its mark.
 void a_hold_pauses_and_a_reveal_marks_what_is_left(const gs::GameServerGameplayConfig& shipped) {
@@ -538,6 +577,7 @@ void a_guard_that_falls_off_the_canopy_is_put_back(const gs::GameServerGameplayC
 int main() {
     const gs::GameServerGameplayConfig shipped = gs::default_game_server_gameplay_config();
     an_instant_altar_gives_by_the_party_size(shipped);
+    a_wait_runs_out_whoever_leaves(shipped);
     a_hold_pauses_and_a_reveal_marks_what_is_left(shipped);
     guards_come_once_and_unlock_when_dead(shipped);
     the_king_is_told_stage_by_stage(shipped);
