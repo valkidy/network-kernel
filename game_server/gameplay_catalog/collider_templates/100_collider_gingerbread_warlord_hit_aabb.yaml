@@ -1,0 +1,8 @@
+id: 100
+name: gingerbread_warlord_hit_aabb
+# The warrior's box (98) at 1.67 times: its model at scale 4.5, not 2.69.
+shape: aabb
+center: {x: 0.0, y: 2.25, z: 0.0}
+half_extents: {x: 0.84, y: 2.25, z: 0.84}
+purpose: hit
+layer: hostile_side

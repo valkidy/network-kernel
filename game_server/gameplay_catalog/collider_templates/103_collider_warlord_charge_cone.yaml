@@ -1,0 +1,8 @@
+id: 103
+name: warlord_charge_cone
+# charge_horns_cone (51) at 1.67 times: the body arriving.
+shape: cone
+range: 1.7
+fov_degrees: 120.0
+purpose: damage
+layer: projectile

@@ -1,0 +1,8 @@
+id: 104
+name: warlord_stomp_cone
+# All round where it lands: the leap stomp's ring.
+shape: cone
+range: 5.0
+fov_degrees: 360.0
+purpose: damage
+layer: projectile

@@ -397,13 +397,13 @@ void listen_host(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP);
 
     // A client can list the levels from its own synced catalog.
-    require(GameServer_GetSceneTemplateCount(a->kernel) == 12u);  // levels 1-3, 8-14, 16 and 107
+    require(GameServer_GetSceneTemplateCount(a->kernel) == 13u);  // levels 1-3, 8-14, 16, 17 and 107
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
     require(GameServer_GetSceneTemplate(a->kernel, 1u, &info));
     require(info.template_id == index && std::string(info.name) == kLevel);
     require(std::string(info.display_name) == "Mission test");
-    require(!GameServer_GetSceneTemplate(a->kernel, 12u, &info));
+    require(!GameServer_GetSceneTemplate(a->kernel, 13u, &info));
 
     // The camp (0) and the test maps (100, and 103 the retired random level)
     // are scene templates but not levels: none is listed above, and asking
@@ -1365,6 +1365,53 @@ void boss_demo(const std::vector<std::uint8_t>& bundle, const BossRun& run) {
     stop(&world, server);
 }
 
+// The forest level (17) from the camp's list: the server makes its map, the
+// host's client side loads the same one from the recipe, and it is walked into.
+void forest_level(const std::vector<std::uint8_t>& bundle) {
+    World world;
+    const char* entry = "gameplay_catalog.yaml";
+    const CApiServer server = start_c_api(&world, true, 8253, bundle, entry);
+    Follower host{server.kernel, false, &bundle};
+    host.entry = entry;
+    world.followers.push_back(&host);
+    require(world.until([&] { return host.state.received; }, 5.0));
+    GameServerSceneTemplateInfo info{};
+    info.struct_size = sizeof(info);
+    require(GameServer_GetSceneTemplate(server.kernel, 2u, &info));
+    require(info.template_id == 17u && std::string(info.display_name) == "Forest");
+    const std::uint32_t player = player_of(server.kernel);
+    const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
+    select_level(server.kernel, 17);
+    require(world.until([&] { return host.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN; }, 60.0));
+    require(world.until([&] { return host.loaded.count(1u) == 1u; }, 30.0));
+    require(Kernel_ServerSetEntityTransform(server.kernel, player, &host.state.gate, &facing));
+    // Its altars stand: three of the two optional kinds and the last one.
+    const auto altars = [&] {
+        std::vector<KernelServerEntityState> all(512);
+        for (auto& one : all) one.struct_size = sizeof(one);
+        all.resize(Kernel_ServerQueryEntities(server.kernel, KernelEntityType_Prop, all.data(), 512u));
+        const gs::GameServerGameplayConfig config = gs::load_gameplay_config_from_bundle_memory(
+            bundle.data(), static_cast<std::uint32_t>(bundle.size()), entry);
+        std::map<std::string, int> count;
+        for (const auto& one : all)
+            for (const auto& t : config.entity_templates)
+                if (t.actor_template_id == one.entity_template_id && t.name.rfind("mission_altar", 0) == 0) ++count[t.name];
+        return count;
+    };
+    const auto in_level = [&] {
+        KernelServerEntityState me{};
+        me.struct_size = sizeof(me);
+        return Kernel_ServerGetEntityState(server.kernel, player, &me) &&
+            std::hypot(me.position.x - host.state.gate.x, me.position.z - host.state.gate.z) > 200.0f;
+    };
+    require(world.until(in_level, 20.0));
+    require(world.until([&] {
+        return altars() == std::map<std::string, int>{{"mission_altar", 1}, {"mission_altar_healing", 1}, {"mission_altar_staff", 2}};
+    }, 5.0));
+    std::printf("scene 17: opened, entered, four altars\n");
+    stop(&world, server);
+}
+
 // Scene 107 from the initial camp's own list: a gingerbread warrior on
 // its mount on the canopy and one on the ground, each about its business where it
 // is put, and the way home once both pairs are dead, with more to come.
@@ -1376,10 +1423,10 @@ void mount_forest(const std::vector<std::uint8_t>& bundle) {
     host.entry = entry;
     world.followers.push_back(&host);
     require(world.until([&] { return host.state.received; }, 5.0));
-    require(GameServer_GetSceneTemplateCount(server.kernel) == 3u);
+    require(GameServer_GetSceneTemplateCount(server.kernel) == 4u);
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
-    require(GameServer_GetSceneTemplate(server.kernel, 2u, &info));
+    require(GameServer_GetSceneTemplate(server.kernel, 3u, &info));
     require(info.template_id == 107u && std::string(info.display_name) == "Mount test (forest)");
     const std::uint32_t player = player_of(server.kernel);
     const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};
@@ -1471,6 +1518,7 @@ int main() {
     joiner_with_level_out_of_revives(bundle);
     camp_level_terminal(bundle, index);
     level_as_start_scene(bundle);
+    forest_level(bundle);
     mount_forest(bundle);
     // Scene 14, whose map is fixed (seven altars, all three staffs, two altars on
     // the canopy, one of them a hold), all the way; again with no altar lit and

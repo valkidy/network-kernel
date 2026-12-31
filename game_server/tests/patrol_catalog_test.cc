@@ -187,16 +187,16 @@ void every_file_is_validated_listed_or_not() {
 
     // A copy whose id was never changed.
     const fs::path copy =
-        catalog.root() / "patrol_templates/9_patrol_gingerbread_warband.yaml";
+        catalog.root() / "patrol_templates/90_patrol_gingerbread_warband.yaml";
     write_file(copy, warband);
     require(contains(
         catalog.rejection(kBothIds),
         "patrol file must be named 1_patrol_gingerbread_warband.yaml"));
     // Renamed with its id (9: 3 is the shipping giant): another definition, which runs when listed.
-    write_file(copy, replace(warband, "id: 1\n", "id: 9\n"));
-    const GameServerGameplayConfig three = catalog.load_with_ids("  - ids: [9]\n");
+    write_file(copy, replace(warband, "id: 1\n", "id: 90\n"));
+    const GameServerGameplayConfig three = catalog.load_with_ids("  - ids: [90]\n");
     require(three.patrols.size() == 1u);
-    require(three.patrols[0].id == 9u);
+    require(three.patrols[0].id == 90u);
     fs::remove(copy);
 
     // Same id under another name: the file is named correctly, the id is not
@@ -211,8 +211,8 @@ void every_file_is_validated_listed_or_not() {
 
 // A definition aimed at players, written out whole rather than edited from the
 // warband, so the needles below name text this file owns.
-constexpr const char* kTargetedFile = "patrol_templates/9_patrol_targeted.yaml";
-constexpr const char* kTargetedIds = "  - ids: [9]\n";
+constexpr const char* kTargetedFile = "patrol_templates/90_patrol_targeted.yaml";
+constexpr const char* kTargetedIds = "  - ids: [90]\n";
 
 const std::string kTargetedWhere =
     "where:\n"
@@ -247,7 +247,7 @@ const std::string kTargetedTiers =
     "      - {entity_template: gingerbread, min: 4, max: 8}\n";
 
 std::string targeted_definition() {
-    return "id: 9\nname: targeted\n" + kTargetedWhere + "seed: 11\n" +
+    return "id: 90\nname: targeted\n" + kTargetedWhere + "seed: 11\n" +
         "interval_ticks: 900\n" + kTargetedTiers;
 }
 
@@ -529,7 +529,7 @@ void point_budget_loads_and_misauthoring_is_refused() {
     write_file(catalog.root() / kTargetedFile, targeted_definition());
     const GameServerGameplayConfig plain = catalog.load_with_ids(kTargetedIds);
 
-    const std::string good = "id: 9\nname: targeted\n" + kTargetedWhere +
+    const std::string good = "id: 90\nname: targeted\n" + kTargetedWhere +
         "seed: 11\n" + kPointBudget;
     write_file(catalog.root() / kTargetedFile, good);
     const GameServerGameplayConfig config = catalog.load_with_ids(kTargetedIds);
