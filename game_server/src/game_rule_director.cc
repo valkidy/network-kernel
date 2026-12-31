@@ -609,12 +609,14 @@ bool GameRuleDirector::spawn_boss(
     float dx = 1.0f;
     float dz = 0.0f;
     float nearest = std::numeric_limits<float>::infinity();
+    std::uint32_t lit_by = 0;
     for (const KernelServerEntityState& player : players) {
         const float away_x = altar.x - player.position.x;
         const float away_z = altar.z - player.position.z;
         const float length = std::hypot(away_x, away_z);
         if (length > 0.01f && length < nearest) {
             nearest = length;
+            lit_by = player.net_id;
             dx = away_x / length;
             dz = away_z / length;
         }
@@ -634,6 +636,10 @@ bool GameRuleDirector::spawn_boss(
             rule.name, node.node_id, node.boss.entity_template_id);
         return false;
     }
+    // The altar it comes out behind hides them from it, so it is told: left to
+    // see for itself, it stood there until someone walked round.
+    spawned_controllers_.push_back(SpawnedControllerSpec{
+        .net_id = net_id, .spec = {}, .engage_net_id = lit_by});
     boss->net_id = net_id;
     boss->ticks_left = node.boss.time_limit_ticks;
     boss->state = BossState::kFighting;

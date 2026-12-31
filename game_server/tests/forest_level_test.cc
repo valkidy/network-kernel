@@ -356,6 +356,98 @@ void a_round_on_a_real_map() {
     Kernel_Destroy(kernel);
 }
 
+// Lit from any side of its altar, the boss goes for whoever lit it at once. It
+// comes out across the altar from them, which hides them from it: before it was
+// told who was there it stood on that spot until they walked into its sight.
+void the_boss_goes_for_who_lit_it() {
+    gs::PreparedScene s = map_of(catalog_root() / "gameplay_catalog.yaml", 3);
+    require(s.ok);
+    gs::GameServerGameplayConfig config = s.config;
+    config.game_rules = {rule_of(s.config)};
+    config.world_rule_spawns.clear();
+    config.patrols.clear();
+    constexpr int kSides = 4;
+    for (int side = 0; side < kSides; ++side) {
+        KernelConfig kernel_config{};
+        kernel_config.mode = KernelMode_DedicatedServer;
+        kernel_config.tick.server_tick_rate = 30;
+        kernel_config.tick.snapshot_rate = 30;
+        kernel_config.max_events = 256;
+        kernel_config.max_render_states = 64;
+        KernelHandle* kernel = Kernel_Create(&kernel_config);
+        require(kernel != nullptr);
+        require(gs::load_kernel_gameplay_catalog(kernel, config));
+        require(Kernel_StartDedicatedServer(kernel, static_cast<std::uint16_t>(8482 + side)));
+        KernelStaticSceneSlotConfig ground{};
+        ground.struct_size = sizeof(ground);
+        ground.slot = kSlot;
+        ground.offset = config.scene_offset;
+        ground.artifact_bytes = s.collision_artifact.data();
+        ground.artifact_size = static_cast<std::uint32_t>(s.collision_artifact.size());
+        ground.scene_id = config.static_collision_scene.scene_id;
+        ground.collider_id = config.static_collision_scene.collider_id + kSlot;
+        ground.collision_layer = config.static_collision_scene.collision_layer;
+        require(Kernel_AddStaticSceneSlot(kernel, &ground));
+        {
+            gs::AgentRuntimeManager manager(kernel, config);
+            manager.set_scene_bounds(gs::scene_slot_bounds(kSlot));
+            require(manager.preload_directors());
+            const auto state = [&](std::uint32_t net_id) {
+                KernelServerEntityState out{};
+                out.struct_size = sizeof(out);
+                require(Kernel_ServerGetEntityState(kernel, net_id, &out));
+                return out;
+            };
+            KernelServerEntityCreateInfo info{};
+            info.struct_size = sizeof(info);
+            for (const gs::EntityTemplateConfig& t : config.entity_templates)
+                if (t.name == "player") info.entity_template_id = t.actor_template_id;
+            info.position = config.player.spawn_position;
+            info.rotation = kFacing;
+            std::uint32_t player = 0;
+            require(Kernel_ServerCreateEntity(kernel, &info, &player));
+            KernelVec3 stand = info.position;
+            const auto step = [&] {
+                require(Kernel_ServerSetEntityHealth(kernel, player, 100u));
+                require(Kernel_ServerSetEntityTransform(kernel, player, &stand, &kFacing));
+                manager.tick(kTickSeconds);
+                Kernel_Update(kernel, kTickSeconds);
+            };
+            for (int tick = 0; tick < 10; ++tick) step();
+            const auto altars = manager.game_rule_director().altars();
+            require(altars.size() == 4u);
+            const std::uint32_t altar = altars[3].net_id;
+            const float angle = 6.2831853f * static_cast<float>(side) / kSides;
+            stand = state(altar).position;
+            stand.x += 2.0f * std::cos(angle);
+            stand.y += 0.5f;
+            stand.z += 2.0f * std::sin(angle);
+            step();
+            manager.note_prop_activated(altar);
+            std::uint32_t boss = 0;
+            KernelVec3 out{};
+            float started = 0.0f;
+            int ticks = 0;
+            for (; ticks < 30 * 20; ++ticks) {
+                step();
+                if (boss == 0u) {
+                    for (const auto& fight : manager.game_rule_director().boss_fights()) boss = fight.net_id;
+                    if (boss == 0u) continue;
+                    out = state(boss).position;
+                    started = flat(out, stand);
+                    require(started > 12.0f);
+                }
+                if (started - flat(state(boss).position, stand) > 2.0f) break;
+            }
+            std::printf("[boss] lit from side %d, %.1f m away: %.1f s to come 2 m nearer\n",
+                        side, started, ticks * kTickSeconds);
+            std::fflush(stdout);
+            require(boss != 0u && ticks < 30 * 4);
+        }
+        Kernel_Destroy(kernel);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -366,6 +458,7 @@ int main() {
         wrong_ones_are_refused(edited);
     }
     a_round_on_a_real_map();
+    the_boss_goes_for_who_lit_it();
     std::printf("forest_level_test passed\n");
     return 0;
 }
