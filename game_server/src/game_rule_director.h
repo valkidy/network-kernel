@@ -58,6 +58,9 @@ struct GameRuleSpawnAnchor {
     Kind kind = Kind::kGround;
     std::string site;
     std::uint32_t index = 0;
+    // kSite: the place on the stamp of this point of the map's `stamps.group`,
+    // instead of site and index, which count in no order a scene can rely on.
+    std::string point;
     std::uint8_t layer = 1;
     float x = 0.0f;
     float z = 0.0f;

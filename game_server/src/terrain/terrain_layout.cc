@@ -171,7 +171,100 @@ double stamp_base_m(const TerraceParams& t, const LayoutParams& p, double mid, d
     return base;
 }
 
+// The quarter turn that points a stamp's +z most nearly along (dx, dz): world
+// side w (S, E, N, W) gets stamp side (w - turns) & 3, and +z is N.
+int turns_facing(double dx, double dz) {
+    const double along[4] = {-dz, dx, dz, -dx};
+    const int w = static_cast<int>(std::max_element(along, along + 4) - along);
+    return (w - 2 + 4) & 3;
+}
+
+// Tries turns and moves of the whole figure until every point has a site;
+// place(stamp, x, z, turns) sites one stamp near a target. On failure nothing
+// of the group is left standing. The wide stamps go first, as they are the
+// hard ones, but the recipe lists them in the group's own order.
+template <typename Place>
+bool place_group(const LayoutGroup& group, const TerrainLibrary& lib, double size_x, double size_z, double grid, LayoutRng* rng,
+    ClaimGrid* reserved, TerrainRecipe* r, LayoutReport* report, const Place& place) {
+    constexpr double kPi = 3.14159265358979323846;
+    const std::size_t n = group.points.size();
+    std::vector<std::size_t> order(n);
+    double mid_x = 0, mid_z = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        order[i] = i;
+        mid_x += group.points[i].x_m / n;
+        mid_z += group.points[i].z_m / n;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return lib.stamps[group.points[a].stamp].cells_x > lib.stamps[group.points[b].stamp].cells_x;
+    });
+    const ClaimGrid before = *reserved;
+    const bool flip = group.mirror && rng->next_below(2) == 1u;
+    for (std::int32_t k = 0; k < group.tries; ++k) {
+        ++report->group_tries;
+        const double turn = (rng->next_below(4) * 90.0 + (rng->next_double() * 2.0 - 1.0) * group.turn_jitter_deg) * kPi / 180.0;
+        const double c = std::cos(turn), s = std::sin(turn);
+        std::vector<CanopyTreePlan::At> at(n);
+        // Where its middle can go with every footprint one grid cell in, give
+        // or take the tolerance.
+        double low_x = -1e9, high_x = 1e9, low_z = -1e9, high_z = 1e9;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double x = (group.points[i].x_m - mid_x) * (flip ? -1.0 : 1.0), z = group.points[i].z_m - mid_z;
+            at[i] = {x * c - z * s, x * s + z * c};
+            const double half = lib.stamps[group.points[i].stamp].cells_x * kCellM / 2.0 + grid - group.tolerance_m;
+            low_x = std::max(low_x, half - at[i].x);
+            high_x = std::min(high_x, size_x - half - at[i].x);
+            low_z = std::max(low_z, half - at[i].z);
+            high_z = std::min(high_z, size_z - half - at[i].z);
+        }
+        const double cx = low_x + (high_x - low_x) * rng->next_double(), cz = low_z + (high_z - low_z) * rng->next_double();
+        if (low_x > high_x || low_z > high_z) continue;   // too long for the map this way round
+        for (CanopyTreePlan::At& p : at) p.x += cx, p.z += cz;
+        bool all = true;
+        for (const std::size_t i : order) {
+            const std::int32_t f = group.points[i].facing;
+            const int turns = f < 0 ? -1
+                : turns_facing(at[static_cast<std::size_t>(f)].x - at[i].x, at[static_cast<std::size_t>(f)].z - at[i].z);
+            all = place(group.points[i].stamp, at[i].x, at[i].z, turns);
+            if (!all) break;
+        }
+        if (all) {
+            std::vector<TerrainPlacement> placed(n);
+            for (std::size_t j = 0; j < n; ++j) placed[order[j]] = r->placements[j];
+            r->placements = placed;
+            for (const TerrainPlacement& tp : placed) {
+                const double half = lib.stamps[tp.stamp].cells_x * kCellM / 2.0;
+                report->group_points.push_back({tp.x_cells * kCellM + half - size_x / 2.0, tp.z_cells * kCellM + half - size_z / 2.0});
+            }
+            report->unplaced.clear();
+            return true;
+        }
+        *reserved = before;
+        r->placements.clear();
+        report->required_placed = 0;
+    }
+    if (report->unplaced.size() > 1) report->unplaced.resize(1);
+    if (report->unplaced.empty()) report->unplaced.push_back("the group");
+    return false;
+}
+
 }  // namespace
+
+CanopyTreePlan group_tree_plan(const LayoutGroup& group, const std::vector<CanopyTreePlan::At>& points) {
+    CanopyTreePlan plan;
+    const auto at = [&](std::int32_t i) { return points[static_cast<std::size_t>(i)]; };
+    for (const LayoutGroup::Line& l : group.paths) plan.paths.push_back({at(l.first), at(l.second)});
+    plan.path_half_width_m = group.path_width_m / 2.0;
+    for (const LayoutGroup::Line& l : group.between)
+        plan.set.push_back({(at(l.first).x + at(l.second).x) / 2.0, (at(l.first).z + at(l.second).z) / 2.0});
+    plan.set_radius_min_m = group.between_radius_min_m;
+    plan.set_radius_max_m = group.between_radius_max_m;
+    plan.drift_m = group.tolerance_m;
+    for (const std::int32_t i : group.outline) plan.outline.push_back(at(i));
+    plan.inside = group.inside;
+    plan.outside = group.outside;
+    return plan;
+}
 
 std::uint64_t LayoutRng::next() {
     std::uint64_t z = (state_ += 0x9e3779b97f4a7c15ull);
@@ -285,6 +378,14 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
             return false;
         }
     }
+    if (p.group.has_value()) {
+        for (const LayoutGroup::Point& q : p.group->points) {
+            if (q.stamp >= lib.stamps.size() || lib.stamps[q.stamp].cells_x != lib.stamps[q.stamp].cells_z) {
+                *error = "layout group names a missing or non-square stamp";
+                return false;
+            }
+        }
+    }
     if (pool.empty()) {
         return true;
     }
@@ -295,6 +396,8 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         for (std::int32_t k = 0; k < q.count; ++k)
             picks.push_back({q.stamp, &q, true, q.near_stamp >= 0 ? &q : nullptr});
     report->required = static_cast<std::int32_t>(picks.size());
+    const std::int32_t grouped = p.group.has_value() ? static_cast<std::int32_t>(p.group->points.size()) : 0;
+    report->required += grouped;
     for (std::int32_t k = 0; k < p.stamp_count; ++k)
         picks.push_back({pool[rng.next_below(static_cast<std::uint32_t>(pool.size()))], nullptr, false});
     std::stable_sort(picks.begin(), picks.end(), [&](const Pick& a, const Pick& b) {
@@ -304,7 +407,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         if (lib.stamps[a.stamp].cells_x != lib.stamps[b.stamp].cells_x) return lib.stamps[a.stamp].cells_x > lib.stamps[b.stamp].cells_x;
         return lib.stamps[a.stamp].name < lib.stamps[b.stamp].name;
     });
-    report->picked = static_cast<std::int32_t>(picks.size());
+    report->picked = static_cast<std::int32_t>(picks.size()) + grouped;
     struct Standing { double x, z; const RequiredStamp* rule; std::uint32_t stamp; };
     std::vector<Standing> standing;          // the required ones placed so far, by centre
 
@@ -319,7 +422,12 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
     lattice.build(g, size_x, size_z);
     CliffLattice cliffs;
     cliffs.build(g, size_x, size_z, p, fields);
-    for (const Pick& pick : picks) {
+    // Where a group's point goes: only sites this near the target, and the turn
+    // its stamp takes (-1: as any stamp).
+    struct Target { double x, z, within; int turns; };
+    // One stamp: the best site for it (near `target`, if given), its turn, and
+    // its claim. False when it has none.
+    const auto place = [&](const Pick& pick, const Target* target) {
         const std::uint32_t m = pick.stamp;
         const StampAsset& s = lib.stamps[m];
         const double e = s.cells_x * kCellM;
@@ -331,11 +439,13 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         double bx = 0, bz = 0, bbase = 0, bring = 0;
         for (double x = grid; x + e <= size_x - grid + 1e-9; x += grid) {
             for (double z = grid; z + e <= size_z - grid + 1e-9; z += grid) {
-                if (!zone_allows(m, x, z, e)) { ++report->rejected_zone; continue; }
+                if (target != nullptr) {
+                    if (std::hypot(x + e / 2.0 - target->x, z + e / 2.0 - target->z) > target->within) continue;
+                } else if (!zone_allows(m, x, z, e)) { ++report->rejected_zone; continue; }
                 const auto measured = [&](const Standing& o) {
                     return pick.near != nullptr && o.stamp == static_cast<std::uint32_t>(pick.near->near_stamp);
                 };
-                if (pick.required && std::any_of(standing.begin(), standing.end(), [&](const Standing& o) {
+                if (pick.rule != nullptr && std::any_of(standing.begin(), standing.end(), [&](const Standing& o) {
                         return !measured(o) &&
                             std::hypot(x + e / 2.0 - o.x, z + e / 2.0 - o.z) < required_apart_m(*o.rule, *pick.rule);
                     })) {
@@ -390,7 +500,7 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         }
         if (!found) {
             report->unplaced.push_back(s.name);
-            continue;
+            return false;
         }
         // Turn: world side w (S, E, N, W) gets stamp side (w - turns) & 3, E and W swapped when mirrored.
         double access[4];
@@ -424,6 +534,10 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
                 if (fit > best_fit) { best_fit = fit; turns = static_cast<std::uint8_t>(t); mirror = mi == 1; }
             }
         }
+        if (target != nullptr && target->turns >= 0) {
+            turns = static_cast<std::uint8_t>(target->turns);
+            mirror = false;
+        }
         TerrainPlacement tp;
         tp.stamp = m;
         tp.x_cells = static_cast<std::int32_t>(std::llround(bx / kCellM));
@@ -435,10 +549,22 @@ bool layout_stamps(TerrainRecipe* r, const TerrainLibrary& lib, const LayoutPara
         r->placements.push_back(tp);
         reserved.add(Rect{bx - bring, bz - bring, bx + e + bring, bz + e + bring});
         if (pick.required) {
-            standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.rule, m});
+            if (pick.rule != nullptr) standing.push_back({bx + e / 2.0, bz + e / 2.0, pick.rule, m});
             ++report->required_placed;
         }
+        return true;
+    };
+    if (p.group.has_value() && !place_group(*p.group, lib, size_x, size_z, grid, &rng, &reserved, r, report,
+            [&](std::uint32_t stamp, double x, double z, int turns) {
+                const Target target{x, z, p.group->tolerance_m, turns};
+                return place(Pick{stamp, nullptr, true}, &target);
+            })) {
+        // No room for it on this ground: the attempt is turned down as short of
+        // its required stamps, so the rest is not worth placing.
+        report->placed = static_cast<std::int32_t>(r->placements.size());
+        return true;
     }
+    for (const Pick& pick : picks) place(pick, nullptr);
     report->placed = static_cast<std::int32_t>(r->placements.size());
     return true;
 }

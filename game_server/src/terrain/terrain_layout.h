@@ -25,9 +25,12 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "game_server/src/terrain/terrain_canopy.h"
 #include "game_server/src/terrain/terrain_compose.h"
 
 namespace network_example::game_server::terrain {
@@ -59,9 +62,37 @@ struct RequiredStamp {
 // Metres between one of `a` and one of `b`, from both rules.
 double required_apart_m(const RequiredStamp& a, const RequiredStamp& b);
 
+// Stamps placed as one figure (`stamps.group`): named points in metres of the
+// group's own frame, turned and moved over the map as a whole until every one
+// has a site within tolerance_m of where the figure puts it, by the same rules
+// any stamp's site keeps. The figure is data: nothing here knows what it is
+// for. What the trees do about it goes by the same points. Like hand-placed
+// stamps, the ones it names are not asked for their biome tags.
+struct LayoutGroup {
+    struct Point {
+        std::string name;
+        std::uint32_t stamp = 0;             // index into the library
+        double x_m = 0.0, z_m = 0.0;
+        std::int32_t facing = -1;            // the point its stamp's +z is turned to (nearest quarter turn); -1: as any stamp
+    };
+    std::vector<Point> points;               // placements come out in this order, before any other
+    double tolerance_m = 5.0;
+    double turn_jitter_deg = 0.0;            // off the four quarter turns, either way
+    bool mirror = false;                     // x flipped on half the maps, by the seed
+    std::int32_t tries = 600;
+    using Line = std::pair<std::int32_t, std::int32_t>;   // two points
+    double path_width_m = 0.0;               // no trunk on the ground across these
+    std::vector<Line> paths;
+    std::vector<Line> between;               // one trunk halfway along each
+    double between_radius_min_m = 4.0, between_radius_max_m = 6.0;
+    std::vector<std::int32_t> outline;       // the polygon inside / outside go by
+    CanopyTreePlan::Trees inside, outside;
+};
+
 struct LayoutParams {
     std::int32_t stamp_count = 12;           // drawn at random, besides the required ones
     std::vector<RequiredStamp> required;
+    std::optional<LayoutGroup> group;        // placed before everything else; its points count as required
     std::vector<std::uint32_t> stamp_pool;   // indices into the library; empty = all
     double base_step_m = 1.5;                // unused since issue 18: the base snaps to the terrace levels
     double edge_raise_m = 0.3;               // a stamp's border stands this far above its level (a ridge, not a dent)
@@ -91,7 +122,12 @@ struct LayoutReport {
     std::int32_t required = 0;               // of picked: those the map must hold ...
     std::int32_t required_placed = 0;        // ... and of placed
     std::vector<std::string> unplaced;       // stamp names that found no site
+    std::vector<CanopyTreePlan::At> group_points;   // where the group's stamps stand (centres, map-centred), in its order
+    std::int32_t group_tries = 0;            // turns and moves it took
 };
+
+// What a placed group asks of the trees.
+CanopyTreePlan group_tree_plan(const LayoutGroup& group, const std::vector<CanopyTreePlan::At>& points);
 
 // Small deterministic PRNG (splitmix64).
 class LayoutRng {
