@@ -108,6 +108,9 @@ private:
     };
 
     void sync_agents_from_kernel(const ActorStateView& actors);
+    // Puts an agent in a fight with `foe` at once, without the alert's
+    // warning. Out of sight, it walks to where `foe` is now, as a search does.
+    static void engage(AgentRuntimeState* agent, const KernelServerEntityState& foe);
     bool apply_weapon_mechanics(
         std::uint32_t net_id,
         std::uint32_t actor_template_id) const;
@@ -133,7 +136,7 @@ private:
     void attach_pending_entries();
     // Binds the routes game_rule spawns handed over to their agents, expanded
     // over the navmesh. Same timing as attach_pending_entries.
-    void attach_pending_controllers();
+    void attach_pending_controllers(const ActorStateView& actors);
     // Every pair, before the controllers: hands the mount its rider's target,
     // and parts the two once the kernel has thrown the rider or either is
     // gone. A mount left alone hunts whoever its rider was fighting, at once.
