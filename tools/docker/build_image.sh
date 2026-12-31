@@ -64,7 +64,7 @@ cp /src/tools/docker/entrypoint.sh /out/entrypoint.sh
 
 # Anything the binary loads from the Bazel output tree has to ship with it;
 # system libraries come from the identical base image.
-if ldd "$BIN/app/app" | grep -q "not found"; then
+if ldd "$BIN/app/app" | grep "not found" >/dev/null; then
     ldd "$BIN/app/app" >&2
     echo "unresolved shared library" >&2
     exit 1
@@ -89,15 +89,20 @@ fi
 
 echo "== [3/3] smoke"
 SERVER=nk-smoke-server
+# Not grep -q: it exits at the first match, docker logs then dies of SIGPIPE,
+# and pipefail turns the match into a failure.
+server_log_has() {
+    docker logs "$SERVER" 2>&1 | grep -F -- "$1" >/dev/null
+}
 docker rm -f "$SERVER" >/dev/null 2>&1 || true
 trap 'docker rm -f "$SERVER" >/dev/null 2>&1 || true; rm -rf "$STAGE"' EXIT
 docker run -d --name "$SERVER" --platform linux/amd64 "$IMAGE" >/dev/null
 
 for _ in $(seq 1 40); do
-    docker logs "$SERVER" 2>&1 | grep -q "dedicated server listening" && break
+    server_log_has "dedicated server listening" && break
     sleep 0.5
 done
-if ! docker logs "$SERVER" 2>&1 | grep -q "dedicated server listening"; then
+if ! server_log_has "dedicated server listening"; then
     docker logs "$SERVER" 2>&1 | tail -40
     echo "SMOKE FAIL: server never started listening" >&2
     exit 1
@@ -110,7 +115,7 @@ docker run --rm --platform linux/amd64 --entrypoint /usr/bin/timeout "$IMAGE" \
     12 /opt/nk/bin/server --mode=client --address="$SERVER_IP:7801" \
     --catalog-cache-dir=/tmp/nk-catalog-cache > "$STAGE/client.log" 2>&1 || true
 
-if ! docker logs "$SERVER" 2>&1 | grep -q "event type=2 "; then
+if ! server_log_has "event type=2 "; then
     docker logs "$SERVER" 2>&1 | tail -40
     echo "--- client" >&2
     tail -40 "$STAGE/client.log" >&2
@@ -122,7 +127,7 @@ stop_start=$(date +%s%N)
 docker stop -t 5 "$SERVER" >/dev/null
 stop_ms=$(( ($(date +%s%N) - stop_start) / 1000000 ))
 exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$SERVER")"
-if [ "$exit_code" != "0" ] || ! docker logs "$SERVER" 2>&1 | grep -q "dedicated server stopped"; then
+if [ "$exit_code" != "0" ] || ! server_log_has "dedicated server stopped"; then
     docker logs "$SERVER" 2>&1 | tail -20
     echo "SMOKE FAIL: docker stop gave exit code $exit_code" >&2
     exit 1
