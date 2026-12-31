@@ -1,0 +1,8 @@
+id: 102
+name: warlord_slam_cone
+# grunt_slam_cone (21) at 1.67 times, as its arm is.
+shape: cone
+range: 3.7
+fov_degrees: 100.0
+purpose: damage
+layer: projectile

@@ -1,0 +1,17 @@
+# Up, and down by where its target stood as it left the ground, with a ring that
+# shoves everyone in it outward. There is no crouch before it: the 2.5 s in the
+# air are the warning, and at 4 m/s a player walks 10 m in them.
+id: 5
+name: warlord_leap_stomp
+kind: leap
+leap:
+  landing_distance_meters: 1.0
+  # 2.5 s in the air on the level: sqrt(8h/g) at h = 7.8 m.
+  apex_meters: 7.8
+  # Unreached: 16 m in 2.5 s is 6.4 m/s.
+  max_horizontal_speed_meters_per_second: 12.0
+  max_rise_meters: 6.0
+on_landing:
+  weapon: 156
+  # warlord_stomp_landing's commit_offset_ticks plus one.
+  lead_ticks: 9

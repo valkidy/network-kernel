@@ -88,11 +88,22 @@ private:
     // so the room under a road stays what it was.
     double deck_extra() const { return std::max(0.0, m(p_.deck_mm) - 1.0); }
     double ring() const { return m(p_.trunk_radius_mm) + m(p_.ring_band_mm); }
-    // More than r from every keep-out box (field.keep_out).
+    // More than r from every keep-out box (field.keep_out) and kept path.
     bool off_stamps(double x, double z, double r) const {
         for (const CanopyKeepOut& k : f_.keep_out) {
             const double dx = std::max({m(k.x0_mm) - x, 0.0, x - m(k.x1_mm)}), dz = std::max({m(k.z0_mm) - z, 0.0, z - m(k.z1_mm)});
             if (dx * dx + dz * dz <= r * r) return false;
+        }
+        return off_paths(x, z, r);
+    }
+    // More than r clear of every path a layout group keeps open.
+    bool off_paths(double x, double z, double r) const {
+        if (f_.tree_plan == nullptr) return true;
+        const double keep = r + f_.tree_plan->path_half_width_m;
+        for (const CanopyTreePlan::Path& p : f_.tree_plan->paths) {
+            const double dx = p.to.x - p.from.x, dz = p.to.z - p.from.z, length2 = dx * dx + dz * dz;
+            const double t = length2 > 0.0 ? std::clamp(((x - p.from.x) * dx + (z - p.from.z) * dz) / length2, 0.0, 1.0) : 0.0;
+            if (std::hypot(x - p.from.x - t * dx, z - p.from.z - t * dz) <= keep) return false;
         }
         return true;
     }
@@ -694,6 +705,16 @@ bool Builder::clear(double x, double z, double r, std::int32_t ignore_disc) cons
     return true;
 }
 
+// Even-odd rule: any simple polygon, either way round.
+bool inside_outline(const std::vector<CanopyTreePlan::At>& outline, double x, double z) {
+    bool in = false;
+    for (std::size_t i = 0, j = outline.size() - 1; i < outline.size(); j = i++) {
+        const CanopyTreePlan::At &a = outline[i], &b = outline[j];
+        if ((a.z > z) != (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) in = !in;
+    }
+    return in;
+}
+
 void Builder::trees() {
     ProgramRng rt = rng(kTrees);
     for (const CanopyAnchor& a : L_.anchors)
@@ -737,9 +758,25 @@ void Builder::trees() {
             if (clear(cx, cz, r, static_cast<std::int32_t>(d))) { put(cx, cz, r, CanopyTrunkKind::kDisc); ++got; }
         }
     }
-    const double hx = m(f_.half_x_mm), hz = m(f_.half_z_mm), spacing = m(p_.density_spacing_mm);
+    const double hx = m(f_.half_x_mm), hz = m(f_.half_z_mm);
+    const CanopyTreePlan* plan = f_.tree_plan;
+    if (plan != nullptr) {
+        constexpr int kTries = 60;           // from the point itself out to drift_m
+        for (const CanopyTreePlan::At& at : plan->set)
+            for (int k = 0; k < kTries; ++k) {
+                const double w = plan->drift_m * k / kTries, r = uni(rt, plan->set_radius_min_m, plan->set_radius_max_m);
+                const double x = at.x + uni(rt, -w, w), z = at.z + uni(rt, -w, w);
+                if (clear(x, z, r, -1)) { put(x, z, r, CanopyTrunkKind::kDensity); break; }
+            }
+    }
+    const CanopyTreePlan::Trees everywhere;
     for (int t = 0; t < 40000; ++t) {
-        const double x = uni(rt, -hx, hx), z = uni(rt, -hz, hz), r = uni(rt, 8, 12);
+        const double x = uni(rt, -hx, hx), z = uni(rt, -hz, hz);
+        const CanopyTreePlan::Trees& trees = plan == nullptr ? everywhere
+            : !plan->outline.empty() && inside_outline(plan->outline, x, z) ? plan->inside : plan->outside;
+        if (trees.none) continue;
+        const double r = uni(rt, trees.radius_min_m, trees.radius_max_m);
+        const double spacing = trees.spacing_m > 0.0 ? trees.spacing_m : m(p_.density_spacing_mm);
         bool far = true;
         for (const CanopyTrunk& o : L_.trunks) far = far && std::hypot(x - m(o.x_mm), z - m(o.z_mm)) >= spacing + (r + m(o.radius_mm) - 20) * 0.5;
         if (far && clear(x, z, r, -1)) put(x, z, r, CanopyTrunkKind::kDensity);
@@ -801,7 +838,7 @@ bool lay_out_canopy(const CanopyField& field, const CanopyParams& params, std::i
 
 bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
     const CanopyParams& p, CanopyStructures* out, CanopyReport* report, std::string* error, std::span<const std::int32_t> drop,
-    std::span<const CanopyKeepOut> keep_out) {
+    std::span<const CanopyKeepOut> keep_out, const CanopyTreePlan* tree_plan) {
     constexpr std::int32_t kLoosenFloorMm = 80000;   // the prototype's floor for both the spiral gap and depth
     constexpr int kAttempts = 8, kFallbackPasses = 4;
     CanopyReport rep;
@@ -810,6 +847,7 @@ bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std
     for (int pass = 0;; ++pass) {
         if (!build_canopy_field(recipe, heights, region, p, dropped, &field, error)) return false;
         field.keep_out.assign(keep_out.begin(), keep_out.end());
+        field.tree_plan = tree_plan;
         CanopyAsk ask;
         ask.spiral_gap_mm = p.spiral_gap_mm;
         ask.spiral_depth_mm = p.spiral_depth_mm;
@@ -863,7 +901,8 @@ bool generate_canopy(const TerrainRecipe& recipe, const HeightGrid& heights, std
 }
 
 bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
-    std::string* error, CanopyReport* report, std::span<const std::int32_t> drop, std::span<const CanopyKeepOut> keep_out) {
+    std::string* error, CanopyReport* report, std::span<const std::int32_t> drop, std::span<const CanopyKeepOut> keep_out,
+    const CanopyTreePlan* tree_plan) {
     GroundProgram& prog = recipe->program;
     const ProgramBlock* params = nullptr;
     for (const ProgramBlock& b : prog.modules)
@@ -882,7 +921,7 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
         region = built;
     }
     CanopyStructures s;
-    if (!generate_canopy(*recipe, heights, region, p, &s, report, error, drop, keep_out)) return false;
+    if (!generate_canopy(*recipe, heights, region, p, &s, report, error, drop, keep_out, tree_plan)) return false;
     StaticExtras geometry;   // K4: what clients build from these blocks; its hash travels with them
     if (!build_canopy_geometry(s, p, heights, &geometry, nullptr, error)) return false;
     s.mesh_hash = static_extras_hash(geometry);
@@ -898,7 +937,7 @@ bool add_canopy_structures(TerrainRecipe* recipe, const HeightGrid& heights, std
 
 bool canopy_fallback(TerrainRecipe* recipe, const HeightGrid& heights, std::span<const std::uint8_t> region,
     std::span<const std::int32_t> unreached_nodes, std::vector<std::int32_t>* dropped, bool* rebuilt, std::string* error,
-    std::span<const CanopyKeepOut> keep_out) {
+    std::span<const CanopyKeepOut> keep_out, const CanopyTreePlan* tree_plan) {
     *rebuilt = false;
     CanopyParams p;
     CanopyStructures s;
@@ -926,7 +965,7 @@ bool canopy_fallback(TerrainRecipe* recipe, const HeightGrid& heights, std::span
     std::sort(dropped->begin(), dropped->end());
     auto& st = recipe->program.structures;
     st.erase(std::remove_if(st.begin(), st.end(), [](const ProgramBlock& b) { return b.id == kModuleCanopy; }), st.end());
-    if (!add_canopy_structures(recipe, heights, region, error, nullptr, *dropped, keep_out)) return false;
+    if (!add_canopy_structures(recipe, heights, region, error, nullptr, *dropped, keep_out, tree_plan)) return false;
     *rebuilt = true;
     return true;
 }

@@ -1238,6 +1238,7 @@ struct GameServerGameplayConfig {
         bool on_canopy = false;    // a canopy platform's, not a stamp's
         float platform_radius = 0.0f;  // on_canopy: the platform's
         float walk_up_meters = 0.0f;   // on_canopy: the walk there from the ground
+        std::string point;             // the stamp's point of `stamps.group`, if it is one
     };
     std::vector<LevelSite> level_sites;
     // The way out of this scene and the way in (docs/PORTAL_PLAN.md 6.7).

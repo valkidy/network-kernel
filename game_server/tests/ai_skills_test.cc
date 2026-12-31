@@ -68,7 +68,7 @@ const char* kSentry = "entity_templates/2_sentry_grunt.yaml";
 const char* kLeap = "sp_attack_templates/1_sp_attack_gingerbread_leap.yaml";
 
 void the_catalog_resolves(const gs::GameServerGameplayConfig& config) {
-    require(config.sp_attack_templates.size() == 3u);
+    require(config.sp_attack_templates.size() == 5u);
     const gs::ActorTemplateConfig* gingerbread = gs::find_actor_template(config, 28u);
     require(gingerbread != nullptr && gingerbread->skills.size() == 2u);
     require(gingerbread->sentry.weapon_id == 132u);
