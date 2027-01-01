@@ -200,13 +200,21 @@ bool Kernel_ServerEnqueueEntityShelter(
  * KERNEL_MAX_IMPULSE_LOCKOUT_TICKS; there is ground under the destination; and
  * the flight rises on its first step -- a drop off a ledge given too little
  * airtime would be caught by the ground it stands on.
+ *
+ * fall_ticks zero flies it under the actor's own gravity, and apex_meters is
+ * not read. Otherwise the last fall_ticks of airtime_ticks are the fall: it
+ * rises to apex_meters over the higher of its two ends in the ticks before
+ * them, each part under the gravity that takes. Refused too with fewer than
+ * two ticks left for the rise, or apex_meters not above zero.
  */
 bool Kernel_ServerEnqueueEntityLeap(
     KernelHandle* kernel,
     uint32_t command_source,
     uint32_t net_id,
     const KernelVec3* destination,
-    uint32_t airtime_ticks);
+    uint32_t airtime_ticks,
+    uint32_t fall_ticks,
+    float apex_meters);
 
 /*
  * Starts an agent on a charge on the next simulation tick: a run along

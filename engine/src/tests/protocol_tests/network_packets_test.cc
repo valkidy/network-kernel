@@ -568,6 +568,27 @@ void an_actor_impulse_batch_survives_a_round_trip() {
     expired.records[1].lockout_ticks = 0;
     require(network_example::encode_actor_impulse_batch_packet(expired).empty());
 
+    // Schema 37: a leap whose fall is timed apart says so in six bytes more.
+    network_example::ActorImpulseBatchPacket timed = batch;
+    timed.records[1].flags |= network_example::kActorImpulseFlagTimedFall;
+    timed.records[1].fall_gravity_y = -65.5f;
+    timed.records[1].fall_ticks = 15;
+    const std::vector<std::uint8_t> timed_encoded =
+        network_example::encode_actor_impulse_batch_packet(timed, 10);
+    require(timed_encoded.size() == encoded.size() + 6u);
+    require(network_example::decode_actor_impulse_batch_packet(
+        timed_encoded.data(), timed_encoded.size(), &decoded));
+    require(decoded.records[0].fall_ticks == 0u);
+    require(decoded.records[1].flags == timed.records[1].flags);
+    require(decoded.records[1].fall_gravity_y == -65.5f);
+    require(decoded.records[1].fall_ticks == 15u);
+    // Only a leap has one, and it is a part of the flight.
+    timed.records[1].fall_ticks = timed.records[1].lockout_ticks;
+    require(network_example::encode_actor_impulse_batch_packet(timed).empty());
+    timed.records[1].fall_ticks = 15;
+    timed.records[1].flags = network_example::kActorImpulseFlagTimedFall;
+    require(network_example::encode_actor_impulse_batch_packet(timed).empty());
+
     // Nor a flag this schema does not define.
     network_example::ActorImpulseBatchPacket unknown = batch;
     unknown.records[0].flags = 0x80u;

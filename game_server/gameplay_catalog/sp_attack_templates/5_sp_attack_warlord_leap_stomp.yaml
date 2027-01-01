@@ -8,6 +8,8 @@ leap:
   landing_distance_meters: 1.0
   # 2.5 s in the air on the level: sqrt(8h/g) at h = 7.8 m.
   apex_meters: 7.8
+  # Up for 2 s of them, and down in the last 0.5 s.
+  fall_share: 0.2
   # Unreached: 16 m in 2.5 s is 6.4 m/s.
   max_horizontal_speed_meters_per_second: 12.0
   max_rise_meters: 6.0

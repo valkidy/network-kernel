@@ -125,7 +125,9 @@ CommandResult Dispatcher::dispatch(
                     engine,
                     command.start_entity_leap.net_id,
                     command.start_entity_leap.destination,
-                    command.start_entity_leap.airtime_ticks),
+                    command.start_entity_leap.airtime_ticks,
+                    command.start_entity_leap.fall_ticks,
+                    command.start_entity_leap.apex_meters),
                 command.start_entity_leap.net_id};
         case CommandId::kStartEntityCharge:
             return CommandResult{

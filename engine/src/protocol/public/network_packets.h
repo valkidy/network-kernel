@@ -215,9 +215,15 @@ struct ActorImpulseRecord {
     // ground it lands on, which may be above where it took off, so the flight
     // is floored only on its way down; and it ends on lockout_ticks exactly.
     std::uint8_t flags = 0;
+    // On the wire only with kActorImpulseFlagTimedFall, a leap whose fall is
+    // timed apart from its rise: the last fall_ticks of lockout_ticks are
+    // under fall_gravity_y instead of gravity_y.
+    float fall_gravity_y = 0.0f;
+    std::uint16_t fall_ticks = 0;
 };
 
 inline constexpr std::uint8_t kActorImpulseFlagLeap = 1u << 0;
+inline constexpr std::uint8_t kActorImpulseFlagTimedFall = 1u << 1;
 
 struct ActorImpulseBatchPacket {
     std::uint32_t server_tick = 0;

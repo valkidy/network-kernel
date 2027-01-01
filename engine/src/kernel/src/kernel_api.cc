@@ -1368,14 +1368,18 @@ bool Kernel_ServerEnqueueEntityLeap(
     uint32_t command_source,
     uint32_t net_id,
     const KernelVec3* destination,
-    uint32_t airtime_ticks) {
+    uint32_t airtime_ticks,
+    uint32_t fall_ticks,
+    float apex_meters) {
     return abi_call("Kernel_ServerEnqueueEntityLeap", false, [&]() {
         return kernel != nullptr && destination != nullptr &&
                kernel->engine->server_enqueue_entity_leap(
                    command_source,
                    net_id,
                    *destination,
-                   airtime_ticks);
+                   airtime_ticks,
+                   fall_ticks,
+                   apex_meters);
     });
 }
 
