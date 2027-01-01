@@ -9,7 +9,9 @@
 # arrivals to the world's origin.
 #
 # Unlike portal_entrance it has no health (nothing may break the way home),
-# no lifetime and no population group (a thrown portal never evicts it).
+# no lifetime and no population group (a thrown portal never evicts it). Nor
+# has it a body: one walks out through its back instead of into an invisible
+# wall, and the kernel takes only who comes in from the front.
 #
 # docs/PORTAL_PLAN.md 6.7, docs/SCENE_TABLE_PLAN.md.
 id: 232
@@ -17,7 +19,6 @@ name: level_gate_entrance
 entity_type: prop
 force_resistance: 1000.0
 physics:
-  collider_template: level_gate_hitbox
   trigger_collider_template: level_gate_gate
 portal:
   exit_template: level_gate_exit

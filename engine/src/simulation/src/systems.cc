@@ -3071,6 +3071,22 @@ void OverlapTriggerSystem::update(
         return health == nullptr || health->max_hp == 0u || health->hp != 0u;
     };
 
+    // Which side of an open-backed portal an actor that has just touched its
+    // gate came from: where it stood a tick ago, as a fast one is first seen
+    // already past the middle.
+    const auto came_from_behind = [&](const Transform& portal, NetId net_id) {
+        const std::optional<entt::entity> actor = world.find_entity(net_id);
+        if (!actor.has_value() || !registry.all_of<Transform>(*actor)) {
+            return false;
+        }
+        glm::vec3 before = registry.get<Transform>(*actor).position;
+        if (const Velocity* velocity = registry.try_get<Velocity>(*actor)) {
+            before -= velocity->linear * engine.fixed_delta_seconds();
+        }
+        return glm::dot(before - portal.position,
+                        portal.rotation * glm::vec3{0.0f, 0.0f, 1.0f}) > 0.0f;
+    };
+
     struct OverlapFact {
         TriggerEventType type = TriggerEventType::kEnter;
         NetId subject = 0;
@@ -3088,7 +3104,20 @@ void OverlapTriggerSystem::update(
             !volume.on_exit.has_value()) {
             continue;
         }
+        const bool portal = registry.all_of<PortalLink>(entity);
+        // Nothing solid behind the gate: one can come at it from there.
+        bool open_back = portal;
+        for (const std::uint32_t index :
+             world.collider_registry().entity_collider_indices(identity.net_id)) {
+            const ColliderInstance& collider =
+                world.collider_registry().instances()[index];
+            open_back = open_back &&
+                (!collider.enabled ||
+                 collider.purpose_flags == KernelColliderPurpose_Trigger);
+        }
         std::vector<NetId> now;
+        std::vector<NetId> touching;
+        std::vector<NetId> from_behind;
         for (const std::uint32_t index :
              world.collider_registry().entity_collider_indices(identity.net_id)) {
             const ColliderInstance& collider =
@@ -3113,13 +3142,34 @@ void OverlapTriggerSystem::update(
             request.filter.ignored_entity_net_id = identity.net_id;
             for (const physics::CollisionHit& hit :
                  engine.physics_world_->overlap_all(request)) {
-                if (qualifies(volume, registry.all_of<PortalLink>(entity), hit)) {
-                    now.push_back(hit.identity.entity_net_id);
+                const NetId actor = hit.identity.entity_net_id;
+                if (open_back) {
+                    touching.push_back(actor);
+                    const bool behind =
+                        std::binary_search(
+                            volume.touching.begin(), volume.touching.end(), actor)
+                        ? std::binary_search(
+                              volume.from_behind.begin(), volume.from_behind.end(), actor)
+                        : came_from_behind(view.get<Transform>(entity), actor);
+                    if (behind) {
+                        from_behind.push_back(actor);
+                        continue;
+                    }
+                }
+                if (qualifies(volume, portal, hit)) {
+                    now.push_back(actor);
                 }
             }
         }
-        std::sort(now.begin(), now.end());
-        now.erase(std::unique(now.begin(), now.end()), now.end());
+        const auto sort_unique = [](std::vector<NetId>* ids) {
+            std::sort(ids->begin(), ids->end());
+            ids->erase(std::unique(ids->begin(), ids->end()), ids->end());
+        };
+        sort_unique(&now);
+        sort_unique(&touching);
+        sort_unique(&from_behind);
+        volume.touching = std::move(touching);
+        volume.from_behind = std::move(from_behind);
 
         const auto add = [&](TriggerEventType type,
                              NetId actor,

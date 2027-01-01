@@ -337,6 +337,8 @@ triggers:
   - 結束（任何 outcome）：兩個門都移除、解除所有 block。中止或失敗的強制送回仍用 `Kernel_ServerSetEntityTransform`。
   - 拿不到 template 或 kernel 拒絕時記 error：去程門中止關卡（ABORTED），回程門直接把玩家送回 camp。
 - **SCENE_STATE schema 變動**（`GAME_SERVER_ABI_VERSION` 5 → 6，client 與 server 必須同版）：拿掉 `gate_open` 和 gate 的位置、半徑，改成兩筆門記錄（去程、回程），每筆 53 bytes：state（`GAME_SERVER_SCENE_GATE_NONE/PENDING/OPEN`）、入口 net id、入口位置與 forward、出口位置與 forward。OPEN 時出口位置是出口 prop 的實際位置。完整格式見 `game_server_types.h`。
+- **背面可以穿過（2027-01-02，`claude/gate-open-back`）**：玩家從背後走向門時會撞到看不見的門板，像空氣牆。`232` 拿掉 `collider_template`，`63_collider_level_gate_hitbox` 刪除。kernel 規則：沒有實體 collider 的 portal，只收從正面進來的人。第一次碰到門面時以上一 tick 的位置判斷在哪一側，從背後（local +z）來的記在 `OverlapTriggerVolume::from_behind`，離開門面之前都不傳送，在門裡轉身也一樣。丟出去的傳送門有門板，行為不變。ABI 和 snapshot schema 不變，`bundle.bytes` 和函式庫要一起更新。
+  - 代價：還沒 ready 而被 block 的玩家，以前會停在門板前，現在會直接穿過去，要繞回正面再進。
 - **已知行為**：
   - 多人同時進門會抵達同一個出口點（和丟出去的傳送門一樣）。
   - 沒 ready 的玩家在 GATE_OPEN 期間也進不了別的傳送門（block 是對所有 portal）。
