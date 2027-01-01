@@ -32,7 +32,10 @@ namespace NetworkExample.Kernel
         public const int MaxSkeletonLegs = 8;
         public const int MaxFootholdCandidates = 8;
         public const int MaxSkeletonColliders = 16;
+        // Boxes fixed to one actor's body (ABI 117).
         public const int MaxBodyBoxes = 4;
+        // KernelEntityTemplateDefinition.immune_effects (ABI 117): which kinds
+        // of effect never land. Suspend and Paralysis are statuses, refused whole.
         public const uint ImmuneEffectImpulse = 0x00000001U;
         public const uint ImmuneEffectPull = 0x00000002U;
         public const uint ImmuneEffectSuspend = 0x00000004U;
@@ -70,6 +73,9 @@ namespace NetworkExample.Kernel
         public const uint MaxStamina = 65535U;
         public const uint ImpulseStrengthModeRadial = 0U;
         public const uint ImpulseStrengthModeSplit = 1U;
+        // apply_impulse's impulse_flags (additive within ABI 118): a falling
+        // target stops falling before the impulse is added.
+        public const ushort ImpulseFlagCancelFall = 0x1;
         // apply_pull's pull_mode (ABI 95).
         public const uint PullModeToPoint = 0U;
         public const uint PullModeAlong = 1U;
@@ -1331,7 +1337,8 @@ namespace NetworkExample.Kernel
         // deterministically; 0 (unauthored) and 100 always run it. A
         // spawn_projectile or lock_strike refuses one.
         public byte possibility_percent;
-        public ushort reserved2;
+        // apply_impulse only: KernelConstants.ImpulseFlag*. Was reserved2.
+        public ushort impulse_flags;
         public float modifier_value;
         public uint impulse_lockout_ticks;
         public uint impulse_strength_mode;
@@ -1455,7 +1462,7 @@ namespace NetworkExample.Kernel
         public uint status_effect_id;
         public byte modifier_operation;
         public byte reserved1;
-        public ushort reserved2;
+        public ushort impulse_flags;
         public float modifier_value;
         public uint impulse_lockout_ticks;
         public uint impulse_strength_mode;
@@ -2139,6 +2146,7 @@ namespace NetworkExample.Kernel
         public byte world_item_mode;
         public byte reserved_item0;
         public ushort reserved_item1;
+        // A carried prop's carrier; an actor's mount while it rides (ABI 118).
         public uint carrier_entity_id;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelServerEntityState>();
@@ -3018,6 +3026,19 @@ namespace NetworkExample.Kernel
         public static uint StructSize => (uint)Marshal.SizeOf<KernelPortalDefinition>();
     }
 
+    // A box fixed to an actor's body, in its own frame, the origin at its feet
+    // (ABI 117). 28 bytes.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KernelBodyBoxDefinition
+    {
+        public KernelVec3 center;
+        public KernelVec3 half_extents;
+        public ushort hit_zone;
+        public ushort reserved0;
+
+        public static uint StructSize => (uint)Marshal.SizeOf<KernelBodyBoxDefinition>();
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct KernelLockSelection
     {
@@ -3071,18 +3092,6 @@ namespace NetworkExample.Kernel
         public static uint StructSize => (uint)Marshal.SizeOf<KernelLockMissileView>();
     }
 
-    // ABI 117: a box fixed to an actor's body, relative to its feet.
-    [StructLayout(LayoutKind.Sequential)]
-    public struct KernelBodyBoxDefinition
-    {
-        public KernelVec3 center;
-        public KernelVec3 half_extents;
-        public ushort hit_zone;
-        public ushort reserved0;
-
-        public static uint StructSize => (uint)Marshal.SizeOf<KernelBodyBoxDefinition>();
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     public struct KernelEntityTemplateDefinition
     {
@@ -3132,13 +3141,15 @@ namespace NetworkExample.Kernel
         public uint overlap_trigger_mask;
         public uint overlap_trigger_instigators;
         public KernelPortalDefinition portal;
-        // ABI 117, actors only: ImmuneEffect* flags reject the effect outright.
+        // Actors only (ABI 117): KernelConstants.ImmuneEffect* bits.
         public uint immune_effects;
-        // Body hit volumes for actors whose skeleton has no colliders.
+        // Actors only (ABI 117), not with skeleton colliders: with any, the
+        // actor is hit on these and only these.
         public uint body_box_count;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = KernelConstants.MaxBodyBoxes)]
         public KernelBodyBoxDefinition[] body_boxes;
-        // ABI 118: nonzero permits a rider; seat is in the actor's body frame.
+        // Actors only (ABI 118): nonzero when another actor can ride this one
+        // (Kernel.ServerMountEntity), its origin seat_offset from this actor's.
         public uint has_seat;
         public KernelVec3 seat_offset;
 

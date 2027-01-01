@@ -39,6 +39,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelConstants.ImmuneEffectSuspend == 4U &&
                 KernelConstants.ImmuneEffectParalysis == 8U &&
                 KernelConstants.ImmuneEffectAll == 15U &&
+                KernelConstants.ImpulseFlagCancelFall == 1 &&
                 KernelBodyBoxDefinition.StructSize == 28 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelBodyBoxDefinition>("hit_zone") == 24 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("immune_effects") == 12740 &&
@@ -218,11 +219,15 @@ namespace NetworkExample.Kernel.Editor
                 GameServerConstants.MissionObjectiveHoldPaused == 3 &&
                 GameServerConstants.MissionObjectiveTimedOut == 4 &&
                 GameServerConstants.MissionObjectiveGuards == 5 &&
-                GameServerConstants.MissionStateVersion == 16 &&
+                GameServerConstants.MissionObjectiveWaiting == 6 &&
+                GameServerConstants.MissionStateVersion == 17 &&
                 GameServerConstants.MissionObjectiveFlagMarked == 1 &&
                 GameServerConstants.MissionObjectiveFlagBoss == 2 &&
                 GameServerConstants.AltarFunctionReveal == 3 &&
                 GameServerConstants.AltarUnlockGuards == 2 &&
+                GameServerConstants.AltarUnlockWait == 3 &&
+                GameServerConstants.GuardKindId("warrior") == GameServerConstants.GuardKindWarrior &&
+                GameServerConstants.GuardKindId("mage") == GameServerConstants.GuardKindMage &&
                 GameServerConstants.UiMissionAltar == 6,
                 "GameServer mission protocol constants mismatch.");
             Require(
@@ -435,7 +440,7 @@ namespace NetworkExample.Kernel.Editor
                 KernelActionDefinition.StructSize == 192 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("possibility_percent") ==
                     (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("modifier_operation") + 1 &&
-                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("reserved2") ==
+                (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("impulse_flags") ==
                     (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("possibility_percent") + 1,
                 "Kernel ABI 110 (possibility, surface and actor strikes, movement block) mismatch.");
             Require(
@@ -475,7 +480,7 @@ namespace NetworkExample.Kernel.Editor
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelServerPortalCreateInfo>("forward") == 52 &&
                 (info.capability_flags & KernelConstants.CapabilityServerPortals) != 0UL &&
                 (info.capability_flags & KernelConstants.CapabilityServerPortalExitRotation) != 0UL &&
-                GameServerConstants.AbiVersion == 8 &&
+                GameServerConstants.AbiVersion == 9 &&
                 GameServerConstants.SceneGateNone == 0 &&
                 GameServerConstants.SceneGatePending == 1 &&
                 GameServerConstants.SceneGateOpen == 2,
@@ -690,13 +695,13 @@ namespace NetworkExample.Kernel.Editor
                     $"localPlayer={host.LocalPlayerNetId} renderStates={hostStateCount}.");
                 Require(
                     host.GameServer.QueryWeaponTemplate(
-                        3,
-                        out GameServerWeaponTemplateInfo rocketTemplate) &&
-                    rocketTemplate.valid != 0 &&
-                    rocketTemplate.mechanics.fire_mode ==
+                        129,
+                        out GameServerWeaponTemplateInfo grenadeTemplate) &&
+                    grenadeTemplate.valid != 0 &&
+                    grenadeTemplate.mechanics.fire_mode ==
                         (byte)KernelWeaponFireMode.Projectile &&
-                    rocketTemplate.mechanics.projectile_template_id == 3,
-                    "NetworkHost GameServer rocket template query failed.");
+                    grenadeTemplate.mechanics.projectile_template_id == 7,
+                    "NetworkHost GameServer grenade template query failed.");
             }
 
             RequireExternalGameplayCatalogSyncIfConfigured();
@@ -1224,7 +1229,7 @@ namespace NetworkExample.Kernel.Editor
 
         private static void RequireMissionState()
         {
-            // One altar and one of its guards: 16 + 29 + 5 bytes.
+            // One altar and one of its guards: 16 + 33 + 5 bytes.
             byte[] body = new byte[KernelConstants.MaxGameMessageBytes];
             body[0] = GameServerConstants.MissionStateVersion;
             body[1] = GameServerConstants.MissionPhaseAltars;
@@ -1243,12 +1248,13 @@ namespace NetworkExample.Kernel.Editor
             BitConverter.GetBytes((ushort)1000).CopyTo(body, 39);
             BitConverter.GetBytes((ushort)2).CopyTo(body, 41);
             BitConverter.GetBytes((ushort)3).CopyTo(body, 43);
-            BitConverter.GetBytes(99U).CopyTo(body, 46);
+            BitConverter.GetBytes(GameServerConstants.GuardKindMage).CopyTo(body, 45);
+            BitConverter.GetBytes(99U).CopyTo(body, 50);
             KernelGameMessage message = new KernelGameMessage
             {
                 message_type = GameServerConstants.MessageMissionState,
                 payload = body,
-                payload_size = 50
+                payload_size = 54
             };
             Require(
                 GameServerMissionState.TryRead(in message, out GameServerMissionState mission, out string error) &&
@@ -1256,14 +1262,15 @@ namespace NetworkExample.Kernel.Editor
                 mission.Objectives.Length == 1 && mission.Objectives[0].NetId == 77 &&
                 mission.Objectives[0].Position.z == 2.5f && mission.Objectives[0].Progress01 == 0.5f &&
                 mission.Objectives[0].Left == 2 && mission.Objectives[0].Total == 3 &&
+                mission.Objectives[0].GuardKind == GameServerConstants.GuardKindMage &&
                 mission.Objectives[0].IsMarked && !mission.Objectives[0].IsBoss &&
                 mission.Guards.Length == 1 && mission.Guards[0].NetId == 99 && mission.Guards[0].ObjectiveIndex == 0,
                 "MISSION_STATE was read wrong.");
-            message.payload_size = 49;
+            message.payload_size = 53;
             Require(
                 !GameServerMissionState.TryRead(in message, out mission, out error) && error != null,
                 "A malformed MISSION_STATE was not refused with an error.");
-            message.payload_size = 50;
+            message.payload_size = 54;
             body[0] = GameServerConstants.MissionPhaseBoss;
             Require(
                 !GameServerMissionState.TryRead(in message, out mission, out error) && error != null,
@@ -1667,8 +1674,9 @@ namespace NetworkExample.Kernel.Editor
                 kernel.ServerRemoveStatusEffect(localInfo.player_net_id, speedUpStatus) &&
                 kernel.ServerRemoveStatusEffect(localInfo.player_net_id, speedUpStatus) &&
                 !kernel.ServerRemoveStatusEffect(0U, speedUpStatus) &&
-                !kernel.ServerRemoveStatusEffect(localInfo.player_net_id, 0xFFFFU),
-                "Kernel_ServerApplyStatusEffect / Kernel_ServerRemoveStatusEffect validation failed.");
+                !kernel.ServerRemoveStatusEffect(localInfo.player_net_id, 0xFFFFU) &&
+                !kernel.ServerMountEntity(localInfo.player_net_id, 0U, 0U),
+                "Kernel_ServerApplyStatusEffect / RemoveStatusEffect / MountEntity validation failed.");
         }
 
         private static void ConfigureCombatAndWeapons(Kernel kernel, uint enemyNetId)

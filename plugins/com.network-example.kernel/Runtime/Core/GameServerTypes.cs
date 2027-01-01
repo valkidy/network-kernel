@@ -4,7 +4,7 @@ namespace NetworkExample.Kernel
 {
     public static class GameServerConstants
     {
-        public const uint AbiVersion = 8;
+        public const uint AbiVersion = 9;
 
         public const ulong CapabilityEnemyManager = 0x0000000000000001UL;
         public const ulong CapabilityEventHandling = 0x0000000000000002UL;
@@ -100,7 +100,7 @@ namespace NetworkExample.Kernel
 
         // MISSION_STATE's first byte. Counts from 16: before it had a version
         // its first byte was the phase, 0..4.
-        public const byte MissionStateVersion = 16;
+        public const byte MissionStateVersion = 17;
 
         // MISSION_STATE objective.state.
         public const byte MissionObjectiveOpen = 0;
@@ -113,6 +113,8 @@ namespace NetworkExample.Kernel
         // An activated altar whose guards are not all dead; they may still be
         // behind their door.
         public const byte MissionObjectiveGuards = 5;
+        // An activated altar whose wait is running, whoever leaves it.
+        public const byte MissionObjectiveWaiting = 6;
 
         // MISSION_STATE objective.flags. Marked: a reveal altar was unlocked and
         // this one is to do. Boss: the king's altar, and the king.
@@ -129,6 +131,26 @@ namespace NetworkExample.Kernel
         public const byte AltarUnlockInstant = 0;
         public const byte AltarUnlockHold = 1;
         public const byte AltarUnlockGuards = 2;
+        // Done a while after it is activated, with nobody needed near it.
+        public const byte AltarUnlockWait = 3;
+
+        // MISSION_STATE objective.guard_kind: GuardKindId of the name a guard
+        // squad's `kind` gives in the catalog. A new kind needs no new constant:
+        // look an icon up by the GuardKindId of its own name.
+        public const uint GuardKindNone = 0;
+        public const uint GuardKindWarrior = 0x59596f09;  // "warrior"
+        public const uint GuardKindMage = 0xe1a8d8c3;     // "mage"
+
+        // 32-bit FNV-1a, as the server hashes the catalog's name (ASCII).
+        public static uint GuardKindId(string name)
+        {
+            uint hash = 2166136261;
+            foreach (char c in name)
+            {
+                hash = unchecked((hash ^ (byte)c) * 16777619);
+            }
+            return hash == 0 ? 1 : hash;
+        }
 
         // The interface a prop's open_ui names when it means the level list.
         public const uint UiLevelSelect = 4;
@@ -215,7 +237,7 @@ namespace NetworkExample.Kernel
     // One altar or kill target of a GameServerMissionState.
     public readonly struct GameServerMissionObjective
     {
-        public const int WireBytes = 29;
+        public const int WireBytes = 33;
 
         public readonly byte Kind;       // GameServerConstants.MissionObjectiveAltar / Kill
         public readonly byte State;      // MissionObjectiveOpen ...
@@ -229,10 +251,14 @@ namespace NetworkExample.Kernel
         // it is unlocked.
         public readonly ushort Hp;
         public readonly ushort MaxHp;
-        // An altar's, also before it is activated: a hold's tenths of a second,
-        // or how many guards still to kill and in all. 0 otherwise.
+        // An altar's, also before it is activated: a hold's or a wait's tenths
+        // of a second, or how many guards still to kill and in all. 0 otherwise.
         public readonly ushort Left;
         public readonly ushort Total;
+        // What an altar's guards are, also before it is activated:
+        // GameServerConstants.GuardKind*, or GuardKindId of another name. 0
+        // without guards, or when the catalog does not say.
+        public readonly uint GuardKind;
 
         internal GameServerMissionObjective(byte[] p, int at)
         {
@@ -250,6 +276,7 @@ namespace NetworkExample.Kernel
             MaxHp = System.BitConverter.ToUInt16(p, at + 23);
             Left = System.BitConverter.ToUInt16(p, at + 25);
             Total = System.BitConverter.ToUInt16(p, at + 27);
+            GuardKind = System.BitConverter.ToUInt32(p, at + 29);
         }
 
         public bool IsMarked => (Flags & GameServerConstants.MissionObjectiveFlagMarked) != 0;

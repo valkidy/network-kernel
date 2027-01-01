@@ -955,11 +955,13 @@ namespace NetworkExample.Kernel
         }
 
         /// <summary>
-        /// Seats one living agent on another's authored seat (ABI 118).
-        /// The rider can act and take damage but cannot move itself or be moved
-        /// by effects. A stagger, slip, death or removal of the mount throws it
-        /// onto clear ground with the supplied recovery period. Server modes
-        /// only; returns false for invalid actors, seats or movement states.
+        /// Seats one agent on another (ABI 118) until the mount is staggered,
+        /// slips, dies or is gone; the rider is then set down beside it and
+        /// stays down for thrownRecoveryTicks (at most
+        /// KernelConstants.MaxKnockdownRecoveryTicks). While it rides, its
+        /// carrier_entity_id is the mount. False when either cannot take part
+        /// (a player, the dead, a mount without a seat, one already riding or
+        /// ridden), or outside server modes.
         /// </summary>
         public bool ServerMountEntity(uint riderNetId, uint mountNetId, uint thrownRecoveryTicks = 0U)
         {
