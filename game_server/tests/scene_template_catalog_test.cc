@@ -190,13 +190,13 @@ void bundle_templates() {
     require(root.patrols.empty());
     require(root.scene_props.size() == 3u);  // camp, level terminal, network terminal
     // 0 the camp, 15 the boss demo's camp, levels 1-3, 8-14 and 16 (desert and highland at 648 and 1440
-    // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo, 16 it on a random map; 4-7, the
+    // m, 12 the forest at 648 m, 13 forest alone at 216 m, 14 the boss demo, 16 it on a random map, 17 the forest level; 4-7, the
     // painted random levels, are retired and their ids left unused), 100-107 the test maps. The camp's
-    // demo.levels lists 14, 16 and 107 alone (issue 13), so only they are levels from it.
-    require(root.scene_templates.size() == 21u);
+    // demo.levels lists 14, 16, 17 and 107 alone (issue 13), so only they are levels from it.
+    require(root.scene_templates.size() == 22u);
     for (const gs::SceneTemplateRef& t : root.scene_templates) {
         require(t.id < 4u || t.id > 7u);
-        require(t.is_level == (t.id == 14u || t.id == 16u || t.id == 107u));
+        require(t.is_level == (t.id == 14u || t.id == 16u || t.id == 17u || t.id == 107u));
     }
     {
         // 104, the camp without demo.levels: every level is one.
@@ -204,7 +204,7 @@ void bundle_templates() {
             bundle.data(), size, "gameplay_catalog.scene_104.yaml");
         for (const gs::SceneTemplateRef& t : all.scene_templates) {
             require(t.is_level == ((t.id >= 1u && t.id <= 3u) || (t.id >= 8u && t.id <= 14u) || t.id == 16u ||
-                t.id == 107u));
+                t.id == 17u || t.id == 107u));
         }
     }
     // In id order, which is what goes on the wire -- not the directory's
@@ -699,12 +699,23 @@ void catalog_rules() {
         const gs::GameRuleNodeConfig healing = node_of(instant, 3u);
         require(healing.unlock() == gs::GameRuleUnlockType::kInstant && !healing.reward.is_weapon &&
                 healing.reward.item_template_id != 0u && healing.reward.count_by_players[2] == 8u);
+        const gs::GameServerGameplayConfig waited = gs::load_scene_template_config_from_catalog_file(
+            altar_2("      unlock: {type: wait, ticks: 90}\n"
+                    "      reward: {type: items, item: fungible_demo_potion, count_by_players: [4, 4, 8, 8]}\n"),
+            "level_forest_boss");
+        const gs::GameRuleNodeConfig wait = node_of(waited, 3u);
+        require(wait.unlock() == gs::GameRuleUnlockType::kWait && wait.wait_ticks == 90u && wait.hold_ticks == 0u);
+        require(waited.weapons.catalog_hash != instant.weapons.catalog_hash);
 
         for (const auto& [components, expected] : std::initializer_list<std::pair<const char*, const char*>>{
                  {"      unlock: {type: guards, squad: nobody}\n", "names no guard squad"},
                  {"      unlock: {type: guards}\n", "guards needs a squad"},
                  {"      unlock: {type: hold, ticks: 900}\n", "hold needs ticks and radius"},
-                 {"      unlock: {type: riddle}\n", "must be hold, guards or instant"},
+                 {"      unlock: {type: riddle}\n", "must be hold, guards, wait or instant"},
+                 {"      unlock: {type: wait}\n", "wait needs positive ticks"},
+                 {"      unlock: {type: wait, ticks: 0}\n", "wait needs positive ticks"},
+                 {"      unlock: {type: wait, ticks: 90, radius: 14.0}\n", "radius"},
+                 {"      unlock: {type: wait, ticks: 90}\n      patrol_combat: true\n", "needs a hold or guards"},
                  {"      unlock: {type: instant}\n      patrol_combat: true\n", "needs a hold or guards"},
                  {"      unlock: {type: instant}\n      assault: altar_squad\n", "assault needs a countdown or a hold"},
                  {"      reward: {type: refill}\n", "must be items or reveal"},
@@ -726,6 +737,7 @@ void catalog_rules() {
                  {"      condition: {type: group_activated, group: altar_2, hold", "      unlock: {type: instant}\n      condition: {type: group_activated, group: altar_2, hold", "not both"},
                  {"      condition: {type: group_activated, group: altar_2, hold", "      reward: {type: reveal}\n      condition: {type: group_activated, group: altar_2, hold", "not both"},
                  {"entity_template: gingerbread_warrior, count: 3}", "entity_template: mission_altar, count: 3}", "guards must be agents with health"},
+                 {"altar_warriors: {portal", "altar_warriors: {kind: Big Warrior, portal", "kind must be lowercase"},
                  {"max_meters: 12.0}, leash", "max_meters: 30.0}, leash", "distance min <= max < leash"}}) {
             // A squad is resolved where a node names it, so name it.
             const std::string named = replaced(with_squads, "hold_reward: stateful_weapon_tornado}\n      patrol_combat: true\n      assault: {use: altar_squad, seed: 103}\n",
@@ -811,7 +823,7 @@ void start_scene_rules() {
     require(camp.player.has_spawn_position);
     require(camp.scene_templates.front().id == 0u && !camp.scene_templates.front().is_level);
     // Its demo.levels: the boss demo, fixed and random (issue 13), and the mount's.
-    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id == 14u || t.id == 16u || t.id == 107u));
+    for (const gs::SceneTemplateRef& t : camp.scene_templates) require(t.is_level == (t.id == 14u || t.id == 16u || t.id == 17u || t.id == 107u));
 
     // Another start scene: a level's map and mission, but no level revive pool.
     const gs::GameServerGameplayConfig mission = load_or_die(starting_on("2"), levels);

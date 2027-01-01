@@ -1,0 +1,9 @@
+id: 101
+name: gingerbread_warlord_movement_capsule
+# The warrior's capsule (23) at 1.67 times.
+shape: capsule
+center: {x: 0.0, y: 1.5, z: 0.0}
+half_height: 0.83
+radius: 0.67
+purpose: movement
+layer: hostile_side

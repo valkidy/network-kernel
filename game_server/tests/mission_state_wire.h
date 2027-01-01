@@ -1,5 +1,5 @@
 // MISSION_STATE as the tests read it (game_server_types.h,
-// GAME_SERVER_MISSION_STATE_VERSION 16): the header, the objectives, then the
+// GAME_SERVER_MISSION_STATE_VERSION 17): the header, the objectives, then the
 // guards. Written from the comment there, not from the encoder.
 #ifndef GAME_SERVER_TESTS_MISSION_STATE_WIRE_H_
 #define GAME_SERVER_TESTS_MISSION_STATE_WIRE_H_
@@ -14,7 +14,7 @@
 namespace mission_state_wire {
 
 constexpr std::size_t kHeaderBytes = 16u;
-constexpr std::size_t kObjectiveBytes = 29u;
+constexpr std::size_t kObjectiveBytes = 33u;
 constexpr std::size_t kGuardBytes = 5u;
 
 struct Objective {
@@ -29,6 +29,7 @@ struct Objective {
     std::uint32_t max_hp = 0;
     std::uint32_t left = 0;
     std::uint32_t total = 0;
+    std::uint32_t guard_kind = 0;
 
     bool marked() const { return (flags & GAME_SERVER_MISSION_OBJECTIVE_FLAG_MARKED) != 0u; }
     bool boss() const { return (flags & GAME_SERVER_MISSION_OBJECTIVE_FLAG_BOSS) != 0u; }
@@ -83,6 +84,7 @@ inline bool read(const std::vector<std::uint8_t>& body, Mission* out) {
         o.max_hp = u16(at + 23);
         o.left = u16(at + 25);
         o.total = u16(at + 27);
+        o.guard_kind = u32(at + 29);
         out->objectives.push_back(o);
     }
     for (std::uint32_t k = 0; k < body[15]; ++k, at += kGuardBytes) {

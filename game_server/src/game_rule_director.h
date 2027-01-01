@@ -58,6 +58,9 @@ struct GameRuleSpawnAnchor {
     Kind kind = Kind::kGround;
     std::string site;
     std::uint32_t index = 0;
+    // kSite: the place on the stamp of this point of the map's `stamps.group`,
+    // instead of site and index, which count in no order a scene can rely on.
+    std::string point;
     std::uint8_t layer = 1;
     float x = 0.0f;
     float z = 0.0f;
@@ -156,6 +159,8 @@ enum class GameRuleUnlockType : std::uint8_t {
     kHold = 1,
     // Kill the guards that come out for it, all of them.
     kGuards = 2,
+    // Wait: the time runs from the lighting whoever stays or leaves.
+    kWait = 3,
 };
 
 struct GameRuleGuardEntry {
@@ -174,6 +179,11 @@ struct GameRuleGuardEntry {
 // nobody can reach.
 struct GameRuleGuardsConfig {
     std::vector<GameRuleGuardEntry> members;
+    // `kind: mage`: what a client shows them as before any is out, whatever
+    // the variants among them. kind_id is its hash
+    // (GAME_SERVER_GUARD_KIND_*); 0: not authored.
+    std::string kind;
+    std::uint32_t kind_id = 0;
     // As an assault's: an on_request carrier. Zero: they appear on the spot.
     std::string portal_ref;
     std::uint32_t portal_template_id = 0;
@@ -236,6 +246,9 @@ struct GameRuleNodeConfig {
     // so one knocked off the deck is out of it. On the ground a player far
     // above it (kGroundHoldHeightMeters) is on a deck over it, and not in it.
     bool hold_on_canopy = false;
+    // `unlock: {type: wait}`, in place of a hold: this many ticks from the
+    // activation, wherever the players are, and the node completes.
+    std::uint32_t wait_ticks = 0;
     // `unlock: {type: guards}`, in place of a hold; empty otherwise.
     GameRuleGuardsConfig guards;
     // `reward:`, given once it is unlocked. condition.hold_reward is the old
@@ -259,6 +272,7 @@ struct GameRuleNodeConfig {
     GameRuleUnlockType unlock() const {
         return guards.authored() ? GameRuleUnlockType::kGuards
             : hold_ticks > 0u ? GameRuleUnlockType::kHold
+            : wait_ticks > 0u ? GameRuleUnlockType::kWait
                               : GameRuleUnlockType::kInstant;
     }
 };
@@ -420,7 +434,7 @@ public:
         // 0 to 1: time held of all of it; health the guards have lost of all
         // they came with; 1 once done.
         float progress = 0.0f;
-        // A hold's, while it runs or is paused.
+        // A hold's, while it runs or is paused, or a wait's.
         std::uint32_t ticks_left = 0;
         // A boss node: the altar the mission is about.
         bool is_boss_altar = false;
@@ -433,6 +447,8 @@ public:
         // them; 0 of an altar without guards.
         std::uint32_t guards_total = 0;
         std::uint32_t guards_left = 0;
+        // Their squad's kind (GameRuleGuardsConfig::kind_id); 0 likewise.
+        std::uint32_t guard_kind = 0;
     };
     // Every altar that has opened (group_activated nodes), in node order.
     std::vector<AltarStatus> altars() const;
@@ -460,10 +476,10 @@ public:
         GameRuleStatus status = GameRuleStatus::kRunning;
         std::uint32_t ticks_until_update = 0;
         std::vector<GameRuleNodeState> node_states;
-        // Per node: what is left of a countdown or a hold, in ticks.
+        // Per node: what is left of a countdown, a hold or a wait, in ticks.
         std::vector<std::uint32_t> countdown_ticks;
-        // Per node: a hold has begun, and whether nobody is near enough for it
-        // to run.
+        // Per node: a hold (or a wait) has begun, and whether nobody is near
+        // enough for it to run (a hold only).
         std::vector<std::uint8_t> hold_started;
         std::vector<std::uint8_t> hold_paused;
         // Per node: the hold is complete (its reward given). A boss node stays

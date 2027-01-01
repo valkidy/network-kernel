@@ -1,0 +1,31 @@
+id: 102
+name: warlord_stomp_hit
+# The leap stomp's landing: everyone within the ring takes `damage` and is
+# shoved straight out from where it came down.
+type: standard
+movement_model: linear
+sync_mode: server_snapshot_only
+hit_response: destroy
+damage_shape: direct_hit
+damage: 80
+# 120 is the player's threshold.
+stagger: 120
+collision_mask: player_side
+max_hit_count: 8
+speed: 0.1
+lifetime_ticks: 3
+gravity:
+  x: 0.0
+  y: 0.0
+  z: 0.0
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      # From the attacker to the contact, flattened: outward, all round.
+      direction: event.direction
+      # [horizontal, vertical] m/s; the lift is what lets it carry.
+      strength: [9.0, 4.0]
+      # A ceiling: landing releases it first.
+      lockout: 30

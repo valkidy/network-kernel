@@ -1,0 +1,11 @@
+id: 154
+name: Warlord Slam
+# Warrior Slam (151) with the reach of a body 1.67 times the size: the same
+# three seconds with a raised hand.
+weapon_type: melee
+magazine_size: 1
+reserve_magazines: 65535
+fire_action_template: warrior_slam_swing
+reload_action_template: shared_reload
+melee_collider: warlord_slam_cone
+projectile_template: warlord_slam_hit

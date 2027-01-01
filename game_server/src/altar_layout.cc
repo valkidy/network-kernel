@@ -124,7 +124,7 @@ std::string validate_altars(const GameServerGameplayConfig& config, const GameRu
         std::all_of(altars.unlocks.begin(), altars.unlocks.end(), [](const GameRuleAltarsConfig::Unlock& u) {
             return u.node.guards.authored();
         })) {
-        return "unlocks need a hold or instant one for the canopy's small platforms";
+        return "unlocks need one without guards for the canopy's small platforms";
     }
     return {};
 }

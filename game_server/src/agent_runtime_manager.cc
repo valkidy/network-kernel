@@ -1127,7 +1127,18 @@ bool AgentRuntimeManager::hidden_in_shelter(std::uint32_t net_id) const {
     return false;
 }
 
-void AgentRuntimeManager::attach_pending_controllers() {
+void AgentRuntimeManager::engage(
+    AgentRuntimeState* agent, const KernelServerEntityState& foe) {
+    agent->sentry.target = foe.net_id;
+    agent->sentry.attention_point = foe.position;
+    agent->sentry.has_attention_point = true;
+    agent->sentry.lost_target_ticks = 0u;
+    if (!is_pursuing(agent->sentry.state)) {
+        agent_steering::transition_to(agent, AgentSentryState::kChasing);
+    }
+}
+
+void AgentRuntimeManager::attach_pending_controllers(const ActorStateView& actors) {
     for (const SpawnedControllerSpec& spawned :
          std::exchange(pending_controllers_, {})) {
         const std::size_t index = agent_index_.find(spawned.net_id);
@@ -1144,6 +1155,13 @@ void AgentRuntimeManager::attach_pending_controllers() {
         }
         if (spec.role != AgentControllerRole::kNone) {
             apply_behavior(&agents_[index], spec, spawned.source_net_id);
+        }
+        for (std::uint32_t at = 0; spawned.engage_net_id != 0u && at < actors.count; ++at) {
+            if (actors.states[at].net_id != spawned.engage_net_id) continue;
+            // The leash is measured from here, as from where an alert begins.
+            agents_[index].patrol.leash_anchor = agents_[index].position;
+            engage(&agents_[index], actors.states[at]);
+            break;
         }
         if (spawned.mount_net_id == 0u) {
             continue;
@@ -1265,13 +1283,7 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
         if (foe != nullptr) {
             mount.hunt_target = target;
             // It has been in this fight all along: no second warning.
-            mount.sentry.target = target;
-            mount.sentry.attention_point = foe->position;
-            mount.sentry.has_attention_point = true;
-            mount.sentry.lost_target_ticks = 0u;
-            if (!is_pursuing(mount.sentry.state)) {
-                agent_steering::transition_to(&mount, AgentSentryState::kChasing);
-            }
+            engage(&mount, *foe);
         }
     }
     for (AgentRuntimeState& rider : agents_) {
@@ -1771,7 +1783,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     // Pairs first: `actors` does not know of the ones made below.
     update_riding(actors);
     attach_pending_entries();
-    attach_pending_controllers();
+    attach_pending_controllers(actors);
     // Before the controllers, which skip anyone still walking: this is what
     // submits their input for the tick, and only one input per agent survives.
     tick_entries();

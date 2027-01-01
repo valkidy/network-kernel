@@ -102,7 +102,7 @@ std::vector<CanopyKeepOut> canopy_keep_out(const TerrainRecipe& r, const Terrain
 // canopy is generated, built and baked again.
 dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, const NavBakeParams& nav,
     HeightGrid* heights, AttemptReport* a, std::string* error, const BiomeFields* fields = nullptr,
-    TerrainRecipe* canopy_into = nullptr) {
+    TerrainRecipe* canopy_into = nullptr, const CanopyTreePlan* tree_plan = nullptr) {
     constexpr int kCanopyFallbackPasses = 3;
     const auto t0 = Clock::now();
     if (!compose(recipe, lib, heights, error, nullptr, fields)) return nullptr;
@@ -115,7 +115,7 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
     if (canopy_into != nullptr) {
         const auto tc = Clock::now();
         const std::size_t before = canopy_into->program.structures.size();
-        if (!add_canopy_structures(canopy_into, *heights, zones, error, nullptr, {}, keep_out)) return nullptr;
+        if (!add_canopy_structures(canopy_into, *heights, zones, error, nullptr, {}, keep_out, tree_plan)) return nullptr;
         generated = canopy_into->program.structures.size() != before;
         if (generated) a->canopy_ms += ms_since(tc);
     }
@@ -155,7 +155,7 @@ dtNavMesh* evaluate(const TerrainRecipe& recipe, const TerrainLibrary& lib, cons
         if (!generated || a->check.tree_unreached.empty() || pass + 1 >= kCanopyFallbackPasses) return mesh;
         bool rebuilt = false;
         const auto tf = Clock::now();
-        const bool fell_back = canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error, keep_out);
+        const bool fell_back = canopy_fallback(canopy_into, *heights, zones, a->check.tree_unreached, &dropped, &rebuilt, error, keep_out, tree_plan);
         a->canopy_ms += ms_since(tf);
         if (!fell_back) {
             dtFreeNavMesh(mesh);
@@ -311,8 +311,10 @@ bool generate_terrain(const GenerateRequest& req, const TerrainLibrary& lib, Gen
                         afields = &carved_store;
                     }
                 }
+                CanopyTreePlan tree_plan;
+                if (lp.group.has_value()) tree_plan = group_tree_plan(*lp.group, a.layout.group_points);
                 HeightGrid h;
-                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields, &r);
+                dtNavMesh* mesh = evaluate(r, glib, req.nav, &h, &a, error, afields, &r, lp.group.has_value() ? &tree_plan : nullptr);
                 if (mesh == nullptr) return false;
                 a.reason = turned_down(a.check, a.layout, rules, stage.stamps);
                 apply_content_check(req, r, h, &a);
@@ -405,6 +407,7 @@ std::string format_attempt(const AttemptReport& a, const TerrainLibrary& lib) {
     s << ", sites refused ring " << a.layout.rejected_ring << " / overlap " << a.layout.rejected_overlap << " / cliff "
       << a.layout.rejected_cliff;
     if (a.layout.required > 0) s << " / apart " << a.layout.rejected_apart << " / near " << a.layout.rejected_near << ", required " << a.layout.required_placed << "/" << a.layout.required;
+    if (a.layout.group_tries > 0) s << ", group in " << a.layout.group_tries << " tries";
     s << "; islands " << a.check.islands << ", reach " << a.check.probes_reached << "/"
       << a.check.probes_on_mesh << " (" << a.check.unreachable_clusters << " clusters, " << a.check.unreachable_area_m2
       << " m2), seams " << (a.check.seams_tested - a.check.seams_no_mesh - a.check.seams_failed) << "/"

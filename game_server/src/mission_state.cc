@@ -46,10 +46,21 @@ std::uint8_t altar_state_id(const AltarStatus& altar) {
     case AltarStatus::State::kPaused: return GAME_SERVER_MISSION_OBJECTIVE_HOLD_PAUSED;
     case AltarStatus::State::kUnlocking:
         return altar.unlock == GameRuleUnlockType::kGuards ? GAME_SERVER_MISSION_OBJECTIVE_GUARDS
+            : altar.unlock == GameRuleUnlockType::kWait    ? GAME_SERVER_MISSION_OBJECTIVE_WAITING
                                                            : GAME_SERVER_MISSION_OBJECTIVE_HOLDING;
     case AltarStatus::State::kOpen: break;
     }
     return GAME_SERVER_MISSION_OBJECTIVE_OPEN;
+}
+
+std::uint8_t altar_unlock_id(GameRuleUnlockType unlock) {
+    switch (unlock) {
+    case GameRuleUnlockType::kHold: return GAME_SERVER_ALTAR_UNLOCK_HOLD;
+    case GameRuleUnlockType::kGuards: return GAME_SERVER_ALTAR_UNLOCK_GUARDS;
+    case GameRuleUnlockType::kWait: return GAME_SERVER_ALTAR_UNLOCK_WAIT;
+    case GameRuleUnlockType::kInstant: break;
+    }
+    return GAME_SERVER_ALTAR_UNLOCK_INSTANT;
 }
 
 }  // namespace
@@ -105,9 +116,7 @@ MissionState describe_mission(KernelHandle* kernel, const GameRuleDirector& dire
                 objective.kind = GAME_SERVER_MISSION_OBJECTIVE_ALTAR;
                 objective.state = altar_state_id(altar);
                 objective.function = altar_function_id(altar.function);
-                objective.unlock = altar.unlock == GameRuleUnlockType::kHold ? GAME_SERVER_ALTAR_UNLOCK_HOLD
-                    : altar.unlock == GameRuleUnlockType::kGuards ? GAME_SERVER_ALTAR_UNLOCK_GUARDS
-                                                                  : GAME_SERVER_ALTAR_UNLOCK_INSTANT;
+                objective.unlock = altar_unlock_id(altar.unlock);
                 objective.flags = static_cast<std::uint8_t>(
                     (altar.marked ? GAME_SERVER_MISSION_OBJECTIVE_FLAG_MARKED : 0u) |
                     (altar.is_boss_altar ? GAME_SERVER_MISSION_OBJECTIVE_FLAG_BOSS : 0u));
@@ -120,12 +129,14 @@ MissionState describe_mission(KernelHandle* kernel, const GameRuleDirector& dire
                           altar.progress * static_cast<float>(kFullProgress), 0.0f,
                           static_cast<float>(kFullProgress - 1u)));
                 const bool open = altar.state == AltarStatus::State::kOpen;
-                if (altar.unlock == GameRuleUnlockType::kHold) {
-                    objective.total = tenths(node.hold_ticks);
+                if (altar.unlock == GameRuleUnlockType::kHold || altar.unlock == GameRuleUnlockType::kWait) {
+                    objective.total = tenths(
+                        altar.unlock == GameRuleUnlockType::kWait ? node.wait_ticks : node.hold_ticks);
                     objective.left = open ? objective.total : done ? 0u : tenths(altar.ticks_left);
                 } else if (altar.unlock == GameRuleUnlockType::kGuards) {
                     objective.total = to_u16(altar.guards_total);
                     objective.left = to_u16(altar.guards_left);
+                    objective.guard_kind = altar.guard_kind;
                 }
                 for (const std::uint32_t guard : altar.guard_net_ids) {
                     mission.guards.push_back({mission.objectives.size(), guard});
@@ -232,6 +243,7 @@ std::vector<std::uint8_t> encode_mission_state(const MissionState& mission, std:
         put_u16(&out, objective.max_hp);
         put_u16(&out, objective.left);
         put_u16(&out, objective.total);
+        put_u32(&out, objective.guard_kind);
     }
     out.insert(out.end(), guards.begin(), guards.end());
     if (out_dropped != nullptr) {

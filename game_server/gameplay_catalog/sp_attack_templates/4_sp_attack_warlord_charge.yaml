@@ -1,0 +1,14 @@
+# warrior_charge (2) on the bigger body: the same wind-up, speed and overshoot,
+# its own contact weapon. Into a tree or a wall it staggers itself for the
+# entity's stagger.duration_ticks (0.5 s), as the warrior does.
+id: 4
+name: warlord_charge
+kind: charge
+windup:
+  ticks: 18
+  # A raw animation state: see warrior_charge.
+  animation: 2
+charge:
+  speed_meters_per_second: 9.0
+  overshoot_meters: 2.0
+contact_weapon: 155

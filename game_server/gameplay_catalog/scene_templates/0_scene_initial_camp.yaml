@@ -69,7 +69,7 @@ demo:
   unlimited_reserve: true
   # The level selector lists these only (2026-12-18 issue 13); the last is
   # for trying the gingerbread mount out.
-  levels: [level_forest_boss, level_forest_boss_random, mount_forest_test]
+  levels: [level_forest, level_forest_boss, level_forest_boss_random, mount_forest_test]
 # forward: the way one walks, out of the arrival and into the entrance, whose
 # back is solid.
 level_gate:

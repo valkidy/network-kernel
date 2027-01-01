@@ -420,7 +420,12 @@ void place_stamp_contents(
             if (!option.tag.empty()) {
                 KernelVec3 at = on_map(frame, option.position);
                 if (option.grounded) at.y = terrain_ground_height(heights, at.x, at.z);
-                config->level_sites.push_back({option.tag, at, option.hold_radius});
+                GameServerGameplayConfig::LevelSite site{option.tag, at, option.hold_radius};
+                // A group's stamps come first, in its points' order (layout_stamps).
+                if (terrain.layout.group.has_value() && pick.placement < terrain.layout.group->points.size()) {
+                    site.point = terrain.layout.group->points[pick.placement].name;
+                }
+                config->level_sites.push_back(std::move(site));
             }
         }
         if (id == 0u) continue;
@@ -630,7 +635,7 @@ void place_game_rule_spawns(
             case GameRuleSpawnAnchor::Kind::kSite: {
                 std::uint32_t seen = 0;
                 for (const GameServerGameplayConfig::LevelSite& site : config->level_sites) {
-                    if (site.tag != anchor.site) continue;
+                    if (anchor.point.empty() ? site.tag != anchor.site : site.point != anchor.point) continue;
                     if (seen++ == anchor.index) {
                         // A pad has no room for guards: as if the map had not
                         // got this place, so the next alternative is tried.

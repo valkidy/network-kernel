@@ -271,6 +271,8 @@ struct SpawnedControllerSpec {
     // The agent made with it for it to ride (mount_agent). It is asked the
     // same thing: seated, it is the one that walks.
     std::uint32_t mount_net_id = 0;
+    // Whom it is already fighting as it appears, in sight or not; 0 for none.
+    std::uint32_t engage_net_id = 0;
 };
 
 // The most skills one agent may carry (AI plan D13).

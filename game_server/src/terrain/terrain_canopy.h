@@ -30,6 +30,31 @@ struct CanopyKeepOut {
     std::int64_t x0_mm = 0, z0_mm = 0, x1_mm = 0, z1_mm = 0;
 };
 
+// What a layout group (terrain_layout.h LayoutGroup) asks of the trees, by the
+// points as they were placed: map-centred metres. Server only, like the
+// layout: the recipe carries the trunks that came out of it.
+struct CanopyTreePlan {
+    struct At { double x = 0.0, z = 0.0; };
+    // Nothing that stands on the ground within half_width of these lines, a
+    // trunk's flare included.
+    struct Path { At from, to; };
+    std::vector<Path> paths;
+    double path_half_width_m = 0.0;
+    // One trunk at each of these, its radius drawn from the range; where it does
+    // not fit, moved by up to drift_m. Left out when nothing that near fits.
+    std::vector<At> set;
+    double set_radius_min_m = 4.0, set_radius_max_m = 6.0;
+    double drift_m = 0.0;
+    // The density trees by side of this polygon (empty: `outside` is everywhere).
+    struct Trees {
+        bool none = false;
+        double radius_min_m = 8.0, radius_max_m = 12.0;
+        double spacing_m = 0.0;               // 0: the canopy's density_spacing
+    };
+    std::vector<At> outline;
+    Trees inside, outside;
+};
+
 struct CanopyField {
     std::int32_t nx = 0, nz = 0;              // canopy cells per axis (corners, like samples)
     std::int64_t half_x_mm = 0, half_z_mm = 0;  // cell (0, 0) sits at (-half_x, -half_z)
@@ -39,6 +64,7 @@ struct CanopyField {
     // Kept off by every trunk with its flare, every spiral and the low part
     // of every ground ramp; roads and platforms may pass high over them.
     std::vector<CanopyKeepOut> keep_out;
+    const CanopyTreePlan* tree_plan = nullptr;   // a layout group's (the caller's); null: none
     std::vector<std::int32_t> follow_mm;      // smoothed ground + margin: what the layers follow
     std::vector<std::int32_t> piece;          // layer 2 room: piece id, -1 where there is none
     std::vector<std::int64_t> piece_m2;       // per piece id (all pieces, kept or not)

@@ -255,6 +255,82 @@ void a_near_stamp_stands_in_its_band() {
     std::printf("near stamp: in band on 6 seeds\n");
 }
 
+// `group`: stamps placed as one figure. Whatever its shape, each stands within
+// the tolerance of where the figure, turned and moved as a whole, puts it; in
+// the points' order; turned to what it faces; and all of it or none.
+void a_group_stands_as_one_figure() {
+    terrain::TerrainLibrary lib = terrain_test::load_library();
+    std::string error;
+    const auto square = [&](int cells) {
+        terrain::HeightGrid h;
+        h.samples_x = h.samples_z = cells + 1;
+        h.cm.assign(static_cast<std::size_t>(cells + 1) * (cells + 1), 0);
+        terrain::StampAsset s;
+        require(terrain::parse_stamp(terrain::write_nkhf(h, 1), "square", &s, &error));
+        lib.stamps.push_back(s);
+        return static_cast<std::uint32_t>(lib.stamps.size() - 1);
+    };
+    const std::uint32_t small = square(20), large = square(80);
+    using Points = std::vector<terrain::LayoutGroup::Point>;
+    const Points diamond{{"in", small, 0, 0, 4}, {"mid", small, 0, 46}, {"left", small, -42, 46}, {"right", small, 42, 46}, {"out", large, 0, 92}};
+    const Points bent{{"far", large, 90, 30}, {"near", small, 0, 0, 0}, {"mid", small, 40, -10}};
+    int mirrored = 0, straight = 0;
+    for (const Points& points : {diamond, bent}) {
+        for (int seed = 1; seed <= 12; ++seed) {
+            terrain::TerrainRecipe r = prototype_base(lib);
+            r.seed = seed;
+            terrain::LayoutParams lp;
+            lp.stamp_count = 2;                  // drawn ones still come, after it
+            lp.stamp_pool = {small};
+            lp.group.emplace();
+            lp.group->points = points;
+            lp.group->turn_jitter_deg = 20.0;
+            lp.group->mirror = true;
+            terrain::LayoutReport report;
+            require(terrain::layout_stamps(&r, lib, lp, &report, &error));
+            const std::size_t n = points.size();
+            require(report.required == static_cast<int>(n) && report.required_placed == report.required);
+            require(report.group_points.size() == n && r.placements.size() >= n);
+            const auto& at = report.group_points;
+            for (std::size_t i = 0; i < n; ++i) {
+                require(r.placements[i].stamp == points[i].stamp);
+                const double half = lib.stamps[points[i].stamp].cells_x * 0.15;
+                require(std::fabs(r.placements[i].x_cells * 0.3 + half - r.cells_x * 0.15 - at[i].x) < 0.01);
+                require(std::fabs(r.placements[i].z_cells * 0.3 + half - r.cells_z * 0.15 - at[i].z) < 0.01);
+                for (std::size_t j = 0; j < i; ++j) {
+                    const double want = std::hypot(points[i].x_m - points[j].x_m, points[i].z_m - points[j].z_m);
+                    require(std::fabs(std::hypot(at[i].x - at[j].x, at[i].z - at[j].z) - want) <= 10.0);
+                }
+                if (points[i].facing < 0) continue;
+                // Its +z, on the map: local side N is world side (N + turns) & 3 of S, E, N, W.
+                const auto& to = at[static_cast<std::size_t>(points[i].facing)];
+                const int side = (2 + r.placements[i].turns) & 3;
+                const double nx = side == 1 ? 1 : side == 3 ? -1 : 0, nz = side == 2 ? 1 : side == 0 ? -1 : 0;
+                const double dx = to.x - at[i].x, dz = to.z - at[i].z;
+                require(!r.placements[i].mirror && (nx * dx + nz * dz) / std::hypot(dx, dz) > 0.6);
+            }
+            // The turn from point 1 round to point 2 flips with the figure.
+            const auto cross = [](double ax, double az, double bx, double bz) { return ax * bz - az * bx; };
+            const double drawn = cross(at[1].x - at[0].x, at[1].z - at[0].z, at[2].x - at[0].x, at[2].z - at[0].z);
+            const double asked = cross(points[1].x_m - points[0].x_m, points[1].z_m - points[0].z_m,
+                points[2].x_m - points[0].x_m, points[2].z_m - points[0].z_m);
+            ++(drawn * asked < 0 ? mirrored : straight);
+        }
+    }
+    require(mirrored >= 4 && straight >= 4);
+
+    // One more than the map holds: nothing of it is left standing.
+    terrain::TerrainRecipe r = prototype_base(lib);
+    terrain::LayoutParams lp;
+    lp.group.emplace();
+    lp.group->points = diamond;
+    lp.group->points.push_back({"off", small, 0, 400});
+    terrain::LayoutReport report;
+    require(terrain::layout_stamps(&r, lib, lp, &report, &error));
+    require(r.placements.empty() && report.required == 6 && report.required_placed == 0 && report.unplaced.size() == 1);
+    std::printf("group: two shapes on 12 seeds each, %d mirrored; one too long left out whole\n", mirrored);
+}
+
 terrain::HeightGrid synthetic(int cells, int (*cm)(int i, int j)) {
     terrain::HeightGrid g;
     g.samples_x = g.samples_z = cells + 1;
@@ -486,6 +562,7 @@ int main() {
     layout_invariants();
     six_metre_stamp_lays_out();
     a_near_stamp_stands_in_its_band();
+    a_group_stands_as_one_figure();
     navmesh_on_synthetic_ground();
     prototype_seeds();
     retry_then_fallback();

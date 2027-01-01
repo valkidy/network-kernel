@@ -1,0 +1,57 @@
+# The forest level's patrol (level_forest): 8_patrol_gingerbread_demo_squad with
+# gingerbread and warriors only, and fewer of them. See there for the rules.
+id: 9
+name: gingerbread_forest_squad
+# Aimed at players rather than at the map: a squad starts 50-60 m from a
+# group of them, past the kernel's 44 m relevance exit so nobody sees it
+# appear, and walks a route that passes within 15 m of where they stood.
+# docs/PLAYER_TARGETED_PATROL_PLAN.md has the reasoning behind every number.
+where:
+  mode: around_players
+  ring: {min_meters: 50.0, max_meters: 60.0}
+  # Under the warrior's 20 m vision, so by default the squad engages and the
+  # player has to step aside to avoid it.
+  pass_within_meters: 15.0
+  exit_spread_degrees: 30.0
+  # The squad leash: players closer than this are one target, and one wallet.
+  group_radius_meters: 18.0
+  # A minute with nothing near a group puts it first in line, and past
+  # max_live_points below. It still has to have the points.
+  floor_interval_ticks: 1800
+seed: 7759
+# Points price a squad: gingerbread 1, warrior 3.
+point_budget:
+  # Half of the boss demo's opening income, and it does not climb.
+  income:
+    - {at_ticks: 0, points_per_second: 0.075, live_points: 8}
+  # A group of n earns, and may have alive, 1 + 0.5 x (n - 1) times a lone
+  # player's.
+  extra_member_share: 0.5
+  # What another group's combat share may raise a group to: twice its own.
+  transfer_cap: 2.0
+  # Unspent points one player may hold: the dearer card, full.
+  bank_points: 8
+  # Across every group, so four players apart do not field 240 points.
+  max_live_points: 120
+  # A group in an altar hold (a game rule node marked patrol_combat) earns
+  # half; the other half goes to the groups that are not, and what none of
+  # them can take is stored and paid out after the fight at up to half again
+  # a group's own income. Ten seconds out of the zone ends the fight.
+  combat:
+    income_share: 0.5
+    exit_ticks: 300
+    store_points: 12
+    release_share: 0.5
+# A card is a fixed core and filler bought up to max with the points left. A
+# group draws a card by weight from those unlocked (from_ticks) and saves
+# until it can buy it full; it puts out less filler, never under min, only
+# when live_points or bank_points will not take the full card.
+squad_cards:
+  - name: grunts
+    weight: 16
+    fill: {entity_template: gingerbread, min: 4, max: 8, points_each: 1}  # 4-8
+  - name: mixed
+    weight: 12
+    core: [{entity_template: gingerbread_warrior, count: 1}]
+    core_points: 3
+    fill: {entity_template: gingerbread, min: 3, max: 5, points_each: 1}  # 6-8

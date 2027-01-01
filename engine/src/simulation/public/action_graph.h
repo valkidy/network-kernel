@@ -115,6 +115,22 @@ inline glm::vec3 impulse_velocity_delta(
         : direction * horizontal;
 }
 
+// KERNEL_IMPULSE_FLAG_*: none this kernel does not know.
+inline bool impulse_flags_are_authorable(std::uint32_t flags) {
+    return (flags & ~static_cast<std::uint32_t>(KERNEL_IMPULSE_FLAGS_ALL)) == 0u;
+}
+
+// The velocity after an impulse of `delta`.
+inline glm::vec3 velocity_after_impulse(
+    std::uint32_t flags,
+    glm::vec3 velocity,
+    const glm::vec3& delta) {
+    if ((flags & KERNEL_IMPULSE_FLAG_CANCEL_FALL) != 0u) {
+        velocity.y = std::max(velocity.y, 0.0f);
+    }
+    return velocity + delta;
+}
+
 // apply_status's strength, checked by the same three parties.
 inline bool status_strength_is_authorable(float strength) {
     return std::isfinite(strength) && strength >= 0.0f;
@@ -329,6 +345,8 @@ struct ActionApplyImpulseCommand {
     std::uint32_t lockout_ticks = 0;
     std::uint32_t strength_mode = KERNEL_IMPULSE_STRENGTH_MODE_RADIAL;
     float vertical_strength = 0.0f;
+    // KERNEL_IMPULSE_FLAG_*.
+    std::uint32_t flags = 0;
     ActionExecutionProvenance provenance;
 };
 

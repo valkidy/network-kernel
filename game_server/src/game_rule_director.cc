@@ -609,12 +609,14 @@ bool GameRuleDirector::spawn_boss(
     float dx = 1.0f;
     float dz = 0.0f;
     float nearest = std::numeric_limits<float>::infinity();
+    std::uint32_t lit_by = 0;
     for (const KernelServerEntityState& player : players) {
         const float away_x = altar.x - player.position.x;
         const float away_z = altar.z - player.position.z;
         const float length = std::hypot(away_x, away_z);
         if (length > 0.01f && length < nearest) {
             nearest = length;
+            lit_by = player.net_id;
             dx = away_x / length;
             dz = away_z / length;
         }
@@ -634,6 +636,10 @@ bool GameRuleDirector::spawn_boss(
             rule.name, node.node_id, node.boss.entity_template_id);
         return false;
     }
+    // The altar it comes out behind hides them from it, so it is told: left to
+    // see for itself, it stood there until someone walked round.
+    spawned_controllers_.push_back(SpawnedControllerSpec{
+        .net_id = net_id, .spec = {}, .engage_net_id = lit_by});
     boss->net_id = net_id;
     boss->ticks_left = node.boss.time_limit_ticks;
     boss->state = BossState::kFighting;
@@ -803,8 +809,15 @@ void GameRuleDirector::tick(
                             candidate.activated;
                     });
                 if (completed && node.unlock() != GameRuleUnlockType::kHold) {
-                    completed = node.unlock() == GameRuleUnlockType::kInstant ||
-                        tick_guards(
+                    if (node.unlock() == GameRuleUnlockType::kWait &&
+                        runtime.hold_started[offset] == 0u) {
+                        runtime.hold_started[offset] = 1u;
+                        runtime.countdown_ticks[offset] = node.wait_ticks;
+                    }
+                    completed = node.unlock() == GameRuleUnlockType::kInstant ? true
+                        : node.unlock() == GameRuleUnlockType::kWait
+                        ? runtime.countdown_ticks[offset] == 0u
+                        : tick_guards(
                             kernel, navigation, budget, spawner, node, runtime.clock,
                             &runtime.guards[offset]);
                     if (completed) {
@@ -1055,6 +1068,7 @@ std::vector<GameRuleDirector::AltarStatus> GameRuleDirector::altars() const {
                     altar.net_id = group.member_net_ids.front();
                 }
             }
+            altar.guard_kind = config.guards.kind_id;
             const RuleRuntime::Guards& guards = runtime.guards[node];
             for (const GameRuleGuardEntry& entry : config.guards.members) altar.guards_total += entry.count;
             altar.guards_left = guards.started
@@ -1067,8 +1081,9 @@ std::vector<GameRuleDirector::AltarStatus> GameRuleDirector::altars() const {
                 altar.state = runtime.hold_paused[node] != 0u ? AltarStatus::State::kPaused
                                                               : AltarStatus::State::kUnlocking;
                 altar.ticks_left = runtime.countdown_ticks[node];
-                altar.progress = 1.0f -
-                    static_cast<float>(altar.ticks_left) / static_cast<float>(config.hold_ticks);
+                altar.progress = 1.0f - static_cast<float>(altar.ticks_left) /
+                    static_cast<float>(altar.unlock == GameRuleUnlockType::kWait ? config.wait_ticks
+                                                                                 : config.hold_ticks);
             } else if (guards.started) {
                 altar.state = AltarStatus::State::kUnlocking;
                 if (guards.total_hp > 0u) {

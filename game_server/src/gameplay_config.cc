@@ -234,6 +234,7 @@ void hash_game_rule_altar(
         hash_string(hash, entry.entity_template_ref);
         hash_scalar(hash, entry.count);
     }
+    hash_string(hash, guards.kind);
     hash_string(hash, guards.portal_ref);
     hash_float(hash, guards.ring_min_meters);
     hash_float(hash, guards.ring_max_meters);
@@ -271,6 +272,7 @@ void hash_game_rule_altars(std::uint64_t* hash, const GameRuleAltarsConfig& alta
         hash_scalar(hash, unlock.weight);
         hash_game_rule_hold(hash, unlock.node.hold_ticks, unlock.node.hold_radius, unlock.node.assault);
         hash_vec3(hash, unlock.node.hold_offset);
+        hash_scalar(hash, unlock.node.wait_ticks);
         hash_game_rule_altar(hash, unlock.node.guards, {});
         hash_scalar(hash, unlock.node.patrol_combat ? 1u : 0u);
     }
@@ -454,6 +456,7 @@ void hash_projectile_template(
             hash_scalar(hash, action.impulse_lockout_ticks);
             hash_scalar(hash, action.impulse_strength_mode);
             hash_scalar(hash, action.impulse_strength_vertical);
+            hash_scalar(hash, action.impulse_flags);
             hash_scalar(hash, action.damage_stagger_authored);
             hash_scalar(hash, action.damage_stagger);
             hash_scalar(hash, action.spawn_lifetime_ticks);
@@ -812,6 +815,7 @@ void hash_actor_template(
         for (const GameRuleSpawnAnchor& anchor : node.spawn_at) {
             hash_scalar(hash, static_cast<std::uint32_t>(anchor.kind));
             hash_string(hash, anchor.site);
+            if (!anchor.point.empty()) hash_string(hash, anchor.point);
             hash_scalar(hash, anchor.index);
             hash_scalar(hash, static_cast<std::uint32_t>(anchor.layer));
             hash_float(hash, anchor.x);
@@ -825,6 +829,7 @@ void hash_actor_template(
         hash_scalar(hash, node.patrols_last_stage ? 1u : 0u);
         hash_scalar(hash, node.patrol_combat ? 1u : 0u);
         hash_vec3(hash, node.hold_offset);
+        hash_scalar(hash, node.wait_ticks);
         hash_game_rule_altar(hash, node.guards, node.reward);
         hash_string(hash, node.boss_entity_template_ref);
         hash_float(hash, node.boss.distance_meters);
@@ -2600,6 +2605,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                 "operation",
                 "value",
                 "lockout_ticks",
+                "cancel_fall",
                 "stagger",
                 "item_template",
                 "quantity",
@@ -2663,6 +2669,10 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
             throw std::runtime_error(
                 "anchor, distance, airtime_ticks and max_speed are only "
                 "supported on apply_pull: " + path);
+        }
+        if (action["cancel_fall"] && compiled_action.action_type != "apply_impulse") {
+            throw std::runtime_error(
+                "cancel_fall is only supported on apply_impulse: " + path);
         }
         if (action["placement"] && compiled_action.action_type != "spawn_entity") {
             throw std::runtime_error(
@@ -2983,6 +2993,13 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
                         std::to_string(KERNEL_MAX_IMPULSE_LOCKOUT_TICKS) +
                         ": " + path);
                 }
+            }
+            // The same two ways: a jump cancels a fall, a blast does not.
+            compiled_action.cancel_fall_parameter =
+                optional_parameter_reference(action["cancel_fall"]);
+            if (action["cancel_fall"] &&
+                compiled_action.cancel_fall_parameter.empty()) {
+                compiled_action.cancel_fall = action["cancel_fall"].as<bool>();
             }
             action_parameters = {
                 &compiled_action.target_parameter,
@@ -3420,6 +3437,7 @@ ActionGraphTemplateConfig action_graph_template_from_yaml(
         for (const std::string* bound : {
                  &compiled_action.possibility_parameter,
                  &compiled_action.lockout_ticks_parameter,
+                 &compiled_action.cancel_fall_parameter,
                  &compiled_action.pull_distance_parameter,
                  &compiled_action.pull_airtime_ticks_parameter,
                  &compiled_action.pull_max_speed_parameter,
@@ -7278,6 +7296,7 @@ std::uint32_t projectile_template_id_from_ref(
 // A game_rule node's `assault:`. Its templates are resolved with the rule's.
 // spawn_group.at: one place, or a sequence of them tried in order --
 //   {site: <tag>, index: <n>}      the n-th place stamp sites tagged so (0)
+//   {point: <name>}                the place on that point's stamp (stamps.group)
 //   {canopy: {layer: <1|2>, near: {x, z}}}  the platform nearest, on its deck
 //   {ground: {x, z}}               the ground there
 std::vector<GameRuleSpawnAnchor> game_rule_spawn_anchors_from_yaml(
@@ -7303,6 +7322,11 @@ std::vector<GameRuleSpawnAnchor> game_rule_spawn_anchors_from_yaml(
             anchor.site = entry["site"].as<std::string>();
             anchor.index = entry["index"] ? entry["index"].as<std::uint32_t>() : 0u;
             if (anchor.site.empty()) throw std::runtime_error(what + " at.site is empty");
+        } else if (entry["point"]) {
+            if (entry.size() != 1u) throw std::runtime_error(what + " at.point stands alone");
+            anchor.kind = GameRuleSpawnAnchor::Kind::kSite;
+            anchor.point = entry["point"].as<std::string>();
+            if (anchor.point.empty()) throw std::runtime_error(what + " at.point is empty");
         } else if (entry["canopy"]) {
             const YAML::Node canopy = entry["canopy"];
             if (entry.size() != 1u || !canopy.IsMap() || !canopy["layer"] || !canopy["near"] ||
@@ -7319,7 +7343,7 @@ std::vector<GameRuleSpawnAnchor> game_rule_spawn_anchors_from_yaml(
             anchor.kind = GameRuleSpawnAnchor::Kind::kGround;
             xz(entry["ground"], &anchor.x, &anchor.z);
         } else {
-            throw std::runtime_error(what + " at needs site, canopy or ground");
+            throw std::runtime_error(what + " at needs site, point, canopy or ground");
         }
         anchors.push_back(std::move(anchor));
     };
@@ -7395,7 +7419,7 @@ GameRuleAssaultConfig game_rule_assault_from_yaml(
 }
 
 // One of graph.guard_squads, named by `unlock: {type: guards, squad}`:
-//   {members: [{entity_template, count}], portal, distance: {min_meters,
+//   {members: [{entity_template, count}], kind, portal, distance: {min_meters,
 //    max_meters}, leash: {meters, ticks}, seed}
 GameRuleGuardsConfig game_rule_guards_from_yaml(
     const YAML::Node& node, const std::string& name, const std::string& path,
@@ -7407,7 +7431,7 @@ GameRuleGuardsConfig game_rule_guards_from_yaml(
     };
     const std::string what = "game_rule guard_squads " + name;
     if (!node.IsMap()) throw std::runtime_error(what + " must be a mapping");
-    keys(node, {"members", "portal", "distance", "leash", "seed"});
+    keys(node, {"members", "kind", "portal", "distance", "leash", "seed"});
     if (!node["members"] || !node["members"].IsSequence()) throw std::runtime_error(what + " needs members");
     GameRuleGuardsConfig guards;
     std::uint32_t total = 0;
@@ -7425,6 +7449,17 @@ GameRuleGuardsConfig game_rule_guards_from_yaml(
     }
     if (total == 0u || total > kMaxGameRuleGuards) {
         throw std::runtime_error(what + " holds 1.." + std::to_string(kMaxGameRuleGuards) + " guards");
+    }
+    if (node["kind"]) {
+        guards.kind = node["kind"].as<std::string>();
+        if (guards.kind.empty() ||
+            !std::all_of(guards.kind.begin(), guards.kind.end(), [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+            })) {
+            throw std::runtime_error(what + " kind must be lowercase snake_case: " + guards.kind);
+        }
+        // The client hashes its icons' names the same way (game_server_types.h).
+        guards.kind_id = stable_channel_id(guards.kind);
     }
     if (node["portal"]) guards.portal_ref = node["portal"].as<std::string>();
     if (const YAML::Node distance = node["distance"]) {
@@ -8155,8 +8190,8 @@ EntityTemplateConfig entity_template_from_yaml(
                     squad.second, name, path, source_kind, entity_template.actor_template_id);
             }
         }
-        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad}
-        // or {type: instant}, onto the node.
+        // `unlock:` {type: hold, ticks, radius, offset}, {type: guards, squad},
+        // {type: wait, ticks} or {type: instant}, onto the node.
         const auto read_unlock = [&](const YAML::Node& unlock, const std::string& id, auto* node_config) {
             const std::string what = "game_rule node " + id + " unlock";
             const auto keys = [&](std::initializer_list<const char*> allowed) {
@@ -8187,10 +8222,16 @@ EntityTemplateConfig entity_template_from_yaml(
                     throw std::runtime_error(what + " names no guard squad: " + squad);
                 }
                 node_config->guards = found->second;
+            } else if (type == "wait") {
+                keys({"type", "ticks"});
+                node_config->wait_ticks = unlock["ticks"] ? unlock["ticks"].as<std::uint32_t>() : 0u;
+                if (node_config->wait_ticks == 0u) {
+                    throw std::runtime_error(what + " wait needs positive ticks");
+                }
             } else if (type == "instant") {
                 keys({"type"});
             } else {
-                throw std::runtime_error(what + " type must be hold, guards or instant: " + type);
+                throw std::runtime_error(what + " type must be hold, guards, wait or instant: " + type);
             }
         };
         // A name, or {use: <name>, ...} for the named one with the keys given
@@ -8615,7 +8656,8 @@ EntityTemplateConfig entity_template_from_yaml(
                     unlock.node.assault = read_assault(entry["assault"], "altars");
                 }
                 unlock.node.patrol_combat = entry["patrol_combat"] && entry["patrol_combat"].as<bool>();
-                if (unlock.node.patrol_combat && unlock.node.unlock() == GameRuleUnlockType::kInstant) {
+                if (unlock.node.patrol_combat && unlock.node.hold_ticks == 0u &&
+                    !unlock.node.guards.authored()) {
                     throw std::runtime_error(what + " unlocks patrol_combat needs a hold or guards");
                 }
                 altars.unlocks.push_back(std::move(unlock));
@@ -10350,6 +10392,23 @@ std::uint32_t compile_impulse_lockout(
     return lockout;
 }
 
+std::uint16_t compile_impulse_flags(
+    const TriggerBindingConfig& binding,
+    const ActionGraphTemplateConfig& graph,
+    const ActionGraphActionConfig& action) {
+    bool cancel_fall = action.cancel_fall;
+    if (!action.cancel_fall_parameter.empty()) {
+        const std::string text = trigger_parameter_value(
+            binding, graph_parameter_named(graph, action.cancel_fall_parameter));
+        if (text != "true" && text != "false") {
+            throw std::runtime_error(
+                "apply_impulse cancel_fall must be true or false: " + graph.id);
+        }
+        cancel_fall = text == "true";
+    }
+    return cancel_fall ? KERNEL_IMPULSE_FLAG_CANCEL_FALL : 0u;
+}
+
 // apply_status's strength: the literal, or what the binding supplies. A bound
 // 0 is "weigh against nobody", the same as leaving the literal out.
 float compile_status_strength(
@@ -10590,6 +10649,7 @@ void mirror_first_action(KernelActionTriggerDefinition* trigger) {
     trigger->impulse_lockout_ticks = action.impulse_lockout_ticks;
     trigger->impulse_strength_mode = action.impulse_strength_mode;
     trigger->impulse_strength_vertical = action.impulse_strength_vertical;
+    trigger->impulse_flags = action.impulse_flags;
     trigger->damage_stagger_authored = action.damage_stagger_authored;
     trigger->damage_stagger = action.damage_stagger;
     trigger->status_effect_id = action.status_effect_id;
@@ -10991,6 +11051,7 @@ void compile_projectile_trigger_binding(
                 }
                 compiled_action.impulse_lockout_ticks =
                     compile_impulse_lockout(binding, *graph, action);
+                compiled_action.impulse_flags = compile_impulse_flags(binding, *graph, action);
             } else {
                 const std::string amount = trigger_parameter_value(
                     binding, graph_parameter(action.amount_parameter));
@@ -11490,6 +11551,7 @@ KernelActionTriggerDefinition compile_action_trigger_binding(
             }
             compiled_action.impulse_lockout_ticks =
                 compile_impulse_lockout(binding, *graph, action);
+            compiled_action.impulse_flags = compile_impulse_flags(binding, *graph, action);
             continue;
         }
         if (action.action_type == "refill_weapon_reserve") {
@@ -12696,6 +12758,142 @@ terrain::BiomeTemplate biome_template_from_yaml(const YAML::Node& y, const std::
     return t;
 }
 
+// terrain.stamps.group: stamps placed as one figure (terrain_layout.h
+// LayoutGroup). Everything is named by its points, so the figure is whatever
+// they make it:
+//   points: {<name>: {stamp: <id>, x, z, facing: <name>}, ...}
+//   tolerance, turn_jitter_degrees, mirror, tries
+//   clear_paths: {width, lines: [[<name>, <name>], ...]}
+//   between: {radius: [min, max], lines: [[<name>, <name>], ...]}
+//   trees: {outline: [<name>, ...], inside: none | {radius: [min, max], spacing}, outside: (the same)}
+// short_side, long_side: the map's, metres.
+terrain::LayoutGroup layout_group_from_yaml(
+    const YAML::Node& node,
+    const TerrainCatalogConfig& c,
+    double short_side,
+    double long_side,
+    const std::function<void(const YAML::Node&, std::initializer_list<const char*>)>& keys,
+    const std::function<void(const std::string&)>& refuse) {
+    const auto fail = [&](const std::string& what) { refuse("stamps group " + what); };
+    const auto number = [&](const YAML::Node& n, const std::string& what, double low, double high) {
+        const double v = n && n.IsScalar() ? n.as<double>() : std::nan("");
+        if (!(v >= low && v <= high)) {
+            fail(what + " must be a number within " + std::to_string(low) + ".." + std::to_string(high));
+        }
+        return v;
+    };
+    if (!node.IsMap()) fail("must be a mapping");
+    keys(node, {"points", "tolerance", "turn_jitter_degrees", "mirror", "tries", "clear_paths", "between", "trees"});
+    terrain::LayoutGroup g;
+    const YAML::Node points = node["points"];
+    if (!points || !points.IsMap() || points.size() == 0u || points.size() > 64u) fail("needs 1 to 64 points, by name");
+    for (const auto& entry : points) {
+        const YAML::Node& n = entry.second;
+        terrain::LayoutGroup::Point p;
+        p.name = entry.first.as<std::string>();
+        if (!n.IsMap()) fail("point " + p.name + " needs stamp, x and z");
+        keys(n, {"stamp", "x", "z", "facing"});
+        if (!n["stamp"]) fail("point " + p.name + " needs a stamp");
+        const std::uint32_t id = n["stamp"].as<std::uint32_t>();
+        const auto it = std::find(c.stamp_template_ids.begin(), c.stamp_template_ids.end(), id);
+        if (it == c.stamp_template_ids.end()) {
+            fail("point " + p.name + " names stamp " + std::to_string(id) + ", which has no template");
+        }
+        p.stamp = static_cast<std::uint32_t>(it - c.stamp_template_ids.begin());
+        p.x_m = number(n["x"], "point " + p.name + " x", -10000.0, 10000.0);
+        p.z_m = number(n["z"], "point " + p.name + " z", -10000.0, 10000.0);
+        for (const terrain::LayoutGroup::Point& o : g.points) {
+            if (o.name == p.name) fail("has two points named " + p.name);
+        }
+        g.points.push_back(p);
+    }
+    const auto point = [&](const YAML::Node& name, const std::string& what) {
+        const std::string text = name && name.IsScalar() ? name.as<std::string>() : std::string();
+        for (std::size_t i = 0; i < g.points.size(); ++i) {
+            if (g.points[i].name == text) return static_cast<std::int32_t>(i);
+        }
+        fail(what + " names no point: " + text);
+        return -1;
+    };
+    const auto lines = [&](const YAML::Node& list, const std::string& what) {
+        std::vector<terrain::LayoutGroup::Line> read;
+        if (!list || !list.IsSequence() || list.size() == 0u) fail(what + " needs lines, a list of point pairs");
+        for (const YAML::Node& pair : list) {
+            if (!pair.IsSequence() || pair.size() != 2u) fail(what + " lines are pairs of points");
+            const terrain::LayoutGroup::Line line{point(pair[0], what), point(pair[1], what)};
+            if (line.first == line.second) fail(what + " has a line from a point to itself");
+            read.push_back(line);
+        }
+        return read;
+    };
+    const auto radii = [&](const YAML::Node& n, const std::string& what, double* low, double* high) {
+        if (!n) return;
+        if (!n.IsSequence() || n.size() != 2u) fail(what + " radius is [min, max]");
+        *low = number(n[0], what + " radius", 1.0, 30.0);
+        *high = number(n[1], what + " radius", *low, 30.0);
+    };
+    std::size_t i = 0;
+    for (const auto& entry : points) {
+        terrain::LayoutGroup::Point& p = g.points[i];
+        if (entry.second["facing"]) p.facing = point(entry.second["facing"], "point " + p.name + " facing");
+        if (p.facing == static_cast<std::int32_t>(i)) fail("point " + p.name + " faces itself");
+        ++i;
+    }
+    if (node["tolerance"]) g.tolerance_m = number(node["tolerance"], "tolerance", 0.0, 100.0);
+    // Sites stand on a 6 m grid: nearer than its half diagonal, a target can
+    // have none at all.
+    if (g.tolerance_m < 4.3) fail("tolerance must be 4.3 m or more: sites stand on a 6 m grid");
+    if (node["turn_jitter_degrees"]) g.turn_jitter_deg = number(node["turn_jitter_degrees"], "turn_jitter_degrees", 0.0, 45.0);
+    if (node["mirror"]) g.mirror = node["mirror"].as<bool>();
+    if (node["tries"]) g.tries = static_cast<std::int32_t>(number(node["tries"], "tries", 1.0, 10000.0));
+    if (const YAML::Node n = node["clear_paths"]) {
+        keys(n, {"width", "lines"});
+        g.path_width_m = number(n["width"], "clear_paths width", 0.0, 100.0);
+        g.paths = lines(n["lines"], "clear_paths");
+    }
+    if (const YAML::Node n = node["between"]) {
+        keys(n, {"radius", "lines"});
+        radii(n["radius"], "between", &g.between_radius_min_m, &g.between_radius_max_m);
+        g.between = lines(n["lines"], "between");
+    }
+    if (const YAML::Node n = node["trees"]) {
+        keys(n, {"outline", "inside", "outside"});
+        const auto side = [&](const YAML::Node& s, const std::string& what, terrain::CanopyTreePlan::Trees* out) {
+            if (!s) return;
+            if (s.IsScalar()) {
+                if (s.as<std::string>() != "none") fail(what + " is none or {radius, spacing}");
+                out->none = true;
+                return;
+            }
+            keys(s, {"radius", "spacing"});
+            radii(s["radius"], what, &out->radius_min_m, &out->radius_max_m);
+            if (s["spacing"]) out->spacing_m = number(s["spacing"], what + " spacing", 1.0, 1000.0);
+        };
+        side(n["inside"], "trees inside", &g.inside);
+        side(n["outside"], "trees outside", &g.outside);
+        if (n["outline"]) {
+            if (!n["outline"].IsSequence() || n["outline"].size() < 3u) fail("trees outline needs 3 points or more");
+            for (const YAML::Node& name : n["outline"]) g.outline.push_back(point(name, "trees outline"));
+        } else if (n["inside"]) {
+            fail("trees inside needs an outline");
+        }
+    }
+    // It must fit the map one way round at least.
+    double low_x = 1e9, high_x = -1e9, low_z = 1e9, high_z = -1e9;
+    for (const terrain::LayoutGroup::Point& p : g.points) {
+        const double half = c.library.stamps[p.stamp].cells_x * 0.15 + 6.0 - g.tolerance_m;
+        low_x = std::min(low_x, p.x_m - half);
+        high_x = std::max(high_x, p.x_m + half);
+        low_z = std::min(low_z, p.z_m - half);
+        high_z = std::max(high_z, p.z_m + half);
+    }
+    const double wide = std::max(high_x - low_x, high_z - low_z), narrow = std::min(high_x - low_x, high_z - low_z);
+    if (narrow > short_side || wide > long_side) {
+        fail("is " + std::to_string(wide) + " x " + std::to_string(narrow) + " m with its stamps, more than the map holds");
+    }
+    return g;
+}
+
 TerrainCatalogConfig terrain_catalog_from_yaml(
     const GameplayConfigSource& source,
     const std::string& base_path,
@@ -12959,13 +13157,13 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
         c.layout.stamp_count = static_cast<std::int32_t>(c.fixed_placements->size());
     }
     const YAML::Node st = placed ? YAML::Node(YAML::NodeType::Map) : t["stamps"];
-    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share", "require"});
+    keys(st, {"count", "min_count", "pool", "density", "min", "max", "min_share", "require", "group"});
     const bool by_area = static_cast<bool>(st["density"]);
     if (!placed && by_area && (st["count"] || st["min_count"])) {
         return fail("stamps takes count / min_count or density (with min, max, min_share), not both");
     }
     if (!by_area && (st["min"] || st["max"] || st["min_share"])) return fail("stamps min, max and min_share go with density");
-    if (!placed && !st["count"] && !by_area && !st["require"]) return fail("stamps requires count, density or require");
+    if (!placed && !st["count"] && !by_area && !st["require"] && !st["group"]) return fail("stamps requires count, density, require or group");
     // What every map holds (catalog id, how many, how far from each other
     // required stamp); count / density draw more from the pool on top.
     if (const YAML::Node list = st["require"]) {
@@ -13054,6 +13252,22 @@ TerrainCatalogConfig terrain_catalog_from_yaml(
             if (measured == c.layout.required.end() || measured->near_stamp >= 0 || up) {
                 return fail("stamps require near must name another required stamp, without a near or a canopy share");
             }
+        }
+    }
+    if (st["group"]) {
+        if (st["require"]) return fail("stamps takes require or group, not both");
+        c.layout.group = layout_group_from_yaml(
+            st["group"], c, 0.3 * std::min(c.base.cells_x, c.base.cells_z), 0.3 * std::max(c.base.cells_x, c.base.cells_z), keys, fail);
+        // The trees it speaks of are the canopy's.
+        const terrain::LayoutGroup& g = *c.layout.group;
+        const bool trees = !g.paths.empty() || !g.between.empty() || st["group"]["trees"];
+        const auto has_canopy = [](const TerrainCatalogConfig::BiomePick& pick) {
+            return std::any_of(pick.biome_template.features.begin(), pick.biome_template.features.end(), [](const auto& f) {
+                return std::find(f.modules.begin(), f.modules.end(), terrain::kModuleCanopy) != f.modules.end();
+            });
+        };
+        if (trees && (c.biome_pick.empty() || !std::all_of(c.biome_pick.begin(), c.biome_pick.end(), has_canopy))) {
+            return fail("stamps group clear_paths, between and trees need a biome with the canopy");
         }
     }
     if (!placed) {
@@ -15524,6 +15738,7 @@ void apply_catalog_world_rule_config(GameServerGameplayConfig* config) {
                 node.hold_ticks = authored_node.hold_ticks;
                 node.hold_radius = authored_node.hold_radius;
                 node.hold_offset = authored_node.hold_offset;
+                node.wait_ticks = authored_node.wait_ticks;
                 node.guards = authored_node.guards;
                 node.reward = authored_node.reward;
                 resolve_reward(&node.reward, authored_node.reward_must_be_weapon);
@@ -16153,6 +16368,8 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_string(&hash, action.value_parameter);
             hash_scalar(&hash, action.lockout_ticks);
             hash_string(&hash, action.lockout_ticks_parameter);
+            hash_scalar(&hash, action.cancel_fall ? 1u : 0u);
+            hash_string(&hash, action.cancel_fall_parameter);
             hash_scalar(&hash, action.stagger.has_value());
             hash_scalar(&hash, action.stagger.value_or(0.0f));
             hash_string(&hash, action.item_template_ref);
@@ -16501,6 +16718,7 @@ std::uint64_t compute_gameplay_catalog_hash(
             hash_float(&hash, node.spawn.radius);
             hash_scalar(&hash, node.spawn.seed);
             hash_game_rule_hold(&hash, node.hold_ticks, node.hold_radius, node.assault);
+            hash_scalar(&hash, node.wait_ticks);
             hash_scalar(&hash, node.patrols_last_stage ? 1u : 0u);
             hash_scalar(&hash, node.patrol_combat ? 1u : 0u);
             hash_game_rule_altar(&hash, node.guards, node.reward);
@@ -17079,6 +17297,14 @@ std::vector<std::string> validate_gameplay_config(
             for (const GameRuleAltarsConfig::Unlock& unlock : rule.altars.unlocks) nodes.push_back(unlock.node);
         }
         for (const GameRuleNodeConfig& node : nodes) {
+            for (const GameRuleSpawnAnchor& anchor : node.spawn.at) {
+                if (anchor.point.empty()) continue;
+                const auto& group = config.terrain.layout.group;
+                if (!group.has_value() || std::none_of(group->points.begin(), group->points.end(),
+                        [&](const terrain::LayoutGroup::Point& p) { return p.name == anchor.point; })) {
+                    errors.push_back("game_rule " + rule.name + " spawn_group.at names no point of terrain stamps.group: " + anchor.point);
+                }
+            }
             validate_controller_spec(
                 config, node.spawn.controller, node.spawn.entity_template_id,
                 "game_rule " + rule.name + " spawn_group", &errors);
