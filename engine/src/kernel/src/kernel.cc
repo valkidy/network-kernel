@@ -8050,7 +8050,9 @@ bool KernelEngine::server_enqueue_entity_leap(
     std::uint32_t command_source,
     NetId net_id,
     const KernelVec3& destination,
-    std::uint32_t airtime_ticks) {
+    std::uint32_t airtime_ticks,
+    std::uint32_t fall_ticks,
+    float apex_meters) {
     if (!running_ || !is_server_mode(config_.mode) || net_id == 0u) {
         return false;
     }
@@ -8064,6 +8066,8 @@ bool KernelEngine::server_enqueue_entity_leap(
     command.start_entity_leap.net_id = net_id;
     command.start_entity_leap.destination = destination;
     command.start_entity_leap.airtime_ticks = airtime_ticks;
+    command.start_entity_leap.fall_ticks = fall_ticks;
+    command.start_entity_leap.apex_meters = apex_meters;
     return enqueue_simulation_command(command);
 }
 
@@ -13815,21 +13819,29 @@ void apply_knockback_anchor(
         !anchor.leap && base_position.y < anchor.floor_y
         ? -std::numeric_limits<float>::infinity()
         : anchor.floor_y;
+    // Seconds from the base to where the fall's own gravity takes over.
+    const std::uint64_t turn_us = tick_time_us(anchor.turn_tick, fixed_delta_seconds);
+    const float turn_seconds = turn_us > base_us
+        ? static_cast<float>(static_cast<double>(turn_us - base_us) / 1'000'000.0)
+        : 0.0f;
     const auto flight_at = [&](std::uint64_t time_us) {
         const float elapsed_seconds = static_cast<float>(
             static_cast<double>(std::min(time_us, end_us) - base_us) /
             1'000'000.0);
-        glm::vec3 position = knockback_flight_position_at(
+        glm::vec3 position = turned_flight_position_at(
             base_position,
             base_velocity,
             anchor.gravity_y,
+            anchor.fall_gravity_y,
+            turn_seconds,
             fixed_delta_seconds,
             elapsed_seconds);
         // A leap up onto a ledge starts below the ground it lands on, so its
         // floor holds only once it is coming down to it.
         if (!anchor.leap ||
-            knockback_flight_velocity_at(
-                base_velocity, anchor.gravity_y, elapsed_seconds).y < 0.0f) {
+            turned_flight_velocity_at(
+                base_velocity, anchor.gravity_y, anchor.fall_gravity_y,
+                turn_seconds, elapsed_seconds).y < 0.0f) {
             position.y = std::max(position.y, floor_y);
         }
         return position;
@@ -13838,9 +13850,11 @@ void apply_knockback_anchor(
     glm::vec3 position = flight_at(target_server_time_us);
     glm::vec3 velocity{0.0f};
     if (target_server_time_us < end_us) {
-        velocity = knockback_flight_velocity_at(
+        velocity = turned_flight_velocity_at(
             base_velocity,
             anchor.gravity_y,
+            anchor.fall_gravity_y,
+            turn_seconds,
             static_cast<float>(
                 static_cast<double>(target_server_time_us - base_us) /
                 1'000'000.0));
@@ -18168,11 +18182,17 @@ void KernelEngine::flush_actor_impulses() {
             record.net_id = net_id;
             record.position = transform->position;
             record.velocity = velocity->linear;
-            record.gravity_y = movement->gravity.y;
+            record.gravity_y = leap->gravity_y;
             record.floor_y = leap->landing_y;
             record.lockout_ticks = static_cast<std::uint16_t>(std::min<std::uint32_t>(
                 leap->landing_tick - tick, UINT16_MAX));
             record.flags = kActorImpulseFlagLeap;
+            if (leap->apex_tick < leap->landing_tick && leap->apex_tick > tick) {
+                record.flags |= kActorImpulseFlagTimedFall;
+                record.fall_gravity_y = leap->fall_gravity_y;
+                record.fall_ticks = static_cast<std::uint16_t>(std::min<std::uint32_t>(
+                    leap->landing_tick - leap->apex_tick, UINT16_MAX));
+            }
             batch.records.push_back(record);
             continue;
         }
@@ -18335,6 +18355,12 @@ void KernelEngine::handle_client_actor_impulse_batch(
         anchor.gravity_y = record.gravity_y;
         anchor.floor_y = record.floor_y;
         anchor.leap = (record.flags & kActorImpulseFlagLeap) != 0u;
+        anchor.fall_gravity_y = record.gravity_y;
+        if ((record.flags & kActorImpulseFlagTimedFall) != 0u) {
+            anchor.fall_gravity_y = record.fall_gravity_y;
+            anchor.turn_tick =
+                packet.server_tick + record.lockout_ticks - record.fall_ticks;
+        }
         // A leap was solved to land on its tick, so the record says when;
         // a knockback's landing is worked out from where its floor is.
         anchor.end_tick = packet.server_tick + (anchor.leap

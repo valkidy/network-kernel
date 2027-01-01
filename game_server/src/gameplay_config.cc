@@ -648,6 +648,7 @@ void hash_actor_template(
     hash_float(hash, actor_template.chaser.leap.max_distance_meters);
     hash_float(hash, actor_template.chaser.leap.landing_distance_meters);
     hash_float(hash, actor_template.chaser.leap.apex_meters);
+    hash_float(hash, actor_template.chaser.leap.fall_share);
     hash_float(
         hash, actor_template.chaser.leap.max_horizontal_speed_meters_per_second);
     hash_float(hash, actor_template.chaser.leap.max_rise_meters);
@@ -3682,7 +3683,7 @@ SpAttackTemplateConfig sp_attack_template_from_yaml(
         if (!leap || !on_landing || !on_landing["weapon"] || !on_landing["lead_ticks"]) {
             fail("leap requires leap and on_landing {weapon, lead_ticks}");
         }
-        reject(leap, {"landing_distance_meters", "apex_meters",
+        reject(leap, {"landing_distance_meters", "apex_meters", "fall_share",
                       "max_horizontal_speed_meters_per_second", "max_rise_meters"});
         reject(on_landing, {"weapon", "lead_ticks"});
         if (leap["landing_distance_meters"]) {
@@ -3691,6 +3692,14 @@ SpAttackTemplateConfig sp_attack_template_from_yaml(
         }
         if (leap["apex_meters"]) {
             sp_attack.leap.apex_meters = leap["apex_meters"].as<float>();
+        }
+        if (leap["fall_share"]) {
+            const float share = leap["fall_share"].as<float>();
+            if (!(share > 0.0f && share < 1.0f) ||
+                !(sp_attack.leap.apex_meters > 0.0f)) {
+                fail("leap fall_share must be between 0 and 1, with apex_meters above 0");
+            }
+            sp_attack.leap.fall_share = share;
         }
         if (leap["max_horizontal_speed_meters_per_second"]) {
             sp_attack.leap.max_horizontal_speed_meters_per_second =

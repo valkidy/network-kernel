@@ -82,6 +82,10 @@ struct RemoteKnockbackAnchor {
     // A leap: floor_y is where it lands, floored only on the way down, and
     // end_tick is its landing exactly.
     bool leap = false;
+    // A leap whose fall has a gravity of its own, from turn_tick on. Equal to
+    // gravity_y for every other flight.
+    float fall_gravity_y = 0.0f;
+    std::uint32_t turn_tick = 0;
 };
 
 class KernelEngine {
@@ -467,7 +471,9 @@ public:
         std::uint32_t command_source,
         NetId net_id,
         const KernelVec3& destination,
-        std::uint32_t airtime_ticks);
+        std::uint32_t airtime_ticks,
+        std::uint32_t fall_ticks,
+        float apex_meters);
     bool server_set_entity_combat_state(
         NetId net_id,
         const KernelCombatStateDefinition& combat_state);

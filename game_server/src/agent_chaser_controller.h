@@ -64,6 +64,9 @@ struct AgentLeapTuning {
     float landing_distance_meters = 0.0f;
     // How high a level leap peaks; this is what sets its airtime.
     float apex_meters = 0.6f;
+    // How much of the airtime is the fall, 0 to 1: it then hangs on the way up
+    // and drops, in the same time altogether. Zero: gravity's own arc.
+    float fall_share = 0.0f;
     // A long leap is stretched to stay under this. Zero: no cap.
     float max_horizontal_speed_meters_per_second = 0.0f;
     // The highest it leaps up: a target standing more than this above its

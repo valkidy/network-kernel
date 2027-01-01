@@ -1,7 +1,7 @@
 // The forest level's boss (49_gingerbread_warlord.yaml), the shipped game driven
 // by its own AI on flat ground:
 //   - at range it charges, and leaps while the charge cools down;
-//   - the leap is up for 2.5 s, comes down by where its target stood at
+//   - the leap is up for 2.5 s, the last half second of it falling, comes down by where its target stood at
 //     take-off, hits all round for 80 and throws outward, and is followed by
 //     1.5 s on the spot;
 //   - one who walks off as it leaves the ground is not hit;
@@ -148,6 +148,7 @@ void the_leap_lands_by_its_target_and_throws(const gs::GameServerGameplayConfig&
     const KernelVec3 stood = world.state(world.player).position;
     world.heal();
     int airborne = 0;
+    int rising = 0;
     float top = 0.0f;
     KernelServerEntityState boss = world.state(world.boss);
     while ((boss.visual_flags & KERNEL_VISUAL_FLAG_LEAPING) != 0u) {
@@ -155,7 +156,10 @@ void the_leap_lands_by_its_target_and_throws(const gs::GameServerGameplayConfig&
         world.put(stood);
         world.step();
         boss = world.state(world.boss);
-        top = std::max(top, boss.position.y - from.y);
+        if (boss.position.y - from.y > top + 0.01f) {
+            top = boss.position.y - from.y;
+            rising = airborne;
+        }
     }
     const KernelVec3 landed = boss.position;
     int hit = -1;
@@ -172,11 +176,13 @@ void the_leap_lands_by_its_target_and_throws(const gs::GameServerGameplayConfig&
         moved = std::max(moved, flat(world.state(world.boss).position, landed));
         out = std::max(out, flat(target.position, landed));
     }
-    std::printf("leap: after %d charges, %d ticks up, %.1f m high, landed %.2f m from the player, hit %d ticks on, "
+    std::printf("leap: after %d charges, %d ticks in the air and %d of them rising, %.1f m high, landed %.2f m from the player, hit %d ticks on, "
                 "thrown %d to %.1f m, moved %.2f m in the 44 ticks after\n",
-                charges, airborne, top, flat(landed, stood), hit, thrown, out, moved);
+                charges, airborne, rising, top, flat(landed, stood), hit, thrown, out, moved);
     require(charges >= 1);
     require(airborne >= 72 && airborne <= 78);
+    // Up for four fifths of it; the last steps of the rise are under 1 cm.
+    require(rising >= 56 && rising <= 62);
     require(top > 7.3f && top < 8.3f);
     require(flat(landed, stood) < 1.5f && flat(from, landed) > 6.0f);
     require(hit >= 0 && hit <= 5 && thrown && out > flat(landed, stood) + 3.0f);

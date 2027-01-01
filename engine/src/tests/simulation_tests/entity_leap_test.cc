@@ -153,9 +153,10 @@ struct Fixture {
     }
 
     // Arming on the current tick, the way the command does.
-    bool leap(const glm::vec3& destination, std::uint32_t airtime) {
+    bool leap(const glm::vec3& destination, std::uint32_t airtime,
+              std::uint32_t fall = 0u, float apex = 0.0f) {
         return EntityStateSystem{}.start_leap(
-            engine, actor, to_kernel(destination), airtime);
+            engine, actor, to_kernel(destination), airtime, fall, apex);
     }
 
     // Steps from the arming tick until it is down; the tick it landed on, or
@@ -485,6 +486,82 @@ void the_anchor_replays_to_the_authoritys_landing() {
     }
 }
 
+// A fall timed apart: it stands still at the top when the rise is over, lands
+// on the same tick as ever, and what a client is sent replays both parts.
+void a_timed_fall_turns_at_the_apex_and_lands_on_the_tick() {
+    constexpr std::uint32_t kAirtime = 76u;
+    constexpr std::uint32_t kFall = 15u;
+    constexpr float kApex = 7.8f;
+    for (const float dy : {0.0f, 2.0f, -2.0f}) {
+        const float launch_y = std::max(0.0f, -dy);
+        const float land_y = std::max(0.0f, dy);
+        std::vector<Box> boxes;
+        if (dy > 0.0f) {
+            boxes.push_back(Box{glm::vec3{15.0f, land_y * 0.5f, 0.0f},
+                                glm::vec3{5.0f, land_y * 0.5f, 5.0f}});
+        } else if (dy < 0.0f) {
+            boxes.push_back(Box{glm::vec3{-4.0f, launch_y * 0.5f, 0.0f},
+                                glm::vec3{5.0f, launch_y * 0.5f, 5.0f}});
+        }
+        Fixture fixture(glm::vec3{0.0f, launch_y, 0.0f}, false, boxes);
+        const float from_y = fixture.position().y;
+        const std::uint32_t armed = fixture.tick;
+        require(fixture.leap(glm::vec3{12.0f, land_y, 0.0f}, kAirtime, kFall, kApex));
+        const LeapLockout lockout =
+            fixture.world.registry().get<LeapLockout>(fixture.entity);
+        require(lockout.landing_tick == armed + kAirtime - 1u);
+        require(lockout.apex_tick == armed + kAirtime - kFall - 1u);
+        // Slower up than its own gravity has it, and much faster down.
+        require(lockout.gravity_y < 0.0f && lockout.gravity_y > kGravity);
+        require(lockout.fall_gravity_y < 4.0f * kGravity);
+        fixture.step(glm::vec2{0.0f});
+        const glm::vec3 anchor_position = fixture.position();
+        const glm::vec3 anchor_velocity =
+            fixture.world.registry().get<Velocity>(fixture.entity).linear;
+        const float turn =
+            static_cast<float>(lockout.apex_tick - armed) * kTick;
+        float highest = anchor_position.y;
+        std::uint32_t highest_tick = armed;
+        for (std::uint32_t n = 1; n <= kAirtime - 1u; ++n) {
+            const std::uint32_t this_tick = fixture.tick;
+            require(!fixture.grounded());
+            fixture.step(glm::vec2{1.0f, 1.0f});
+            const glm::vec3 at = fixture.position();
+            if (at.y > highest + 0.0001f) {
+                highest = at.y;
+                highest_tick = this_tick;
+            }
+            if (this_tick == lockout.apex_tick) {
+                require(nearly(fixture.world.registry()
+                                   .get<Velocity>(fixture.entity).linear.y,
+                               0.0f, 0.01f));
+            }
+            glm::vec3 replayed = turned_flight_position_at(
+                anchor_position, anchor_velocity, lockout.gravity_y,
+                lockout.fall_gravity_y, turn, kTick, static_cast<float>(n) * kTick);
+            if (this_tick > lockout.apex_tick) {
+                replayed.y = std::max(replayed.y, lockout.landing_y);
+            }
+            require(nearly(replayed.x, at.x, 0.005f));
+            require(nearly(replayed.y, at.y, 0.01f));
+            require(nearly(replayed.z, at.z, 0.005f));
+        }
+        require(fixture.grounded());
+        require(nearly(fixture.position().x, 12.0f, 0.05f));
+        require(nearly(fixture.position().y, land_y, 0.05f));
+        require(nearly(highest, std::max(from_y, land_y) + kApex, 0.05f));
+        // Its last rising step moves it by nothing.
+        require(highest_tick + 1u >= lockout.apex_tick &&
+                highest_tick <= lockout.apex_tick);
+    }
+    Fixture fixture(glm::vec3{0.0f});
+    const glm::vec3 to{5.0f, 0.0f, 0.0f};
+    require(!fixture.leap(to, 20u, 19u, 2.0f));
+    require(!fixture.leap(to, 20u, 21u, 2.0f));
+    require(!fixture.leap(to, 20u, 5u, 0.0f));
+    require(fixture.leap(to, 20u, 18u, 2.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -495,6 +572,7 @@ int main() {
     a_knockback_ends_the_leap_and_owns_the_flight();
     death_ends_the_leap();
     the_anchor_replays_to_the_authoritys_landing();
+    a_timed_fall_turns_at_the_apex_and_lands_on_the_tick();
     std::fprintf(stderr, "entity_leap_test passed\n");
     return 0;
 }

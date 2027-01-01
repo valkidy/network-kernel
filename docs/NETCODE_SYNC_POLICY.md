@@ -166,6 +166,13 @@ ends the flight there instead of searching for it, and floors it only on the way
 down, since a leap up onto a ledge starts below that ground. Nothing else
 differs: same channel, same replay, same re-basing.
 
+A leap can have its fall timed apart from its rise (an sp attack's `fall_share`;
+`kActorImpulseFlagTimedFall`, packet schema 37). Each part then has a gravity of
+its own, and the record carries the second one and how many of its last ticks it
+acts on. Both ends step it with `turned_flight_position_at`, which is
+`knockback_flight_position_at` twice; a sample re-bases it on either side of the
+turn.
+
 An agent's charge (`Kernel_ServerEnqueueEntityCharge`) sends no record. It is a
 straight run on the ground at one speed, which snapshot extrapolation already
 carries; the only thing a record would add is its end, and the end is decided by

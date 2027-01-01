@@ -1083,6 +1083,11 @@ void simulate_actor_movement(
             config.character_id = identity.net_id;
             config.shape = movement_shape(*collider);
             config.gravity = next_movement.gravity;
+            if (leap_locked) {
+                config.gravity.y = current_tick > leap_lockout->apex_tick
+                    ? leap_lockout->fall_gravity_y
+                    : leap_lockout->gravity_y;
+            }
             config.max_slope_degrees = next_movement.max_slope_degrees;
             config.step_height = next_movement.step_height;
             config.ground_snap_distance = next_movement.ground_snap_distance;
@@ -1567,10 +1572,9 @@ bool leap_arc_clear(
     NetId net_id,
     const glm::vec3& from,
     const glm::vec3& to,
-    const glm::vec3& launch,
+    const LeapArc& arc,
     const glm::quat& rotation,
     std::uint32_t airtime_ticks,
-    float gravity_y,
     float fixed_delta_seconds) {
     // Ticks between the samples the capsule is swept through. The arc bends
     // little over a tenth of a second, and a leap is armed at most once per
@@ -1610,8 +1614,10 @@ bool leap_arc_clear(
         const bool last = n >= airtime_ticks;
         const glm::vec3 next = last
             ? to
-            : knockback_flight_position_at(
-                  from, launch, gravity_y, fixed_delta_seconds,
+            : turned_flight_position_at(
+                  from, arc.launch, arc.gravity_y, arc.fall_gravity_y,
+                  static_cast<float>(arc.rise_ticks) * fixed_delta_seconds,
+                  fixed_delta_seconds,
                   static_cast<float>(n) * fixed_delta_seconds);
         request.start = at;
         request.displacement = next - at;
@@ -2277,6 +2283,38 @@ glm::vec3 leap_launch_velocity(
         (to.z - from.z) / flight_seconds};
 }
 
+LeapArc leap_arc(
+    const glm::vec3& from,
+    const glm::vec3& to,
+    std::uint32_t airtime_ticks,
+    std::uint32_t fall_ticks,
+    float apex_meters,
+    float gravity_y,
+    float fixed_delta_seconds) {
+    LeapArc arc{};
+    arc.launch = leap_launch_velocity(
+        from, to, airtime_ticks, gravity_y, fixed_delta_seconds);
+    arc.gravity_y = gravity_y;
+    arc.fall_gravity_y = gravity_y;
+    arc.rise_ticks = airtime_ticks;
+    if (fall_ticks == 0u) {
+        return arc;
+    }
+    const float rise = apex_meters + std::max(0.0f, to.y - from.y);
+    const float fall = apex_meters + std::max(0.0f, from.y - to.y);
+    arc.rise_ticks = airtime_ticks - fall_ticks;
+    const float up = static_cast<float>(arc.rise_ticks);
+    const float down = static_cast<float>(fall_ticks) - 0.5f;
+    const float step_squared = fixed_delta_seconds * fixed_delta_seconds;
+    // Stopped dead after `up` steps: vy = -g*up*dt, which leaves the sum of
+    // those steps at -g*dt^2*up(up-1)/2.
+    arc.gravity_y = -2.0f * rise / (step_squared * up * (up - 1.0f));
+    arc.launch.y = -arc.gravity_y * up * fixed_delta_seconds;
+    // From rest, g*dt^2*n(n+1)/2 down after n steps.
+    arc.fall_gravity_y = -2.0f * fall / (step_squared * down * (down + 1.0f));
+    return arc;
+}
+
 std::uint32_t leap_airtime_ticks(
     float horizontal_distance,
     float height_difference,
@@ -2306,6 +2344,42 @@ glm::vec3 knockback_flight_velocity_at(
         velocity.x,
         velocity.y + gravity_y * elapsed_seconds,
         velocity.z};
+}
+
+glm::vec3 turned_flight_position_at(
+    const glm::vec3& origin,
+    const glm::vec3& velocity,
+    float gravity_y,
+    float fall_gravity_y,
+    float turn_seconds,
+    float fixed_delta_seconds,
+    float elapsed_seconds) {
+    if (elapsed_seconds <= turn_seconds) {
+        return knockback_flight_position_at(
+            origin, velocity, gravity_y, fixed_delta_seconds, elapsed_seconds);
+    }
+    return knockback_flight_position_at(
+        knockback_flight_position_at(
+            origin, velocity, gravity_y, fixed_delta_seconds, turn_seconds),
+        knockback_flight_velocity_at(velocity, gravity_y, turn_seconds),
+        fall_gravity_y,
+        fixed_delta_seconds,
+        elapsed_seconds - turn_seconds);
+}
+
+glm::vec3 turned_flight_velocity_at(
+    const glm::vec3& velocity,
+    float gravity_y,
+    float fall_gravity_y,
+    float turn_seconds,
+    float elapsed_seconds) {
+    if (elapsed_seconds <= turn_seconds) {
+        return knockback_flight_velocity_at(velocity, gravity_y, elapsed_seconds);
+    }
+    return knockback_flight_velocity_at(
+        knockback_flight_velocity_at(velocity, gravity_y, turn_seconds),
+        fall_gravity_y,
+        elapsed_seconds - turn_seconds);
 }
 
 namespace movement_solver {

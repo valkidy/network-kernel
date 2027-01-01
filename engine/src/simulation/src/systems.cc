@@ -4015,13 +4015,20 @@ bool EntityStateSystem::start_leap(
     KernelEngine& engine,
     NetId net_id,
     const KernelVec3& destination,
-    std::uint32_t airtime_ticks) const {
+    std::uint32_t airtime_ticks,
+    std::uint32_t fall_ticks,
+    float apex_meters) const {
     // How far above and below the destination the ground under it is looked
     // for: the caller names a spot near a target's feet, not a floor height.
     constexpr float kLeapGroundProbeMeters = 4.0f;
     // One step cannot be told apart from its own arming tick, which is the
     // one tick a landing does not release on.
     if (airtime_ticks < 2u || airtime_ticks > KERNEL_MAX_IMPULSE_LOCKOUT_TICKS) {
+        return false;
+    }
+    if (fall_ticks > 0u &&
+        (airtime_ticks < fall_ticks || airtime_ticks - fall_ticks < 2u ||
+         !std::isfinite(apex_meters) || !(apex_meters > 0.0f))) {
         return false;
     }
     glm::vec3 to = from_kernel_vec3(destination);
@@ -4076,32 +4083,36 @@ bool EntityStateSystem::start_leap(
     }
     to.y = *ground;
     const std::uint32_t tick = engine.current_tick();
-    const glm::vec3 launch = leap_launch_velocity(
+    const LeapArc arc = leap_arc(
         transform.position,
         to,
         airtime_ticks,
+        fall_ticks,
+        apex_meters,
         movement.gravity.y,
         engine.fixed_delta_seconds());
     // A launch that does not rise on its first step -- a drop off a ledge
     // given too little airtime -- is caught by the ground it stands on and
     // slides off along it instead of flying the arc it was solved for.
-    if (launch.y + movement.gravity.y * engine.fixed_delta_seconds() <= 0.0f) {
+    if (arc.launch.y + arc.gravity_y * engine.fixed_delta_seconds() <= 0.0f) {
         return false;
     }
     // An arc through a wall -- a target up a cliff it stands at the foot of --
     // loses its horizontal speed on the first step and goes straight up.
     if (!leap_arc_clear(
-            world, net_id, transform.position, to, launch, transform.rotation,
-            airtime_ticks, movement.gravity.y, engine.fixed_delta_seconds())) {
+            world, net_id, transform.position, to, arc, transform.rotation,
+            airtime_ticks, engine.fixed_delta_seconds())) {
         return false;
     }
-    registry.get<Velocity>(*entity).linear = launch;
+    registry.get<Velocity>(*entity).linear = arc.launch;
     // Commands drain ahead of movement, so this tick's step is the flight's
     // first and step N lands on tick + N - 1. Two past that for the ceiling,
     // as apply_pull leaves: landing releases it anyway.
     registry.emplace_or_replace<LeapLockout>(
         *entity,
-        LeapLockout{tick + airtime_ticks - 1u, tick + airtime_ticks + 1u, tick, to.y});
+        LeapLockout{
+            tick + airtime_ticks - 1u, tick + airtime_ticks + 1u, tick, to.y,
+            arc.gravity_y, arc.fall_gravity_y, tick + arc.rise_ticks - 1u});
     movement.ground_state = MovementState::GroundState::kAirborne;
     movement.ground_normal = glm::vec3{0.0f, 1.0f, 0.0f};
     movement.supporting_entity_net_id = 0u;

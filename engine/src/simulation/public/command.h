@@ -114,6 +114,8 @@ struct StartEntityLeap {
     NetId net_id = 0;
     KernelVec3 destination{};
     std::uint32_t airtime_ticks = 0;
+    std::uint32_t fall_ticks = 0;
+    float apex_meters = 0.0f;
 };
 
 // See Kernel_ServerEnqueueEntityCharge.

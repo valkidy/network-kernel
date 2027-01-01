@@ -191,7 +191,9 @@ public:
         KernelEngine& engine,
         NetId net_id,
         const KernelVec3& destination,
-        std::uint32_t airtime_ticks) const;
+        std::uint32_t airtime_ticks,
+        std::uint32_t fall_ticks = 0u,
+        float apex_meters = 0.0f) const;
     // Starts an agent on a charge. See Kernel_ServerEnqueueEntityCharge for
     // every rule. False, and nothing touched, when the charge is refused.
     bool start_charge(
