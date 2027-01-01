@@ -70,8 +70,8 @@ demo:
   # The level selector lists these only (2026-12-18 issue 13); the last is
   # for trying the gingerbread mount out.
   levels: [level_forest, level_forest_boss, level_forest_boss_random, mount_forest_test]
-# forward: the way one walks, out of the arrival and into the entrance, whose
-# back is solid.
+# forward: the way one walks, out of the arrival and into the entrance, which
+# takes nobody from behind.
 level_gate:
   arrival: {position: {x: 14.49, y: 0.0, z: 7.21}, forward: {x: -1.0, y: 0.0, z: 0.0}}
   entrance: {position: {x: 2.35, y: 0.0, z: 15.01}, forward: {x: 0.0, y: 0.0, z: 1.0}}

@@ -1277,6 +1277,12 @@ struct OverlapTriggerVolume {
     std::optional<CompiledActionGraphBinding> on_overlap;
     std::optional<CompiledActionGraphBinding> on_exit;
     std::vector<NetId> inside;
+    // A portal with no body of its own can be walked through from behind (its
+    // local +z side). Everyone touching its gate as of the last tick, and
+    // those of them that came from behind: the portal does not take these
+    // until they have left the gate. Both sorted; empty for any other volume.
+    std::vector<NetId> touching;
+    std::vector<NetId> from_behind;
 };
 
 struct RuntimeStatusEffectTemplate {

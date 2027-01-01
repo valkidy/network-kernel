@@ -15,6 +15,9 @@
 //     not on it, and sends its arrivals to its own exit;
 //   - portals have their own group of two: a third evicts the oldest, and
 //     that one's exit goes with it;
+//   - a level gate has no body: one from behind walks out through it and is
+//     not taken, not even turning round inside it, until it has left the gate;
+//     a thrown portal's door still stops it;
 //   - thrown, the kit's portal faces the way it was thrown, its gate toward
 //     the thrower;
 //   - every portal's exit has the entrance's net id plus one -- created
@@ -371,6 +374,72 @@ void check_server_placed_portal(const GameServerGameplayConfig& config) {
     require(facing.x > 0.99f);
 }
 
+// A level gate from behind (its local +z side), and a thrown portal from there.
+void check_back_of_gate(const GameServerGameplayConfig& config) {
+    World world(config);
+    const KernelVec3 there{-30.0f, 0.0f, 30.0f};
+    KernelServerPortalCreateInfo create{};
+    create.struct_size = sizeof(create);
+    create.owner_peer = kPeer;
+    create.entity_template_id = entity_template_id_of(config, "level_gate_entrance");
+    create.position = KernelVec3{};
+    create.rotation = kIdentityRotation;
+    create.destination = there;
+    create.forward = KernelVec3{1.0f, 0.0f, 0.0f};
+    std::uint32_t gate = 0;
+    std::uint32_t exit_id = 0;
+    require(Kernel_ServerCreatePortal(world.kernel(), &create, &gate, &exit_id));
+    const std::uint32_t player = world.player(KernelVec3{0.0f, 0.0f, 3.0f});
+    world.step(10);
+
+    // Straight through, out of its front.
+    for (int tick = 0; tick < 90 && world.state(player).position.z > -2.0f; ++tick) {
+        world.walk(player, KernelVec2{0.0f, -1.0f});
+    }
+    const KernelServerEntityState through = world.state(player);
+    std::printf("level gate from behind: at (%.2f, %.2f)\n",
+                through.position.x, through.position.z);
+    require(through.position.z <= -2.0f && through.position.z > -3.0f);
+    require(std::abs(through.position.x) < 0.1f);
+
+    // From behind to just short of its front, then round and back out behind:
+    // never taken.
+    world.move(player, KernelVec3{0.0f, 0.0f, 1.0f});
+    world.step(2);
+    for (int tick = 0; tick < 60 && world.state(player).position.z > -0.15f; ++tick) {
+        world.walk(player, KernelVec2{0.0f, -1.0f});
+    }
+    const float turned_at = world.state(player).position.z;
+    std::printf("turned round at z %.2f\n", turned_at);
+    require(turned_at > -0.4f);  // still in the gate
+    for (int tick = 0; tick < 60 && world.state(player).position.z < 1.0f; ++tick) {
+        world.walk(player, KernelVec2{0.0f, 1.0f});
+        require(horizontal_distance(world.state(player).position, there) > 20.0f);
+    }
+    require(world.state(player).position.z >= 1.0f);
+
+    // The control: out of the gate and in from the front, it is taken.
+    world.move(player, KernelVec3{0.0f, 0.0f, -2.0f});
+    world.step(2);
+    for (int tick = 0; tick < 60 &&
+         horizontal_distance(world.state(player).position, there) > 20.0f; ++tick) {
+        world.walk(player, KernelVec2{0.0f, 1.0f});
+    }
+    require(horizontal_distance(world.state(player).position, there) < 1.0f);
+
+    // A thrown portal keeps its door.
+    const KernelVec3 thrown_at{20.0f, 0.0f, 0.0f};
+    world.create("portal_entrance", thrown_at);
+    world.move(player, KernelVec3{thrown_at.x, 0.0f, 3.0f});
+    world.step(40);
+    for (int tick = 0; tick < 60; ++tick) {
+        world.walk(player, KernelVec2{0.0f, -1.0f});
+    }
+    const KernelServerEntityState stopped = world.state(player);
+    std::printf("thrown portal from behind: stopped at z %.2f\n", stopped.position.z);
+    require(stopped.position.z > 0.3f && stopped.position.z < 1.5f);
+}
+
 // An exit turned as the server says (Kernel_ServerCreatePortalWithExitRotation):
 // a hatch lying flat stays flat and is still set on the ground; a hatch hanging
 // face down over a drop keeps its height, and an arrival falls from it to the
@@ -455,6 +524,7 @@ int main() {
     const GameServerGameplayConfig config = load_catalog();
     check_server_placed_portal(config);
     check_exit_rotation(config);
+    check_back_of_gate(config);
     World world(config);
     // The exit is the entity with the entrance's net id plus one: a prop with
     // no health (max_hp 0), in the row of exits at the destination.

@@ -54,8 +54,8 @@ preload_directors: []
 patrols: []
 player:
   spawn_position: {x: 5.6, y: 0.3, z: 5.4}
-# forward: the way one walks, out of the arrival and into the entrance, whose
-# back is solid.
+# forward: the way one walks, out of the arrival and into the entrance, which
+# takes nobody from behind.
 level_gate:
   arrival: {position: {x: 14.49, y: 0.0, z: 7.21}, forward: {x: -1.0, y: 0.0, z: 0.0}}
   entrance: {position: {x: 2.35, y: 0.0, z: 15.01}, forward: {x: 0.0, y: 0.0, z: 1.0}}
