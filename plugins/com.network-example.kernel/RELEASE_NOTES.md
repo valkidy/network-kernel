@@ -1,5 +1,11 @@
 0.7.0 release notes:
 
+- updates the Warlord leap to separate rise and fall timing
+- allows level gates to be entered from behind
+
+
+0.7.0 release notes:
+
 - aligns GameServer ABI 9 mission state version 17 with guard kinds and waiting altars
 - adds the forest level and Gingerbread Warlord with grouped stamps and immediate boss engagement
 
