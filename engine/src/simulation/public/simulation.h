@@ -266,6 +266,49 @@ glm::vec3 leap_launch_velocity(
     float gravity_y,
     float fixed_delta_seconds);
 
+// A leap's flight: its launch, and what pulls on it. gravity_y acts on the
+// first rise_ticks movement steps and fall_gravity_y on the rest.
+struct LeapArc {
+    glm::vec3 launch{0.0f};
+    float gravity_y = 0.0f;
+    float fall_gravity_y = 0.0f;
+    std::uint32_t rise_ticks = 0;
+};
+
+// The arc of a leap onto `to`. With fall_ticks zero it is leap_launch_velocity
+// under the actor's own gravity_y all the way. Otherwise the rise and the fall
+// are timed apart: it stands still at apex_meters over the higher of its two
+// ends after airtime_ticks - fall_ticks steps, and comes down in the last
+// fall_ticks, each part under a gravity of its own -- the fall's so that, like
+// leap_launch_velocity's, it crosses the destination's height half a step into
+// the last one. Needs a rise of at least two ticks and apex_meters above zero.
+LeapArc leap_arc(
+    const glm::vec3& from,
+    const glm::vec3& to,
+    std::uint32_t airtime_ticks,
+    std::uint32_t fall_ticks,
+    float apex_meters,
+    float gravity_y,
+    float fixed_delta_seconds);
+
+// knockback_flight_position_at and _velocity_at for a flight whose gravity
+// changes turn_seconds after its origin. At or past the turn already: zero.
+glm::vec3 turned_flight_position_at(
+    const glm::vec3& origin,
+    const glm::vec3& velocity,
+    float gravity_y,
+    float fall_gravity_y,
+    float turn_seconds,
+    float fixed_delta_seconds,
+    float elapsed_seconds);
+
+glm::vec3 turned_flight_velocity_at(
+    const glm::vec3& velocity,
+    float gravity_y,
+    float fall_gravity_y,
+    float turn_seconds,
+    float elapsed_seconds);
+
 // Airtime for a leap that peaks apex_meters above the higher of its two ends:
 // the rise to the peak plus the fall from it, sqrt(2h1/g) + sqrt(2h2/g), with
 // height_difference the destination's height over the launch's. On the level
@@ -540,10 +583,9 @@ bool leap_arc_clear(
     NetId net_id,
     const glm::vec3& from,
     const glm::vec3& to,
-    const glm::vec3& launch,
+    const LeapArc& arc,
     const glm::quat& rotation,
     std::uint32_t airtime_ticks,
-    float gravity_y,
     float fixed_delta_seconds);
 
 // Arms the drop for every actor whose last status suspension has ended since

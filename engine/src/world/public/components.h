@@ -212,6 +212,12 @@ struct LeapLockout {
     std::uint32_t armed_tick = 0;
     // The destination's ground height, for the client's anchor.
     float landing_y = 0.0f;
+    // What pulls on it while it lasts, in place of the actor's own gravity:
+    // gravity_y through apex_tick's step, fall_gravity_y after it. The same
+    // twice, and the actor's own, for a leap with no fall of its own.
+    float gravity_y = 0.0f;
+    float fall_gravity_y = 0.0f;
+    std::uint32_t apex_tick = 0;
 };
 
 // Server-only, for the same reason as ImpulseLockout. A charge the actor's own
@@ -1277,6 +1283,12 @@ struct OverlapTriggerVolume {
     std::optional<CompiledActionGraphBinding> on_overlap;
     std::optional<CompiledActionGraphBinding> on_exit;
     std::vector<NetId> inside;
+    // A portal with no body of its own can be walked through from behind (its
+    // local +z side). Everyone touching its gate as of the last tick, and
+    // those of them that came from behind: the portal does not take these
+    // until they have left the gate. Both sorted; empty for any other volume.
+    std::vector<NetId> touching;
+    std::vector<NetId> from_behind;
 };
 
 struct RuntimeStatusEffectTemplate {

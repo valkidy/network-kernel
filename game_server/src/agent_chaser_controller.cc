@@ -177,6 +177,19 @@ std::uint32_t leap_airtime_ticks(
     return ticks < 2.0f ? 2u : static_cast<std::uint32_t>(ticks);
 }
 
+// The last ticks of an airtime that are the leap's fall; zero for one that
+// flies gravity's own arc. The kernel wants two ticks of rise at least.
+std::uint32_t leap_fall_ticks(
+    const AgentLeapTuning& leap, std::uint32_t airtime_ticks) {
+    if (leap.fall_share <= 0.0f || airtime_ticks < 3u) {
+        return 0u;
+    }
+    return std::clamp(
+        static_cast<std::uint32_t>(
+            std::lround(leap.fall_share * static_cast<float>(airtime_ticks))),
+        1u, airtime_ticks - 2u);
+}
+
 // How far to back straight off from a ledge's riser, standing at its foot, for
 // a leap `climb` metres up onto a spot `ahead` metres away to clear the edge:
 // the least run-up whose arc is `clearance` over the top where the capsule's
@@ -185,8 +198,9 @@ std::uint32_t leap_airtime_ticks(
 // The riser is taken to stand where the agent does -- a refusal at the foot
 // is what asks -- and the arc is the one the kernel solves: horizontal speed
 // constant, so the face is crossed at fraction f = b / (b + ahead) of the
-// airtime T, where the height is climb*f + (-g*T^2/2)*f*(1-f). The kernel's
-// own sweep still has the last word.
+// airtime T, where the height is climb*f + (-g*T^2/2)*f*(1-f) -- or, for a
+// leap with a timed fall, where its own rise or fall has it. The kernel's own
+// sweep still has the last word.
 float ledge_runup_meters(
     const AgentLeapTuning& leap,
     float climb,
@@ -203,12 +217,23 @@ float ledge_runup_meters(
          ahead + back + kMarginMeters <= leap.max_distance_meters;
          back += kStepMeters) {
         const float across = ahead + back;
-        const float seconds = static_cast<float>(leap_airtime_ticks(
-            leap, across, climb, gravity_y, fixed_delta_seconds)) *
-            fixed_delta_seconds;
+        const std::uint32_t airtime = leap_airtime_ticks(
+            leap, across, climb, gravity_y, fixed_delta_seconds);
+        const float seconds = static_cast<float>(airtime) * fixed_delta_seconds;
         const float f = back / across;
-        const float height =
+        float height =
             climb * f + -gravity_y * seconds * seconds * 0.5f * f * (1.0f - f);
+        if (const std::uint32_t fall = leap_fall_ticks(leap, airtime); fall > 0u) {
+            const float fall_share =
+                static_cast<float>(fall) / static_cast<float>(airtime);
+            const float rise_share = 1.0f - fall_share;
+            const float off_apex = f < rise_share
+                ? 1.0f - f / rise_share
+                : (f - rise_share) / fall_share;
+            const float peak = climb + leap.apex_meters;
+            height = peak -
+                (f < rise_share ? peak : leap.apex_meters) * off_apex * off_apex;
+        }
         if (height >= climb + kClearanceMeters) {
             return back + kMarginMeters;
         }
@@ -320,7 +345,8 @@ bool try_start_leap(
         config.gravity_y,
         Kernel_GetFixedDeltaSeconds(kernel));
     if (!Kernel_ServerEnqueueEntityLeap(
-            kernel, KernelCommandSource_AI, agent->net_id, &destination, airtime)) {
+            kernel, KernelCommandSource_AI, agent->net_id, &destination, airtime,
+            leap_fall_ticks(leap, airtime), leap.apex_meters)) {
         return false;
     }
     agent->leap_ticks_to_landing = airtime;
@@ -1366,7 +1392,8 @@ bool step_sidestep(
         config.gravity_y,
         Kernel_GetFixedDeltaSeconds(kernel));
     if (!Kernel_ServerEnqueueEntityLeap(
-            kernel, KernelCommandSource_AI, agent->net_id, &destination, airtime)) {
+            kernel, KernelCommandSource_AI, agent->net_id, &destination, airtime, 0u,
+            0.0f)) {
         agent->sidestep_cooldown_ticks = sidestep.reaction_ticks;
         return false;
     }

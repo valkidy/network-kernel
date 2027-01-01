@@ -415,6 +415,58 @@ void a_leap_still_under_way_is_replayed_to_the_ledge() {
     require(near(y, kLedgeY));
 }
 
+// A leap whose fall is timed apart is drawn through both parts, from its anchor
+// and from a sample on either side of the turn alike.
+void a_timed_fall_is_replayed_past_the_turn() {
+    constexpr std::uint32_t kAnchorTick = 102;
+    constexpr std::uint32_t kLockout = 75;
+    constexpr std::uint32_t kFall = 15;
+    constexpr float kTickSeconds = 1.0f / 30.0f;
+    constexpr float kRiseGravity = -3.9f;
+    constexpr float kFallGravity = -65.0f;
+    const glm::vec3 origin{0.0f, 0.26f, 0.0f};
+    const glm::vec3 launch{
+        0.0f, -kRiseGravity * static_cast<float>(kLockout - kFall) * kTickSeconds, 0.0f};
+    const float turn = static_cast<float>(kLockout - kFall) * kTickSeconds;
+    const auto in_flight = [&](std::uint32_t tick) {
+        const float elapsed = static_cast<float>(tick - kAnchorTick) * kTickSeconds;
+        ne::EntitySnapshot entity = standing(42);
+        entity.position = ne::turned_flight_position_at(
+            origin, launch, kRiseGravity, kFallGravity, turn, kTickSeconds, elapsed);
+        entity.velocity = ne::turned_flight_velocity_at(
+            launch, kRiseGravity, kFallGravity, turn, elapsed);
+        entity.flags = ne::kVisualFlagLeaping | ne::kVisualFlagFalling;
+        return entity;
+    };
+    // The newest sample: the anchor's own tick, late in the rise, in the fall.
+    for (const std::uint32_t newest : {102u, 158u, 166u}) {
+        Harness h;
+        h.store(100, {standing(42)});
+        h.store(newest, {in_flight(newest)});
+        ne::ActorImpulseBatchPacket packet;
+        packet.server_tick = kAnchorTick;
+        ne::ActorImpulseRecord record;
+        record.net_id = 42;
+        record.position = origin;
+        record.velocity = launch;
+        record.gravity_y = kRiseGravity;
+        record.floor_y = 0.0f;
+        record.lockout_ticks = kLockout;
+        record.flags = ne::kActorImpulseFlagLeap | ne::kActorImpulseFlagTimedFall;
+        record.fall_gravity_y = kFallGravity;
+        record.fall_ticks = kFall;
+        packet.records.push_back(record);
+        h.engine.handle_client_actor_impulse_batch(packet);
+        for (const std::uint32_t tick : {newest + 2u, 170u, 174u}) {
+            const float y = y_at(h.at(static_cast<double>(tick)), 42);
+            const float expected = in_flight(tick).position.y;
+            std::printf("timed fall: newest %u tick %u y=%.4f expected %.4f\n",
+                        newest, tick, y, expected);
+            require(std::fabs(y - expected) < 0.01f);
+        }
+    }
+}
+
 // A knockback's anchor ends where its flight comes back down to the floor it
 // was struck on. The authority ends it wherever it lands -- on a ledge above
 // that floor, long before -- and the sample after says so: grounded, no
@@ -822,6 +874,7 @@ int main() {
     the_local_player_is_not_anchored();
     a_leap_the_authority_ended_is_not_replayed();
     a_leap_still_under_way_is_replayed_to_the_ledge();
+    a_timed_fall_is_replayed_past_the_turn();
     a_knockback_that_landed_early_is_not_replayed();
     a_knockback_below_its_floor_is_not_lifted();
     a_struck_hover_over_lower_ground_is_not_lifted();
