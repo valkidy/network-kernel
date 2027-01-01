@@ -76,6 +76,7 @@ namespace NetworkExample.Kernel
         // apply_impulse's impulse_flags (additive within ABI 118): a falling
         // target stops falling before the impulse is added.
         public const ushort ImpulseFlagCancelFall = 0x1;
+        public const ushort ImpulseFlagsAll = ImpulseFlagCancelFall;
         // apply_pull's pull_mode (ABI 95).
         public const uint PullModeToPoint = 0U;
         public const uint PullModeAlong = 1U;
