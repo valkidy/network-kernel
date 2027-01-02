@@ -65,8 +65,11 @@ public static class NetworkKernelManagedAbiSmoke
         Require(
             KernelWeaponMechanicsDefinition.StructSize == 48 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("strike_lead_ticks") == 17 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("move_jump") == 18 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("jump_air_acceleration") == 19 &&
+            KernelConstants.VisualFlagJumping == 0x00100000U &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("pellet_spread") == 20,
-            "Kernel targeted strike lead layout mismatch.");
+            "Kernel weapon jump and targeted strike layout mismatch.");
         Require(
             KernelPlayerBarrierBox.StructSize == 28 &&
             KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&

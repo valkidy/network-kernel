@@ -321,6 +321,8 @@ namespace NetworkExample.Kernel
         // neither is the slide.
         public const uint VisualFlagSlipFalling = 0x00040000U;
         public const uint VisualFlagSlipDown = 0x00080000U;
+        // The player steers its own jump; a knockback ends the jump.
+        public const uint VisualFlagJumping = 0x00100000U;
         public const uint MaxVisibleHostiles = 16;
         public const uint MaxVisibleAllies = 16;
         public const uint MaxVisibleNeutrals = 16;
@@ -2796,6 +2798,10 @@ namespace NetworkExample.Kernel
         // TargetedStrike against an actor: predict its horizontal position
         // this many ticks ahead. Zero targets its current position.
         public byte strike_lead_ticks;
+        // A carried weapon can supply MoveJump without being held.
+        public byte move_jump;
+        // Air steering acceleration in m/s^2; zero disables steering.
+        public byte jump_air_acceleration;
         public float pellet_spread;
         public uint projectile_template_id;
         public uint segment_collider_template_id;

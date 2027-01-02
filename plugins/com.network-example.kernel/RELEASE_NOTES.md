@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- adds carried-staff MoveJump with air steering and test-level terminal menus; aligns Unity jump fields and visual flags
+
+
+0.7.0 release notes:
+
 - updates the Warlord leap to separate rise and fall timing
 - allows level gates to be entered from behind
 
