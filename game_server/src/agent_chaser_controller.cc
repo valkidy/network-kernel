@@ -2532,7 +2532,14 @@ void AgentChaserController::tick(
                 kernel, agent.net_id, aim_perception);
             // A swing lands where the input aims, so a locked one aims where
             // the body is left facing, not at the target.
-            if (turn_locked) input.aim_dir = perception.vision_forward;
+            // An arcing throw keeps the whole aim it had: level, it would come
+            // down wherever its arc happened to.
+            if (rooted && !turn_locked) agent.rooted_aim = input.aim_dir;
+            if (turn_locked) {
+                input.aim_dir = in_hand.ballistic_aim.enabled
+                    ? agent.rooted_aim
+                    : perception.vision_forward;
+            }
             // Shots counted out (M2): let go, which ends a cancel_on_release
             // cast into its recovery.
             if (release_cast) {

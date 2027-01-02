@@ -1841,6 +1841,7 @@ WeaponMechanicsDefinition to_weapon_mechanics(
     mechanics.collision_mask = definition.collision_mask;
     mechanics.melee_collider_template_id =
         definition.melee_collider_template_id;
+    mechanics.muzzle_height = definition.muzzle_height;
     return mechanics;
 }
 
@@ -1867,6 +1868,7 @@ KernelWeaponMechanicsDefinition to_kernel_weapon_mechanics(
     definition.collision_mask = mechanics.collision_mask;
     definition.melee_collider_template_id =
         mechanics.melee_collider_template_id;
+    definition.muzzle_height = mechanics.muzzle_height;
     return definition;
 }
 
@@ -8770,8 +8772,19 @@ bool KernelEngine::server_get_projectile_launch_position(
         !world_.registry().all_of<Transform>(*entity)) {
         return false;
     }
+    // From the weapon in hand, which is the one about to fire.
+    float muzzle_height = 0.0f;
+    if (const auto [weapon, tuning] =
+            world_.registry().try_get<WeaponState, WeaponTuning>(*entity);
+        weapon != nullptr && tuning != nullptr &&
+        weapon->active_weapon_slot < weapon->weapon_slot_count) {
+        const std::uint32_t held = weapon->weapon_ids[weapon->active_weapon_slot];
+        if (held < tuning->definitions.size() && tuning->configured[held]) {
+            muzzle_height = tuning->definitions[held].muzzle_height;
+        }
+    }
     const glm::vec3 position = projectile_launch_position(
-        world_.registry().get<const Transform>(*entity));
+        world_.registry().get<const Transform>(*entity), muzzle_height);
     *out_position = KernelVec3{position.x, position.y, position.z};
     return true;
 }
@@ -13499,7 +13512,8 @@ void KernelEngine::predict_local_projectile(const KernelPlayerInput& input) {
         player_position = latest->position;
     }
 
-    const glm::vec3 muzzle = player_position + glm::vec3{0.0f, 1.0f, 0.0f};
+    const glm::vec3 muzzle = projectile_launch_position(
+        Transform{player_position}, weapon->muzzle_height);
     const glm::vec3 direction = input_aim_to_world(input);
     const bool ground_following = is_ground_following(*projectile_template);
     const ProjectileMotionModel motion_model = projectile_template->motion_model;

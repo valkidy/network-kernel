@@ -701,6 +701,8 @@ struct WeaponMechanicsDefinition {
     std::uint8_t move_jump = 0;
     std::uint8_t jump_air_acceleration = 0;
     WeaponJump jump{};
+    // Projectile weapons: above the feet, in metres. Zero is the usual metre.
+    float muzzle_height = 0.0f;
 };
 
 struct WeaponTuning {

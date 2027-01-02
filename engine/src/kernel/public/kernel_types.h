@@ -10,6 +10,7 @@
  *     KernelProjectileMechanicsDefinition::bounce, appended. The struct is
  *     embedded in KernelProjectileTemplateDefinition, so every managed mirror
  *     must add the same field. Nothing on the wire changes.
+ *     KernelWeaponMechanicsDefinition gained muzzle_height, appended.
  * 118: riding (docs/MOUNTED_WARRIOR_PLAN_20261228.md M4).
  *     KernelEntityTemplateDefinition gained has_seat and seat_offset: where on
  *     an actor another actor sits, once Kernel_ServerMountEntity puts it there.
@@ -3371,6 +3372,12 @@ typedef struct KernelWeaponMechanicsDefinition {
      * because that one is built as a segment by every consumer that reads it.
      */
     uint32_t melee_collider_template_id;
+    /*
+     * ABI 119, KernelWeaponFireMode_Projectile only: how far above the
+     * shooter's feet its projectile starts, in metres. Zero is the metre every
+     * weapon fires from.
+     */
+    float muzzle_height;
 } KernelWeaponMechanicsDefinition;
 
 /* ABI 104. The most arcs a lock draws: a lock weapon's max_hit_count is held

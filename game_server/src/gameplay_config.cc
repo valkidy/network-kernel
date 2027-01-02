@@ -342,6 +342,7 @@ void hash_weapon(std::uint64_t* hash, const KernelWeaponMechanicsDefinition& wea
     hash_scalar(hash, weapon.strike_lead_ticks);
     hash_scalar(hash, weapon.move_jump);
     hash_scalar(hash, weapon.jump_air_acceleration);
+    hash_float(hash, weapon.muzzle_height);
     hash_float(hash, weapon.pellet_spread);
     hash_scalar(hash, weapon.segment_collider_template_id);
     hash_scalar(hash, weapon.projectile_template_id);
@@ -3914,6 +3915,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "harmless",
             "destroy_when_empty",
             "move_jump",
+            "muzzle_height",
         },
         path,
         source_kind,
@@ -12467,6 +12469,19 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
                     source.source_kind(),
                     KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_WEAPON,
                     weapon.weapon_id);
+            }
+        }
+        // `muzzle_height: 5.4`: how far above its holder's feet the projectile
+        // starts; a metre unless it says so.
+        if (document["muzzle_height"]) {
+            if (weapon.fire_mode != KernelWeaponFireMode_Projectile) {
+                throw std::runtime_error(
+                    "muzzle_height is only supported on projectile weapons: " + file);
+            }
+            weapon.muzzle_height = document["muzzle_height"].as<float>();
+            if (!(weapon.muzzle_height > 0.0f && weapon.muzzle_height <= 50.0f)) {
+                throw std::runtime_error(
+                    "muzzle_height must be above 0 and at most 50: " + file);
             }
         }
         // `move_jump: {air_acceleration: 12}`: the jump button jumps with this

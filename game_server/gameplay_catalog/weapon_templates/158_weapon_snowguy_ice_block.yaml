@@ -4,6 +4,8 @@ name: Snowguy Ice Block
 weapon_type: projectile
 magazine_size: 1
 reserve_magazines: 65535
-fire_action_template: snowguy_throw_cast
+fire_action_template: snowguy_block_cast
 reload_action_template: shared_reload
 projectile_template: ice_block
+# Over its head (4.5 m), the block's own 0.8 m clear of it.
+muzzle_height: 5.4

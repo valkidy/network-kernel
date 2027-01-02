@@ -59,3 +59,7 @@ ai:
     - use: {type: weapon, value: 158}
       when: {range_meters: {max: 22.0}}
       cooldown_ticks: {min: 90, max: 150}
+      # As the warrior's slam: planted for the wind-up, turning with its target
+      # until 8 ticks before the block leaves.
+      rooted: true
+      turn_lock_ticks: 8
