@@ -1,16 +1,37 @@
-# PROTOTYPE: only what throws the two things (docs/WORK_ITEMS_20270102.md
-# section 4). On foot, in the warlord's colliders; the boss's own body, its
-# unicycle and the rest of its fight are the next round.
+# The snowguy (docs/WORK_ITEMS_20270102.md section 4): the gingerbread's body at
+# the warlord's size, on a unicycle of ice (51). He throws an ice wheel that
+# rolls round the map and a gingerbread in ice that hops, from the saddle or on
+# foot. Only the unicycle's health throws him; he lies there, fights on foot, and
+# makes himself another 20 to 30 s later.
 id: 50
 name: gingerbread_snowguy
 entity_type: actor
 actor_type: agent
 camp: enemy_side
-collider_template: gingerbread_warlord_hit_aabb
+# Bounds only: body_boxes are what is hit.
+collider_template: gingerbread_snowguy_bounds_aabb
 health:
   hp: 6000
   max_hp: 6000
 force_resistance: 1000.0
+# His own ice wheels leave him, and his unicycle, alone.
+immune_to: [trigger_volume]
+# The body, and a leg either side: between them is where the unicycle is hit.
+body_boxes:
+  - center: {x: 0.0, y: 2.725, z: 0.0}
+    half_extents: {x: 0.7, y: 1.775, z: 0.95}
+  - center: {x: 0.0, y: 0.475, z: 0.72}
+    half_extents: {x: 0.45, y: 0.475, z: 0.36}
+  - center: {x: 0.0, y: 0.475, z: -0.72}
+    half_extents: {x: 0.45, y: 0.475, z: 0.36}
+riding:
+  mount: ice_unicycle
+  rider_status: riding
+  mount_status: ridden
+  # On his back for three seconds.
+  thrown_ticks: 90
+  summon_weapon: 159
+  mount_dies_alone: true
 stagger:
   threshold: 1000000
   per_damage: 0.0
@@ -31,6 +52,7 @@ movement:
 weapon_slots:
   - 157
   - 158
+  - 159
 active_weapon_slot: 0
 animations:
   idle: 0
@@ -62,6 +84,14 @@ ai:
       turn_lock_ticks: 8
     - use: {type: weapon, value: 158}
       when: {range_meters: {max: 22.0}}
-      cooldown_ticks: {min: 90, max: 150}
+      # From one throw to the next, 95 ticks of it the throw: he rides the rest.
+      cooldown_ticks: {min: 180, max: 240}
+      rooted: true
+      turn_lock_ticks: 8
+    # Another unicycle. The cooldown runs from when he was thrown.
+    - use: {type: weapon, value: 159}
+      when: {missing_status: riding, range_meters: {max: 40.0}}
+      cooldown_ticks: {min: 600, max: 900}
+      weight: 20
       rooted: true
       turn_lock_ticks: 8

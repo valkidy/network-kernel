@@ -1,0 +1,8 @@
+# The snowguy's bounds: never what gets hit -- its body_boxes are.
+id: 108
+name: gingerbread_snowguy_bounds_aabb
+shape: aabb
+center: {x: 0.0, y: 2.25, z: 0.0}
+half_extents: {x: 1.3, y: 2.25, z: 1.3}
+purpose: bounds
+layer: hostile_side

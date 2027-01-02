@@ -205,6 +205,8 @@ struct ImpulseLockout {
     std::uint8_t jump_weapon_id = 0;
     float jump_speed = 0.0f;
     float jump_air_acceleration = 0.0f;
+    // Thrown by its mount: what it was doing in the saddle ends there.
+    bool from_mount = false;
 };
 
 // Server-only. InputButton_MoveJump as the last input had it, so that one

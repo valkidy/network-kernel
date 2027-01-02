@@ -21,6 +21,7 @@ namespace {
 
 constexpr std::uint32_t kWheel = 243u;
 constexpr std::uint32_t kSnowguy = 50u;
+constexpr std::uint32_t kUnicycle = 51u;
 constexpr std::uint32_t kWarrior = 29u;
 constexpr std::uint32_t kWheelThrow = 103u;
 constexpr std::uint32_t kBlock = 104u;
@@ -466,9 +467,19 @@ void run(std::uint16_t port) {
         for (const auto& s : all_of(KernelEntityType_Actor)) {
             if (s.entity_template_id == kSnowguy) boss = s.net_id;
         }
-        const auto heal = [&] { require(Kernel_ServerSetEntityHealth(server, player, world.state_of(player).max_hp)); };
+        // On foot: snowguy_boss_test has him on his unicycle.
+        const auto heal = [&] {
+            require(Kernel_ServerSetEntityHealth(server, player, world.state_of(player).max_hp));
+            for (const auto& s : all_of(KernelEntityType_Actor)) {
+                if (s.entity_template_id == kUnicycle && s.hp != 0u) {
+                    require(Kernel_ServerSetEntityHealth(server, s.net_id, 0u));
+                }
+            }
+        };
+        heal();
+        ticks(120);
         for (const auto& [action_id, name, height, windup] : {
-                 std::tuple{4180u, "block", 5.4f, 75u}, std::tuple{4179u, "wheel", 5.8f, 30u}}) {
+                 std::tuple{4180u, "block", 5.8f, 75u}, std::tuple{4179u, "wheel", 6.0f, 30u}}) {
             const auto casting = [&] {
                 const KernelActionRuntimeView action = world.state_of(boss).action;
                 return action.phase != KernelActionPhase_None && action.action_template_id == action_id;
