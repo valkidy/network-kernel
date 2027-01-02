@@ -55,7 +55,7 @@ namespace NetworkExample.Kernel.Editor
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_scatter_radius") == 92,
                 "Kernel action repeat layout mismatch.");
             Require(
-                KernelWeaponMechanicsDefinition.StructSize == 48 &&
+                KernelWeaponMechanicsDefinition.StructSize == 52 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("strike_lead_ticks") == 17 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("pellet_spread") == 20,
                 "Kernel targeted strike lead layout mismatch.");

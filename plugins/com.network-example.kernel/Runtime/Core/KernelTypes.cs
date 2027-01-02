@@ -2814,11 +2814,14 @@ namespace NetworkExample.Kernel
         public uint fire_action_template_id;
         public uint reload_action_template_id;
         // KERNEL_COLLISION_LAYER_* bits; zero means the engine default, which
-        // is what every weapon meant before this field existed. Appended, so it
-        // must stay last -- KernelGameplayCatalogDefinition nests this struct
-        // and a mismatch shifts everything after it.
+        // is what every weapon meant before this field existed. New fields go
+        // last -- KernelGameplayCatalogDefinition nests this struct and a
+        // mismatch shifts everything after it.
         public uint collision_mask;
         public uint melee_collider_template_id;
+        // ABI 119, projectile weapons: how far above the shooter's feet its
+        // projectile starts, in metres. Zero is the usual metre.
+        public float muzzle_height;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelWeaponMechanicsDefinition>();
     }
