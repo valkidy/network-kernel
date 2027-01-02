@@ -1084,6 +1084,12 @@ bool advance_bouncing_projectile(
     physics::CollisionQueryFilter filter =
         collision_filter_from_mask(projectile.collision_mask);
     filter.ignored_entity_net_id = projectile.shooter_net_id;
+    // Nor whom its shooter rides: it can come back off a wall.
+    NetId shooter_mount = 0;
+    if (const auto shooter = world.find_entity(projectile.shooter_net_id);
+        shooter.has_value() && world.registry().all_of<Riding, CarriedBy>(*shooter)) {
+        shooter_mount = world.registry().get<CarriedBy>(*shooter).carrier_entity_id;
+    }
     const std::uint64_t hit_time_us = tick_time_us(current_tick, fixed_delta_seconds);
     float remaining_seconds = fixed_delta_seconds;
     bool bounced = false;
@@ -1107,6 +1113,7 @@ bool advance_bouncing_projectile(
         for (const physics::CollisionHit& hit : hits) {
             const NetId actor = hit.identity.entity_net_id;
             if (!is_actor_hit(hit.identity.kind) ||
+                (shooter_mount != 0u && actor == shooter_mount) ||
                 (contact != nullptr && hit.fraction > contact->fraction) ||
                 contains_net_id(hit_actors, actor) ||
                 !damage_source_may_damage(world, projectile.collision_mask, actor)) {

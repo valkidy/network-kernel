@@ -1,0 +1,10 @@
+# All round, as the gingerbread mount's (96): it runs side-on to what it
+# circles. The snowguy sees through it while he rides.
+id: 111
+name: ice_unicycle_vision_cone
+shape: cone
+center: {x: 0.0, y: 0.0, z: 0.0}
+range: 35.0
+fov_degrees: 360.0
+purpose: vision
+layer: agent_vision

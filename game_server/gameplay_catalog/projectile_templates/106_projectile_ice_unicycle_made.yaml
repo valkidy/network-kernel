@@ -1,0 +1,11 @@
+# The shot of a cast that shoots nothing (weapon 159): gone the next tick.
+id: 106
+name: ice_unicycle_made
+type: standard
+damage: 0
+damage_shape: none
+collider_template: projectile_aabb
+speed: 0.0
+collision_mask: none
+sync_mode: server_snapshot_only
+lifetime_ticks: 1

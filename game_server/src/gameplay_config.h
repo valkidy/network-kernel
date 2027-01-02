@@ -425,6 +425,12 @@ struct AgentRidingConfig {
     std::uint32_t mount_status_id = 0;
     // How long a thrown rider is down.
     std::uint32_t thrown_ticks = 0;
+    // A weapon it carries, 0 for none: as that one's cast commits, a new mount
+    // is made where it stands and it is on it. Its skill's cooldown runs from
+    // the throw.
+    std::uint32_t summon_weapon_id = 0;
+    // The mount is gone with its rider, rather than fighting on alone.
+    bool mount_dies_alone = false;
 
     bool any() const { return !mount_ref.empty(); }
 };

@@ -642,7 +642,7 @@ void interrupt_sheltered_actions(
     }
 }
 
-// A status that blocks actions, or a slip, ends the one in progress, every
+// A status that blocks actions, a slip, or being thrown by a mount, ends the one in progress, every
 // tick it stands -- the admission check refuses new ones, so after the first tick
 // there is nothing left to end. Like a stagger, and unlike an item taking the
 // hands, it skips the recovery: being held is the lock, and a recovery on top
@@ -652,11 +652,16 @@ void interrupt_status_blocked_actions(
     std::uint32_t current_tick,
     std::vector<ActionOutcome>* outcomes) {
     const auto view = world.registry().view<ActionRuntimeState>();
+    const auto thrown_down = [&](entt::entity entity) {
+        const ImpulseLockout* lockout = world.registry().try_get<ImpulseLockout>(entity);
+        return lockout != nullptr && lockout->from_mount && current_tick < lockout->until_tick;
+    };
     for (const entt::entity entity : view) {
         ActionRuntimeState& action = view.get<ActionRuntimeState>(entity);
         if ((action.phase != KernelActionPhase_Windup &&
              action.phase != KernelActionPhase_Active) ||
-            (!status_blocks_actions(world, entity) && !is_slipping(world, entity))) {
+            (!status_blocks_actions(world, entity) && !is_slipping(world, entity) &&
+             !thrown_down(entity))) {
             continue;
         }
         push_outcome(

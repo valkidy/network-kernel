@@ -52,6 +52,18 @@ std::uint32_t next_random(AgentRuntimeState* agent) {
     return agent->skill_random;
 }
 
+// How fast a mount comes round to its rider's target: 300 degrees a
+// second, right round inside the shortest wind-up there is (22 ticks of it).
+constexpr float kPlantedTurnRadiansPerTick = 300.0f / 180.0f * 3.14159265f / 30.0f;
+
+// `from` about y towards `to` by at most `step` radians.
+KernelQuat turned_towards(const KernelQuat& from, const KernelQuat& to, float step) {
+    const auto yaw = [](const KernelQuat& q) { return 2.0f * std::atan2(q.y, q.w); };
+    const float turn = std::remainder(yaw(to) - yaw(from), 2.0f * 3.14159265f);
+    const float half = 0.5f * (yaw(from) + std::clamp(turn, -step, step));
+    return KernelQuat{0.0f, std::sin(half), 0.0f, std::cos(half)};
+}
+
 // min..max inclusive off the agent's own stream; a max at or below the min
 // is just the min, so a fixed cooldown draws nothing and changes no stream.
 std::uint32_t draw_ticks(
@@ -1805,11 +1817,15 @@ void AgentChaserController::tick(
 
         // A rooted swing under way: no step until it is over, and no turn
         // either once its direction is locked.
-        const bool rooted = agent.rooted_instance_id != 0u &&
+        agent.rooted_now = agent.rooted_instance_id != 0u &&
             entity_state.action.action_instance_id == agent.rooted_instance_id &&
             entity_state.action.phase != KernelActionPhase_None;
-        const bool turn_locked = rooted && agent.rooted_turn_ticks_left == 0u;
-        if (rooted && !turn_locked) --agent.rooted_turn_ticks_left;
+        // Or its rider's swing, which it stands still for as well.
+        const bool for_rider = !agent.rooted_now && agent.rider_rooted;
+        const bool rooted = agent.rooted_now || for_rider;
+        const bool turn_locked = for_rider ? agent.rider_turn_locked
+                                           : rooted && agent.rooted_turn_ticks_left == 0u;
+        if (agent.rooted_now && !turn_locked) --agent.rooted_turn_ticks_left;
 
         // M2: a cast under way aims each commit at the next player it shares
         // them with, while that player is in sight, and lets go once it has
@@ -2487,6 +2503,11 @@ void AgentChaserController::tick(
         }
         // A rider faces the way its mount does; it only aims.
         if (turn_locked || agent.riding) should_update_rotation = false;
+        // It ran side-on until now: brought round, not snapped.
+        if (for_rider && should_update_rotation) {
+            desired_rotation = turned_towards(
+                entity_state.rotation, desired_rotation, kPlantedTurnRadiansPerTick);
+        }
 
         if (!is_zero_move(move)) {
             agent.animation_state = sentry_config.animation_attack;

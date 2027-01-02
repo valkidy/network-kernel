@@ -147,6 +147,8 @@ private:
     // and parts the two once the kernel has thrown the rider or either is
     // gone. A mount left alone hunts whoever its rider was fighting, at once.
     void update_riding(const ActorStateView& actors);
+    // A new mount under each rider whose summoning cast has just committed.
+    void summon_mounts(const ActorStateView& actors);
     void use_item_skills();
     // W5b: every boss's phases (BossPhasesConfig), after the game rules and
     // before the spawner, so a door asked for here is ticked this tick.

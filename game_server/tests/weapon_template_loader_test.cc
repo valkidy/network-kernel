@@ -2079,7 +2079,7 @@ void weapons_name_their_own_reload_action() {
     // (136), the giant's sweep and its allied twin's (137, 138),
     // the allied sully's swipe (140) and the gingerbread king's and mages' (141-150),
     // the warrior's slam (151), the mount's and the warlord's (152-156) and the
-    // snowguy's throws (157, 158),
+    // snowguy's throws and his unicycle (157-159),
     // which name `shared_reload` themselves: a bottomless AI weapon has no reload of its
     // own to author.
     require(reload_of(network_example::game_server::kWeaponIceLance) !=
@@ -2090,7 +2090,7 @@ void weapons_name_their_own_reload_action() {
         }
         const bool names_shared_reload =
             id == 132u || id == 133u || id == 136u || id == 137u || id == 138u ||
-            (id >= 140u && id <= 158u);
+            (id >= 140u && id <= 159u);
         require(
             (config.weapons.definitions[id].reload_action_template_id == 4199u) ==
             names_shared_reload);
