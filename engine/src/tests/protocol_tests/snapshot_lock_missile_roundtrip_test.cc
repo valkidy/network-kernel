@@ -246,8 +246,8 @@ void a_broken_missile_section_is_refused() {
 }  // namespace
 
 int main() {
-    require(ne::kSnapshotSchemaVersion == 37u);
-    require(ne::kPacketSchemaVersion == 37u);
+    require(ne::kSnapshotSchemaVersion == 38u);
+    require(ne::kPacketSchemaVersion == 38u);
     missiles_survive_the_wire_beside_the_entities();
     a_beam_and_missiles_ride_together();
     no_missile_means_no_section();

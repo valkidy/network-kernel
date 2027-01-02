@@ -340,6 +340,8 @@ void hash_weapon(std::uint64_t* hash, const KernelWeaponMechanicsDefinition& wea
     hash_float(hash, weapon.max_range);
     hash_scalar(hash, weapon.pellet_count);
     hash_scalar(hash, weapon.strike_lead_ticks);
+    hash_scalar(hash, weapon.move_jump);
+    hash_scalar(hash, weapon.jump_air_acceleration);
     hash_float(hash, weapon.pellet_spread);
     hash_scalar(hash, weapon.segment_collider_template_id);
     hash_scalar(hash, weapon.projectile_template_id);
@@ -3903,6 +3905,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "strike_lead_ticks",
             "harmless",
             "destroy_when_empty",
+            "move_jump",
         },
         path,
         source_kind,
@@ -12383,6 +12386,26 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
                     KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_WEAPON,
                     weapon.weapon_id);
             }
+        }
+        // `move_jump: {air_acceleration: 12}`: the jump button jumps with this
+        // weapon while it is carried. Whether its shot is a jump at all is
+        // the kernel's to check, which resolves it.
+        if (const YAML::Node jump = document["move_jump"]) {
+            if (weapon.fire_mode != KernelWeaponFireMode_Projectile) {
+                throw std::runtime_error(
+                    "move_jump is only supported on projectile weapons: " + file);
+            }
+            if (!jump.IsMap() || jump.size() != 1u || !jump["air_acceleration"]) {
+                throw std::runtime_error(
+                    "move_jump takes exactly air_acceleration: " + file);
+            }
+            const int acceleration = jump["air_acceleration"].as<int>();
+            if (acceleration < 0 || acceleration > UINT8_MAX) {
+                throw std::runtime_error(
+                    "move_jump air_acceleration must be 0 to 255: " + file);
+            }
+            weapon.move_jump = 1u;
+            weapon.jump_air_acceleration = static_cast<std::uint8_t>(acceleration);
         }
         seen[weapon.weapon_id] = true;
         weapons.configured[weapon.weapon_id] = true;
