@@ -67,6 +67,11 @@ constexpr std::size_t kActorStaminaPayloadSize = 3u;
 // Schema 37 appends the slide's start tick and length, the immunity and the
 // phase: 13 bytes.
 constexpr std::size_t kActorSlipPayloadSize = 40u;
+// Schema 38: bits u8 + flight weapon u8 + carried weapon u8 + ammo u16 +
+// reserve u16 + refill tick u32 + next tick u32.
+constexpr std::size_t kActorJumpPayloadSize = 15u;
+constexpr std::uint8_t kActorJumpBitInFlight = 1u << 0;
+constexpr std::uint8_t kActorJumpBitCarried = 1u << 1;
 // Schema 35: visual flags 16-31 (u16), only while one of them is set.
 constexpr std::size_t kAgentHighFlagsPayloadSize = 2u;
 constexpr std::size_t kActorShelterPayloadSize = 5;
@@ -338,6 +343,10 @@ enum ActorSnapshotRecordFlag : std::uint16_t {
     // Schema 35. The actor's slip state (kActorSlipPayloadSize). The
     // receiving session's own player only.
     kActorSnapshotHasSlip = 1u << 14,
+    // Schema 38. The actor's MoveJump (kActorJumpPayloadSize): the jump it is
+    // in and the jump weapon it carries. The receiving session's own player
+    // only. The last bit of these flags.
+    kActorSnapshotHasJump = 1u << 15,
 };
 
 bool is_actor_entity_type(EntityType type) {
@@ -385,6 +394,9 @@ std::uint16_t actor_record_flags(const EntitySnapshot& entity) {
     }
     if (entity.has_slip) {
         flags |= kActorSnapshotHasSlip;
+    }
+    if (entity.in_jump || entity.has_jump_weapon) {
+        flags |= kActorSnapshotHasJump;
     }
     if (entity.actor_type == ActorType::kPlayer && entity.player_number != 0u) {
         flags |= kActorSnapshotHasPlayerNumber;
@@ -549,6 +561,8 @@ SnapshotSectionType snapshot_section_type(const EntitySnapshot& entity) {
                 !entity.has_hover &&
                 !entity.has_stamina &&
                 !entity.has_slip &&
+                !entity.in_jump &&
+                !entity.has_jump_weapon &&
                 entity.shelter_net_id == 0u
             ? SnapshotSectionType::kActorAgent
             : SnapshotSectionType::kActor;
@@ -783,6 +797,17 @@ std::vector<std::uint8_t> encode_snapshot_packet(
                         payload.write_u16(entity->slip_immune_ticks);
                         payload.write_u32(entity->slip_immune_until_tick);
                         payload.write_u8(entity->slip_phase);
+                    }
+                    if ((record_flags & kActorSnapshotHasJump) != 0u) {
+                        payload.write_u8(static_cast<std::uint8_t>(
+                            (entity->in_jump ? kActorJumpBitInFlight : 0u) |
+                            (entity->has_jump_weapon ? kActorJumpBitCarried : 0u)));
+                        payload.write_u8(entity->jump_flight_weapon_id);
+                        payload.write_u8(entity->jump_weapon_id);
+                        payload.write_u16(entity->jump_ammo);
+                        payload.write_u16(entity->jump_reserve_magazines);
+                        payload.write_u32(entity->jump_refill_tick);
+                        payload.write_u32(entity->jump_next_tick);
                     }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         payload.write_u8(entity->player_number);
@@ -1221,6 +1246,27 @@ bool decode_snapshot_packet(
                         entity.slip_velocity = glm::vec3{velocity_x, 0.0f, velocity_z};
                         entity.has_slip = true;
                     }
+                    if ((record_flags & kActorSnapshotHasJump) != 0u) {
+                        std::uint8_t bits = 0;
+                        if (!reader.read_u8(&bits) || bits == 0u ||
+                            (bits & ~(kActorJumpBitInFlight |
+                                      kActorJumpBitCarried)) != 0u ||
+                            !reader.read_u8(&entity.jump_flight_weapon_id) ||
+                            !reader.read_u8(&entity.jump_weapon_id) ||
+                            !reader.read_u16(&entity.jump_ammo) ||
+                            !reader.read_u16(&entity.jump_reserve_magazines) ||
+                            !reader.read_u32(&entity.jump_refill_tick) ||
+                            !reader.read_u32(&entity.jump_next_tick)) {
+                            return false;
+                        }
+                        entity.in_jump = (bits & kActorJumpBitInFlight) != 0u;
+                        entity.has_jump_weapon = (bits & kActorJumpBitCarried) != 0u;
+                        // A jump is a lockout, and never one being recovered from.
+                        if (entity.in_jump && (!entity.has_impulse_lockout ||
+                                               entity.impulse_lockout_recovering)) {
+                            return false;
+                        }
+                    }
                     if ((record_flags & kActorSnapshotHasPlayerNumber) != 0u) {
                         if (entity.actor_type != ActorType::kPlayer ||
                             !reader.read_u8(&entity.player_number) ||
@@ -1477,6 +1523,9 @@ std::size_t estimate_snapshot_entity_size(const EntitySnapshot& entity) {
                         : 0u) +
                    ((actor_record_flags(entity) & kActorSnapshotHasSlip) != 0u
                         ? kActorSlipPayloadSize
+                        : 0u) +
+                   ((actor_record_flags(entity) & kActorSnapshotHasJump) != 0u
+                        ? kActorJumpPayloadSize
                         : 0u) +
                    ((actor_record_flags(entity) & kActorSnapshotHasPlayerNumber) != 0u
                         ? kActorPlayerNumberPayloadSize
