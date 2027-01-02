@@ -39,6 +39,9 @@ namespace NetworkExample.Kernel
         // that composed it, so the client can key its looks by name rather
         // than by the catalog's ids. Optional, like the terrain queries.
         public const ulong CapabilityTerrainFeatureNames = 0x0000000000001000UL;
+        // Terminal menus: the TERMINAL_* messages and the level exit. Optional:
+        // without it no prop opens UiTerminalMenu or UiLevelExit.
+        public const ulong CapabilityTerminalMenus = 0x0000000000002000UL;
 
         // GameServerTerrainFeatureInfo.biome.
         public const ushort TerrainBiomeNone = 0;
@@ -88,6 +91,27 @@ namespace NetworkExample.Kernel
         public const uint MessageOpenUi = 11;         // server -> client
         // Packed whole mission state; read it with GameServerMissionState.
         public const uint MessageMissionState = 12;   // server -> client
+        // Read them with GameServerTerminalMenuPart and GameServerTerminalResult.
+        public const uint MessageTerminalMenu = 13;   // server -> client
+        public const uint MessageTerminalSelect = 14; // client -> server
+        public const uint MessageTerminalResult = 15; // server -> client
+
+        // TERMINAL_MENU entry.kind.
+        public const byte TerminalEntryItem = 0;
+        public const byte TerminalEntrySquad = 1;
+
+        // TERMINAL_SELECT.category: every enemy out of the terminal's scene.
+        public const byte TerminalClear = 255;
+
+        // TERMINAL_RESULT.result.
+        public const byte TerminalOk = 0;
+        public const byte TerminalMalformed = 1;
+        public const byte TerminalNotATerminal = 2;
+        public const byte TerminalOutOfRange = 3;  // or in another scene
+        public const byte TerminalDead = 4;
+        public const byte TerminalBadOption = 5;
+        public const byte TerminalTooManyEnemies = 6;  // nothing was made
+        public const byte TerminalFailed = 7;
 
         public const byte MissionPhaseNone = 0;
         public const byte MissionPhaseAltars = 1;
@@ -157,6 +181,11 @@ namespace NetworkExample.Kernel
         public const uint UiNetworkTerminal = 5;
         // Activates a mission objective; sends no OPEN_UI response.
         public const uint UiMissionAltar = 6;
+        // A terminal with a menu of its own: answered with TERMINAL_MENU, not
+        // OPEN_UI.
+        public const uint UiTerminalMenu = 7;
+        // Opens the level's return gate; sends no OPEN_UI response.
+        public const uint UiLevelExit = 8;
 
         // OPEN_UI.result.
         public const byte OpenUiOk = 0;

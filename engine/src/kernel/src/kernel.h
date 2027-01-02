@@ -708,6 +708,8 @@ private:
     struct PendingPredictionInput {
         KernelPlayerInput input{};
         std::uint32_t prediction_tick = 0;
+        // This input pressed InputButton_MoveJump, rather than held it.
+        bool jump_pressed = false;
     };
 
     struct ClientEntityTombstone {
@@ -1103,7 +1105,8 @@ private:
         std::uint32_t prediction_tick);
     bool step_local_character_prediction(
         const KernelPlayerInput& input,
-        std::uint32_t prediction_tick);
+        std::uint32_t prediction_tick,
+        bool jump_pressed = false);
     void fail_client_prediction(std::string_view diagnostic);
     bool predict_local_action(const KernelPlayerInput& input);
     void predict_local_projectile(const KernelPlayerInput& input);
@@ -1700,6 +1703,27 @@ private:
     Stamina predicted_stamina_{};
     bool predicted_sprinting_ = false;
     void adopt_authoritative_stamina(const EntitySnapshot& authoritative);
+    // The prediction's twin of MoveJump (simulation/public/move_jump.h): the
+    // jump weapon the last owner snapshot said the player carries, spent and
+    // refilled on the prediction clock, and the numbers of the jump in flight
+    // (enabled only while predicted_impulse_lockout_* is a jump's).
+    bool predicted_has_jump_weapon_ = false;
+    std::uint8_t predicted_jump_weapon_id_ = 0;
+    std::uint16_t predicted_jump_ammo_ = 0;
+    std::uint16_t predicted_jump_reserve_ = 0;
+    std::uint32_t predicted_jump_refill_tick_ = 0;
+    std::uint32_t predicted_jump_next_tick_ = 0;
+    WeaponJump predicted_jump_flight_{};
+    bool predicted_jump_held_ = false;
+    bool predicted_local_staggered_ = false;
+    // Presses sampled since the last input was sent.
+    std::uint32_t latched_client_buttons_ = 0;
+    void predict_move_jump(
+        const KernelPlayerInput& input,
+        std::uint32_t prediction_tick,
+        bool jump_pressed);
+    void adopt_authoritative_jump(const EntitySnapshot& authoritative);
+    void clear_predicted_jump();
     // The local player's slip (docs/SLIP_SPRINT_STAMINA_PLAN.md §4): the
     // standing slip status's terms, worked out from its on_apply graph with
     // the speed modifiers, and the meter and slide stepped tick for tick as

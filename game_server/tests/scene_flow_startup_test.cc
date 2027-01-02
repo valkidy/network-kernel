@@ -397,13 +397,13 @@ void listen_host(const std::vector<std::uint8_t>& bundle, std::uint16_t index) {
     require(a->state.flow == GAME_SERVER_SCENE_FLOW_CAMP);
 
     // A client can list the levels from its own synced catalog.
-    require(GameServer_GetSceneTemplateCount(a->kernel) == 13u);  // levels 1-3, 8-14, 16, 17 and 107
+    require(GameServer_GetSceneTemplateCount(a->kernel) == 14u);  // levels 1-3, 8-14, 16-18 and 107
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
     require(GameServer_GetSceneTemplate(a->kernel, 1u, &info));
     require(info.template_id == index && std::string(info.name) == kLevel);
     require(std::string(info.display_name) == "Mission test");
-    require(!GameServer_GetSceneTemplate(a->kernel, 13u, &info));
+    require(!GameServer_GetSceneTemplate(a->kernel, 14u, &info));
 
     // The camp (0) and the test maps (100, and 103 the retired random level)
     // are scene templates but not levels: none is listed above, and asking
@@ -1423,10 +1423,10 @@ void mount_forest(const std::vector<std::uint8_t>& bundle) {
     host.entry = entry;
     world.followers.push_back(&host);
     require(world.until([&] { return host.state.received; }, 5.0));
-    require(GameServer_GetSceneTemplateCount(server.kernel) == 4u);
+    require(GameServer_GetSceneTemplateCount(server.kernel) == 5u);
     GameServerSceneTemplateInfo info{};
     info.struct_size = sizeof(info);
-    require(GameServer_GetSceneTemplate(server.kernel, 3u, &info));
+    require(GameServer_GetSceneTemplate(server.kernel, 4u, &info));
     require(info.template_id == 107u && std::string(info.display_name) == "Mount test (forest)");
     const std::uint32_t player = player_of(server.kernel);
     const KernelQuat facing{0.0f, 0.0f, 0.0f, 1.0f};

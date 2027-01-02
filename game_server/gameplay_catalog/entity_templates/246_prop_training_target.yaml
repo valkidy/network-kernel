@@ -1,0 +1,16 @@
+# A board to aim at. It takes damage and status effects like anything else, but
+# a prop neither moves nor staggers, so freeze, paralysis and a shove do not
+# show on it, and lock-on weapons pass it over: training_dummy (52) is for those.
+id: 246
+name: training_target
+entity_type: prop
+force_resistance: 1000.0
+health:
+  hp: 2000
+  max_hp: 2000
+physics:
+  collider_template: training_target_hitbox
+# Down to its last 1%, it is full again restore_ticks later.
+training_target:
+  status: unbreakable
+  restore_ticks: 30

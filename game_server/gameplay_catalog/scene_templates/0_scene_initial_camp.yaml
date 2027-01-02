@@ -67,9 +67,9 @@ player:
 # except a destroy_when_empty staff's.
 demo:
   unlimited_reserve: true
-  # The level selector lists these only (2026-12-18 issue 13); the last is
+  # The level selector lists these only (2026-12-18 issue 13). mount_forest_test is
   # for trying the gingerbread mount out.
-  levels: [level_forest, level_forest_boss, level_forest_boss_random, mount_forest_test]
+  levels: [level_forest, level_forest_boss, level_forest_boss_random, mount_forest_test, level_test]
 # forward: the way one walks, out of the arrival and into the entrance, which
 # takes nobody from behind.
 level_gate:

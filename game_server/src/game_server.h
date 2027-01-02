@@ -17,6 +17,7 @@
 #include "game_server/src/scene_table.h"
 #include "game_server/src/loadout_director.h"
 #include "game_server/src/shelter_director.h"
+#include "game_server/src/terminal_director.h"
 #include "game_server/public/game_server_types.h"
 #include "kernel/public/kernel_api.h"
 
@@ -192,6 +193,9 @@ private:
     // Someone joined after the party entered: their share of the revive pool.
     void grant_late_joiner_revives();
     bool level_objective_met() const;
+    // Someone activated a level_exit: the way home opens as if the objective
+    // were met. Only for one standing in the party's level.
+    void request_level_exit(std::uint32_t exit_net_id);
     // Someone activated the level list prop.
     void answer_level_select(const KernelEvent& event) const;
     void broadcast_mission_state();
@@ -232,6 +236,7 @@ private:
     BossDamageLog boss_damage_;
     ShelterDirector shelter_;
     LoadoutDirector loadout_;
+    TerminalDirector terminals_;
     std::set<std::uint32_t> players_;
     bool scene_props_placed_ = false;
     bool agents_ran_ = false;
@@ -280,6 +285,7 @@ private:
     float ready_wait_seconds_ = 0.0f;
     bool level_entered_ = false;
     bool abort_level_requested_ = false;
+    bool level_exit_requested_ = false;
     std::uint32_t level_defeated_ = 0;
     bool level_announced_ = false;
     std::set<std::uint32_t> level_failed_;

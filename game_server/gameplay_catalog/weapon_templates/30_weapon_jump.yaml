@@ -15,3 +15,10 @@ reserve_magazines: 3
 fire_action_template: jump_cast
 reload_action_template: jump_reload
 projectile_template: jump_lift
+# The jump button (InputButton_MoveJump) jumps with this staff while it is
+# carried, without taking it in hand: jump_lift's [5, 9.2], the same charge and
+# 3 s refill. Unlike the cast, the player may fire and charge in the air, lands
+# without getting up, and turns in the air by air_acceleration m/s^2 (12: a full
+# turn-around in 0.83 s). It goes at 5 m/s at most, until it lands; the cast adds
+# its 5 m/s to the run-up's.
+move_jump: {air_acceleration: 12}

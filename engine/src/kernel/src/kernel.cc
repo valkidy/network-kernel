@@ -30,6 +30,7 @@
 #include "simulation/public/ground_follow.h"
 #include "simulation/public/lock_strike.h"
 #include "simulation/public/lock_target_selection.h"
+#include "simulation/public/move_jump.h"
 #include "simulation/public/movement_solver.h"
 #include "simulation/src/command_dispatcher.h"
 #include "simulation/src/systems.h"
@@ -1826,6 +1827,8 @@ WeaponMechanicsDefinition to_weapon_mechanics(
     mechanics.max_range = definition.max_range;
     mechanics.pellet_count = definition.pellet_count;
     mechanics.strike_lead_ticks = definition.strike_lead_ticks;
+    mechanics.move_jump = definition.move_jump;
+    mechanics.jump_air_acceleration = definition.jump_air_acceleration;
     mechanics.pellet_spread = definition.pellet_spread;
     mechanics.segment_collider_template_id =
         definition.segment_collider_template_id;
@@ -1850,6 +1853,8 @@ KernelWeaponMechanicsDefinition to_kernel_weapon_mechanics(
     definition.max_range = mechanics.max_range;
     definition.pellet_count = mechanics.pellet_count;
     definition.strike_lead_ticks = mechanics.strike_lead_ticks;
+    definition.move_jump = mechanics.move_jump;
+    definition.jump_air_acceleration = mechanics.jump_air_acceleration;
     definition.pellet_spread = mechanics.pellet_spread;
     definition.segment_collider_template_id =
         mechanics.segment_collider_template_id;
@@ -2343,6 +2348,57 @@ bool resolve_weapon_cone(
     mechanics->melee_range = cone.range;
     mechanics->melee_fov_degrees = cone.fov_degrees;
     return true;
+}
+
+// What MoveJump does with a weapon that authors it, read off the weapon's own
+// templates. False for one whose shot is no jump: its expiry has to apply a
+// split impulse that lifts, with a lockout.
+bool resolve_weapon_jump(
+    const std::vector<KernelProjectileTemplateDefinition>& projectile_templates,
+    const auto& action_templates,
+    WeaponMechanicsDefinition* mechanics) {
+    mechanics->jump = WeaponJump{};
+    if (mechanics->move_jump == 0u) {
+        return mechanics->jump_air_acceleration == 0u;
+    }
+    const KernelProjectileTemplateDefinition* shot = find_projectile_template(
+        projectile_templates, mechanics->projectile_template_id);
+    const auto find_action = [&action_templates](std::uint32_t id) {
+        return std::find_if(
+            action_templates.begin(), action_templates.end(),
+            [id](const auto& action) { return action.action_template_id == id; });
+    };
+    const auto fire = find_action(mechanics->fire_action_template_id);
+    const auto reload = find_action(mechanics->reload_action_template_id);
+    if (shot == nullptr || fire == action_templates.end() ||
+        reload == action_templates.end()) {
+        return false;
+    }
+    const KernelActionTriggerDefinition& expired = shot->mechanics.expired_trigger;
+    const std::uint32_t count = std::min<std::uint32_t>(
+        expired.action_count, KERNEL_MAX_ACTION_GRAPH_ACTIONS);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const KernelActionDefinition& action = expired.actions[index];
+        if (action.action_type != KernelEntityTriggerActionType_ApplyImpulse ||
+            action.impulse_strength_mode != KERNEL_IMPULSE_STRENGTH_MODE_SPLIT ||
+            action.impulse_lockout_ticks == 0u ||
+            !(action.impulse_strength_vertical > 0.0f)) {
+            continue;
+        }
+        WeaponJump& jump = mechanics->jump;
+        jump.enabled = true;
+        jump.cancel_fall =
+            (action.impulse_flags & KERNEL_IMPULSE_FLAG_CANCEL_FALL) != 0u;
+        jump.ammo_cost = fire->ammo_cost_per_commit;
+        jump.interval_ticks = fire->commit_interval_ticks;
+        jump.reload_ticks = reload->commit_offset_ticks;
+        jump.horizontal_speed = action.impulse_strength;
+        jump.vertical_speed = action.impulse_strength_vertical;
+        jump.air_acceleration =
+            static_cast<float>(mechanics->jump_air_acceleration);
+        return true;
+    }
+    return false;
 }
 
 // Once (count 0 or 1, no interval), or up to KERNEL_MAX_LOCK_STRIKE_REPEAT
@@ -3352,6 +3408,9 @@ void KernelEngine::submit_player_input(PeerId local_player_id, const KernelPlaye
 
         prepared.input_seq = 0u;
         prepared.action_intent = KernelActionIntent{};
+        // A press let go again before the next tick sends an input would
+        // otherwise never be sent: the newest sample replaces the one before.
+        latched_client_buttons_ |= prepared.buttons & InputButton_MoveJump;
         latest_client_input_ = prepared;
         latest_client_input_time_us_ = client_local_time_us_;
         latest_client_input_peer_ = config_.mode == KernelMode_ListenServer
@@ -3391,6 +3450,8 @@ bool KernelEngine::emit_client_input_for_tick() {
         input.buttons = 0u;
         input.action_input = KernelActionInput{};
     }
+    input.buttons |= latched_client_buttons_;
+    latched_client_buttons_ = 0u;
     input.action_intent = KernelActionIntent{};
     if (!pending_client_action_intents_.empty()) {
         const KernelPlayerInput edge = pending_client_action_intents_.front();
@@ -4865,7 +4926,10 @@ bool KernelEngine::load_gameplay_catalog(
             return false;
         }
         WeaponMechanicsDefinition mechanics = to_weapon_mechanics(weapon);
-        if (!resolve_weapon_cone(validated_collider_templates, &mechanics)) {
+        if (!resolve_weapon_cone(validated_collider_templates, &mechanics) ||
+            !resolve_weapon_jump(
+                validated_projectile_templates, validated_action_templates,
+                &mechanics)) {
             return false;
         }
         validated_catalog_weapons.configured[weapon.weapon_id] = true;
@@ -7102,6 +7166,7 @@ void KernelEngine::rebuild_weapon_loadout(const InventoryContainerRecord& contai
                 rebuilt.holstered[slot] = before.holstered[old];
                 rebuilt.holstered_tick[slot] = before.holstered_tick[old];
                 rebuilt.holstered_elapsed[slot] = before.holstered_elapsed[old];
+                rebuilt.jump_refill_tick[slot] = before.jump_refill_tick[old];
                 if (is_local_player) {
                     predicted_next_primary_commit_tick_[slot] = gates_before[old];
                 }
@@ -8279,7 +8344,9 @@ bool KernelEngine::server_set_entity_weapon_mechanics(
         return false;
     }
     WeaponMechanicsDefinition mechanics = to_weapon_mechanics(weapon_mechanics);
-    if (!resolve_weapon_cone(collider_templates_, &mechanics)) {
+    if (!resolve_weapon_cone(collider_templates_, &mechanics) ||
+        !resolve_weapon_jump(
+            projectile_templates_, catalog_runtime_.action_templates, &mechanics)) {
         return false;
     }
     WeaponTuning& tuning = world_.registry().get_or_emplace<WeaponTuning>(*entity);
@@ -9166,6 +9233,7 @@ void KernelEngine::reset_runtime_state(KernelMode mode) {
     predicted_impulse_lockout_armed_tick_ = 0u;
     predicted_impulse_lockout_recovering_ = false;
     predicted_impulse_is_knockback_ = false;
+    clear_predicted_jump();
     predicted_suspension_velocity_ = glm::vec3{0.0f};
     predicted_suspension_until_tick_ = 0u;
     predicted_hover_height_meters_ = 0.0f;
@@ -11249,6 +11317,7 @@ void KernelEngine::clear_client_session() {
     predicted_impulse_lockout_armed_tick_ = 0u;
     predicted_impulse_lockout_recovering_ = false;
     predicted_impulse_is_knockback_ = false;
+    clear_predicted_jump();
     predicted_suspension_velocity_ = glm::vec3{0.0f};
     predicted_suspension_until_tick_ = 0u;
     predicted_hover_height_meters_ = 0.0f;
@@ -12182,7 +12251,8 @@ bool KernelEngine::sync_prediction_actor_proxies(
 
 bool KernelEngine::step_local_character_prediction(
     const KernelPlayerInput& input,
-    std::uint32_t prediction_tick) {
+    std::uint32_t prediction_tick,
+    bool jump_pressed) {
     if (prediction_physics_world_ == nullptr) {
         return session_rules_.actor_blocking_mode ==
             KernelActorBlockingMode_Disabled;
@@ -12225,9 +12295,12 @@ bool KernelEngine::step_local_character_prediction(
             prediction_tick + KERNEL_MAX_IMPULSE_LOCKOUT_TICKS;
         predicted_impulse_lockout_recovering_ = false;
         predicted_impulse_is_knockback_ = false;
+        predicted_jump_flight_ = WeaponJump{};
     }
+    predict_move_jump(input, prediction_tick, jump_pressed);
     const bool impulse_locked =
         prediction_tick < predicted_impulse_lockout_until_tick_;
+    const bool jumping = impulse_locked && predicted_jump_flight_.enabled;
     // The suspension's twin of player_movement.cc: held, the step is the
     // authority's own -- step_character_at_velocity at the suspension's
     // velocity, off the ground, whatever the stick says.
@@ -12262,6 +12335,13 @@ bool KernelEngine::step_local_character_prediction(
         : impulse_locked
         ? (predicted_impulse_lockout_recovering_
                ? glm::vec3{0.0f}
+               : jumping && !predicted_local_downed_ && !predicted_local_staggered_
+               ? steer_jump(
+                     predicted_character_state_.velocity,
+                     input_move,
+                     predicted_jump_flight_.horizontal_speed,
+                     predicted_jump_flight_.air_acceleration,
+                     tick_loop_.fixed_delta_seconds())
                : glm::vec3{
                      predicted_character_state_.velocity.x,
                      0.0f,
@@ -12308,7 +12388,8 @@ bool KernelEngine::step_local_character_prediction(
         prediction_tick < predicted_hover_until_tick_ && !predicted_local_dead_ &&
         predicted_shelter_net_id_ == 0u && !suspended &&
         !(impulse_locked &&
-          (!predicted_impulse_is_knockback_ || predicted_impulse_lockout_recovering_));
+          ((!predicted_impulse_is_knockback_ && !jumping) ||
+           predicted_impulse_lockout_recovering_));
     std::string error;
     const glm::vec3 position_before_step = predicted_character_state_.position;
     if (suspended || hovering) {
@@ -12386,7 +12467,9 @@ bool KernelEngine::step_local_character_prediction(
         prediction_tick > predicted_impulse_lockout_armed_tick_ &&
         predicted_character_state_.ground_state ==
             physics::CharacterGroundState::kGrounded) {
-        const std::uint32_t recovery_ticks = local_knockdown_recovery_ticks();
+        // Its own jump lands on its feet.
+        const std::uint32_t recovery_ticks =
+            jumping ? 0u : local_knockdown_recovery_ticks();
         if (recovery_ticks > 0u) {
             predicted_impulse_lockout_recovering_ = true;
             predicted_impulse_lockout_until_tick_ = prediction_tick + recovery_ticks;
@@ -12395,6 +12478,7 @@ bool KernelEngine::step_local_character_prediction(
         }
     }
     if (slip_left_ground) {
+        predicted_jump_flight_ = WeaponJump{};
         predicted_impulse_lockout_armed_tick_ = prediction_tick;
         predicted_impulse_lockout_until_tick_ =
             prediction_tick + KERNEL_MAX_IMPULSE_LOCKOUT_TICKS;
@@ -12671,9 +12755,98 @@ std::uint32_t KernelEngine::local_knockdown_recovery_ticks() const {
         : authored->knockdown_recovery_ticks;
 }
 
+// The prediction's twin of apply_move_jumps (move_jump.cc), on the magazine and
+// refill the last owner snapshot gave it. Its own copies throughout: a listen
+// host's world holds the authority's.
+void KernelEngine::predict_move_jump(
+    const KernelPlayerInput& input,
+    std::uint32_t prediction_tick,
+    bool jump_pressed) {
+    const bool held_up = prediction_tick < predicted_suspension_until_tick_ ||
+        prediction_tick < predicted_hover_until_tick_;
+    if (held_up && predicted_jump_flight_.enabled) {
+        predicted_jump_flight_ = WeaponJump{};
+        predicted_impulse_lockout_until_tick_ = 0u;
+    }
+    const WeaponMechanicsDefinition* weapon =
+        predicted_has_jump_weapon_ &&
+            catalog_weapons_.configured[predicted_jump_weapon_id_]
+        ? &catalog_weapons_.definitions[predicted_jump_weapon_id_]
+        : nullptr;
+    if (weapon == nullptr || !weapon->jump.enabled) {
+        return;
+    }
+    const WeaponJump& jump = weapon->jump;
+    if (predicted_jump_refill_tick_ != 0u &&
+        static_cast<std::int32_t>(prediction_tick - predicted_jump_refill_tick_) >= 0 &&
+        predicted_jump_reserve_ > 0u) {
+        if (predicted_jump_ammo_ < weapon->magazine_size) {
+            predicted_jump_ammo_ = weapon->magazine_size;
+            --predicted_jump_reserve_;
+        }
+        predicted_jump_refill_tick_ = 0u;
+    }
+    if (!jump_pressed || predicted_jump_ammo_ < jump.ammo_cost ||
+        (predicted_jump_next_tick_ != 0u &&
+         static_cast<std::int32_t>(prediction_tick - predicted_jump_next_tick_) < 0) ||
+        (!predicted_jump_flight_.enabled &&
+         prediction_tick < predicted_impulse_lockout_until_tick_) ||
+        held_up || predicted_local_dead_ || predicted_local_downed_ ||
+        predicted_local_staggered_ || predicted_shelter_net_id_ != 0u ||
+        (has_predicted_slip_ && predicted_slip_.locked)) {
+        return;
+    }
+    predicted_jump_ammo_ =
+        static_cast<std::uint16_t>(predicted_jump_ammo_ - jump.ammo_cost);
+    predicted_jump_next_tick_ = prediction_tick + jump.interval_ticks;
+    predicted_jump_refill_tick_ = prediction_tick + jump.reload_ticks;
+    predicted_character_state_.velocity = jump_take_off_velocity(
+        jump, predicted_character_state_.velocity, input);
+    predicted_character_state_.ground_state =
+        physics::CharacterGroundState::kAirborne;
+    predicted_character_state_.ground_normal = glm::vec3{0.0f, 1.0f, 0.0f};
+    predicted_character_state_.supporting_identity = {};
+    predicted_impulse_lockout_armed_tick_ = prediction_tick;
+    predicted_impulse_lockout_until_tick_ = jump_until_tick(prediction_tick);
+    predicted_impulse_lockout_recovering_ = false;
+    predicted_impulse_is_knockback_ = false;
+    predicted_jump_flight_ = jump;
+}
+
+// The jump weapon as the authority had it at the snapshot's tick; the pending
+// inputs spend and refill it forward from there.
+void KernelEngine::adopt_authoritative_jump(const EntitySnapshot& authoritative) {
+    predicted_has_jump_weapon_ = authoritative.has_jump_weapon;
+    predicted_jump_weapon_id_ = authoritative.jump_weapon_id;
+    predicted_jump_ammo_ = authoritative.jump_ammo;
+    predicted_jump_reserve_ = authoritative.jump_reserve_magazines;
+    predicted_jump_refill_tick_ = authoritative.jump_refill_tick;
+    predicted_jump_next_tick_ = authoritative.jump_next_tick;
+    predicted_local_staggered_ =
+        (authoritative.flags & kVisualFlagStaggered) != 0u;
+}
+
+void KernelEngine::clear_predicted_jump() {
+    predicted_has_jump_weapon_ = false;
+    predicted_jump_flight_ = WeaponJump{};
+    predicted_jump_held_ = false;
+    predicted_local_staggered_ = false;
+    latched_client_buttons_ = 0u;
+}
+
 void KernelEngine::adopt_authoritative_impulse_lockout(
     const EntitySnapshot& authoritative,
     std::uint32_t snapshot_tick) {
+    // A jump of the prediction's own is never kept over the snapshot: if the
+    // authority has not taken it yet its input is still pending, and the
+    // replay takes it again on its own tick. Kept, it would hold the steps
+    // before that tick too.
+    if (predicted_jump_flight_.enabled) {
+        predicted_jump_flight_ = WeaponJump{};
+        predicted_impulse_lockout_until_tick_ = 0u;
+        predicted_impulse_lockout_armed_tick_ = 0u;
+        predicted_impulse_lockout_recovering_ = false;
+    }
     if (authoritative.has_impulse_lockout) {
         if (authoritative.impulse_lockout_armed_tick >=
                 predicted_impulse_lockout_armed_tick_ ||
@@ -12686,6 +12859,12 @@ void KernelEngine::adopt_authoritative_impulse_lockout(
                 authoritative.impulse_lockout_recovering;
             predicted_impulse_is_knockback_ =
                 (authoritative.flags & kVisualFlagKnockedBack) != 0u;
+            predicted_jump_flight_ =
+                authoritative.in_jump &&
+                    catalog_weapons_.configured[authoritative.jump_flight_weapon_id]
+                ? catalog_weapons_
+                      .definitions[authoritative.jump_flight_weapon_id].jump
+                : WeaponJump{};
         }
         return;
     }
@@ -12835,6 +13014,7 @@ void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
         adopt_authoritative_hover(*authoritative);
         adopt_authoritative_stamina(*authoritative);
         adopt_authoritative_slip(*authoritative);
+        adopt_authoritative_jump(*authoritative);
         movement_solver::CharacterMovementConfig movement_config{};
         std::string error;
         if (!build_local_character_movement_config(&movement_config)) {
@@ -12887,7 +13067,7 @@ void KernelEngine::reconcile_local_prediction(const WorldSnapshot& snapshot) {
     }
     for (const PendingPredictionInput& pending : pending_prediction_inputs_) {
         if (!step_local_character_prediction(
-                pending.input, pending.prediction_tick)) {
+                pending.input, pending.prediction_tick, pending.jump_pressed)) {
             fail_client_prediction(
                 "CharacterVirtual reset/replay step failed");
             return;
@@ -13017,6 +13197,11 @@ void KernelEngine::reconcile_predicted_projectiles(const WorldSnapshot& snapshot
 }
 
 void KernelEngine::predict_local_input(const KernelPlayerInput& input) {
+    // Once per input, here and not in the step: a replay steps the same input
+    // again, and it is the same press.
+    const bool jump_held = (input.buttons & InputButton_MoveJump) != 0u;
+    const bool jump_pressed = jump_held && !predicted_jump_held_;
+    predicted_jump_held_ = jump_held;
     if (local_player_net_id_ == 0 || prediction_failed_) {
         return;
     }
@@ -13070,7 +13255,7 @@ void KernelEngine::predict_local_input(const KernelPlayerInput& input) {
             return;
         }
     }
-    if (!step_local_character_prediction(input, prediction_tick)) {
+    if (!step_local_character_prediction(input, prediction_tick, jump_pressed)) {
         if (session_rules_.actor_blocking_mode ==
                 KernelActorBlockingMode_Predicted ||
             prediction_physics_world_ != nullptr) {
@@ -13079,7 +13264,7 @@ void KernelEngine::predict_local_input(const KernelPlayerInput& input) {
         return;
     }
     pending_prediction_inputs_.push_back(
-        PendingPredictionInput{input, prediction_tick});
+        PendingPredictionInput{input, prediction_tick, jump_pressed});
 }
 
 bool KernelEngine::predict_local_action(const KernelPlayerInput& input) {
@@ -14660,6 +14845,7 @@ void KernelEngine::append_predicted_local_render_state() {
     if (prediction_physics_world_ != nullptr) {
         state.visual_flags &= ~(kVisualFlagGrounded | kVisualFlagFalling |
                                 kVisualFlagKnockedBack | kVisualFlagHovering |
+                                kVisualFlagJumping |
                                 kVisualFlagSprinting | kVisualFlagSlipping |
                                 kVisualFlagSlipFalling | kVisualFlagSlipDown);
         if (predicted_sprinting_) {
@@ -14679,6 +14865,11 @@ void KernelEngine::append_predicted_local_render_state() {
             !predicted_impulse_lockout_recovering_ &&
             (state.visual_flags & kVisualFlagDead) == 0u) {
             state.visual_flags |= kVisualFlagKnockedBack;
+        }
+        if (predicted_jump_flight_.enabled &&
+            predicted_character_tick_ < predicted_impulse_lockout_until_tick_ &&
+            (state.visual_flags & kVisualFlagDead) == 0u) {
+            state.visual_flags |= kVisualFlagJumping;
         }
     }
     const auto replicated = std::find_if(
@@ -15183,6 +15374,7 @@ void KernelEngine::advance_predicted_projectiles(float fixed_delta_seconds) {
                                         predicted_impulse_lockout_recovering_ =
                                             false;
                                         predicted_impulse_is_knockback_ = true;
+                                        predicted_jump_flight_ = WeaponJump{};
                                     }
                                     break;
                                 }
@@ -16429,6 +16621,10 @@ WorldSnapshot KernelEngine::build_relevant_snapshot(
                 entity.has_stamina && entity.net_id == session.player;
             filtered_entity.has_slip =
                 entity.has_slip && entity.net_id == session.player;
+            filtered_entity.in_jump =
+                filtered_entity.has_impulse_lockout && entity.in_jump;
+            filtered_entity.has_jump_weapon =
+                entity.has_jump_weapon && entity.net_id == session.player;
             filtered.entities.push_back(filtered_entity);
         }
     }

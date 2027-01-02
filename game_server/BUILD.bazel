@@ -68,6 +68,7 @@ cc_library(
         "src/scene_flow.cc",
         "src/shelter_director.cc",
         "src/loadout_director.cc",
+        "src/terminal_director.cc",
         "src/spawn_sampling.cc",
         "src/spawner_director.cc",
         "src/terrain_catalog.cc",
@@ -100,6 +101,7 @@ cc_library(
         "src/scene_table.h",
         "src/shelter_director.h",
         "src/loadout_director.h",
+        "src/terminal_director.h",
         "src/patrol_allocation.h",
         "src/patrol_budget.h",
         "src/patrol_director.h",
@@ -2047,6 +2049,93 @@ cc_test(
 cc_test(
     name = "jump_staff_test",
     srcs = ["tests/jump_staff_test.cc"],
+    data = glob([
+        "gameplay_catalog/scene_templates/*.yaml",
+        "gameplay_catalog/action_graph_templates/**/*.yaml",
+        "gameplay_catalog/action_templates/*.yaml",
+        "gameplay_catalog/collider_templates/*.yaml",
+        "gameplay_catalog/patrol_templates/*.yaml",
+        "gameplay_catalog/entity_templates/*.yaml",
+        "gameplay_catalog/item_templates/*.yaml",
+        "gameplay_catalog/projectile_templates/*.yaml",
+        "gameplay_catalog/status_effect_templates/*.yaml",
+        "gameplay_catalog/sp_attack_templates/*.yaml",
+        "gameplay_catalog/weapon_templates/*.yaml",
+    ]) + [
+        "gameplay_catalog/gameplay_catalog.yaml",
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "move_jump_test",
+    srcs = ["tests/move_jump_test.cc"],
+    data = glob([
+        "gameplay_catalog/scene_templates/*.yaml",
+        "gameplay_catalog/action_graph_templates/**/*.yaml",
+        "gameplay_catalog/action_templates/*.yaml",
+        "gameplay_catalog/collider_templates/*.yaml",
+        "gameplay_catalog/patrol_templates/*.yaml",
+        "gameplay_catalog/entity_templates/*.yaml",
+        "gameplay_catalog/item_templates/*.yaml",
+        "gameplay_catalog/projectile_templates/*.yaml",
+        "gameplay_catalog/status_effect_templates/*.yaml",
+        "gameplay_catalog/sp_attack_templates/*.yaml",
+        "gameplay_catalog/weapon_templates/*.yaml",
+    ]) + [
+        "gameplay_catalog/gameplay_catalog.yaml",
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "move_jump_prediction_test",
+    srcs = ["tests/move_jump_prediction_test.cc"],
+    data = glob([
+        "gameplay_catalog/scene_templates/*.yaml",
+        "gameplay_catalog/action_graph_templates/**/*.yaml",
+        "gameplay_catalog/action_templates/*.yaml",
+        "gameplay_catalog/collider_templates/*.yaml",
+        "gameplay_catalog/patrol_templates/*.yaml",
+        "gameplay_catalog/entity_templates/*.yaml",
+        "gameplay_catalog/item_templates/*.yaml",
+        "gameplay_catalog/projectile_templates/*.yaml",
+        "gameplay_catalog/status_effect_templates/*.yaml",
+        "gameplay_catalog/sp_attack_templates/*.yaml",
+        "gameplay_catalog/weapon_templates/*.yaml",
+    ]) + [
+        "gameplay_catalog/gameplay_catalog.yaml",
+        "//game_server/gameplay_catalog/mesh_assets:cooked_mesh_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:locomotion_skeleton_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_biped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_quadruped_assets",
+        "//game_server/gameplay_catalog/skeleton_assets:simplified_tripod_assets",
+    ],
+    deps = [
+        ":game_server",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+cc_test(
+    name = "move_jump_remote_view_test",
+    srcs = ["tests/move_jump_remote_view_test.cc"],
     data = glob([
         "gameplay_catalog/scene_templates/*.yaml",
         "gameplay_catalog/action_graph_templates/**/*.yaml",
@@ -4057,6 +4146,23 @@ cc_test(
     size = "medium",
     srcs = [
         "tests/scene_table_loop_test.cc",
+        "tests/scene_state_wire.h",
+    ],
+    data = ["//game_server/gameplay_catalog_bundle:bundle"],
+    deps = [
+        ":game_server",
+        ":game_server_bridge",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+# The test level (docs/WORK_ITEMS_20270102.md section 2): its terminals, targets
+# and exit, with two real clients of a dedicated server.
+cc_test(
+    name = "test_level_test",
+    size = "medium",
+    srcs = [
+        "tests/test_level_test.cc",
         "tests/scene_state_wire.h",
     ],
     data = ["//game_server/gameplay_catalog_bundle:bundle"],

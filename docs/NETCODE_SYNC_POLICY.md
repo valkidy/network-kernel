@@ -183,6 +183,16 @@ or snapshot schema change.
 The owner predicts its own knockback from the lockout block in its own
 snapshot record instead.
 
+A player's own jump (`InputButton_MoveJump`, `simulation/public/move_jump.h`) is
+an `ImpulseLockout` too, marked `jump`, but sends no record: its player steers
+it, so no record sent at take-off could know where it goes. Remote clients see
+it in snapshots, with `KERNEL_VISUAL_FLAG_JUMPING` while it lasts. The owner
+takes off on its own press: its snapshot record (snapshot schema 38) carries the
+jump weapon's magazine, reserve and refill tick, and whether the lockout is a
+jump, and each replay after a snapshot presses, spends and refills again from
+those. The prediction keeps its own copies and never writes a `WeaponState`,
+which on a listen host is the authority's.
+
 ### Endings on the world timeline
 
 Reliable records arrive about one interpolation delay before the world
