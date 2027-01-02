@@ -1,0 +1,12 @@
+# The snowguy's ice block: 75 ticks (2.5 s) of wind-up, then it leaves from over
+# its head.
+id: 4180
+name: snowguy_block_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 75
+commit_interval_ticks: 76
+max_commit_count: 1
+recovery_ticks: 20
+hold_input_timeout_ticks: 0

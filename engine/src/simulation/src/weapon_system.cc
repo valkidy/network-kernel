@@ -16,8 +16,11 @@
 
 namespace network_example {
 
-glm::vec3 projectile_launch_position(const Transform& transform) {
-    return transform.position + glm::vec3{0.0f, 1.0f, 0.0f};
+glm::vec3 projectile_launch_position(
+    const Transform& transform,
+    float muzzle_height) {
+    return transform.position +
+        glm::vec3{0.0f, muzzle_height > 0.0f ? muzzle_height : 1.0f, 0.0f};
 }
 
 namespace {
@@ -212,13 +215,15 @@ glm::vec3 compensated_projectile_origin(
     const HistoryFrame* rewind_frame,
     NetId shooter_net_id,
     const Hitbox& shooter_hitbox,
+    float muzzle_height,
     const glm::vec3& current_origin) {
     const HitVolumeSnapshot* historical_shooter =
         find_historical_volume(rewind_frame, shooter_net_id);
     if (historical_shooter == nullptr) {
         return current_origin;
     }
-    const glm::vec3 muzzle_offset = glm::vec3{0.0f, 1.0f, 0.0f} - shooter_hitbox.center;
+    const glm::vec3 muzzle_offset =
+        projectile_launch_position(Transform{}, muzzle_height) - shooter_hitbox.center;
     return historical_shooter->center + muzzle_offset;
 }
 
@@ -1242,7 +1247,7 @@ void simulate_weapons(
             const Transform& player_transform =
                 player_view.get<Transform>(player_entity);
             const glm::vec3 origin =
-                projectile_launch_position(player_transform);
+                projectile_launch_position(player_transform, definition->muzzle_height);
             const glm::vec3 direction = input_aim_to_world(queued_input.input);
             const std::uint64_t hit_time_us = context.action_time_us;
 
@@ -1361,6 +1366,7 @@ void simulate_weapons(
                         context.rewind_frame,
                         player_identity.net_id,
                         shooter_hitbox,
+                        definition->muzzle_height,
                         origin);
                 const std::uint32_t spawn_tick =
                     context.rewind_frame != nullptr ? context.rewind_tick : current_tick;

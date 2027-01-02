@@ -1,0 +1,29 @@
+# The snowguy's gingerbread ice block (docs/WORK_ITEMS_20270102.md section 4,
+# C). Thrown at the target, it hops along the ground and breaks on the third
+# thing it meets; a wall is one of them. Hits everyone it goes through once.
+id: 104
+name: ice_block
+type: standard
+damage: 80
+damage_shape: direct_hit
+sync_mode: server_snapshot_only
+collider_template: ice_block_sphere
+movement_model: parabolic
+hit_response: bounce
+bounce:
+  contacts: 3
+  # 0.9 s and 9 m a hop, 2 m clear of the ground in the middle.
+  up_speed: 9.0
+  horizontal_speed: 10.0
+speed: 22.0
+lifetime_ticks: 240
+collision_mask: player_side | hostile_side | terrain | static_obstacle
+gravity: {x: 0.0, y: -20.0, z: 0.0}
+triggers:
+  on_projectile_impact:
+    action_graph: action_apply_impulse
+    parameters:
+      target: event.target
+      direction: event.direction
+      strength: [8.0, 6.0]
+      lockout: 25

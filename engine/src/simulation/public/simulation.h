@@ -162,7 +162,11 @@ DamageRequest with_projectile_stagger(
     const World& world,
     std::uint32_t projectile_template_id);
 
-glm::vec3 projectile_launch_position(const Transform& transform);
+// Zero is the metre every weapon fires from unless it says otherwise
+// (WeaponMechanicsDefinition::muzzle_height).
+glm::vec3 projectile_launch_position(
+    const Transform& transform,
+    float muzzle_height = 0.0f);
 
 // Whether a status can never land on the entity (EffectImmunity): its on_apply
 // would hold the entity up, or root it, and the entity is immune to that.

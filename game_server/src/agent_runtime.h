@@ -567,6 +567,9 @@ struct AgentRuntimeState {
     // instance, and how many more ticks it may turn.
     std::uint32_t rooted_instance_id = 0;
     std::uint32_t rooted_turn_ticks_left = 0;
+    // Where it last aimed while it still turned: what an arcing throw keeps
+    // once its direction is locked, up as well as round.
+    KernelVec3 rooted_aim{};
     // Set by a boss's phases (W5b, K5); zero keeps the template's.
     float chase_stop_override_meters = 0.0f;
     float chase_resume_override_meters = 0.0f;

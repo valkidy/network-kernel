@@ -1,0 +1,23 @@
+# The ice wheel (entity 243) on its way down. Goes over heads; the wheel is
+# made where it lands.
+id: 103
+name: ice_wheel_throw
+type: standard
+damage: 0
+damage_shape: none
+sync_mode: server_snapshot_only
+collider_template: projectile_aabb
+movement_model: parabolic
+hit_response: destroy
+speed: 19.8
+lifetime_ticks: 180
+collision_mask: terrain | static_obstacle
+max_hit_count: 1
+gravity: {x: 0.0, y: -9.81, z: 0.0}
+triggers:
+  on_projectile_impact:
+    action_graph: action_spawn_projectile
+    parameters:
+      template: ice_wheel_landing
+      position: event.position
+      direction: event.direction

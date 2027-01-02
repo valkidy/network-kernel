@@ -1,0 +1,9 @@
+# What the ice wheel (243) hurts and pushes: whoever its body comes against. A
+# little past the body all round, as a body keeps a walker out of itself.
+id: 107
+name: ice_wheel_trigger
+shape: oriented_box
+center: {x: 0.0, y: 1.2, z: 0.0}
+half_extents: {x: 0.58, y: 1.2, z: 1.35}
+purpose: trigger
+layer: neutral

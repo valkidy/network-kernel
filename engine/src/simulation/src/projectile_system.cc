@@ -1038,6 +1038,149 @@ ProjectileHitOutcome process_projectile_hit_records(
     return outcome;
 }
 
+// One tick of a projectile that hops along the ground (hit_response kBounce).
+// Each contact with the world starts the next hop, as a new closed-form flight
+// from where it is; the max_hit_count-th ends it. Actors are not contacts: each
+// is hit once in the whole flight and passed. Returns false when it is over.
+bool advance_bouncing_projectile(
+    World& world,
+    entt::entity entity,
+    const NetworkIdentity& identity,
+    const RuntimeProjectileTemplate& projectile_template,
+    Transform& transform,
+    Velocity& velocity,
+    ProjectileState& projectile,
+    std::uint32_t current_tick,
+    float fixed_delta_seconds,
+    DamagePipeline* damage_pipeline,
+    std::vector<ActionGraphQueuedTrigger>* trigger_events) {
+    // More than one contact in a tick is a corner; past this it waits there.
+    constexpr int kMaxLegsPerTick = 4;
+    constexpr float kLevelNormalY = 0.5f;
+    constexpr float kSkinMeters = 0.01f;
+    std::vector<NetId>& hit_actors =
+        world.registry().get_or_emplace<ProjectileBounceRuntime>(entity).hit_actors;
+    const auto velocity_at = [&](std::uint32_t age) {
+        return projectile_velocity_at(
+            projectile.initial_velocity,
+            projectile.motion_model,
+            projectile.gravity,
+            static_cast<float>(age) * fixed_delta_seconds);
+    };
+    glm::vec3 from = transform.position;
+    glm::vec3 leg_velocity = velocity_at(projectile.age_ticks);
+    ++projectile.age_ticks;
+    glm::vec3 to = projectile_position_at(
+        projectile.spawn_position,
+        projectile.initial_velocity,
+        projectile.motion_model,
+        projectile.gravity,
+        static_cast<float>(projectile.age_ticks) * fixed_delta_seconds);
+    velocity.linear = velocity_at(projectile.age_ticks);
+    transform.position = to;
+    if (world.collision_world() == nullptr) {
+        return true;
+    }
+    physics::CollisionQueryFilter filter =
+        collision_filter_from_mask(projectile.collision_mask);
+    filter.ignored_entity_net_id = projectile.shooter_net_id;
+    const std::uint64_t hit_time_us = tick_time_us(current_tick, fixed_delta_seconds);
+    float remaining_seconds = fixed_delta_seconds;
+    bool bounced = false;
+    for (int leg = 0; leg < kMaxLegsPerTick; ++leg) {
+        const glm::vec3 displacement = to - from;
+        const std::vector<physics::CollisionHit> hits = query_projectile_collision_hits(
+            *world.collision_world(), projectile, from, to, filter);
+        const physics::CollisionHit* contact = nullptr;
+        for (const physics::CollisionHit& hit : hits) {
+            // Leaving a surface it is still against is not meeting it.
+            if (!is_actor_hit(hit.identity.kind) &&
+                glm::dot(hit.normal, displacement) < 0.0f &&
+                (contact == nullptr || hit.fraction < contact->fraction)) {
+                contact = &hit;
+            }
+        }
+        const glm::vec3 heading = normalized_or(
+            glm::vec3{displacement.x, 0.0f, displacement.z},
+            projectile.spawn_direction);
+        std::uint32_t sequence = static_cast<std::uint32_t>(hit_actors.size());
+        for (const physics::CollisionHit& hit : hits) {
+            const NetId actor = hit.identity.entity_net_id;
+            if (!is_actor_hit(hit.identity.kind) ||
+                (contact != nullptr && hit.fraction > contact->fraction) ||
+                contains_net_id(hit_actors, actor) ||
+                !damage_source_may_damage(world, projectile.collision_mask, actor)) {
+                continue;
+            }
+            hit_actors.push_back(actor);
+            queue_projectile_trigger(
+                world,
+                identity,
+                projectile,
+                TriggerEventType::kProjectileImpact,
+                actor,
+                hit.position,
+                heading,
+                current_tick,
+                sequence,
+                false,
+                trigger_events);
+            if (projectile.damage_shape != ProjectileDamageShape::kNone &&
+                projectile.damage > 0) {
+                damage_pipeline->submit_damage_request(with_projectile_stagger(
+                    damage_request_from_hit(
+                        current_tick,
+                        sequence,
+                        identity.net_id,
+                        identity.owner_peer,
+                        projectile.weapon_id,
+                        projectile.damage,
+                        hit_time_us,
+                        hit),
+                    world,
+                    projectile.projectile_template_id));
+            }
+            ++sequence;
+        }
+        if (contact == nullptr) {
+            break;
+        }
+        const glm::vec3 at =
+            from + displacement * contact->fraction + contact->normal * kSkinMeters;
+        transform.position = at;
+        if (++projectile.hit_count >= projectile.max_hit_count) {
+            return false;
+        }
+        bounced = true;
+        const float used = remaining_seconds * contact->fraction;
+        remaining_seconds -= used;
+        leg_velocity += projectile.gravity * used;
+        if (contact->normal.y > kLevelNormalY) {
+            leg_velocity = heading * projectile_template.bounce_horizontal_speed;
+            leg_velocity.y = projectile_template.bounce_up_speed;
+        } else {
+            leg_velocity -=
+                2.0f * std::min(0.0f, glm::dot(leg_velocity, contact->normal)) *
+                contact->normal;
+        }
+        from = at;
+        to = at + leg_velocity * remaining_seconds +
+            0.5f * projectile.gravity * remaining_seconds * remaining_seconds;
+        transform.position = to;
+    }
+    if (bounced) {
+        // The next hop is flown from here; what is left of its life goes along.
+        projectile.spawn_position = transform.position;
+        projectile.initial_velocity =
+            leg_velocity + projectile.gravity * remaining_seconds;
+        projectile.max_lifetime_ticks -=
+            std::min(projectile.max_lifetime_ticks - 1u, projectile.age_ticks);
+        projectile.age_ticks = 0;
+        velocity.linear = projectile.initial_velocity;
+    }
+    return true;
+}
+
 std::optional<ProjectileInteractionMatch> match_projectile_interaction_rule(
     const std::vector<ProjectileInteractionRule>& rules,
     NetId lhs_net_id,
@@ -1723,6 +1866,26 @@ void simulate_projectiles(
         ProjectileState& projectile = view.get<ProjectileState>(entity);
 
         projectile.previous_position = transform.position;
+        if (projectile.hit_response == ProjectileHitResponse::kBounce) {
+            const RuntimeProjectileTemplate* bouncing =
+                world.find_projectile_template(projectile.projectile_template_id);
+            if (bouncing == nullptr ||
+                !advance_bouncing_projectile(
+                    world,
+                    entity,
+                    identity,
+                    *bouncing,
+                    transform,
+                    velocity,
+                    projectile,
+                    current_tick,
+                    fixed_delta_seconds,
+                    active_damage_pipeline,
+                    &trigger_events)) {
+                push_unique_net_id(&projectiles_to_destroy, identity.net_id);
+            }
+            continue;
+        }
         // A ground-following field is stepped, not evaluated: where it is now
         // depends on every slope it has crossed, so there is no closed form
         // from its spawn point. The solver also owns what stops it, so the
@@ -1870,7 +2033,9 @@ void simulate_projectiles(
         // nothing.
         const std::vector<physics::CollisionHit> hits =
             collision_world == nullptr ||
-                    projectile.collision_mask == KERNEL_COLLISION_MASK_NONE
+                    projectile.collision_mask == KERNEL_COLLISION_MASK_NONE ||
+                    // Swept already, hop by hop, as it was moved.
+                    projectile.hit_response == ProjectileHitResponse::kBounce
                 ? std::vector<physics::CollisionHit>{}
                 : query_projectile_collision_hits(
                       *collision_world,

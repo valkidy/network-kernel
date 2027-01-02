@@ -22,6 +22,10 @@ prop_population_rules:
   - id: 3
     name: portal
     max_alive: 2
+  # What rolls round a map by itself: a fourth breaks the oldest.
+  - id: 4
+    name: rolling
+    max_alive: 3
 action_template_dir: action_templates
 action_graph_template_dir: action_graph_templates
 status_effect_template_dir: status_effect_templates
