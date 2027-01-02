@@ -1,0 +1,16 @@
+# The way home from a level with nothing to win: activating it (ui 8) opens the
+# return gate at the scene's level_gate.entrance, as a met objective does.
+id: 247
+name: level_exit
+entity_type: prop
+force_resistance: 1000.0
+interaction:
+  capabilities: [interactable]
+  range: 3.0
+  line_of_sight_required: false
+triggers:
+  on_activated:
+    action_graph: action_open_ui
+    parameters:
+      ui_id: 8
+      target: event.instigator

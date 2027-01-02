@@ -49,6 +49,12 @@ public:
     const SceneBounds& scene_bounds() const { return scene_bounds_; }
     // Whether `net_id` is one of this manager's agents on the enemy side.
     bool is_enemy_agent(std::uint32_t net_id) const;
+    // An agent made outside the directors (a terminal's squad), to put on
+    // mount_net_id once both are known here.
+    void mount_when_known(std::uint32_t rider_net_id, std::uint32_t mount_net_id) {
+        pending_controllers_.push_back(
+            SpawnedControllerSpec{rider_net_id, AgentControllerSpec{}, 0u, mount_net_id});
+    }
 
     std::size_t agent_count() const;
     // How many times tick() has run.

@@ -49,7 +49,8 @@ constexpr std::uint64_t kCapabilityFlags =
     GAME_SERVER_CAPABILITY_SCENE_SLOTS |
     GAME_SERVER_CAPABILITY_TERRAIN_FEATURES |
     GAME_SERVER_CAPABILITY_TERRAIN_CANOPY |
-    GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES;
+    GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES |
+    GAME_SERVER_CAPABILITY_TERMINAL_MENUS;
 
 // The terrain each kernel's last catalog load composed, for the client to draw
 // (GameServer_GetTerrainInfo and friends). Keyed by kernel because a pure

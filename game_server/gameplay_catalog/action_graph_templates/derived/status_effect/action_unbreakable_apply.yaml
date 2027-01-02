@@ -1,0 +1,9 @@
+# unbreakable's on_apply: no hit takes its subject below 1% of its max health
+# while the status stands.
+id: action_unbreakable_apply
+parameters:
+  target: null
+actions:
+  - type: apply_damage_taken
+    target: params.target
+    health_floor_percent: 1

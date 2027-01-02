@@ -1,0 +1,50 @@
+# Where staffs, enemies, scale and aim are tried out in the real game
+# (docs/WORK_ITEMS_20270102.md section 2): opened from the camp like any level,
+# alone or with a party. Nothing is won here; the exit opens the way home
+# whenever someone asks for it.
+#
+# The ground is tools/make_test_level_obj.py's: 108 x 108 m, flat, at y 0, inside
+# unseen walls. South (-z) is the way in, the two terminals and the exit; west
+# the targets, 10, 20 and 35 m from z -40; east the obstacles; the middle is
+# clear, and the mob terminal's enemies come out there.
+id: 18
+name: level_test
+level:
+  display_name: Test level
+  description: Staffs, enemies and targets to try out. The exit opens whenever you ask it to.
+navigation_mesh:
+  entry_path: mesh_assets/recast/test_level_collision.navmesh
+static_collision_scene:
+  entry_path: mesh_assets/jolt/test_level_collision.joltmesh
+preload_directors: []
+patrols: []
+agent_routes: []
+scene_props:
+  - entity_template: weapon_terminal
+    position: {x: -6.0, y: 0.0, z: -36.0}
+  - entity_template: mob_terminal
+    position: {x: 6.0, y: 0.0, z: -36.0}
+  - entity_template: level_exit
+    position: {x: 20.0, y: 0.0, z: -44.0}
+  - entity_template: training_target
+    position: {x: -24.0, y: 0.0, z: -30.0}
+  - entity_template: training_target
+    position: {x: -28.0, y: 0.0, z: -20.0}
+  - entity_template: training_target
+    position: {x: -32.0, y: 0.0, z: -5.0}
+  - entity_template: training_dummy
+    position: {x: -40.0, y: 0.0, z: -26.0}
+player:
+  spawn_position: {x: 0.0, y: 0.3, z: -46.0}
+  respawn: {team_revive_times: -1}
+level_gate:
+  arrival: {position: {x: 0.0, y: 0.0, z: -46.0}, forward: {x: 0.0, y: 0.0, z: 1.0}}
+  entrance: {position: {x: 20.0, y: 0.0, z: -50.0}, forward: {x: 0.0, y: 0.0, z: -1.0}}
+# Nothing solid stands round the ground. These keep players on it, thrown or
+# hovering too; enemies and projectiles go through, and an enemy thrown over the
+# edge is gone.
+player_barriers:
+  - {center: {x: 0.0, y: 22.5, z: -54.5}, half_extents: {x: 55.0, y: 27.5, z: 0.5}}
+  - {center: {x: 0.0, y: 22.5, z: 54.5}, half_extents: {x: 55.0, y: 27.5, z: 0.5}}
+  - {center: {x: -54.5, y: 22.5, z: 0.0}, half_extents: {x: 0.5, y: 27.5, z: 55.0}}
+  - {center: {x: 54.5, y: 22.5, z: 0.0}, half_extents: {x: 0.5, y: 27.5, z: 55.0}}
