@@ -534,6 +534,7 @@ public static class NetworkKernelManagedAbiSmoke
             "Kernel server portal or scene gate ABI mismatch.");
         RequireSceneStateGates();
         RequireMissionState();
+        RequireTerminalMessages();
         RequireLANDiscovery();
         byte[] catalogBundleBytes = LoadGameplayCatalogBundleBytes();
 
@@ -893,6 +894,48 @@ public static class NetworkKernelManagedAbiSmoke
         Require(
             !GameServerMissionState.TryRead(in message, out mission, out error) && error == null,
             "Another message was taken for a MISSION_STATE.");
+    }
+
+    private static void RequireTerminalMessages()
+    {
+        Require(GameServerTerminal.IsSupported, "The terminal menu capability is missing.");
+        // The second of two parts: one squad of category 1, "Boss".
+        byte[] body =
+        {
+            77, 0, 0, 0, 1, 2, 3, 0, 24, 0, 1, 2, 4, (byte)'B', (byte)'o', (byte)'s', (byte)'s', 5, 1,
+            GameServerConstants.TerminalEntrySquad, 44, 0, 0, 0, 2, 4, (byte)'K', (byte)'i', (byte)'n', (byte)'g',
+        };
+        KernelGameMessage message = new KernelGameMessage
+        {
+            message_type = GameServerConstants.MessageTerminalMenu,
+            payload = body,
+            payload_size = (uint)body.Length
+        };
+        Require(
+            GameServerTerminalMenuPart.TryDecode(in message, out GameServerTerminalMenuPart part) &&
+            part.TerminalNetId == 77 && part.Part == 1 && part.PartCount == 2 &&
+            part.LiveEnemies == 3 && part.MaxLiveEnemies == 24 &&
+            part.Category == 1 && part.CategoryCount == 2 && part.CategoryName == "Boss" &&
+            part.FirstEntry == 5 && part.Entries.Count == 1 &&
+            part.Entries[0].Kind == GameServerConstants.TerminalEntrySquad && part.Entries[0].TemplateId == 44 &&
+            part.Entries[0].Units == 2 && part.Entries[0].Name == "King",
+            "TERMINAL_MENU was read wrong.");
+        for (uint size = 0; size < body.Length; ++size)
+        {
+            message.payload_size = size;
+            Require(!GameServerTerminalMenuPart.TryDecode(in message, out part), "A cut TERMINAL_MENU was not refused.");
+        }
+
+        message.message_type = GameServerConstants.MessageTerminalResult;
+        message.payload = new byte[] { 77, 0, 0, 0, GameServerConstants.TerminalTooManyEnemies, 1, 2, 22, 0, 24, 0 };
+        message.payload_size = 11;
+        Require(
+            GameServerTerminalResult.TryDecode(in message, out GameServerTerminalResult result) &&
+            result.TerminalNetId == 77 && result.Result == GameServerConstants.TerminalTooManyEnemies &&
+            result.Category == 1 && result.Entry == 2 && result.LiveEnemies == 22 && result.MaxLiveEnemies == 24,
+            "TERMINAL_RESULT was read wrong.");
+        message.payload_size = 10;
+        Require(!GameServerTerminalResult.TryDecode(in message, out result), "A cut TERMINAL_RESULT was not refused.");
     }
 
     // SCENE_STATE as GameServer ABI 6 sends it: the fixed part, the level gate,
