@@ -1,5 +1,10 @@
 0.7.0 release notes:
 
+- aligns Unity with ABI 119 projectile bounce and muzzle height; rebuilds native plugins and catalog for the snowguy ice wheel and hopping ice block
+
+
+0.7.0 release notes:
+
 - adds carried-staff MoveJump with air steering and test-level terminal menus; aligns Unity jump fields and visual flags
 
 

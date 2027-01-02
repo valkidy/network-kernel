@@ -63,13 +63,20 @@ public static class NetworkKernelManagedAbiSmoke
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_scatter_radius") == 92,
             "Kernel action repeat layout mismatch.");
         Require(
-            KernelWeaponMechanicsDefinition.StructSize == 48 &&
+            KernelWeaponMechanicsDefinition.StructSize == 52 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("strike_lead_ticks") == 17 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("move_jump") == 18 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("jump_air_acceleration") == 19 &&
             KernelConstants.VisualFlagJumping == 0x00100000U &&
-            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("pellet_spread") == 20,
-            "Kernel weapon jump and targeted strike layout mismatch.");
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("pellet_spread") == 20 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("muzzle_height") == 48,
+            "Kernel weapon jump, targeted strike and muzzle height layout mismatch.");
+        Require(
+            System.Runtime.InteropServices.Marshal.SizeOf<KernelProjectileBounceDefinition>() == 12 &&
+            KernelProjectileMechanicsDefinition.StructSize == 3468 &&
+            (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelProjectileMechanicsDefinition>("bounce") == 3456 &&
+            System.Runtime.InteropServices.Marshal.SizeOf<KernelProjectileTemplateDefinition>() == 3480,
+            "Kernel ABI 119 projectile bounce layout mismatch.");
         Require(
             KernelPlayerBarrierBox.StructSize == 28 &&
             KernelConstants.MovementLayerPlayerBarrier == 0x00000020U &&
