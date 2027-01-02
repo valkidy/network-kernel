@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Generates the test level's ground and walls (scene 18, level_test).
+"""Generates the test level's ground and obstacles (scene 18, level_test).
 
 A flat 108 x 108 m floor at y 0, centred on the origin: six by six copies of the
-client's 18 m calibration floor. A solid wall stands round it, outside the floor,
-and a few obstacles on its east side, all of which stop players, enemies and
-projectiles alike (map_edge_barrier and player_barriers stop players only).
+client's 18 m calibration floor, with a few obstacles on its east side. Nothing
+solid stands round it: the scene's player_barriers keep players on it.
 
 The ground is left out under every box, so the navmesh has no walkable floor
 inside one. Nothing is thick enough to keep a walkable top: Recast takes 0.6 m
@@ -18,18 +17,10 @@ Regenerate with:
 import sys
 
 HALF = 54.0
-WALL = 1.0
-WALL_HEIGHT = 4.0
 CELL = 6.0
 
 # (x0, z0, x1, z1, height)
-BOXES = [
-    # The wall, a ring just outside the floor.
-    (-HALF - WALL, -HALF - WALL, HALF + WALL, -HALF, WALL_HEIGHT),
-    (-HALF - WALL, HALF, HALF + WALL, HALF + WALL, WALL_HEIGHT),
-    (-HALF - WALL, -HALF, -HALF, HALF, WALL_HEIGHT),
-    (HALF, -HALF, HALF + WALL, HALF, WALL_HEIGHT),
-]
+BOXES = []
 # Pillars, 1.2 m square.
 for px, pz in ((34.0, 2.0), (42.0, 10.0), (34.0, 18.0), (42.0, 26.0)):
     BOXES.append((px - 0.6, pz - 0.6, px + 0.6, pz + 0.6, 4.0))
@@ -74,7 +65,7 @@ def main(path):
 
     with open(path, "w", encoding="ascii") as out:
         out.write("# Written by tools/make_test_level_obj.py.\n")
-        out.write("# The test level's floor and walls; cross(b - a, c - a) points out.\n")
+        out.write("# The test level's floor and obstacles; cross(b - a, c - a) points out.\n")
         out.write("o test_level_collision\n")
         for x, y, z in vertices:
             out.write(f"v {x:.3f} {y:.3f} {z:.3f}\n")

@@ -3,8 +3,8 @@
 # alone or with a party. Nothing is won here; the exit opens the way home
 # whenever someone asks for it.
 #
-# The ground is tools/make_test_level_obj.py's: 108 x 108 m, flat, at y 0, with
-# solid walls. South (-z) is the way in, the two terminals and the exit; west
+# The ground is tools/make_test_level_obj.py's: 108 x 108 m, flat, at y 0, inside
+# unseen walls. South (-z) is the way in, the two terminals and the exit; west
 # the targets, 10, 20 and 35 m from z -40; east the obstacles; the middle is
 # clear, and the mob terminal's enemies come out there.
 id: 18
@@ -40,10 +40,11 @@ player:
 level_gate:
   arrival: {position: {x: 0.0, y: 0.0, z: -46.0}, forward: {x: 0.0, y: 0.0, z: 1.0}}
   entrance: {position: {x: 20.0, y: 0.0, z: -50.0}, forward: {x: 0.0, y: 0.0, z: -1.0}}
-# The solid walls are 4 m high; these keep a player who is thrown or hovers
-# higher than that in. Players only.
+# Nothing solid stands round the ground. These keep players on it, thrown or
+# hovering too; enemies and projectiles go through, and an enemy thrown over the
+# edge is gone.
 player_barriers:
-  - {center: {x: 0.0, y: 25.0, z: -54.5}, half_extents: {x: 55.0, y: 25.0, z: 0.5}}
-  - {center: {x: 0.0, y: 25.0, z: 54.5}, half_extents: {x: 55.0, y: 25.0, z: 0.5}}
-  - {center: {x: -54.5, y: 25.0, z: 0.0}, half_extents: {x: 0.5, y: 25.0, z: 55.0}}
-  - {center: {x: 54.5, y: 25.0, z: 0.0}, half_extents: {x: 0.5, y: 25.0, z: 55.0}}
+  - {center: {x: 0.0, y: 22.5, z: -54.5}, half_extents: {x: 55.0, y: 27.5, z: 0.5}}
+  - {center: {x: 0.0, y: 22.5, z: 54.5}, half_extents: {x: 55.0, y: 27.5, z: 0.5}}
+  - {center: {x: -54.5, y: 22.5, z: 0.0}, half_extents: {x: 0.5, y: 27.5, z: 55.0}}
+  - {center: {x: 54.5, y: 22.5, z: 0.0}, half_extents: {x: 0.5, y: 27.5, z: 55.0}}

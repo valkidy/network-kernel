@@ -605,6 +605,23 @@ void run(std::uint16_t port) {
     }, 10.0));
     std::printf("the targets hold, refill and come back\n");
 
+    // ---- No wall stands at the edge, but a player walks no further.
+    const float middle = dummy.position.x + 40.0f;
+    world.teleport(player_b, KernelVec3{middle - 50.0f, 0.05f, 0.0f});
+    std::uint32_t sequence = 100000;
+    const float from = world.state_of(player_b).position.x;
+    world.run_until([&] {
+        KernelPlayerInput input{};
+        input.input_seq = sequence++;
+        input.move = KernelVec2{-1.0f, 0.0f};
+        input.aim_dir = KernelVec3{0.0f, 0.0f, 1.0f};
+        Kernel_SubmitPlayerInput(b.kernel, 1, &input);
+        return false;
+    }, 4.0);
+    const KernelVec3 edge = world.state_of(player_b).position;
+    std::printf("walked from %.2f to %.2f, y %.2f\n", from - middle, edge.x - middle, edge.y);
+    require(edge.x < from - 2.5f && edge.x > middle - 54.0f && edge.y > -0.2f);
+
     // ---- Home by the exit, which anyone may open.
     require(a.state.flow == GAME_SERVER_SCENE_FLOW_GATE_OPEN);
     stand_at(player_b, exit.position, -2.0f);
