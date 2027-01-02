@@ -1,0 +1,38 @@
+# The test level's weapon terminal: activating it sends its menu (ui 7), and a
+# choice puts that staff on the ground in front of it. To offer another weapon,
+# add its item template's name.
+id: 244
+name: weapon_terminal
+entity_type: prop
+force_resistance: 1000.0
+interaction:
+  capabilities: [interactable]
+  range: 3.0
+  line_of_sight_required: false
+triggers:
+  on_activated:
+    action_graph: action_open_ui
+    parameters:
+      ui_id: 7
+      target: event.instigator
+terminal_menu:
+  categories:
+    - name: Staffs
+      items:
+        - stateful_weapon_ice_lance
+        - stateful_weapon_shotgunning
+        - stateful_weapon_ice_spike
+        - stateful_weapon_rolling_thunder
+        - stateful_weapon_meteor_storm
+        - stateful_weapon_lesser_meteor_storm
+        - stateful_weapon_beam_rifle
+        - stateful_weapon_water_bubble
+        - stateful_weapon_chain_lightning
+        - stateful_weapon_magic_missile
+        - stateful_weapon_lock_on_magic_missile
+        - stateful_weapon_fire_ball
+        - stateful_weapon_call_lightning
+        - stateful_weapon_lesser_call_lightning
+        - stateful_weapon_tornado
+        - stateful_weapon_jump
+        - stateful_weapon_teleport

@@ -68,6 +68,7 @@ cc_library(
         "src/scene_flow.cc",
         "src/shelter_director.cc",
         "src/loadout_director.cc",
+        "src/terminal_director.cc",
         "src/spawn_sampling.cc",
         "src/spawner_director.cc",
         "src/terrain_catalog.cc",
@@ -100,6 +101,7 @@ cc_library(
         "src/scene_table.h",
         "src/shelter_director.h",
         "src/loadout_director.h",
+        "src/terminal_director.h",
         "src/patrol_allocation.h",
         "src/patrol_budget.h",
         "src/patrol_director.h",
@@ -4057,6 +4059,23 @@ cc_test(
     size = "medium",
     srcs = [
         "tests/scene_table_loop_test.cc",
+        "tests/scene_state_wire.h",
+    ],
+    data = ["//game_server/gameplay_catalog_bundle:bundle"],
+    deps = [
+        ":game_server",
+        ":game_server_bridge",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
+# The test level (docs/WORK_ITEMS_20270102.md section 2): its terminals, targets
+# and exit, with two real clients of a dedicated server.
+cc_test(
+    name = "test_level_test",
+    size = "medium",
+    srcs = [
+        "tests/test_level_test.cc",
         "tests/scene_state_wire.h",
     ],
     data = ["//game_server/gameplay_catalog_bundle:bundle"],

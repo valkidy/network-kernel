@@ -1,0 +1,15 @@
+# A training target's: no hit takes the last 1% of its health, so that it is
+# refilled rather than destroyed (training_target in the entity template).
+# duration_ticks is 24 h at 30 Hz, longer than any level stands.
+id: 1025
+name: unbreakable
+kind: status_effect
+channel: unbreakable
+duration_ticks: 2592000
+interval_ticks: 0
+replace_policy: replace
+triggers:
+  on_apply:
+    action_graph: action_unbreakable_apply
+    parameters:
+      target: event.subject

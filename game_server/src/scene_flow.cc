@@ -171,6 +171,7 @@ bool GameServer::request_level(const std::string& scene_template) {
     ready_wait_seconds_ = 0.0f;
     level_entered_ = false;
     abort_level_requested_ = false;
+    level_exit_requested_ = false;
     gate_open_seconds_ = 0.0f;
     level_defeated_ = 0u;
     level_revives_granted_ = 0;
@@ -439,7 +440,18 @@ void GameServer::broadcast_mission_state() {
     }
 }
 
+void GameServer::request_level_exit(std::uint32_t exit_net_id) {
+    KernelServerEntityState exit{};
+    exit.struct_size = sizeof(exit);
+    if (flow_ == GAME_SERVER_SCENE_FLOW_GATE_OPEN && level_entered_ &&
+        Kernel_ServerGetEntityState(kernel_, exit_net_id, &exit) &&
+        scene_slot_of(exit.position.x) == kPartyLevelSlot) {
+        level_exit_requested_ = true;
+    }
+}
+
 bool GameServer::level_objective_met() const {
+    if (level_exit_requested_) return true;
     const GameServerGameplayConfig* level = scene_config(kPartyLevelSlot);
     const AgentRuntimeManager* level_ai = scene_manager(kPartyLevelSlot);
     if (level == nullptr || level_ai == nullptr) return false;
@@ -583,6 +595,7 @@ void GameServer::finish_level(std::uint8_t outcome) {
     level_ready_.clear();
     level_entered_ = false;
     abort_level_requested_ = false;
+    level_exit_requested_ = false;
     recipe_owed_peers_.clear();
     close_scene_gate(&level_gate_);
     close_scene_gate(&return_gate_);

@@ -1,0 +1,63 @@
+# The test level's mob terminal: activating it sends its menu (ui 7), and a
+# choice puts those enemies out spawn_distance_meters straight ahead of it (its
+# +z), facing it. They stand there until they see someone or are hit.
+#
+# To try a new unit out, add a line here: nothing else has to change, in the
+# server or in the client, which shows the names as they come. A line is
+#   name               what the menu shows, at most 32 characters
+#   units              entity_template, count (1 if left out) and mount, for a
+#                      unit whose `riding:` names one
+#   spacing_meters     between one unit and the next, 2.5 if left out
+id: 245
+name: mob_terminal
+entity_type: prop
+force_resistance: 1000.0
+interaction:
+  capabilities: [interactable]
+  range: 3.0
+  line_of_sight_required: false
+triggers:
+  on_activated:
+    action_graph: action_open_ui
+    parameters:
+      ui_id: 7
+      target: event.instigator
+terminal_menu:
+  # Enemies alive in the level at once, mounts and a boss's helpers included; a
+  # choice that would go over it is refused.
+  max_live_enemies: 24
+  spawn_distance_meters: 36.0
+  categories:
+    - name: Patrols
+      squads:
+        - {name: Gingerbread, units: [{entity_template: gingerbread}]}
+        - {name: Warrior, units: [{entity_template: gingerbread_warrior}]}
+        - {name: Archer, units: [{entity_template: gingerbread_archer}]}
+        - {name: Fire mage, units: [{entity_template: gingerbread_mage}]}
+        - {name: Ice mage, units: [{entity_template: gingerbread_mage_ice}]}
+        - {name: Lightning mage, units: [{entity_template: gingerbread_mage_lightning}]}
+        - {name: Arcane mage, units: [{entity_template: gingerbread_mage_arcane}]}
+        - {name: Mushroom, units: [{entity_template: gingerbread_mushroom}]}
+        - {name: Mount, units: [{entity_template: gingerbread_mount}]}
+        - {name: Mounted warrior, units: [{entity_template: gingerbread_warrior, mount: gingerbread_mount}]}
+        - {name: Mounted warriors x2, spacing_meters: 5.0, units: [{entity_template: gingerbread_warrior, count: 2, mount: gingerbread_mount}]}
+        - {name: Gingerbread x6, units: [{entity_template: gingerbread, count: 6}]}
+        - name: Warrior and gingerbread x4
+          units:
+            - {entity_template: gingerbread_warrior}
+            - {entity_template: gingerbread, count: 4}
+        - name: Warriors x2 and archers x3
+          units:
+            - {entity_template: gingerbread_warrior, count: 2}
+            - {entity_template: gingerbread_archer, count: 3}
+        - name: Warrior and three mages
+          units:
+            - {entity_template: gingerbread_warrior}
+            - {entity_template: gingerbread_mage}
+            - {entity_template: gingerbread_mage_ice}
+            - {entity_template: gingerbread_mage_lightning}
+    - name: Bosses
+      squads:
+        - {name: Gingerbread King, units: [{entity_template: gingerbread_king}]}
+        - {name: Gingerbread Warlord, units: [{entity_template: gingerbread_warlord}]}
+        - {name: Gingerbread Giant, units: [{entity_template: gingerbread_giant}]}
