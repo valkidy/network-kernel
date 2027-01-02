@@ -425,6 +425,12 @@ struct AgentRuntimeState {
     // Carrying one: it sees whom its rider fights, and nobody else.
     std::uint32_t rider_net_id = 0;
     std::uint32_t rider_target = 0;
+    // Its rider is in a rooted swing: it stands still and turns to their
+    // target for it, as the rider would on foot, until the turn is locked.
+    bool rider_rooted = false;
+    bool rider_turn_locked = false;
+    // The cast a mount was last made for (riding.summon_weapon).
+    std::uint32_t summoned_instance_id = 0;
     // Selects which controller and which tuning this agent runs under; agents
     // spawned from different templates share one runtime list.
     std::uint32_t actor_template_id = 0;
@@ -567,6 +573,7 @@ struct AgentRuntimeState {
     // instance, and how many more ticks it may turn.
     std::uint32_t rooted_instance_id = 0;
     std::uint32_t rooted_turn_ticks_left = 0;
+    bool rooted_now = false;
     // Where it last aimed while it still turned: what an arcing throw keeps
     // once its direction is locked, up as well as round.
     KernelVec3 rooted_aim{};

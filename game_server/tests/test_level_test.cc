@@ -187,7 +187,9 @@ void run(std::uint16_t port) {
                 riders += s.carrier_entity_id != 0u;
                 require(std::hypot(s.position.x - mobs.position.x, s.position.z - (mobs.position.z + 36.0f)) < 12.0f);
             }
-            require(riders == (entry.name.find("Mounted") == std::string::npos ? 0u : entry.units / 2u));
+            // The snowguy comes on his unicycle.
+            require(riders == (entry.name.find("Mounted") == std::string::npos &&
+                                       entry.name.find("Snowguy") == std::string::npos ? 0u : entry.units / 2u));
             require(select(b, mobs.net_id, GAME_SERVER_TERMINAL_CLEAR, 0u).live == 0u);
             ticks(2);
             require(agents().empty());

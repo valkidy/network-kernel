@@ -216,7 +216,8 @@ int main() {
         require(definition->body_box_count == 2u);
         require(definition->body_boxes[0].center.x < 0.0f &&
                 definition->body_boxes[0].half_extents.y > definition->body_boxes[1].half_extents.y);
-        require(definition->immune_effects == KERNEL_IMMUNE_EFFECT_ALL);
+        require(definition->immune_effects ==
+                (KERNEL_IMMUNE_EFFECT_ALL & ~KERNEL_IMMUNE_EFFECT_TRIGGER_VOLUME));
 
         // C. The rifle, at the middle of it, until it staggers.
         std::uint32_t input_seq = 100000u;

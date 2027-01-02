@@ -534,6 +534,8 @@ void hash_actor_template(
     hash_string(hash, actor_template.riding.rider_status_ref);
     hash_string(hash, actor_template.riding.mount_status_ref);
     hash_scalar(hash, actor_template.riding.thrown_ticks);
+    hash_scalar(hash, actor_template.riding.summon_weapon_id);
+    hash_scalar(hash, actor_template.riding.mount_dies_alone);
     hash_float(hash, actor_template.stagger.threshold);
     hash_float(hash, actor_template.stagger.per_damage);
     hash_float(hash, actor_template.stagger.decay_per_tick);
@@ -6444,9 +6446,12 @@ ActorTemplateConfig actor_template_from_yaml(
                 actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_SUSPEND;
             } else if (kind == "paralysis") {
                 actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_PARALYSIS;
+            } else if (kind == "trigger_volume") {
+                actor_template.immune_effects |= KERNEL_IMMUNE_EFFECT_TRIGGER_VOLUME;
             } else {
                 throw std::runtime_error(
-                    "actor immune_to takes impulse, pull, suspend and paralysis, not " +
+                    "actor immune_to takes impulse, pull, suspend, paralysis and "
+                    "trigger_volume, not " +
                     kind + ": " + actor_template.name);
             }
         }
@@ -6483,7 +6488,8 @@ ActorTemplateConfig actor_template_from_yaml(
     if (const YAML::Node riding = node["riding"]) {
         reject_unknown_keys(
             riding,
-            {"mount", "rider_status", "mount_status", "thrown_ticks"},
+            {"mount", "rider_status", "mount_status", "thrown_ticks", "summon_weapon",
+             "mount_dies_alone"},
             path,
             source_kind,
             KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR);
@@ -6498,6 +6504,12 @@ ActorTemplateConfig actor_template_from_yaml(
         config.rider_status_ref = riding["rider_status"].as<std::string>();
         config.mount_status_ref = riding["mount_status"].as<std::string>();
         config.thrown_ticks = riding["thrown_ticks"].as<std::uint32_t>();
+        if (riding["summon_weapon"]) {
+            config.summon_weapon_id = riding["summon_weapon"].as<std::uint32_t>();
+        }
+        if (riding["mount_dies_alone"]) {
+            config.mount_dies_alone = riding["mount_dies_alone"].as<bool>();
+        }
         if (config.mount_ref.empty() || config.thrown_ticks > KERNEL_MAX_KNOCKDOWN_RECOVERY_TICKS) {
             throw std::runtime_error("actor riding is invalid: " + actor_template.name);
         }
@@ -14623,6 +14635,13 @@ void resolve_riding(GameServerGameplayConfig* config) {
         }
         if (rider.vision.camp != mount->vision.camp) {
             fail("names a mount of another camp: " + riding.mount_ref);
+        }
+        if (riding.summon_weapon_id != 0u &&
+            std::none_of(rider.skills.begin(), rider.skills.end(), [&](const AgentSkillConfig& skill) {
+                return skill.type == AgentSkillType::kWeapon &&
+                    skill.weapon_id == riding.summon_weapon_id;
+            })) {
+            fail("summon_weapon is none of its skills: " + std::to_string(riding.summon_weapon_id));
         }
     }
 }

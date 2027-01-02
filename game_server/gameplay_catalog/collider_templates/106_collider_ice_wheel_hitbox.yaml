@@ -1,9 +1,9 @@
-# The snowguy's ice wheel (243): 2.4 m across and about a metre thick, rolling
+# The snowguy's ice wheel (243): 2 m across and 0.6 m thick, rolling
 # along its z.
 id: 106
 name: ice_wheel_hitbox
 shape: oriented_box
-center: {x: 0.0, y: 1.2, z: 0.0}
-half_extents: {x: 0.48, y: 1.2, z: 1.2}
+center: {x: 0.0, y: 1.0, z: 0.0}
+half_extents: {x: 0.3, y: 1.0, z: 1.0}
 purpose: hit
 layer: damageable

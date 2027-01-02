@@ -1229,6 +1229,8 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
             index == AgentIndex::kNotFound ? nullptr : &agents_[index];
         if (rider != nullptr && carrier_of(rider->net_id) == mount.net_id) {
             mount.rider_target = rider->sentry.target;
+            mount.rider_rooted = rider->rooted_now;
+            mount.rider_turn_locked = rider->rooted_now && rider->rooted_turn_ticks_left == 0u;
             // Going home is the mount's to finish, and to give up on.
             if (rider->sentry.state == AgentSentryState::kReturn &&
                 mount.sentry.state != AgentSentryState::kReturn) {
@@ -1262,13 +1264,21 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
         const std::uint32_t target = mount.rider_target;
         mount.rider_net_id = 0u;
         mount.rider_target = 0u;
+        mount.rider_rooted = false;
+        mount.rider_turn_locked = false;
+        bool dies_alone = false;
         for (const EntityTemplateConfig& candidate : config_.entity_templates) {
             // Whichever kind of rider it was, this mount's status goes.
             if (candidate.riding.any() &&
                 candidate.riding.mount_template_id == mount.actor_template_id) {
                 (void)Kernel_ServerRemoveStatusEffect(
                     kernel_, mount.net_id, candidate.riding.mount_status_id);
+                dies_alone = dies_alone || candidate.riding.mount_dies_alone;
             }
+        }
+        if (dies_alone) {
+            (void)Kernel_ServerSetEntityHealth(kernel_, mount.net_id, 0u);
+            continue;
         }
         // Out of its squad's formation too, or it would go on answering to it.
         patrol_groups_.release_member(mount.net_id);
@@ -1298,8 +1308,57 @@ void AgentRuntimeManager::update_riding(const ActorStateView& actors) {
         if (actor_template != nullptr) {
             (void)Kernel_ServerRemoveStatusEffect(
                 kernel_, rider.net_id, actor_template->riding.rider_status_id);
+            // The wait for another starts now, drawn from its skill's cooldown.
+            std::size_t at = 0;
+            for (const AgentSkillConfig& skill : actor_template->skills) {
+                if (skill.type != AgentSkillType::kWeapon) continue;
+                if (skill.weapon_id == actor_template->riding.summon_weapon_id) {
+                    const std::uint32_t spread = skill.cooldown_max_ticks > skill.cooldown_ticks
+                        ? skill.cooldown_max_ticks - skill.cooldown_ticks + 1u : 1u;
+                    rider.skill_cooldown_ticks[at] = skill.cooldown_ticks +
+                        static_cast<std::uint32_t>((ticks_ * 2654435761u + rider.net_id) % spread);
+                }
+                ++at;
+            }
         }
         spdlog::info("rider thrown net_id={} mount={}", rider.net_id, rider.mount_net_id);
+    }
+}
+
+void AgentRuntimeManager::summon_mounts(const ActorStateView& actors) {
+    for (AgentRuntimeState& rider : agents_) {
+        const ActorTemplateConfig* actor_template =
+            find_actor_template(config_, rider.actor_template_id);
+        if (rider.riding || actor_template == nullptr ||
+            actor_template->riding.summon_weapon_id == 0u) {
+            continue;
+        }
+        for (std::uint32_t index = 0; index < actors.count; ++index) {
+            const KernelServerEntityState& self = actors.states[index];
+            if (self.net_id != rider.net_id) continue;
+            const KernelActionRuntimeView& cast = self.action;
+            if (self.hp == 0u || cast.phase == KernelActionPhase_None || cast.commit_count == 0u ||
+                cast.action_instance_id == rider.summoned_instance_id ||
+                self.weapon_ids[std::min<std::size_t>(
+                    self.active_weapon_slot, KERNEL_MAX_WEAPON_SLOTS - 1u)] !=
+                    actor_template->riding.summon_weapon_id) {
+                break;
+            }
+            rider.summoned_instance_id = cast.action_instance_id;
+            // Under it, where there is room because it stands there.
+            KernelServerEntityCreateInfo info{};
+            info.struct_size = sizeof(info);
+            info.entity_template_id = actor_template->riding.mount_template_id;
+            info.position = self.position;
+            info.rotation = self.rotation;
+            std::uint32_t mount = 0;
+            if (Kernel_ServerCreateEntity(kernel_, &info, &mount) && mount != 0u) {
+                mount_when_known(rider.net_id, mount);
+            } else {
+                spdlog::warn("mount refused for rider={}", rider.net_id);
+            }
+            break;
+        }
     }
 }
 
@@ -1769,6 +1828,7 @@ void AgentRuntimeManager::tick(float delta_seconds) {
     game_rule_director_.tick(kernel_, &patrol_navigation_, &agent_budget, &spawner_director_);
     take_controllers(game_rule_director_.take_spawned_controllers(), &pending_controllers_);
     tick_boss_phases(actors);
+    summon_mounts(actors);
     // Last tick's engagement: the controllers that produced it have all run,
     // and nothing has been created since.
     spawner_director_.tick(kernel_, alert_signals_, &agent_budget);

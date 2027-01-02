@@ -3053,7 +3053,9 @@ void OverlapTriggerSystem::update(
         const EntityKind& kind = registry.get<EntityKind>(*actor);
         if (kind.type != EntityType::kActor ||
             (volume.players_only && kind.actor_type != ActorType::kPlayer) ||
-            registry.all_of<Sheltered>(*actor)) {
+            registry.all_of<Sheltered>(*actor) ||
+            (!portal &&
+             immune_to_effect(world, *actor, KERNEL_IMMUNE_EFFECT_TRIGGER_VOLUME))) {
             return false;
         }
         // Just arrived through a portal, or held back by the server: no portal
@@ -4310,10 +4312,9 @@ void EntityStateSystem::settle_riders(KernelEngine& engine) const {
                 find_clear_standing_spot(world, rider_net_id, center, footprint, side)
                     .value_or(center);
             if (recovery_ticks != 0u) {
-                registry.emplace_or_replace<ImpulseLockout>(
-                    rider,
-                    ImpulseLockout{
-                        tick + 1u + recovery_ticks, tick, /*recovering=*/true, false});
+                ImpulseLockout down{tick + 1u + recovery_ticks, tick, /*recovering=*/true};
+                down.from_mount = true;
+                registry.emplace_or_replace<ImpulseLockout>(rider, down);
             }
         }
         velocity.linear = glm::vec3{0.0f};

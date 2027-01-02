@@ -4194,6 +4194,24 @@ cc_test(
     ],
 )
 
+# The snowguy on his unicycle (docs/WORK_ITEMS_20270102.md section 4): riding,
+# throwing from the saddle, thrown off, and back on another.
+cc_test(
+    name = "snowguy_boss_test",
+    size = "medium",
+    srcs = [
+        "tests/scene_state_wire.h",
+        "tests/snowguy_boss_test.cc",
+        "tests/test_level_harness.h",
+    ],
+    data = ["//game_server/gameplay_catalog_bundle:bundle"],
+    deps = [
+        ":game_server",
+        ":game_server_bridge",
+        "//engine/src/kernel:kernel",
+    ],
+)
+
 # The scene table on the server (docs/SCENE_TABLE_PLAN.md S3): levels load
 # beside the camp, keep to their slots, and unload without a trace.
 cc_test(

@@ -553,7 +553,10 @@
 #define KERNEL_IMMUNE_EFFECT_SUSPEND UINT32_C(0x00000004)
 /* A status whose on_apply runs apply_block_movement (paralysis). */
 #define KERNEL_IMMUNE_EFFECT_PARALYSIS UINT32_C(0x00000008)
-#define KERNEL_IMMUNE_EFFECT_ALL UINT32_C(0x0000000F)
+/* A prop's trigger volume: on_enter, on_overlap and on_exit never run for it.
+ * A portal still takes it. */
+#define KERNEL_IMMUNE_EFFECT_TRIGGER_VOLUME UINT32_C(0x00000010)
+#define KERNEL_IMMUNE_EFFECT_ALL UINT32_C(0x0000001F)
 
 #define KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_FAILED UINT32_C(0)
 #define KERNEL_GAMEPLAY_CATALOG_LOAD_STATUS_SUCCESS UINT32_C(1)
