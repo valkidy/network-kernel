@@ -46,7 +46,7 @@ void require_impl(bool condition, int line, const char* text) {
 constexpr float kTick = 1.0f / 30.0f;
 constexpr std::uint8_t kJump = 30;
 constexpr std::uint8_t kIceLance = 0;
-constexpr std::uint16_t kServerPort = 8475;
+constexpr std::uint16_t kServerPort = 8483;
 constexpr std::uint16_t kRelayPort = 8476;
 constexpr std::uint16_t kHostPort = 8477;
 constexpr int kLagTicks = 3;  // each way
