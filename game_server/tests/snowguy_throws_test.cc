@@ -460,15 +460,15 @@ void run(std::uint16_t port) {
             flying.size(), wheels().size(), first_landing);
         require(!wheels().empty() && first_landing >= 0.0f && first_landing < 4.0f);
         // Each throw's wind-up, with its target walking round it at 5 m/s: 75
-        // ticks on the spot, turning after the target until the last 8, and it
+        // ticks for the block and 30 for the wheel, on the spot, turning after the target until the last 8, and it
         // leaves from over the head.
         std::uint32_t boss = 0;
         for (const auto& s : all_of(KernelEntityType_Actor)) {
             if (s.entity_template_id == kSnowguy) boss = s.net_id;
         }
         const auto heal = [&] { require(Kernel_ServerSetEntityHealth(server, player, world.state_of(player).max_hp)); };
-        for (const auto& [action_id, name, height] : {
-                 std::tuple{4180u, "block", 5.4f}, std::tuple{4179u, "wheel", 5.8f}}) {
+        for (const auto& [action_id, name, height, windup] : {
+                 std::tuple{4180u, "block", 5.4f, 75u}, std::tuple{4179u, "wheel", 5.8f, 30u}}) {
             const auto casting = [&] {
                 const KernelActionRuntimeView action = world.state_of(boss).action;
                 return action.phase != KernelActionPhase_None && action.action_template_id == action_id;
@@ -497,8 +497,8 @@ void run(std::uint16_t port) {
             while (thing.net_id == 0u) {
                 took = Kernel_GetCurrentTick(server) - began;
                 require(took < 90u);
-                if (took > 5u && took < 64u) behind = std::max(behind, apart(yaw() - ahead, round));
-                if (took == 69u) locked = yaw();
+                if (took > 5u && took + 11u < windup) behind = std::max(behind, apart(yaw() - ahead, round));
+                if (took + 6u == windup) locked = yaw();
                 last_yaw = yaw();
                 round = start + 5.0 * took / 30.0 / reach;
                 heal();
@@ -515,7 +515,7 @@ void run(std::uint16_t port) {
                         "thrown %.1f deg off its front from %.2f m up, moved %.2f m\n",
                 name, took, reach, (round - start) * 180.0 / kPi, behind, apart(went, last_yaw - ahead),
                 thing.position.y - foot.y, flat(world.state_of(boss).position, foot));
-            require(took >= 74u && took <= 77u);
+            require(took + 1u >= windup && took <= windup + 2u);
             require(behind < 6.0 && apart(locked, last_yaw) < 0.1);
             require(apart(went, last_yaw - ahead) < 4.0);
             require(std::fabs(thing.position.y - foot.y - height) < 0.6f);

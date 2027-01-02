@@ -1,13 +1,12 @@
-# The snowguy's ice wheel: 75 ticks (2.5 s) of wind-up, then it leaves from over
-# its head. The ice block's (snowguy_block_cast) number for number, and its own
-# id so a client can tell which is coming.
+# The snowguy's ice wheel: 30 ticks (1 s) of wind-up, then it leaves from over
+# its head. Quicker than the ice block's 75 (snowguy_block_cast).
 id: 4179
 name: snowguy_throw_cast
 trigger_mode: press
 flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
 ammo_cost_per_commit: 1
-commit_offset_ticks: 75
-commit_interval_ticks: 76
+commit_offset_ticks: 30
+commit_interval_ticks: 31
 max_commit_count: 1
 recovery_ticks: 20
 hold_input_timeout_ticks: 0
