@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <tuple>
 #include <optional>
 #include <string>
 #include <vector>
@@ -399,7 +400,7 @@ void run(std::uint16_t port) {
     }
     // The wheel's own throw: a wheel where it comes down, and its thrower's.
     {
-        const KernelServerEntityState thrown = throw_from(at(-20.0f, 0.05f, 30.0f), kWheelWeapon, KernelVec3{0.97f, 0.24f, 0.0f});
+        const KernelServerEntityState thrown = throw_from(at(-20.0f, 0.05f, 30.0f), kWheelWeapon, KernelVec3{1.0f, 0.0f, 0.0f});
         world.game_server_ticks = true;
         KernelVec3 last = thrown.position;
         require(world.run_until([&] {
@@ -458,21 +459,22 @@ void run(std::uint16_t port) {
         std::printf("the terminal's: %zu projectiles, %zu wheels, a block's first landing %.1f m from its target\n",
             flying.size(), wheels().size(), first_landing);
         require(!wheels().empty() && first_landing >= 0.0f && first_landing < 4.0f);
-        // The block's wind-up, with its target walking round it at 5 m/s: 75
+        // Each throw's wind-up, with its target walking round it at 5 m/s: 75
         // ticks on the spot, turning after the target until the last 8, and it
         // leaves from over the head.
         std::uint32_t boss = 0;
         for (const auto& s : all_of(KernelEntityType_Actor)) {
             if (s.entity_template_id == kSnowguy) boss = s.net_id;
         }
-        const auto casting = [&] {
-            const KernelActionRuntimeView action = world.state_of(boss).action;
-            return action.phase != KernelActionPhase_None && action.action_template_id == 4180u;
-        };
         const auto heal = [&] { require(Kernel_ServerSetEntityHealth(server, player, world.state_of(player).max_hp)); };
-        require(world.run_until([&] { heal(); return !casting(); }, 10.0));
-        require(world.run_until([&] { heal(); return casting(); }, 20.0));
-        {
+        for (const auto& [action_id, name, height] : {
+                 std::tuple{4180u, "block", 5.4f}, std::tuple{4179u, "wheel", 5.8f}}) {
+            const auto casting = [&] {
+                const KernelActionRuntimeView action = world.state_of(boss).action;
+                return action.phase != KernelActionPhase_None && action.action_template_id == action_id;
+            };
+            require(world.run_until([&] { heal(); return !casting(); }, 10.0));
+            require(world.run_until([&] { heal(); return casting(); }, 30.0));
             const KernelVec3 foot = world.state_of(boss).position;
             const KernelVec3 from = world.state_of(player).position;
             const double reach = flat(from, foot);
@@ -491,8 +493,8 @@ void run(std::uint16_t port) {
             double last_yaw = 0.0;
             double locked = 0.0;
             double round = start;
-            KernelServerEntityState block{};
-            while (block.net_id == 0u) {
+            KernelServerEntityState thing{};
+            while (thing.net_id == 0u) {
                 took = Kernel_GetCurrentTick(server) - began;
                 require(took < 90u);
                 if (took > 5u && took < 64u) behind = std::max(behind, apart(yaw() - ahead, round));
@@ -505,18 +507,18 @@ void run(std::uint16_t port) {
                     static_cast<float>(foot.z + reach * std::cos(round))});
                 world.frame();
                 for (const auto& s : all_of(KernelEntityType_Projectile)) {
-                    if (!before.contains(s.net_id)) block = s;
+                    if (!before.contains(s.net_id)) thing = s;
                 }
             }
-            const double went = std::atan2(block.velocity.x, block.velocity.z);
-            std::printf("block's wind-up: %u ticks, target %.0f m away went %.0f deg round, body at most %.1f deg behind, "
+            const double went = std::atan2(thing.velocity.x, thing.velocity.z);
+            std::printf("%s's wind-up: %u ticks, target %.0f m away went %.0f deg round, body at most %.1f deg behind, "
                         "thrown %.1f deg off its front from %.2f m up, moved %.2f m\n",
-                took, reach, (round - start) * 180.0 / kPi, behind, apart(went, last_yaw - ahead),
-                block.position.y - foot.y, flat(world.state_of(boss).position, foot));
+                name, took, reach, (round - start) * 180.0 / kPi, behind, apart(went, last_yaw - ahead),
+                thing.position.y - foot.y, flat(world.state_of(boss).position, foot));
             require(took >= 74u && took <= 77u);
             require(behind < 6.0 && apart(locked, last_yaw) < 0.1);
             require(apart(went, last_yaw - ahead) < 4.0);
-            require(block.position.y - foot.y > 4.5f && block.position.y - foot.y < 6.0f);
+            require(std::fabs(thing.position.y - foot.y - height) < 0.6f);
             require(flat(world.state_of(boss).position, foot) < 0.05f);
         }
         (void)kBlock;
