@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 118;
+        public const uint AbiVersion = 119;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -2694,6 +2694,17 @@ namespace NetworkExample.Kernel
         public static uint StructSize => (uint)Marshal.SizeOf<KernelProjectileLaunchDefinition>();
     }
 
+    // hit_response Bounce (ABI 119): what a contact with the world does to a
+    // projectile that hops along the ground; max_hit_count is how many it has.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KernelProjectileBounceDefinition
+    {
+        // Zero on every projectile that does not bounce.
+        public uint struct_size;
+        public float up_speed;
+        public float horizontal_speed;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct KernelProjectileMechanicsDefinition
     {
@@ -2724,6 +2735,7 @@ namespace NetworkExample.Kernel
         // ABI 105: an authored stagger overrides damage-derived stagger.
         public uint stagger_authored;
         public float stagger;
+        public KernelProjectileBounceDefinition bounce;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelProjectileMechanicsDefinition>();
     }

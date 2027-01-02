@@ -34,7 +34,7 @@ public static class NetworkKernelManagedAbiSmoke
         KernelBuildInfo buildInfo = KernelAbi.GetBuildInfo();
         GameServerAbiInfo gameServerInfo = GameServerAbi.GetInfo();
         RequireSkeletonBindingContract();
-        Require(KernelConstants.AbiVersion == 118, "Managed kernel ABI version was not v118.");
+        Require(KernelConstants.AbiVersion == 119, "Managed kernel ABI version was not v119.");
         Require(
             KernelEntityTemplateDefinition.StructSize == 12880 &&
             (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("has_seat") == 12860 &&

@@ -26,7 +26,7 @@ namespace NetworkExample.Kernel.Editor
             KernelAbi.ValidateNativeAbi();
             GameServerAbi.ValidateNativeAbi();
             KernelAbiInfo info = KernelAbi.GetInfo();
-            Require(KernelConstants.AbiVersion == 118, "Managed kernel ABI version was not v118.");
+            Require(KernelConstants.AbiVersion == 119, "Managed kernel ABI version was not v119.");
             Require(
                 KernelEntityTemplateDefinition.StructSize == 12880 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("has_seat") == 12860 &&
