@@ -134,11 +134,17 @@ void run(std::uint16_t port) {
         // Thrown along +z from +x of the middle: round from +x towards +z.
         const std::uint32_t wheel = make(KernelEntityType_Prop, kWheel, at(30.0f, 0.0f, 0.0f), 0.0f);
         const std::uint32_t born = Kernel_GetCurrentTick(server);
-        ticks(2);
+        // From where it is made: the client is late enough to draw these ticks
+        // after the server has left them.
+        Picture picture;
+        picture.take(world.state_of(wheel).position, std::nullopt);
+        for (int k = 0; k < 2; ++k) {
+            world.frame();
+            picture.take(world.state_of(wheel).position, drawn(wheel));
+        }
         KernelServerEntityState before = world.state_of(wheel);
         std::uint32_t before_tick = Kernel_GetCurrentTick(server);
         double turned = 0.0;
-        Picture picture;
         while (alive(wheel)) {
             world.frame();
             if (!alive(wheel)) break;
@@ -165,7 +171,7 @@ void run(std::uint16_t port) {
         std::printf("wheel: %u ticks, %.2f times round, %.1f m\n", lived, turned / (2.0 * kPi), turned * 30.0);
         require(lived >= 899u && lived <= 901u);
         picture.print("wheel");
-        require(picture.seen > 800 && picture.worst_off_line < 0.3f);
+        require(picture.seen > 800 && picture.worst_off_line < 0.05f);
         ticks(15);
         require(!drawn(wheel).has_value());
     }
