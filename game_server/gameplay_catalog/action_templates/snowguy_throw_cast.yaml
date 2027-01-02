@@ -1,0 +1,11 @@
+# The snowguy's two throws: a second of wind-up, then the thing leaves the hand.
+id: 4179
+name: snowguy_throw_cast
+trigger_mode: press
+flags: [cancel_on_death, cancel_on_weapon_change, cancel_before_first_commit]
+ammo_cost_per_commit: 1
+commit_offset_ticks: 30
+commit_interval_ticks: 30
+max_commit_count: 1
+recovery_ticks: 10
+hold_input_timeout_ticks: 0

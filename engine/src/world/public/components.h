@@ -837,6 +837,12 @@ struct ProjectileState {
     std::uint32_t hold_until_tick = 0;
 };
 
+// The actors a bouncing projectile (hit_response kBounce) has been through
+// already: each is hit once in its whole flight.
+struct ProjectileBounceRuntime {
+    std::vector<NetId> hit_actors;
+};
+
 struct ThrownPropMotion {
     ProjectileMotionModel motion_model = ProjectileMotionModel::kLinear;
     std::uint32_t age_ticks = 0;
@@ -1493,6 +1499,9 @@ struct RuntimeProjectileTemplate {
     float homing_max_turn_degrees_per_tick = 0.0f;
     float homing_acceleration = 0.0f;
     float homing_max_speed = 0.0f;
+    // hit_response kBounce only; see KernelProjectileBounceDefinition.
+    float bounce_up_speed = 0.0f;
+    float bounce_horizontal_speed = 0.0f;
     // Never sent to clients; see KernelProjectileReplication.
     bool derived = false;
     // How long the derived projectiles this one spawns, and theirs in turn,

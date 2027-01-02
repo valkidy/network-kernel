@@ -1772,6 +1772,9 @@ RuntimeProjectileTemplate to_runtime_projectile_template(
         mechanics.homing.max_turn_degrees_per_tick;
     projectile_template.homing_acceleration = mechanics.homing.acceleration;
     projectile_template.homing_max_speed = mechanics.homing.max_speed;
+    projectile_template.bounce_up_speed = mechanics.bounce.up_speed;
+    projectile_template.bounce_horizontal_speed =
+        mechanics.bounce.horizontal_speed;
     projectile_template.derived =
         mechanics.replication == KernelProjectileReplication_Derived;
     if (mechanics.launch.struct_size != 0u &&
@@ -1926,6 +1929,23 @@ bool validate_homing_mechanics(const KernelHomingMechanicsDefinition& homing) {
 // where it starts. Its lifetime must outlast the fall by at least a tick: the
 // target sits on the ground, and the tick after it arrives is the one whose
 // sweep crosses the surface.
+// A projectile that bounces is the server's alone to fly: every contact starts
+// the next hop, and no client finds the same ones.
+bool validate_bounce_mechanics(const KernelProjectileMechanicsDefinition& mechanics) {
+    const KernelProjectileBounceDefinition& bounce = mechanics.bounce;
+    if (mechanics.hit_response != KernelProjectileHitResponse_Bounce) {
+        return bounce.struct_size == 0u;
+    }
+    return bounce.struct_size >= sizeof(bounce) &&
+        std::isfinite(bounce.up_speed) && bounce.up_speed > 0.0f &&
+        std::isfinite(bounce.horizontal_speed) && bounce.horizontal_speed > 0.0f &&
+        mechanics.projectile_type == KernelProjectileType_Standard &&
+        mechanics.motion_model == KernelProjectileMotionModel_Parabolic &&
+        mechanics.sync_mode == KernelProjectileSyncMode_ServerSnapshotOnly &&
+        mechanics.replication == KernelProjectileReplication_Replicated &&
+        mechanics.gravity.y < 0.0f;
+}
+
 bool validate_launch_mechanics(
     const KernelProjectileMechanicsDefinition& mechanics) {
     const KernelProjectileLaunchDefinition& launch = mechanics.launch;
@@ -2153,7 +2173,7 @@ bool validate_projectile_mechanics(
         mechanics.collision_query_mode > KernelProjectileCollisionQueryMode_Ray ||
         !damage_stagger_is_authorable(
             mechanics.stagger_authored, mechanics.stagger) ||
-        mechanics.hit_response == KernelProjectileHitResponse_Bounce ||
+        !validate_bounce_mechanics(mechanics) ||
         mechanics.hit_response == KernelProjectileHitResponse_Attach ||
         (mechanics.damage_shape == KernelProjectileDamageShape_None
              ? mechanics.damage != 0

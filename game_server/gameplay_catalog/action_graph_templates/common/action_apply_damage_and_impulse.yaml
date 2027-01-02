@@ -1,0 +1,16 @@
+id: action_apply_damage_and_impulse
+parameters:
+  target: null
+  amount: 1
+  strength: null
+  direction: null
+  lockout: 0
+actions:
+  - type: apply_damage
+    target: params.target
+    amount: params.amount
+  - type: apply_impulse
+    target: params.target
+    strength: params.strength
+    direction: params.direction
+    lockout_ticks: params.lockout

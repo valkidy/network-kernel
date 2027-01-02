@@ -17,6 +17,7 @@
 #include "game_server/src/scene_table.h"
 #include "game_server/src/loadout_director.h"
 #include "game_server/src/shelter_director.h"
+#include "game_server/src/rolling_director.h"
 #include "game_server/src/terminal_director.h"
 #include "game_server/public/game_server_types.h"
 #include "kernel/public/kernel_api.h"
@@ -237,6 +238,7 @@ private:
     ShelterDirector shelter_;
     LoadoutDirector loadout_;
     TerminalDirector terminals_;
+    RollingDirector rolling_;
     std::set<std::uint32_t> players_;
     bool scene_props_placed_ = false;
     bool agents_ran_ = false;

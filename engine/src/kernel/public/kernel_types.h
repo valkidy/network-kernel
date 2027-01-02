@@ -5,6 +5,11 @@
 #include <stdint.h>
 
 /*
+ * 119: projectiles that hop (docs/WORK_ITEMS_20270102.md section 4, C).
+ *     KernelProjectileHitResponse_Bounce is accepted, with what it does in
+ *     KernelProjectileMechanicsDefinition::bounce, appended. The struct is
+ *     embedded in KernelProjectileTemplateDefinition, so every managed mirror
+ *     must add the same field. Nothing on the wire changes.
  * 118: riding (docs/MOUNTED_WARRIOR_PLAN_20261228.md M4).
  *     KernelEntityTemplateDefinition gained has_seat and seat_offset: where on
  *     an actor another actor sits, once Kernel_ServerMountEntity puts it there.
@@ -495,7 +500,7 @@
  *     appended, but every managed mirror of these structs must add the same
  *     field or the nested layout of KernelEntityTemplateDefinition shifts.
  */
-#define KERNEL_ABI_VERSION 118u
+#define KERNEL_ABI_VERSION 119u
 
 #ifndef KERNEL_RPC
 #define KERNEL_RPC(metadata)
@@ -2805,6 +2810,18 @@ typedef struct KernelProjectileLaunchDefinition {
     uint32_t fall_ticks;
 } KernelProjectileLaunchDefinition;
 
+/* hit_response Bounce (ABI 119): what each contact with the world does to a
+ * projectile that hops along the ground. max_hit_count is how many contacts it
+ * has; the last one ends it. Off anything level it leaves upward at up_speed,
+ * going on the way it was at horizontal_speed; off a wall it turns back, as
+ * fast as it came. An actor is not a contact: it is hit once and passed.
+ * struct_size zero on every other projectile. */
+typedef struct KernelProjectileBounceDefinition {
+    uint32_t struct_size;
+    float up_speed;
+    float horizontal_speed;
+} KernelProjectileBounceDefinition;
+
 typedef struct KernelProjectileMechanicsDefinition {
     uint32_t struct_size;
     uint8_t projectile_type;
@@ -2837,6 +2854,7 @@ typedef struct KernelProjectileMechanicsDefinition {
      * the stagger is derived from the damage, as before. */
     uint32_t stagger_authored;
     float stagger;
+    KernelProjectileBounceDefinition bounce;
 } KernelProjectileMechanicsDefinition;
 
 typedef struct KernelProjectileTemplateDefinition {

@@ -1,0 +1,9 @@
+# The snowguy's second throw (50_gingerbread_snowguy.yaml).
+id: 158
+name: Snowguy Ice Block
+weapon_type: projectile
+magazine_size: 1
+reserve_magazines: 65535
+fire_action_template: snowguy_throw_cast
+reload_action_template: shared_reload
+projectile_template: ice_block

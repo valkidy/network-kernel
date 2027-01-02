@@ -1,0 +1,33 @@
+# The snowguy's ice wheel (docs/WORK_ITEMS_20270102.md section 4, A). Rolls
+# round the middle of the map for 30 seconds unless it is shot to pieces; no
+# crowd control moves it, as its place is set every tick.
+id: 243
+name: ice_wheel
+entity_type: prop
+force_resistance: 1000.0
+lifecycle:
+  lifetime_ticks: 900
+  population_group: rolling
+health:
+  hp: 600
+  max_hp: 600
+physics:
+  collider_template: ice_wheel_hitbox
+  trigger_collider_template: ice_wheel_trigger
+rolling:
+  speed_meters_per_second: 10.0
+  min_radius_meters: 10.0
+  max_radius_meters: 45.0
+triggers:
+  # Once each time it comes against someone. Its own side's too.
+  on_enter:
+    collision_mask: player_side | hostile_side
+    action_graph: action_apply_damage_and_impulse
+    parameters:
+      target: event.target
+      amount: 60
+      direction: event.direction
+      # Flat then up, metres per second. The lift and the lockout are what make
+      # the push: a flat one on a grounded actor is gone in 0.4 m.
+      strength: [10.0, 5.0]
+      lockout: 25

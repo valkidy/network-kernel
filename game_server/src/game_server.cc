@@ -31,6 +31,11 @@ GameServer::GameServer(KernelHandle* kernel, GameServerGameplayConfig config)
           const std::uint32_t slot = scene_slot_of(x);
           if (slot == 0u) return &agent_runtime_manager_;
           return slot < kSceneSlotCount ? scene_slots_[slot].manager.get() : nullptr;
+      }),
+      rolling_(kernel, config_, [this](float x) -> AgentRuntimeManager* {
+          const std::uint32_t slot = scene_slot_of(x);
+          if (slot == 0u) return &agent_runtime_manager_;
+          return slot < kSceneSlotCount ? scene_slots_[slot].manager.get() : nullptr;
       }) {
     // The camp's level gate ends, for a config never laid out against its
     // ground (finish_scene_placement does both when it is).
@@ -105,6 +110,7 @@ void GameServer::handle_event(const KernelEvent& event) {
         stock_camp(event.net_id);
         note_ground_weapon(event.net_id);
         terminals_.note_spawned(event.net_id);
+        rolling_.note_spawned(event.net_id);
     } else if (event.type == KernelEventType_EntityDied &&
                players_.find(event.net_id) != players_.end()) {
         drop_tagged_items(event.net_id);
@@ -170,6 +176,7 @@ void GameServer::tick(float delta_seconds) {
         }
     }
     terminals_.tick_targets();
+    rolling_.tick();
     for (const std::uint32_t net_id : respawn_.advance(delta_seconds)) {
         revive_player(net_id, delta_seconds);
     }
