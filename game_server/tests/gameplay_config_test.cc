@@ -564,6 +564,17 @@ std::vector<std::uint8_t> make_entity_template_bundle_zip(
         "  max_hp: 100\n"
         "physics:\n"
         "  collider_template: king_ice_cone_hitbox\n"});
+    // And the snowguy's ice wheel, made where its throw comes down.
+    files.push_back({
+        "entity_templates/243_prop_ice_wheel.yaml",
+        "id: 243\n"
+        "name: ice_wheel\n"
+        "entity_type: prop\n"
+        "health:\n"
+        "  hp: 100\n"
+        "  max_hp: 100\n"
+        "physics:\n"
+        "  collider_template: king_ice_cone_hitbox\n"});
     files.push_back({
         "entity_templates/earth_mother.yaml",
         director_template_yaml.empty()
@@ -1024,7 +1035,7 @@ int main() {
             entity_bundle.data(),
             static_cast<std::uint32_t>(entity_bundle.size()),
             "gameplay_catalog.yaml");
-    require(entity_config.entity_templates.size() == 4);
+    require(entity_config.entity_templates.size() == 5);
     require(entity_config.entity_templates[1].name == "sentry_grunt");
     require(entity_config.entity_templates[1].actor_type ==
            network_example::game_server::kActorTypeAgent);
@@ -1049,7 +1060,7 @@ int main() {
     const network_example::game_server::KernelGameplayCatalogStorage
         entity_catalog =
             network_example::game_server::build_kernel_gameplay_catalog(entity_config);
-    require(entity_catalog.definition.entity_template_count == 3u);
+    require(entity_catalog.definition.entity_template_count == 4u);
     require(std::none_of(
         entity_catalog.entity_templates.begin(),
         entity_catalog.entity_templates.end(),
@@ -1589,7 +1600,7 @@ int main() {
         config.static_collision_scene.collision_layer ==
         KERNEL_STATIC_COLLISION_LAYER_TERRAIN);
     require(config.weapons.catalog_version == 21);
-    require(config.prop_population_rules.size() == 3u);
+    require(config.prop_population_rules.size() == 4u);
     require(config.prop_population_rules[0].name == "temporary_deployable");
     require(
         config.prop_population_rules[0].definition.population_group_id == 1u);
@@ -1601,6 +1612,8 @@ int main() {
     require(config.prop_population_rules[2].name == "portal");
     require(
         config.prop_population_rules[2].definition.population_group_id == 3u);
+    require(config.prop_population_rules[3].name == "rolling");
+    require(config.prop_population_rules[3].definition.max_alive == 3u);
     const auto ice_block = std::find_if(
         config.entity_templates.begin(),
         config.entity_templates.end(),

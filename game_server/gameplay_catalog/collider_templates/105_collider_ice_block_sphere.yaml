@@ -1,0 +1,8 @@
+# The snowguy's gingerbread ice block (projectile 104), as it flies and bounces.
+id: 105
+name: ice_block_sphere
+shape: sphere
+center: {x: 0.0, y: 0.0, z: 0.0}
+radius: 0.8
+purpose: damage
+layer: projectile

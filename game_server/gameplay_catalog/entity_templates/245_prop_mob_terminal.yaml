@@ -61,3 +61,5 @@ terminal_menu:
         - {name: Gingerbread King, units: [{entity_template: gingerbread_king}]}
         - {name: Gingerbread Warlord, units: [{entity_template: gingerbread_warlord}]}
         - {name: Gingerbread Giant, units: [{entity_template: gingerbread_giant}]}
+        # Temporary: a body that throws the snowguy's two things, to try them.
+        - {name: Snowguy throws (test), units: [{entity_template: gingerbread_snowguy}]}

@@ -487,6 +487,16 @@ struct TrainingTargetConfig {
     bool any() const { return !status_ref.empty(); }
 };
 
+// `rolling:` on a prop: it rolls round the middle of its scene without stopping
+// (RollingDirector), at the distance it was made at, held between the two radii.
+struct RollingConfig {
+    float speed_meters_per_second = 0.0f;
+    float min_radius_meters = 0.0f;
+    float max_radius_meters = 0.0f;
+
+    bool any() const { return speed_meters_per_second > 0.0f; }
+};
+
 struct ActorTemplateConfig {
     std::uint32_t actor_template_id = 0;
     std::string name;
@@ -526,6 +536,7 @@ struct ActorTemplateConfig {
     AgentRidingConfig riding;
     TerminalMenuConfig terminal_menu;
     TrainingTargetConfig training_target;
+    RollingConfig rolling;
     StaggerConfig stagger{};
     // actor `knockdown:` block. Ticks a knockback that lands keeps the actor
     // down -- rooted, refusing new actions -- before it may move again. Zero

@@ -1772,6 +1772,9 @@ RuntimeProjectileTemplate to_runtime_projectile_template(
         mechanics.homing.max_turn_degrees_per_tick;
     projectile_template.homing_acceleration = mechanics.homing.acceleration;
     projectile_template.homing_max_speed = mechanics.homing.max_speed;
+    projectile_template.bounce_up_speed = mechanics.bounce.up_speed;
+    projectile_template.bounce_horizontal_speed =
+        mechanics.bounce.horizontal_speed;
     projectile_template.derived =
         mechanics.replication == KernelProjectileReplication_Derived;
     if (mechanics.launch.struct_size != 0u &&
@@ -1838,6 +1841,7 @@ WeaponMechanicsDefinition to_weapon_mechanics(
     mechanics.collision_mask = definition.collision_mask;
     mechanics.melee_collider_template_id =
         definition.melee_collider_template_id;
+    mechanics.muzzle_height = definition.muzzle_height;
     return mechanics;
 }
 
@@ -1864,6 +1868,7 @@ KernelWeaponMechanicsDefinition to_kernel_weapon_mechanics(
     definition.collision_mask = mechanics.collision_mask;
     definition.melee_collider_template_id =
         mechanics.melee_collider_template_id;
+    definition.muzzle_height = mechanics.muzzle_height;
     return definition;
 }
 
@@ -1926,6 +1931,23 @@ bool validate_homing_mechanics(const KernelHomingMechanicsDefinition& homing) {
 // where it starts. Its lifetime must outlast the fall by at least a tick: the
 // target sits on the ground, and the tick after it arrives is the one whose
 // sweep crosses the surface.
+// A projectile that bounces is the server's alone to fly: every contact starts
+// the next hop, and no client finds the same ones.
+bool validate_bounce_mechanics(const KernelProjectileMechanicsDefinition& mechanics) {
+    const KernelProjectileBounceDefinition& bounce = mechanics.bounce;
+    if (mechanics.hit_response != KernelProjectileHitResponse_Bounce) {
+        return bounce.struct_size == 0u;
+    }
+    return bounce.struct_size >= sizeof(bounce) &&
+        std::isfinite(bounce.up_speed) && bounce.up_speed > 0.0f &&
+        std::isfinite(bounce.horizontal_speed) && bounce.horizontal_speed > 0.0f &&
+        mechanics.projectile_type == KernelProjectileType_Standard &&
+        mechanics.motion_model == KernelProjectileMotionModel_Parabolic &&
+        mechanics.sync_mode == KernelProjectileSyncMode_ServerSnapshotOnly &&
+        mechanics.replication == KernelProjectileReplication_Replicated &&
+        mechanics.gravity.y < 0.0f;
+}
+
 bool validate_launch_mechanics(
     const KernelProjectileMechanicsDefinition& mechanics) {
     const KernelProjectileLaunchDefinition& launch = mechanics.launch;
@@ -2153,7 +2175,7 @@ bool validate_projectile_mechanics(
         mechanics.collision_query_mode > KernelProjectileCollisionQueryMode_Ray ||
         !damage_stagger_is_authorable(
             mechanics.stagger_authored, mechanics.stagger) ||
-        mechanics.hit_response == KernelProjectileHitResponse_Bounce ||
+        !validate_bounce_mechanics(mechanics) ||
         mechanics.hit_response == KernelProjectileHitResponse_Attach ||
         (mechanics.damage_shape == KernelProjectileDamageShape_None
              ? mechanics.damage != 0
@@ -8750,8 +8772,19 @@ bool KernelEngine::server_get_projectile_launch_position(
         !world_.registry().all_of<Transform>(*entity)) {
         return false;
     }
+    // From the weapon in hand, which is the one about to fire.
+    float muzzle_height = 0.0f;
+    if (const auto [weapon, tuning] =
+            world_.registry().try_get<WeaponState, WeaponTuning>(*entity);
+        weapon != nullptr && tuning != nullptr &&
+        weapon->active_weapon_slot < weapon->weapon_slot_count) {
+        const std::uint32_t held = weapon->weapon_ids[weapon->active_weapon_slot];
+        if (held < tuning->definitions.size() && tuning->configured[held]) {
+            muzzle_height = tuning->definitions[held].muzzle_height;
+        }
+    }
     const glm::vec3 position = projectile_launch_position(
-        world_.registry().get<const Transform>(*entity));
+        world_.registry().get<const Transform>(*entity), muzzle_height);
     *out_position = KernelVec3{position.x, position.y, position.z};
     return true;
 }
@@ -13479,7 +13512,8 @@ void KernelEngine::predict_local_projectile(const KernelPlayerInput& input) {
         player_position = latest->position;
     }
 
-    const glm::vec3 muzzle = player_position + glm::vec3{0.0f, 1.0f, 0.0f};
+    const glm::vec3 muzzle = projectile_launch_position(
+        Transform{player_position}, weapon->muzzle_height);
     const glm::vec3 direction = input_aim_to_world(input);
     const bool ground_following = is_ground_following(*projectile_template);
     const ProjectileMotionModel motion_model = projectile_template->motion_model;

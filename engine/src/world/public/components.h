@@ -701,6 +701,8 @@ struct WeaponMechanicsDefinition {
     std::uint8_t move_jump = 0;
     std::uint8_t jump_air_acceleration = 0;
     WeaponJump jump{};
+    // Projectile weapons: above the feet, in metres. Zero is the usual metre.
+    float muzzle_height = 0.0f;
 };
 
 struct WeaponTuning {
@@ -835,6 +837,12 @@ struct ProjectileState {
     // the tick it is finally destroyed on. Held, it hits nothing and fires
     // nothing more.
     std::uint32_t hold_until_tick = 0;
+};
+
+// The actors a bouncing projectile (hit_response kBounce) has been through
+// already: each is hit once in its whole flight.
+struct ProjectileBounceRuntime {
+    std::vector<NetId> hit_actors;
 };
 
 struct ThrownPropMotion {
@@ -1493,6 +1501,9 @@ struct RuntimeProjectileTemplate {
     float homing_max_turn_degrees_per_tick = 0.0f;
     float homing_acceleration = 0.0f;
     float homing_max_speed = 0.0f;
+    // hit_response kBounce only; see KernelProjectileBounceDefinition.
+    float bounce_up_speed = 0.0f;
+    float bounce_horizontal_speed = 0.0f;
     // Never sent to clients; see KernelProjectileReplication.
     bool derived = false;
     // How long the derived projectiles this one spawns, and theirs in turn,

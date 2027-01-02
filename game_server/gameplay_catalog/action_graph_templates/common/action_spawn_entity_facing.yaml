@@ -1,0 +1,13 @@
+# action_spawn_entity, turned to face `direction`.
+id: action_spawn_entity_facing
+parameters:
+  template: null
+  position: null
+  direction: null
+  owner: null
+actions:
+  - type: spawn_entity
+    entity_template: params.template
+    position: params.position
+    direction: params.direction
+    owner: params.owner

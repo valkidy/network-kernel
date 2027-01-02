@@ -342,6 +342,7 @@ void hash_weapon(std::uint64_t* hash, const KernelWeaponMechanicsDefinition& wea
     hash_scalar(hash, weapon.strike_lead_ticks);
     hash_scalar(hash, weapon.move_jump);
     hash_scalar(hash, weapon.jump_air_acceleration);
+    hash_float(hash, weapon.muzzle_height);
     hash_float(hash, weapon.pellet_spread);
     hash_scalar(hash, weapon.segment_collider_template_id);
     hash_scalar(hash, weapon.projectile_template_id);
@@ -404,6 +405,8 @@ void hash_projectile_template(
     hash_scalar(hash, mechanics.max_hit_count);
     hash_scalar(hash, mechanics.stagger_authored);
     hash_float(hash, mechanics.stagger);
+    hash_float(hash, mechanics.bounce.up_speed);
+    hash_float(hash, mechanics.bounce.horizontal_speed);
     hash_scalar(hash, mechanics.homing.homing_mode);
     hash_scalar(hash, mechanics.homing.sync_mode);
     hash_scalar(hash, mechanics.homing.boost_ticks);
@@ -877,6 +880,9 @@ void hash_actor_template(
     hash_vec3(hash, actor_template.portal.forward);
     hash_scalar(hash, actor_template.portal.arrival_grace_ticks);
     hash_scalar(hash, actor_template.portal.arrival_immunity_ticks);
+    hash_float(hash, actor_template.rolling.speed_meters_per_second);
+    hash_float(hash, actor_template.rolling.min_radius_meters);
+    hash_float(hash, actor_template.rolling.max_radius_meters);
     hash_scalar(hash, actor_template.overlap_trigger_mask);
     hash_scalar(hash, actor_template.overlap_trigger_instigators);
     for (const TriggerBindingConfig* trigger : {
@@ -1367,7 +1373,10 @@ std::uint8_t hit_response_from_yaml(const YAML::Node& node) {
     if (value == "continue") {
         return KernelProjectileHitResponse_Continue;
     }
-    if (value == "bounce" || value == "attach") {
+    if (value == "bounce") {
+        return KernelProjectileHitResponse_Bounce;
+    }
+    if (value == "attach") {
         throw std::runtime_error("projectile hit response is reserved: " + value);
     }
     throw std::runtime_error("unsupported projectile hit_response: " + value);
@@ -3906,6 +3915,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "harmless",
             "destroy_when_empty",
             "move_jump",
+            "muzzle_height",
         },
         path,
         source_kind,
@@ -6212,6 +6222,28 @@ std::uint32_t template_id_for_diagnostic(const YAML::Node& node) {
         template_id);
 }
 
+RollingConfig rolling_from_yaml(
+    const YAML::Node& node,
+    const std::string& path,
+    std::uint32_t source_kind,
+    std::uint32_t template_id) {
+    reject_unknown_keys(
+        node, {"speed_meters_per_second", "min_radius_meters", "max_radius_meters"}, path,
+        source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR, template_id);
+    RollingConfig rolling;
+    rolling.speed_meters_per_second = node["speed_meters_per_second"].as<float>();
+    rolling.min_radius_meters = node["min_radius_meters"].as<float>();
+    rolling.max_radius_meters = node["max_radius_meters"].as<float>();
+    const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f; };
+    if (!positive(rolling.speed_meters_per_second) || !positive(rolling.min_radius_meters) ||
+        !std::isfinite(rolling.max_radius_meters) ||
+        rolling.max_radius_meters < rolling.min_radius_meters) {
+        throw std::runtime_error(
+            "rolling takes a speed and a min radius above zero, and a max radius no less: " + path);
+    }
+    return rolling;
+}
+
 TrainingTargetConfig training_target_from_yaml(
     const YAML::Node& node,
     const std::string& path,
@@ -7695,6 +7727,7 @@ EntityTemplateConfig entity_template_from_yaml(
                 "spawner",
                 "terminal_menu",
                 "training_target",
+                "rolling",
             },
             path,
             source_kind,
@@ -7835,6 +7868,10 @@ EntityTemplateConfig entity_template_from_yaml(
                 throw std::runtime_error(
                     "a prop's training_target needs health and takes no return_ticks: " + path);
             }
+        }
+        if (node["rolling"]) {
+            entity_template.rolling = rolling_from_yaml(
+                node["rolling"], path, source_kind, entity_template.actor_template_id);
         }
         // A loadout camp: what a player may pick to fill their inventory.
         if (node["loadout"]) {
@@ -9927,6 +9964,44 @@ void area_effect_motion_from_yaml(
         motion["probe_depth"], 0.5f, "probe_depth", template_name);
 }
 
+// `hit_response: bounce` and its `bounce:`; see KernelProjectileBounceDefinition.
+void bounce_from_yaml(
+    const YAML::Node& bounce,
+    const std::string& path,
+    std::uint32_t source_kind,
+    const std::string& name,
+    KernelProjectileMechanicsDefinition* mechanics) {
+    const bool bounces = mechanics->hit_response == KernelProjectileHitResponse_Bounce;
+    if (bounces != static_cast<bool>(bounce)) {
+        throw std::runtime_error(
+            "hit_response: bounce and a bounce: block come together: " + name);
+    }
+    if (!bounces) return;
+    reject_unknown_keys(
+        bounce,
+        {"contacts", "up_speed", "horizontal_speed"},
+        path,
+        source_kind,
+        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_PROJECTILE);
+    mechanics->max_hit_count = bounce["contacts"].as<std::uint32_t>();
+    mechanics->bounce.struct_size = sizeof(mechanics->bounce);
+    mechanics->bounce.up_speed = bounce["up_speed"].as<float>();
+    mechanics->bounce.horizontal_speed = bounce["horizontal_speed"].as<float>();
+    const auto positive = [](float v) { return std::isfinite(v) && v > 0.0f; };
+    // Every contact is the server's alone to find, and the next hop starts from
+    // it, so there is nothing for a client to run ahead on.
+    if (mechanics->projectile_type != KernelProjectileType_Standard ||
+        mechanics->motion_model != KernelProjectileMotionModel_Parabolic ||
+        mechanics->sync_mode != KernelProjectileSyncMode_ServerSnapshotOnly ||
+        mechanics->max_hit_count == 0u || !positive(mechanics->bounce.up_speed) ||
+        !positive(mechanics->bounce.horizontal_speed) || !(mechanics->gravity.y < 0.0f)) {
+        throw std::runtime_error(
+            "a bouncing projectile is a standard parabolic one with sync_mode "
+            "server_snapshot_only, a downward gravity, and contacts, up_speed and "
+            "horizontal_speed above zero: " + name);
+    }
+}
+
 ProjectileTemplateConfig projectile_template_from_yaml(
     const YAML::Node& node,
     const std::string& path,
@@ -9965,6 +10040,7 @@ ProjectileTemplateConfig projectile_template_from_yaml(
             "launch",
             "replication",
             "stagger",
+            "bounce",
         },
         path,
         source_kind,
@@ -10319,6 +10395,7 @@ ProjectileTemplateConfig projectile_template_from_yaml(
     }
     mechanics.max_hit_count =
         node["max_hit_count"] ? node["max_hit_count"].as<std::uint32_t>() : 1u;
+    bounce_from_yaml(node["bounce"], path, source_kind, projectile_template.name, &mechanics);
 
     if (mechanics.projectile_type == KernelProjectileType_Beam) {
         // Optional: all it may say is how long the beam outlives its last
@@ -11228,20 +11305,27 @@ void compile_projectile_trigger_binding(
                 binding, graph_parameter(action.owner_parameter));
             const std::string position = trigger_parameter_value(
                 binding, graph_parameter(action.position_parameter));
+            const bool directed = !action.direction_parameter.empty();
             if (!expired || owner != "event.instigator" ||
                 position != "event.position" ||
-                !action.direction_parameter.empty() ||
+                (directed && trigger_parameter_value(
+                                 binding, graph_parameter(action.direction_parameter)) !=
+                                 "event.direction") ||
                 !action.item_template_ref.empty() ||
                 !action.spawn_placement_parameter.empty() ||
                 action.spawn_placement != KERNEL_SPAWN_PLACEMENT_EXACT) {
                 throw std::runtime_error(
                     "a projectile's spawn_entity is for on_expired, at "
-                    "event.position, owned by event.instigator, with no "
-                    "direction, item or placement: " + projectile_template->name);
+                    "event.position, owned by event.instigator, facing "
+                    "event.direction if anything, with no item or placement: " +
+                    projectile_template->name);
             }
             compiled_action.action_type =
                 KernelEntityTriggerActionType_SpawnEntity;
             compiled_action.position_source = KernelEventVec3Source_Position;
+            compiled_action.direction_source = directed
+                ? KernelEventVec3Source_Direction
+                : KernelEventVec3Source_Position;
             compiled_action.owner_source = KernelEntityRefSource_EventInstigator;
             compiled_action.spawn_lifetime_ticks =
                 action.spawn_lifetime_ticks_parameter.empty()
@@ -12385,6 +12469,19 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
                     source.source_kind(),
                     KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_WEAPON,
                     weapon.weapon_id);
+            }
+        }
+        // `muzzle_height: 5.4`: how far above its holder's feet the projectile
+        // starts; a metre unless it says so.
+        if (document["muzzle_height"]) {
+            if (weapon.fire_mode != KernelWeaponFireMode_Projectile) {
+                throw std::runtime_error(
+                    "muzzle_height is only supported on projectile weapons: " + file);
+            }
+            weapon.muzzle_height = document["muzzle_height"].as<float>();
+            if (!(weapon.muzzle_height > 0.0f && weapon.muzzle_height <= 50.0f)) {
+                throw std::runtime_error(
+                    "muzzle_height must be above 0 and at most 50: " + file);
             }
         }
         // `move_jump: {air_acceleration: 12}`: the jump button jumps with this
@@ -18329,7 +18426,6 @@ std::vector<std::string> validate_gameplay_config(
             mechanics.motion_model > KernelProjectileMotionModel_Homing ||
             mechanics.sync_mode > KernelProjectileSyncMode_ServerSnapshotOnly ||
             mechanics.hit_response > KernelProjectileHitResponse_Attach ||
-            mechanics.hit_response == KernelProjectileHitResponse_Bounce ||
             mechanics.hit_response == KernelProjectileHitResponse_Attach ||
             (mechanics.damage_shape != KernelProjectileDamageShape_DirectHit &&
              mechanics.damage_shape != KernelProjectileDamageShape_None &&
