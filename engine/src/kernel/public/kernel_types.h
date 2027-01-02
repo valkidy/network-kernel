@@ -859,6 +859,10 @@ typedef enum KernelFootholdQueryType {
  * the slide, or down after it. SLIPPING with neither is the slide. */
 #define KERNEL_VISUAL_FLAG_SLIP_FALLING UINT32_C(0x00040000)
 #define KERNEL_VISUAL_FLAG_SLIP_DOWN UINT32_C(0x00080000)
+/* The player's own jump (InputButton_MoveJump, additive within ABI 118): in
+ * the air under its own steering, free to fire and to charge. Never set
+ * together with KNOCKED_BACK -- a knockback ends the jump. */
+#define KERNEL_VISUAL_FLAG_JUMPING UINT32_C(0x00100000)
 
 #define KERNEL_MAX_VISIBLE_HOSTILES 16u
 #define KERNEL_MAX_VISIBLE_ALLIES 16u
@@ -1865,6 +1869,8 @@ typedef enum KernelEntityLifecycleEventType {
 } KernelEntityLifecycleEventType;
 
 typedef enum InputButton {
+    /* Jumps with the first carried weapon that authors move_jump, without
+     * taking it in hand. One press, one jump; held, it does nothing more. */
     InputButton_MoveJump = 1u << 0,
     InputButton_Fire = 1u << 1,
     InputButton_Sprint = 1u << 3,
@@ -3315,6 +3321,16 @@ typedef struct KernelWeaponMechanicsDefinition {
      * KERNEL_ABI_VERSION stays.
      */
     uint8_t strike_lead_ticks;
+    /*
+     * Non-zero: InputButton_MoveJump fires this weapon's jump while it is
+     * carried. The jump is the apply_impulse its projectile's expiry names
+     * (split strength, with a lockout), at its fire action's cost, refilled
+     * after its reload action's length. jump_air_acceleration is how fast the
+     * player's input turns it in the air, in m/s^2; zero does not. Both take
+     * bytes that were padding, as strike_lead_ticks did.
+     */
+    uint8_t move_jump;
+    uint8_t jump_air_acceleration;
     float pellet_spread;
     uint32_t projectile_template_id;
     uint32_t segment_collider_template_id;

@@ -26,6 +26,11 @@ GameServer::GameServer(KernelHandle* kernel, GameServerGameplayConfig config)
           return actor_template != nullptr &&
               configure_player_inventory(player, *actor_template, true) &&
               configure_player_weapons(player, true);
+      }),
+      terminals_(kernel, config_, [this](float x) -> AgentRuntimeManager* {
+          const std::uint32_t slot = scene_slot_of(x);
+          if (slot == 0u) return &agent_runtime_manager_;
+          return slot < kSceneSlotCount ? scene_slots_[slot].manager.get() : nullptr;
       }) {
     // The camp's level gate ends, for a config never laid out against its
     // ground (finish_scene_placement does both when it is).
@@ -99,6 +104,7 @@ void GameServer::handle_event(const KernelEvent& event) {
     } else if (event.type == KernelEventType_EntitySpawned) {
         stock_camp(event.net_id);
         note_ground_weapon(event.net_id);
+        terminals_.note_spawned(event.net_id);
     } else if (event.type == KernelEventType_EntityDied &&
                players_.find(event.net_id) != players_.end()) {
         drop_tagged_items(event.net_id);
@@ -120,6 +126,12 @@ void GameServer::handle_event(const KernelEvent& event) {
         for (SceneSlot& slot : scene_slots_) {
             if (slot.manager != nullptr) slot.manager->note_prop_activated(event.net_id);
         }
+    } else if (event.type == KernelEventType_UiOpened &&
+               event.code == GAME_SERVER_UI_TERMINAL_MENU) {
+        terminals_.send_menu(event.peer_id, event.net_id);
+    } else if (event.type == KernelEventType_UiOpened &&
+               event.code == GAME_SERVER_UI_LEVEL_EXIT) {
+        request_level_exit(event.net_id);
     } else {
         shelter_.handle_event(event);
     }
@@ -141,6 +153,7 @@ void GameServer::tick(float delta_seconds) {
             for (std::uint32_t index = 0; index < count; ++index) {
                 loadout_.handle_message(messages[index]);
                 handle_scene_message(messages[index]);
+                terminals_.handle_message(messages[index]);
             }
         }
         // Players' orders to their side's agents (docs/AI_BEHAVIOR_PLAN.md
@@ -156,6 +169,7 @@ void GameServer::tick(float delta_seconds) {
             }
         }
     }
+    terminals_.tick_targets();
     for (const std::uint32_t net_id : respawn_.advance(delta_seconds)) {
         revive_player(net_id, delta_seconds);
     }
@@ -211,7 +225,10 @@ bool GameServer::place_props_of(const GameServerGameplayConfig& config) const {
     for (const ScenePropConfig& scene_prop : config.scene_props) {
         KernelServerEntityCreateInfo create{};
         create.struct_size = sizeof(create);
-        create.entity_type = KernelEntityType_Prop;
+        const ActorTemplateConfig* scene_template =
+            find_actor_template(config, scene_prop.entity_template_id);
+        create.entity_type = scene_template != nullptr
+            ? scene_template->entity_type : KernelEntityType_Prop;
         create.entity_template_id = scene_prop.entity_template_id;
         create.position = scene_prop.position;
         create.rotation = scene_prop.rotation;

@@ -10,6 +10,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "physics/public/physics_world.h"
+#include "simulation/public/move_jump.h"
 #include "simulation/public/movement_solver.h"
 
 namespace network_example {
@@ -565,6 +566,10 @@ Value find_by_key(const std::vector<std::pair<Key, Value>>& entries, Key key) {
     return found != entries.end() && found->first == key ? found->second : nullptr;
 }
 
+bool is_on_ground(const MovementState& movement) {
+    return movement.ground_state == MovementState::GroundState::kGrounded;
+}
+
 bool has_coincident_offset(
     const std::vector<std::pair<NetId, glm::vec3>>& offsets, NetId net_id) {
     const auto found = std::lower_bound(
@@ -636,6 +641,9 @@ void simulate_actor_movement(
     if (physics_world == nullptr || fixed_delta_seconds <= 0.0f) {
         return;
     }
+    // Ahead of everything that reads an actor's velocity or lockout: a jump
+    // taken this tick is this tick's move.
+    apply_move_jumps(world, inputs, current_tick);
 
     auto view = world.registry().view<
         NetworkIdentity,
@@ -855,6 +863,19 @@ void simulate_actor_movement(
             // nothing: the seeded current-velocity horizontal stands. Ahead
             // of the stagger, so a hit that staggers a leaping actor does not
             // stop it dead in the air.
+            // Its own jump is steered, unless something holds it that would
+            // not let it walk either.
+            if (impulse_locked && impulse_lockout->jump &&
+                movement_input != nullptr &&
+                !status_blocks_movement(world, entity) &&
+                !is_staggered(world, entity, current_tick)) {
+                desired_horizontal = steer_jump(
+                    desired_horizontal,
+                    movement_solver::input_move_to_world(movement_input->input),
+                    impulse_lockout->jump_speed,
+                    impulse_lockout->jump_air_acceleration,
+                    fixed_delta_seconds);
+            }
         } else if (status_blocks_movement(world, entity)) {
             // Downed by a status (paralysis, apply_block_movement): rooted
             // whatever the input or the AI asks. After the lockout test, so a
@@ -1438,7 +1459,16 @@ void simulate_actor_movement(
                 current_tick > lockout->armed_tick;
             const KnockdownProfile* knockdown =
                 world.registry().try_get<KnockdownProfile>(result.entity);
-            if (landed_from_it && knockdown != nullptr &&
+            if (lockout->jump) {
+                // Its own jump: down is down, with nothing to get up from. On
+                // the ground rather than landing on it, for the jump a ceiling
+                // turned back within its first tick.
+                if (current_tick >= lockout->until_tick ||
+                    (is_on_ground(result.movement) &&
+                     current_tick > lockout->armed_tick)) {
+                    world.registry().remove<ImpulseLockout>(result.entity);
+                }
+            } else if (landed_from_it && knockdown != nullptr &&
                 knockdown->recovery_ticks > 0u) {
                 lockout->recovering = true;
                 lockout->until_tick = current_tick + knockdown->recovery_ticks;

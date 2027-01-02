@@ -429,6 +429,64 @@ struct AgentRidingConfig {
     bool any() const { return !mount_ref.empty(); }
 };
 
+// prop `terminal_menu:` (GAME_SERVER_UI_TERMINAL_MENU): what activating it
+// offers and the server then makes (TerminalDirector). A category lists items,
+// each put on the ground by the terminal, or squads, each put out ahead of it.
+struct TerminalUnitConfig {
+    std::string entity_template_ref;
+    std::uint32_t entity_template_id = 0;
+    std::uint32_t count = 1;
+    // Every one of them arrives on one of these.
+    std::string mount_ref;
+    std::uint32_t mount_template_id = 0;
+};
+
+struct TerminalEntryConfig {
+    // A squad's, shown as written; the client names an item itself.
+    std::string name;
+    std::string item_template_ref;
+    std::uint32_t item_template_id = 0;
+    std::vector<TerminalUnitConfig> units;
+    float spacing_meters = 2.5f;
+
+    // Mounts count: they are enemies of their own.
+    std::uint32_t agent_count() const {
+        std::uint32_t agents = 0;
+        for (const TerminalUnitConfig& unit : units) {
+            agents += unit.count * (unit.mount_ref.empty() ? 1u : 2u);
+        }
+        return agents;
+    }
+};
+
+struct TerminalCategoryConfig {
+    std::string name;
+    std::vector<TerminalEntryConfig> entries;
+};
+
+struct TerminalMenuConfig {
+    std::vector<TerminalCategoryConfig> categories;
+    // Enemies alive in the terminal's scene at once, whoever made them.
+    std::uint32_t max_live_enemies = 0;
+    float spawn_distance_meters = 0.0f;
+
+    bool any() const { return !categories.empty(); }
+    bool spawns() const { return max_live_enemies != 0u; }
+};
+
+// `training_target:` on a prop or an agent: something to shoot at that is never
+// used up. status keeps its last health from being taken; restore_ticks after
+// it is down to that, it is full again. return_ticks (agents): thrown off its
+// place, it is put back once it has been still that long.
+struct TrainingTargetConfig {
+    std::string status_ref;
+    std::uint32_t status_id = 0;
+    std::uint32_t restore_ticks = 0;
+    std::uint32_t return_ticks = 0;
+
+    bool any() const { return !status_ref.empty(); }
+};
+
 struct ActorTemplateConfig {
     std::uint32_t actor_template_id = 0;
     std::string name;
@@ -466,6 +524,8 @@ struct ActorTemplateConfig {
     // actor `riding:`: what this agent may be put on (a spawn source's
     // `mount:`), and what being there does.
     AgentRidingConfig riding;
+    TerminalMenuConfig terminal_menu;
+    TrainingTargetConfig training_target;
     StaggerConfig stagger{};
     // actor `knockdown:` block. Ticks a knockback that lands keeps the actor
     // down -- rooted, refusing new actions -- before it may move again. Zero

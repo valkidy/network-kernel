@@ -234,7 +234,8 @@ KernelLocalActionResultReason action_block_reason(
         return KernelLocalActionResultReason_Staggered;
     }
     const ImpulseLockout* lockout = world.registry().try_get<ImpulseLockout>(entity);
-    if (lockout != nullptr && current_tick < lockout->until_tick) {
+    // Its own jump is not a knockback: it may fire and charge in the air.
+    if (lockout != nullptr && !lockout->jump && current_tick < lockout->until_tick) {
         return KernelLocalActionResultReason_KnockedBack;
     }
     return KernelLocalActionResultReason_None;

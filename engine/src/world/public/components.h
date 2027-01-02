@@ -193,6 +193,25 @@ struct ImpulseLockout {
     // hover holds its height rather than falling, so for this one flight it
     // falls under its gravity and lands like anything else instead.
     bool free_fall = false;
+    // The actor's own jump (InputButton_MoveJump, move_jump.h), not a
+    // knockback. The same hold -- no sprint, no slip, no lead, no entering a
+    // building -- with three differences: it refuses no action, its owner's
+    // input steers it, and landing hands the actor back with no
+    // KnockdownProfile recovery. Anything that throws the actor replaces the
+    // lockout and so ends the jump.
+    bool jump = false;
+    // The jump weapon that started it, for the owner's prediction, and that
+    // weapon's numbers, which outlive it leaving the loadout.
+    std::uint8_t jump_weapon_id = 0;
+    float jump_speed = 0.0f;
+    float jump_air_acceleration = 0.0f;
+};
+
+// Server-only. InputButton_MoveJump as the last input had it, so that one
+// press is one jump however long it is held.
+struct MoveJumpInput {
+    std::uint32_t last_input_seq = 0;
+    bool held = false;
 };
 
 // Server-only, for the same reason as ImpulseLockout. A leap the actor's own
@@ -538,6 +557,9 @@ struct WeaponState {
     std::array<std::uint32_t, kWeaponSlotCount> holstered_tick{};
     std::array<bool, kWeaponSlotCount> holstered{};
     std::array<std::uint32_t, kWeaponSlotCount> holstered_elapsed{};
+    // A jump weapon's own refill (move_jump.h): the tick its magazine is full
+    // again after a MoveJump, in hand or not; 0 with none running.
+    std::array<std::uint32_t, kWeaponSlotCount> jump_refill_tick{};
     NetId active_effect_net_id = 0;
     bool is_reloading = false;
 };
@@ -632,6 +654,21 @@ struct ActionRuntimeState {
     bool cancel_after_first_commit = false;
 };
 
+// What InputButton_MoveJump does with a weapon that authors move_jump, resolved
+// once when the weapon is configured: the apply_impulse its shot fires on
+// expiry, its fire action's cost and interval, and its reload's length. One
+// source for both ways to jump with it.
+struct WeaponJump {
+    bool enabled = false;
+    bool cancel_fall = false;
+    std::uint16_t ammo_cost = 0;
+    std::uint32_t interval_ticks = 0;
+    std::uint32_t reload_ticks = 0;
+    float horizontal_speed = 0.0f;
+    float vertical_speed = 0.0f;
+    float air_acceleration = 0.0f;
+};
+
 struct WeaponMechanicsDefinition {
     std::uint8_t id = 0;
     WeaponFireMode mode = WeaponFireMode::kHitscan;
@@ -660,12 +697,49 @@ struct WeaponMechanicsDefinition {
     // back from the collider it was authored on.
     float melee_range = 0.0f;
     float melee_fov_degrees = 0.0f;
+    // As authored; `jump` is what they resolve to.
+    std::uint8_t move_jump = 0;
+    std::uint8_t jump_air_acceleration = 0;
+    WeaponJump jump{};
 };
 
 struct WeaponTuning {
     std::array<bool, kWeaponIdCount> configured{};
     std::array<WeaponMechanicsDefinition, kWeaponIdCount> definitions{};
 };
+
+// The carried weapon InputButton_MoveJump jumps with: the first slot that
+// authors move_jump.
+inline std::optional<std::size_t> find_jump_weapon_slot(
+    const WeaponState& weapon,
+    const WeaponTuning& tuning) {
+    for (std::size_t slot = 0;
+         slot < weapon.weapon_slot_count && slot < kWeaponSlotCount; ++slot) {
+        const std::size_t id = weapon.weapon_ids[slot];
+        if (id < kWeaponIdCount && tuning.configured[id] &&
+            tuning.definitions[id].jump.enabled) {
+            return slot;
+        }
+    }
+    return std::nullopt;
+}
+
+// The tick a jump weapon's empty magazine fills, or 0 with nothing running: its
+// own timer after a MoveJump, or the holstered reload after an ordinary cast,
+// whichever is sooner.
+inline std::uint32_t jump_refill_tick(
+    const WeaponState& weapon,
+    std::size_t slot,
+    const WeaponJump& jump) {
+    std::uint32_t tick = weapon.jump_refill_tick[slot];
+    if (weapon.holstered[slot]) {
+        const std::uint32_t holstered = weapon.holstered_tick[slot] + jump.reload_ticks;
+        if (tick == 0u || static_cast<std::int32_t>(holstered - tick) < 0) {
+            tick = holstered;
+        }
+    }
+    return tick;
+}
 
 // How many reserve magazines a refill puts into the active weapon: `count`, or
 // `percent` of the weapon template's reserve_magazines rounded half up and at
@@ -1671,6 +1745,8 @@ inline constexpr std::uint32_t kVisualFlagSlipping = 0x00020000u;
 // KERNEL_VISUAL_FLAG_SLIP_FALLING / _SLIP_DOWN (ABI 116): which part of a slip.
 inline constexpr std::uint32_t kVisualFlagSlipFalling = 0x00040000u;
 inline constexpr std::uint32_t kVisualFlagSlipDown = 0x00080000u;
+// KERNEL_VISUAL_FLAG_JUMPING.
+inline constexpr std::uint32_t kVisualFlagJumping = 0x00100000u;
 
 enum class SlipPhase : std::uint8_t {
     kNone = 0,

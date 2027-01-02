@@ -64,7 +64,7 @@ std::uint32_t derived_visual_flags(const World& world, entt::entity entity) {
                 world.registry().try_get<ImpulseLockout>(entity);
             lockout != nullptr && lockout->until_tick > lockout->armed_tick &&
             !lockout->recovering && !lockout->free_fall) {
-            flags |= kVisualFlagKnockedBack;
+            flags |= lockout->jump ? kVisualFlagJumping : kVisualFlagKnockedBack;
         }
         if (world.registry().all_of<LeapLockout>(entity)) {
             flags |= kVisualFlagLeaping;
@@ -139,6 +139,26 @@ WorldSnapshot build_world_snapshot(
             entity_snapshot.impulse_lockout_until_tick = lockout->until_tick;
             entity_snapshot.impulse_lockout_armed_tick = lockout->armed_tick;
             entity_snapshot.impulse_lockout_recovering = lockout->recovering;
+            entity_snapshot.in_jump = lockout->jump;
+            entity_snapshot.jump_flight_weapon_id = lockout->jump_weapon_id;
+        }
+        if (world.registry().all_of<PlayerTag, WeaponState, WeaponTuning>(entity)) {
+            const WeaponState& weapon = world.registry().get<WeaponState>(entity);
+            const WeaponTuning& tuning = world.registry().get<WeaponTuning>(entity);
+            if (const std::optional<std::size_t> slot =
+                    find_jump_weapon_slot(weapon, tuning)) {
+                const std::uint8_t id =
+                    static_cast<std::uint8_t>(weapon.weapon_ids[*slot]);
+                entity_snapshot.has_jump_weapon = true;
+                entity_snapshot.jump_weapon_id = id;
+                entity_snapshot.jump_ammo = weapon.ammo[*slot];
+                entity_snapshot.jump_reserve_magazines =
+                    weapon.reserve_magazines[*slot];
+                entity_snapshot.jump_refill_tick =
+                    jump_refill_tick(weapon, *slot, tuning.definitions[id].jump);
+                entity_snapshot.jump_next_tick =
+                    weapon.next_primary_commit_tick[*slot];
+            }
         }
         if (const ActiveStatusEffect* suspension = active_suspension(world, entity);
             suspension != nullptr && server_tick < suspension->expire_tick) {

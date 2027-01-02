@@ -1642,7 +1642,8 @@ bool execute_action_graph_commands(
         if (const auto* damage_taken =
                 std::get_if<ActionApplyDamageTakenCommand>(&command)) {
             const entt::entity target = *world.find_entity(damage_taken->target);
-            if (world.registry().get<EntityKind>(target).type != EntityType::kActor) {
+            // Props too: one with health settles its damage as an actor does.
+            if (!world.registry().all_of<Health>(target)) {
                 continue;
             }
             ActiveStatusEffect* active = find_status_instance(

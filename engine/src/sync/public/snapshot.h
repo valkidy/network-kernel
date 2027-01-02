@@ -75,6 +75,20 @@ struct EntitySnapshot {
     // The lockout is the actor getting up after a knockback that landed:
     // rooted, not carrying velocity. Meaningless without has_impulse_lockout.
     bool impulse_lockout_recovering = false;
+    // The player's MoveJump (schema 38, move_jump.h), for its owner's
+    // prediction alone. in_jump: the lockout above is the player's own jump,
+    // taken with jump_flight_weapon_id -- meaningless without
+    // has_impulse_lockout. has_jump_weapon: it carries a jump weapon, with its
+    // magazine, its reserve, the tick it refills (0: not refilling) and the
+    // tick it may next be used. The jump's numbers are the catalog's.
+    bool in_jump = false;
+    std::uint8_t jump_flight_weapon_id = 0;
+    bool has_jump_weapon = false;
+    std::uint8_t jump_weapon_id = 0;
+    std::uint16_t jump_ammo = 0;
+    std::uint16_t jump_reserve_magazines = 0;
+    std::uint32_t jump_refill_tick = 0;
+    std::uint32_t jump_next_tick = 0;
     // The status suspension holding the actor (schema 29), for its owner's
     // prediction alone, as the lockout is: the velocity the authority moves it
     // at and the tick the status ends -- when it drops.

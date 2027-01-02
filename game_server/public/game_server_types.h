@@ -42,6 +42,9 @@
  * so the client can key its looks by name rather than by the catalog's ids.
  * Additive within GAME_SERVER_ABI_VERSION 7. */
 #define GAME_SERVER_CAPABILITY_TERRAIN_FEATURE_NAMES UINT64_C(0x0000000000001000)
+/* Terminal menus: the TERMINAL_* game messages below, and the level exit.
+ * Additive within GAME_SERVER_ABI_VERSION 9. */
+#define GAME_SERVER_CAPABILITY_TERMINAL_MENUS UINT64_C(0x0000000000002000)
 
 /* GameServerTerrainFeatureInfo::biome. */
 #define GAME_SERVER_TERRAIN_BIOME_NONE 0u
@@ -267,6 +270,40 @@
  * SCENE_LOAD_FAILED, client -> server. This client could not build the slot.
  * It stays out of the level; the party does not wait for it.
  *   u8  slot; u32 generation; u8 reason
+ *
+ * TERMINAL_MENU, server -> client. What a terminal offers: sent to whoever
+ * activated one, in `part_count` messages, in order, each a run of one
+ * category's entries. The client shows it once it has the last part; part 0
+ * starts a new menu.
+ *   u32 terminal_net_id
+ *   u8  part, part_count
+ *   u16 live_enemies         in the terminal's scene now, and the most there may
+ *   u16 max_live_enemies     be; max 0: a terminal that makes no enemies
+ *   u8  category, category_count
+ *   u8  n; n bytes           the category's name, UTF-8
+ *   u8  first_entry          of this part
+ *   u8  entry_count
+ *   entry_count x {
+ *     u8  kind               GAME_SERVER_TERMINAL_ENTRY_*
+ *     u32 template_id        an item template, or a squad's first unit's entity
+ *                            template
+ *     u8  units              how many enemies a squad is, mounts included; 0
+ *                            for an item
+ *     u8  n; n bytes         its name, UTF-8; empty for an item, which the
+ *                            client names
+ *   }
+ *
+ * TERMINAL_SELECT, client -> server. Anyone beside the terminal may send it.
+ *   u32 terminal_net_id
+ *   u8  category             or GAME_SERVER_TERMINAL_CLEAR: take every enemy
+ *                            out of the scene (terminals with squads)
+ *   u8  entry                0 with CLEAR
+ *
+ * TERMINAL_RESULT, server -> client. The answer to every TERMINAL_SELECT.
+ *   u32 terminal_net_id
+ *   u8  result               GAME_SERVER_TERMINAL_RESULT_*
+ *   u8  category, entry      as asked; 0 when MALFORMED
+ *   u16 live_enemies, max_live_enemies    after it was carried out
  */
 #define GAME_SERVER_MESSAGE_SCENE_STATE 4u
 #define GAME_SERVER_MESSAGE_SCENE_READY 5u
@@ -277,6 +314,27 @@
 #define GAME_SERVER_MESSAGE_SCENE_LOAD_FAILED 10u
 #define GAME_SERVER_MESSAGE_OPEN_UI 11u
 #define GAME_SERVER_MESSAGE_MISSION_STATE 12u
+#define GAME_SERVER_MESSAGE_TERMINAL_MENU 13u
+#define GAME_SERVER_MESSAGE_TERMINAL_SELECT 14u
+#define GAME_SERVER_MESSAGE_TERMINAL_RESULT 15u
+
+#define GAME_SERVER_TERMINAL_ENTRY_ITEM 0u
+#define GAME_SERVER_TERMINAL_ENTRY_SQUAD 1u
+
+/* The longest category or squad name. */
+#define GAME_SERVER_MAX_TERMINAL_NAME_BYTES 32u
+#define GAME_SERVER_TERMINAL_CLEAR 255u
+
+#define GAME_SERVER_TERMINAL_RESULT_OK 0u
+#define GAME_SERVER_TERMINAL_RESULT_MALFORMED 1u
+#define GAME_SERVER_TERMINAL_RESULT_NOT_A_TERMINAL 2u
+/* Too far from it, or in another scene. */
+#define GAME_SERVER_TERMINAL_RESULT_OUT_OF_RANGE 3u
+#define GAME_SERVER_TERMINAL_RESULT_DEAD 4u
+#define GAME_SERVER_TERMINAL_RESULT_BAD_OPTION 5u
+/* It would put more than max_live_enemies in the scene; nothing was made. */
+#define GAME_SERVER_TERMINAL_RESULT_TOO_MANY_ENEMIES 6u
+#define GAME_SERVER_TERMINAL_RESULT_FAILED 7u
 
 /* MISSION_STATE's first byte. Counts from 16: before it had a version its first
  * byte was the phase, 0..4. */
@@ -351,6 +409,11 @@
  * game_rule group_activated condition, or starts what unlocks it (a hold, a
  * wait, guards); MISSION_STATE shows which. */
 #define GAME_SERVER_UI_MISSION_ALTAR 6u
+/* A terminal with a menu of its own: answered with TERMINAL_MENU, not OPEN_UI. */
+#define GAME_SERVER_UI_TERMINAL_MENU 7u
+/* A level exit: no interface and no OPEN_UI. Activating it opens the return
+ * gate, which SCENE_STATE shows. */
+#define GAME_SERVER_UI_LEVEL_EXIT 8u
 
 #define GAME_SERVER_OPEN_UI_OK 0u
 #define GAME_SERVER_OPEN_UI_NOT_OWNER 1u

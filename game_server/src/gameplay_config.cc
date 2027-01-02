@@ -1,5 +1,6 @@
 #include "game_server/src/gameplay_config.h"
 
+#include "game_server/public/game_server_types.h"
 #include "game_server/src/altar_layout.h"
 
 #include <numeric>
@@ -339,6 +340,8 @@ void hash_weapon(std::uint64_t* hash, const KernelWeaponMechanicsDefinition& wea
     hash_float(hash, weapon.max_range);
     hash_scalar(hash, weapon.pellet_count);
     hash_scalar(hash, weapon.strike_lead_ticks);
+    hash_scalar(hash, weapon.move_jump);
+    hash_scalar(hash, weapon.jump_air_acceleration);
     hash_float(hash, weapon.pellet_spread);
     hash_scalar(hash, weapon.segment_collider_template_id);
     hash_scalar(hash, weapon.projectile_template_id);
@@ -3902,6 +3905,7 @@ KernelWeaponMechanicsDefinition weapon_from_yaml(
             "strike_lead_ticks",
             "harmless",
             "destroy_when_empty",
+            "move_jump",
         },
         path,
         source_kind,
@@ -4438,6 +4442,7 @@ MapConfig map_config_from_yaml(
 void apply_catalog_world_rule_config(GameServerGameplayConfig* config);
 void resolve_agent_skills(GameServerGameplayConfig* config);
 void resolve_boss_phases(GameServerGameplayConfig* config);
+void resolve_terminals_and_targets(GameServerGameplayConfig* config);
 void resolve_riding(GameServerGameplayConfig* config);
 BossPhasesConfig boss_phases_from_yaml(const YAML::Node& node, const std::string& name);
 void apply_catalog_population_budget_config(
@@ -6207,6 +6212,111 @@ std::uint32_t template_id_for_diagnostic(const YAML::Node& node) {
         template_id);
 }
 
+TrainingTargetConfig training_target_from_yaml(
+    const YAML::Node& node,
+    const std::string& path,
+    std::uint32_t source_kind,
+    std::uint32_t template_id) {
+    reject_unknown_keys(
+        node, {"status", "restore_ticks", "return_ticks"}, path, source_kind,
+        KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR, template_id);
+    if (!node["status"] || !node["restore_ticks"]) {
+        throw std::runtime_error("training_target requires status and restore_ticks: " + path);
+    }
+    TrainingTargetConfig target;
+    target.status_ref = node["status"].as<std::string>();
+    target.restore_ticks = node["restore_ticks"].as<std::uint32_t>();
+    if (node["return_ticks"]) target.return_ticks = node["return_ticks"].as<std::uint32_t>();
+    return target;
+}
+
+TerminalMenuConfig terminal_menu_from_yaml(
+    const YAML::Node& node,
+    const std::string& path,
+    std::uint32_t source_kind,
+    std::uint32_t template_id) {
+    const auto known = [&](const YAML::Node& at, std::initializer_list<const char*> keys) {
+        reject_unknown_keys(
+            at, keys, path, source_kind, KERNEL_GAMEPLAY_CATALOG_TEMPLATE_KIND_ACTOR, template_id);
+    };
+    const auto fail = [&](const std::string& what) {
+        throw std::runtime_error("terminal_menu " + what + ": " + path);
+    };
+    const auto name_of = [&](const YAML::Node& at) {
+        const std::string name = at["name"] ? at["name"].as<std::string>() : std::string();
+        if (name.empty() || name.size() > GAME_SERVER_MAX_TERMINAL_NAME_BYTES) {
+            fail("names are 1 to " + std::to_string(GAME_SERVER_MAX_TERMINAL_NAME_BYTES) +
+                 " bytes, unlike \"" + name + "\"");
+        }
+        return name;
+    };
+    known(node, {"max_live_enemies", "spawn_distance_meters", "categories"});
+    TerminalMenuConfig menu;
+    if (node["max_live_enemies"]) menu.max_live_enemies = node["max_live_enemies"].as<std::uint32_t>();
+    if (node["spawn_distance_meters"]) {
+        menu.spawn_distance_meters = node["spawn_distance_meters"].as<float>();
+    }
+    const YAML::Node categories = node["categories"];
+    // 254: the byte after is the select message's "clear".
+    if (!categories || !categories.IsSequence() || categories.size() == 0u ||
+        categories.size() > 254u) {
+        fail("needs 1 to 254 categories");
+    }
+    bool squads = false;
+    for (const YAML::Node& category_node : categories) {
+        known(category_node, {"name", "items", "squads"});
+        TerminalCategoryConfig category;
+        category.name = name_of(category_node);
+        const bool of_items = static_cast<bool>(category_node["items"]);
+        const YAML::Node entries = of_items ? category_node["items"] : category_node["squads"];
+        if (of_items == static_cast<bool>(category_node["squads"]) || !entries.IsSequence() ||
+            entries.size() == 0u || entries.size() > 255u) {
+            fail("category " + category.name + " needs 1 to 255 items or squads, not both");
+        }
+        for (const YAML::Node& entry_node : entries) {
+            TerminalEntryConfig entry;
+            if (of_items) {
+                entry.item_template_ref = entry_node.as<std::string>();
+                category.entries.push_back(std::move(entry));
+                continue;
+            }
+            squads = true;
+            known(entry_node, {"name", "units", "spacing_meters"});
+            entry.name = name_of(entry_node);
+            if (entry_node["spacing_meters"]) {
+                entry.spacing_meters = entry_node["spacing_meters"].as<float>();
+            }
+            const YAML::Node units = entry_node["units"];
+            if (!(entry.spacing_meters > 0.0f) || !units || !units.IsSequence() ||
+                units.size() == 0u) {
+                fail("squad " + entry.name + " needs units and a spacing above 0");
+            }
+            for (const YAML::Node& unit_node : units) {
+                known(unit_node, {"entity_template", "count", "mount"});
+                TerminalUnitConfig unit;
+                if (!unit_node["entity_template"]) fail("squad " + entry.name + " has a unit of nothing");
+                unit.entity_template_ref = unit_node["entity_template"].as<std::string>();
+                if (unit_node["count"]) unit.count = unit_node["count"].as<std::uint32_t>();
+                if (unit_node["mount"]) unit.mount_ref = unit_node["mount"].as<std::string>();
+                // So that agent_count cannot wrap.
+                if (unit.count == 0u || unit.count > 255u) {
+                    fail("squad " + entry.name + " needs 1 to 255 of each unit");
+                }
+                entry.units.push_back(std::move(unit));
+            }
+            if (entry.agent_count() > menu.max_live_enemies || entry.agent_count() > 255u) {
+                fail("squad " + entry.name + " is over max_live_enemies");
+            }
+            category.entries.push_back(std::move(entry));
+        }
+        menu.categories.push_back(std::move(category));
+    }
+    if (squads != menu.spawns() || squads != (menu.spawn_distance_meters > 0.0f)) {
+        fail("has max_live_enemies and spawn_distance_meters if, and only if, it has squads");
+    }
+    return menu;
+}
+
 ActorTemplateConfig actor_template_from_yaml(
     const YAML::Node& node,
     const std::string& path,
@@ -6245,6 +6355,7 @@ ActorTemplateConfig actor_template_from_yaml(
             "locomotion",
             "spawner",
             "boss_phases",
+            "training_target",
         },
         path,
         source_kind,
@@ -6271,6 +6382,14 @@ ActorTemplateConfig actor_template_from_yaml(
     }
     if (node["camp"]) {
         actor_template.vision.camp = camp_from_yaml(node["camp"]);
+    }
+    if (node["training_target"]) {
+        if (actor_template.actor_type != kActorTypeAgent) {
+            throw std::runtime_error(
+                "training_target takes a prop or an agent: " + actor_template.name);
+        }
+        actor_template.training_target = training_target_from_yaml(
+            node["training_target"], path, source_kind, actor_template.actor_template_id);
     }
     actor_template.collider_template_id =
         actor_collider_template_id_from_yaml(node["collider_template"], colliders);
@@ -7574,6 +7693,8 @@ EntityTemplateConfig entity_template_from_yaml(
                 "camp",
                 "triggers",
                 "spawner",
+                "terminal_menu",
+                "training_target",
             },
             path,
             source_kind,
@@ -7700,6 +7821,19 @@ EntityTemplateConfig entity_template_from_yaml(
                 }
                 entity_template.prop.importance =
                     static_cast<std::uint8_t>(importance);
+            }
+        }
+        if (node["terminal_menu"]) {
+            entity_template.terminal_menu = terminal_menu_from_yaml(
+                node["terminal_menu"], path, source_kind, entity_template.actor_template_id);
+        }
+        if (node["training_target"]) {
+            entity_template.training_target = training_target_from_yaml(
+                node["training_target"], path, source_kind, entity_template.actor_template_id);
+            if (entity_template.health.max_hp == 0u ||
+                entity_template.training_target.return_ticks != 0u) {
+                throw std::runtime_error(
+                    "a prop's training_target needs health and takes no return_ticks: " + path);
             }
         }
         // A loadout camp: what a player may pick to fill their inventory.
@@ -12253,6 +12387,26 @@ WeaponCatalogConfig load_weapon_catalog_from_source(
                     weapon.weapon_id);
             }
         }
+        // `move_jump: {air_acceleration: 12}`: the jump button jumps with this
+        // weapon while it is carried. Whether its shot is a jump at all is
+        // the kernel's to check, which resolves it.
+        if (const YAML::Node jump = document["move_jump"]) {
+            if (weapon.fire_mode != KernelWeaponFireMode_Projectile) {
+                throw std::runtime_error(
+                    "move_jump is only supported on projectile weapons: " + file);
+            }
+            if (!jump.IsMap() || jump.size() != 1u || !jump["air_acceleration"]) {
+                throw std::runtime_error(
+                    "move_jump takes exactly air_acceleration: " + file);
+            }
+            const int acceleration = jump["air_acceleration"].as<int>();
+            if (acceleration < 0 || acceleration > UINT8_MAX) {
+                throw std::runtime_error(
+                    "move_jump air_acceleration must be 0 to 255: " + file);
+            }
+            weapon.move_jump = 1u;
+            weapon.jump_air_acceleration = static_cast<std::uint8_t>(acceleration);
+        }
         seen[weapon.weapon_id] = true;
         weapons.configured[weapon.weapon_id] = true;
         weapons.definitions[weapon.weapon_id] = weapon;
@@ -14169,6 +14323,7 @@ GameServerGameplayConfig load_gameplay_config_from_catalog_source(
     resolve_agent_skills(&config);
     resolve_boss_phases(&config);
     resolve_riding(&config);
+    resolve_terminals_and_targets(&config);
     config.actor_templates =
         actor_templates_from_entity_templates(config.entity_templates);
 
@@ -14371,6 +14526,52 @@ void resolve_riding(GameServerGameplayConfig* config) {
         }
         if (rider.vision.camp != mount->vision.camp) {
             fail("names a mount of another camp: " + riding.mount_ref);
+        }
+    }
+}
+
+void resolve_terminals_and_targets(GameServerGameplayConfig* config) {
+    for (EntityTemplateConfig& owner : config->entity_templates) {
+        if (TrainingTargetConfig& target = owner.training_target; target.any()) {
+            for (const StatusEffectTemplateConfig& status : config->status_effect_templates) {
+                if (status.name == target.status_ref) target.status_id = status.status_effect_id;
+            }
+            if (target.status_id == 0u) {
+                throw std::runtime_error(
+                    "training_target names an unknown status " + target.status_ref + ": " + owner.name);
+            }
+        }
+        const std::string where = owner.name + " terminal_menu";
+        for (TerminalCategoryConfig& category : owner.terminal_menu.categories) {
+            for (TerminalEntryConfig& entry : category.entries) {
+                if (!entry.item_template_ref.empty()) {
+                    for (const ItemTemplateConfig& item : config->item_templates) {
+                        if (item.name == entry.item_template_ref) {
+                            entry.item_template_id = item.definition.item_template_id;
+                        }
+                    }
+                    if (entry.item_template_id == 0u) {
+                        throw std::runtime_error(
+                            where + " names an unknown item: " + entry.item_template_ref);
+                    }
+                }
+                for (TerminalUnitConfig& unit : entry.units) {
+                    unit.entity_template_id = entity_template_ref_from_yaml(
+                        YAML::Node(unit.entity_template_ref), config->entity_templates);
+                    unit.mount_template_id = spawn_mount_id(
+                        unit.mount_ref, unit.entity_template_id, config->entity_templates, where);
+                    const auto agent = std::find_if(
+                        config->entity_templates.begin(), config->entity_templates.end(),
+                        [&](const EntityTemplateConfig& candidate) {
+                            return candidate.actor_template_id == unit.entity_template_id;
+                        });
+                    if (agent->actor_type != kActorTypeAgent ||
+                        agent->vision.camp != KernelAgentCamp_EnemySide) {
+                        throw std::runtime_error(
+                            where + " squads are of enemy agents, not " + unit.entity_template_ref);
+                    }
+                }
+            }
         }
     }
 }
@@ -17539,8 +17740,10 @@ std::vector<std::string> validate_gameplay_config(
             [&scene_prop](const EntityTemplateConfig& candidate) {
                 return candidate.actor_template_id == scene_prop.entity_template_id;
             });
+        // A training target is a fixture of the map, whether prop or agent.
         if (entity_template == config.entity_templates.end() ||
-            entity_template->entity_type != KernelEntityType_Prop ||
+            (entity_template->entity_type != KernelEntityType_Prop &&
+             !entity_template->training_target.any()) ||
             !std::isfinite(scene_prop.position.x) ||
             !std::isfinite(scene_prop.position.y) ||
             !std::isfinite(scene_prop.position.z)) {
