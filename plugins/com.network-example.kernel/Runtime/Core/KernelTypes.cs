@@ -5,7 +5,7 @@ namespace NetworkExample.Kernel
 {
     public static class KernelConstants
     {
-        public const uint AbiVersion = 118;
+        public const uint AbiVersion = 119;
         public const int BuildInfoTextSize = 128;
         public const int LANDiscoveryTextSize = 128;
         public const int LogMessageTextSize = 512;
@@ -2696,6 +2696,17 @@ namespace NetworkExample.Kernel
         public static uint StructSize => (uint)Marshal.SizeOf<KernelProjectileLaunchDefinition>();
     }
 
+    // hit_response Bounce (ABI 119): what a contact with the world does to a
+    // projectile that hops along the ground; max_hit_count is how many it has.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KernelProjectileBounceDefinition
+    {
+        // Zero on every projectile that does not bounce.
+        public uint struct_size;
+        public float up_speed;
+        public float horizontal_speed;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct KernelProjectileMechanicsDefinition
     {
@@ -2726,6 +2737,7 @@ namespace NetworkExample.Kernel
         // ABI 105: an authored stagger overrides damage-derived stagger.
         public uint stagger_authored;
         public float stagger;
+        public KernelProjectileBounceDefinition bounce;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelProjectileMechanicsDefinition>();
     }
@@ -2808,11 +2820,14 @@ namespace NetworkExample.Kernel
         public uint fire_action_template_id;
         public uint reload_action_template_id;
         // KERNEL_COLLISION_LAYER_* bits; zero means the engine default, which
-        // is what every weapon meant before this field existed. Appended, so it
-        // must stay last -- KernelGameplayCatalogDefinition nests this struct
-        // and a mismatch shifts everything after it.
+        // is what every weapon meant before this field existed. New fields go
+        // last -- KernelGameplayCatalogDefinition nests this struct and a
+        // mismatch shifts everything after it.
         public uint collision_mask;
         public uint melee_collider_template_id;
+        // ABI 119, projectile weapons: how far above the shooter's feet its
+        // projectile starts, in metres. Zero is the usual metre.
+        public float muzzle_height;
 
         public static uint StructSize => (uint)Marshal.SizeOf<KernelWeaponMechanicsDefinition>();
     }

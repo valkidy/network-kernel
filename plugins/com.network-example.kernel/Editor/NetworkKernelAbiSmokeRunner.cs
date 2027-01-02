@@ -26,7 +26,7 @@ namespace NetworkExample.Kernel.Editor
             KernelAbi.ValidateNativeAbi();
             GameServerAbi.ValidateNativeAbi();
             KernelAbiInfo info = KernelAbi.GetInfo();
-            Require(KernelConstants.AbiVersion == 118, "Managed kernel ABI version was not v118.");
+            Require(KernelConstants.AbiVersion == 119, "Managed kernel ABI version was not v119.");
             Require(
                 KernelEntityTemplateDefinition.StructSize == 12880 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelEntityTemplateDefinition>("has_seat") == 12860 &&
@@ -55,7 +55,7 @@ namespace NetworkExample.Kernel.Editor
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelActionDefinition>("repeat_scatter_radius") == 92,
                 "Kernel action repeat layout mismatch.");
             Require(
-                KernelWeaponMechanicsDefinition.StructSize == 48 &&
+                KernelWeaponMechanicsDefinition.StructSize == 52 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("strike_lead_ticks") == 17 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("move_jump") == 18 &&
                 (int)System.Runtime.InteropServices.Marshal.OffsetOf<KernelWeaponMechanicsDefinition>("jump_air_acceleration") == 19 &&
